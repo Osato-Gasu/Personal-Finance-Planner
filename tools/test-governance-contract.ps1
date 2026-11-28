@@ -28,13 +28,9 @@ function Invoke-Failure([string]$ScriptPath, [string]$ProjectRoot) {
 function Write-Utf8([string]$Path, [string]$Text) { [IO.File]::WriteAllText($Path, $Text, $utf8) }
 
 $governance = Join-Path $root 'tools/validate-ai-governance.ps1'
-$generator = Join-Path $root 'tools/update-task-html.ps1'
 Assert-True (Test-Path -LiteralPath $governance -PathType Leaf) 'governance entrypoint exists'
 $governanceText = [IO.File]::ReadAllText($governance, $utf8)
 Assert-True ($governanceText.Contains("if (`$status -eq 'ACTIVE') { `$active++ }")) 'pending CI debt does not prevent an unrelated ACTIVE TASK'
-$global:LASTEXITCODE = 0
-& $generator -Check | Out-Null
-Assert-True ($LASTEXITCODE -eq 0) 'TASK HTML freshness check passes'
 
 $workflowPath = Join-Path $root '.github/workflows/ci.yml'
 $workflow = [IO.File]::ReadAllText($workflowPath, $utf8)
@@ -42,7 +38,7 @@ $lockText = [IO.File]::ReadAllText((Join-Path $root 'docs/ai/SHARED_RULES.lock.y
 $lockVersion = [regex]::Match($lockText, '(?m)^source_version:\s*(\d+)\.\d+\.\d+\s*$')
 $lockCommit = [regex]::Match($lockText, '(?m)^source_commit:\s*([0-9a-fA-F]{40})\s*$')
 Assert-True ($lockText -match '(?m)^schema_version:\s*2\s*$' -and $lockVersion.Success -and [int]$lockVersion.Groups[1].Value -ge 2 -and $lockCommit.Success -and $lockCommit.Groups[1].Value -notmatch '\A0+\z') 'supported future Shared lock shape is present'
-foreach ($fragment in @('workflow_dispatch:', 'candidate_sha:', 'head_sha', 'branches-ignore:', 'no-ci/**', 'actions/setup-node@v4', 'tools/test-governance-contract.ps1', 'tools/test-task-html-contract.ps1')) {
+foreach ($fragment in @('workflow_dispatch:', 'candidate_sha:', 'head_sha', 'actions/setup-node@v4', 'tools/test-governance-contract.ps1')) {
     Assert-True $workflow.Contains($fragment) "CI contains $fragment"
 }
 $guardIndex = $workflow.IndexOf('Exact candidate SHA guard', [StringComparison]::Ordinal)
@@ -58,7 +54,6 @@ try {
     [IO.Directory]::CreateDirectory((Join-Path $fixture 'tools')) | Out-Null
     Copy-Item -LiteralPath $governance -Destination (Join-Path $fixture 'tools/validate-ai-governance.ps1')
     Copy-Item -LiteralPath (Join-Path $root 'tools/validate-project-overlay.ps1') -Destination (Join-Path $fixture 'tools/validate-project-overlay.ps1')
-    Copy-Item -LiteralPath $generator -Destination (Join-Path $fixture 'tools/update-task-html.ps1')
     Write-Utf8 (Join-Path $fixture 'docs/ai/SHARED_RULES.lock.yml') "schema_version: 1`nsource_repository: Osato-Gasu/shared`nsource_version: 9.9.9`nsource_commit: 1234567890abcdef1234567890abcdef12345678`n"
     Write-Utf8 (Join-Path $fixture 'docs/ai/PROJECT_ADAPTER.psd1') '@{ SchemaVersion = 2 }'
     $bad = Invoke-Failure (Join-Path $fixture 'tools/validate-ai-governance.ps1') $fixture
@@ -73,8 +68,8 @@ try {
     Write-Utf8 (Join-Path $fixture 'docs/ai/PROJECT_ADAPTER.psd1') @'
 @{
   SchemaVersion = 2
-  Paths = @{ TaskHtml = 'docs/ai/TASKS.html' }
-  Commands = @{ TaskHtmlUpdate = 'update'; TaskHtmlCheck = 'check' }
+  Paths = @{}
+  Commands = @{}
   CI = @{ FormalTrigger = 'workflow_dispatch'; CandidateShaInput = 'candidate_sha'; DevelopmentBranchPrefix = 'no-ci/'; ReleasedMainGate = 'identity_only'; NonePathGlobs = @('docs/ai/SHARED_RULES.lock.yml'); ExtendedPathGlobs = @() }
   SharedSync = @{ Enabled = $true; LockPath = 'docs/ai/SHARED_RULES.lock.yml'; ApplyScript = 'tools/update-shared-reference.ps1'; SmokeScripts = @('tools/test-shared2-bootstrap-smoke.ps1'); AllowedPaths = @('docs/ai/SHARED_RULES.lock.yml'); AutoIntegrate = $true; SharedSyncCiMode = 'none' }
 }

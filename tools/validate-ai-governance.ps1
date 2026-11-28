@@ -117,7 +117,6 @@ function Assert-CurrentTask([hashtable]$Front, [string]$FileId, [string]$Relativ
 if (-not (Test-Path -LiteralPath $root -PathType Container)) { throw "ProjectRoot is not a directory: $ProjectRoot" }
 $lockPath = Require-File 'docs/ai/SHARED_RULES.lock.yml'
 $adapterPath = Require-File 'docs/ai/PROJECT_ADAPTER.psd1'
-$null = Require-File 'tools/update-task-html.ps1'
 
 if ($null -ne $lockPath) {
     $lock = Read-NoBom $lockPath 'docs/ai/SHARED_RULES.lock.yml'
@@ -143,10 +142,6 @@ if ($null -ne $adapterPath) {
 if ($null -ne $adapter) {
     if ([int]$adapter.SchemaVersion -ne 2) { Fail 'PROJECT_ADAPTER SchemaVersion must be 2' }
     foreach ($section in @('Paths','Commands','CI','SharedSync')) { if (-not $adapter.ContainsKey($section)) { Fail "PROJECT_ADAPTER section is missing: $section" } }
-    if ($adapter.Paths -and [string]$adapter.Paths.TaskHtml -cne 'docs/ai/TASKS.html') { Fail 'PROJECT_ADAPTER Paths.TaskHtml must be docs/ai/TASKS.html' }
-    foreach ($command in @('TaskHtmlUpdate','TaskHtmlCheck')) {
-        if (-not $adapter.Commands -or [string]::IsNullOrWhiteSpace([string]$adapter.Commands[$command])) { Fail "PROJECT_ADAPTER Commands.$command is missing" }
-    }
     $sync = $adapter.SharedSync
     if ($null -ne $sync) {
         if ($sync.Enabled -ne $true) { Fail 'SharedSync.Enabled must be true' }

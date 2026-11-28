@@ -90,9 +90,13 @@ shared:
 
 ## 判断した点
 
-(実装担当が記入。決定表の各行の結果もここに書く。)
+- 経路: 既存Codex Cloud経路のTASK。本人の許可（2026-11-29）で `task start` により `work/TASK-022`（基準 7a1ef3a、最新Main d15a025）をclaim。ローカルのClaude Code環境で実施。選択肢＝(a)実装サブ＋別実行の検証・独立レビュー／(b)単独。採用(a)。理由: strict・`.github/**` を含むため。
+- 決定表の結果: ci.yml 起動条件→実施（`workflow_dispatch`+`candidate_sha` のみ）／HTML step 2件→実施（削除）／生成器・試験→実施（git rm）／検査4 tool の HTML 記述→実施（assertion・fixture複製・CI断片のみ削除。adapter fixture は `Paths = @{}`・`Commands = @{}` に。`Assert-RelativeProjectPath` は他assertionを変えない方針で残置）／adapter行→実施／AGENTS.md・PROJECT.md→実施／TASKS.html→実施（最後のコミット）／維持の行→触っていない。
+- grep受入の例外（理由つき）: `docs/ai/PROJECT.md` 2行（退役の履歴・今回の決定行）。`docs/ai/reports/TASK-025/**`（過去の検証記録=履歴。grep除外に `reports` が無いが凍結扱い）。`tools/test-task-formats.ps1`（TASK-024の現行/旧形式判別の試験。fixture内の文字列のみで実依存ではなく、`touches_paths` 外かつ維持指示のため触らない）。
+- 比較は同一環境（Windows・PowerShell 7）で基準7a1ef3aと候補を実施。TASKが想定したLinux pwsh 7ではない。結果は `docs/ai/reports/TASK-022/REPORT.md`。
 
 ## 履歴
 
 - 2026-10-11 Claude（頭脳の補助）が作成。status READY。
+- 2026-11-29 ユーザー許可で再開（claim・push・PR・統合・片付け）。実装6コミット。
 - 2026-10-11 ユーザー決定（推奨を採用）: 依存ツール群の削除は決定表の推奨どおり実施。`.github/**` を含むためモードを strict（独立レビュー付き）に変更。公開リポジトリの個人パス（adapter内）は adapter 退役TASKで扱う。

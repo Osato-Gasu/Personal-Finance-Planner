@@ -105,18 +105,6 @@ try { $adapter = Import-PowerShellDataFile -LiteralPath $adapterPath } catch { S
 $adapterKeys = @($adapter.Keys | ForEach-Object { [string]$_ } | Sort-Object)
 Assert-Smoke ((@($adapterKeys) -join '|') -ceq 'CI|Commands|Paths|SchemaVersion|SharedSync') 'Project adapter root fields are not schema 2'
 Assert-Smoke ([int]$adapter.SchemaVersion -eq 2) 'Project adapter schema is not 2'
-Assert-Smoke ([string]$adapter.Paths.TaskHtml -ceq 'docs/ai/TASKS.html') 'Project adapter TaskHtml path is invalid'
-$taskHtmlPath = Join-Path $root (Assert-RelativeProjectPath ([string]$adapter.Paths.TaskHtml) 'Paths.TaskHtml')
-Assert-Smoke (Test-Path -LiteralPath $taskHtmlPath -PathType Leaf) 'Project TASK HTML is missing'
-$taskHtml = [IO.File]::ReadAllText($taskHtmlPath)
-Assert-Smoke ($taskHtml.Contains('TASK-001') -and $taskHtml.Contains('TASK-020')) 'Project TASK HTML does not cover the required TASK range'
-$generatorPath = Join-Path $root 'tools/update-task-html.ps1'
-Assert-Smoke (Test-Path -LiteralPath $generatorPath -PathType Leaf) 'TASK HTML generator is missing'
-$generatorOutput = @(& $generatorPath -ProjectRoot $root -Check 2>&1)
-if ($LASTEXITCODE -ne 0) { Stop-Smoke ('TASK HTML freshness check failed: ' + (($generatorOutput | ForEach-Object { [string]$_ }) -join "`n")) }
-Assert-Smoke ($generatorOutput -join "`n" -match 'TASK HTML is current') 'TASK HTML freshness check did not confirm current output'
-Assert-Smoke ([string]$adapter.Commands.TaskHtmlUpdate -match 'tools/update-task-html\.ps1') 'Task HTML update command is missing'
-Assert-Smoke ([string]$adapter.Commands.TaskHtmlCheck -match 'tools/update-task-html\.ps1' -and [string]$adapter.Commands.TaskHtmlCheck -match '(^|\s)-Check(\s|$)') 'Task HTML check command is missing'
 
 $sync = $adapter.SharedSync
 $syncKeys = @($sync.Keys | ForEach-Object { [string]$_ } | Sort-Object)

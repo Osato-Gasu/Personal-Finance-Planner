@@ -6,7 +6,6 @@
         Tests              = 'tests'
         ProductDocs        = 'docs/product'
         RootLauncher       = 'Personal-Finance-Planner.html'
-        TaskHtml           = 'docs/ai/TASKS.html'
         CanonicalLocalMain = 'C:\Users\satoshi-sugaya.dh\Development\personal\Personal-Finance-Planner'
         CompletionTool     = 'tools/complete-task-local.ps1'
     }
@@ -28,8 +27,6 @@
         Governance       = 'pwsh -NoProfile -File tools/validate-ai-governance.ps1'
         SharedSyncSmoke  = 'pwsh -NoProfile -File tools/test-shared2-bootstrap-smoke.ps1'
         SharedSyncTest   = 'pwsh -NoProfile -File tools/test-shared-sync-contract.ps1'
-        TaskHtmlUpdate   = 'pwsh -NoProfile -File tools/update-task-html.ps1'
-        TaskHtmlCheck    = 'pwsh -NoProfile -File tools/update-task-html.ps1 -Check'
         TaskStartSmoke   = 'pwsh -NoProfile -File tools/test-shared2-bootstrap-smoke.ps1'
         Release          = ''
     }
@@ -52,7 +49,6 @@
             'docs/ai/AUDIT_IDENTITIES.json'
             'docs/ai/DECISIONS.md'
             'docs/ai/LEGACY_TASK_INVENTORY.json'
-            'docs/ai/TASKS.html'
             'docs/ai/tasks/**'
             'docs/ai/evidence/**'
             'docs/ai/handoffs/**'
