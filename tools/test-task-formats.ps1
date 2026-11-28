@@ -124,7 +124,7 @@ source_commit: 1234567890abcdef1234567890abcdef12345678
     }
     Write-Fixture $legacyPath ($legacy -replace '(?m)^task_id:[^\r\n]*\r?\n', '')
     Assert-Validation 'legacy missing task_id' 'TASK frontmatter format is unrecognized'
-    Write-Fixture 'docs/ai/tasks/TASK-099.md' ($legacy.Replace('task_id: TASK-020', 'task_id: TASK-099'))
+    Write-Fixture 'docs/ai/tasks/TASK-099.md' ($legacy.Replace('task_id: TASK-020', "task_id: TASK-099`ntitle: Legacy title`nbranch: work/TASK-099"))
     Write-Fixture $legacyPath $legacy
     Assert-Validation 'legacy format with a higher number' 'active_tasks=0' -Pass
     Write-Output "TASK format contract passed: $checks cases."

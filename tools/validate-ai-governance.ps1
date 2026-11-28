@@ -41,10 +41,10 @@ function Get-Frontmatter([string]$Text, [string]$Relative) {
     $result = @{}
     foreach ($line in ($match.Groups['body'].Value -split '\r?\n')) {
         if ([string]::IsNullOrWhiteSpace($line)) { continue }
-        if ($line -notmatch '^([A-Za-z_][A-Za-z0-9_-]*):(?:[ \t]+(.*))?$') { Fail "TASK frontmatter line is malformed: $Relative"; continue }
+        if ($line -notmatch '^([A-Za-z_][A-Za-z0-9_-]*):(.*)$') { Fail "TASK frontmatter line is malformed: $Relative"; continue }
         $key = $Matches[1]
         if ($result.ContainsKey($key)) { Fail "TASK frontmatter key is duplicated: $Relative/$key"; continue }
-        $result[$key] = ([string]$Matches[2]).Trim()
+        $result[$key] = $Matches[2]
     }
     return $result
 }
@@ -61,14 +61,17 @@ $currentTaskValues = @{
     ci = @('NOT_NEEDED','NOT_REQUESTED','PASS','FAIL','PENDING_REMOTE_CI')
 }
 $currentTaskKeys = @($currentTaskValues.Keys) + @('id','title','owner','branch','touches_paths','next_action','shared')
-$currentOnlyKeys = @($currentTaskKeys | Where-Object { $_ -notin @('status','risk','next_action') })
+# Titles and branch names also occur in historical TASK metadata.
+$currentOnlyKeys = @($currentTaskKeys | Where-Object { $_ -notin @('title','status','risk','branch','next_action') })
 
 function Assert-CurrentTask([hashtable]$Front, [string]$FileId, [string]$Relative) {
     foreach ($key in $currentTaskKeys) {
         if (-not $Front.ContainsKey($key)) { Fail "current TASK field is missing: $Relative/$key" }
     }
-    foreach ($key in $Front.Keys) {
+    foreach ($key in @($Front.Keys)) {
         if ($key -cnotin $currentTaskKeys) { Fail "current TASK field is not recognized (unknown or mixed format): $Relative/$key" }
+        if ($Front[$key] -notmatch '\A(?:[ \t]|\z)') { Fail "current TASK frontmatter line is malformed: $Relative/$key" }
+        $Front[$key] = $Front[$key].Trim()
     }
     foreach ($key in $currentTaskValues.Keys) {
         if ($Front.ContainsKey($key) -and ($Front[$key] -replace '[ \t]+#.*$') -cnotin $currentTaskValues[$key]) {
@@ -175,7 +178,7 @@ if (Test-Path -LiteralPath $tasksDir -PathType Container) {
             continue
         }
         # Retain legacy scalar normalization and all legacy checks below.
-        foreach ($key in @($front.Keys)) { $front[$key] = $front[$key].Trim("'", '"') }
+        foreach ($key in @($front.Keys)) { $front[$key] = $front[$key].Trim().Trim("'", '"') }
         if (-not $front.ContainsKey('task_id') -or [string]$front.task_id -notmatch '^TASK-\d+$') { Fail "canonical TASK id is invalid: $relative" }
         if ($front.ContainsKey('task_id') -and [string]$front.task_id -cne $file.BaseName) { Fail "TASK filename and task_id do not match: $relative" }
         $taskNumber = if ([string]$front.task_id -match '^TASK-(\d+)$') { [int]$Matches[1] } else { 0 }
