@@ -3,16 +3,16 @@ schema: 1
 id: TASK-023
 title: 新規開発のローカルCodex経路への移行
 kind: chore
-status: BLOCKED
+status: REVIEW
 mode: strict
 risk: normal
 owner: ローカルCodex（進行）
 branch: local/TASK-023
 touches_paths: ["AGENTS.md", "docs/ai/PROJECT.md", "docs/ai/tasks/TASK-023.md"]
-verification: NOT_RUN
+verification: INCONCLUSIVE
 runtime: NOT_REQUIRED
 ci: NOT_NEEDED
-next_action: 別のローカルCodexに実装を委任できる経路と起動許可を確認する
+next_action: 試験済み候補を別の読み取り専用担当が独立レビューする
 shared:
 ---
 
@@ -39,11 +39,40 @@ shared:
 - 基準Main `d349bb7c0958eb5a568ae0dc2218063f033ffdbc`。TASK-023の記録・同番号の作業枝・該当PRの重複なし。
 - 旧Sharedは `4.0.0-rc.2` / `3fd6da1bd021b64891e716030e0217c4dc27f663` のまま。
 - `Osato-Gasu/ai-dev-workflow` のMain `ed43e24f4381e0fa345ef65d799c033481c9fb2d` から同一SHAのAGENTS.mdとRULES.mdを照合。
-- 2026-11-29、claimを行わず照合済みMainからローカル作業枝を作成。移行TASKの実装担当の別起動許可は確認中。読み取り専用レビューは依頼で明示。
+- 2026-11-29、claimを行わず照合済みMainからローカル作業枝を作成。着手記録 `944e41c77747bb7a483cdbe384ce94306d4de493` では実装担当の別起動許可待ち。読み取り専用レビューは依頼で明示。
 
 ## 基準Main相当のローカル検査（移行候補の判定ではない）
 
 - PASS: Sharedチェック（固定版のリポジトリ・コミット・版を照合、旧形式TASK-020の警告1）、完了補助のシミュレーション37件、旧TASK一覧HTML契約28件。
 - PASS: npm ci、typecheck、lint、format:check、test（27ファイル・603件）、verify:launcher（root HTMLの前後SHA-256一致）。
 - 既存FAIL: project overlay（英語マーカー4件）、TASK-020境界（既存の .claude/skills/ci/SKILL.md の差分）、旧governance（TASK-021/022の旧形式非互換）、Shared 2 bootstrap（固定版が数値のみのsemverではない）、SharedSync契約（exact env target）、旧governance契約（既存一覧HTMLが古い）。これらの修正は対象外。
-- 候補は未作成。3経路の検証・別セッション起動と再開・独立レビューは未実施。実装委任の起動許可が確定していないため、単独・Cloudへの切替は行わない。
+
+## 実行経路
+
+本人の追加許可を受け、今回の移行はローカルCodexの進行役と別のローカルCodex実装担当による委任で実行。実装担当セッションの起動を実測。同じセッションの再開はこの記録時点では未確認。TASK-023で文書化する汎用の起動・再開手順全体を実測したわけではない。起動・再開の許可は本TASKの委任に限り、push・PR・Main統合は引き続き不可。
+
+## 候補の検査証拠
+
+新しい常設検査は追加せず、入口を読み進めたときの分岐、Markdownの相対リンク・見出しと共通参照先2ファイルのGitオブジェクトを一時検査で照合した。3ケースは文書の整合確認であり、各経路を別セッションで起動した結果ではない。
+
+| ケース | 照合した担当・版・許可 | 結果 |
+| --- | --- | --- |
+| 新規、方式指定なし | 進行役と別のローカルCodexが実装。Projectのローカル節と固定共通参照版。実装・起動が許可済みでもpush・統合は別。手配経路や許可がなければ未確認で止め、代替しない。 | PASS |
+| 新規、本人が「単独」と明示 | 同じ担当・セッションで実装・修正し、参照版は新規委任と同じ。独立レビュー必須なら別担当。方式指定は操作許可ではない。 | PASS |
+| 既存TASKを再開 | Shared経路は既存の担当・pin・許可を保つ。TASK-021/022は維持し、未claimかつpush許可なしならclaimしない。記録済みのローカル経路は同じ枝・担当・参照版・許可で再開し、Sharedに切り替えない。 | PASS |
+
+Windowsローカル、Node.js 24.19.0／npm 11.17.0／PowerShell 7.7.0で確認。差分対象はAGENTS.md・PROJECT.md・このTASKだけ。TASK-021/022、Shared lock・複製、製品、root HTML、CIは基準Mainのまま。
+
+| 検査 | 結果 |
+| --- | --- |
+| 参照と適用境界、変更パス、`git diff --check` | PASS |
+| `shared.ps1 check -Root . -SharedRoot <Shared checkout>` | PASS。固定版の同一性を検査済み。旧形式TASK-020の警告1件のみ。 |
+| `npm ci --no-audit --no-fund`、`typecheck`、`lint`、`format:check` | PASS |
+| `npm test` | PASS。27ファイル・603件。 |
+| `npm run verify:launcher` | PASS。root HTMLの前後SHA-256一致。Cloud可否は未検証。 |
+| `npm run test:completion`、`test-task-html-contract.ps1` | PASS。完了補助37件、旧HTML契約28件。 |
+| `validate-project-overlay.ps1`、`test-task020-boundary.ps1`、`test-shared2-bootstrap-smoke.ps1`、`test-shared-sync-contract.ps1` | FAIL。基準Mainと同じ診断。 |
+| `validate-ai-governance.ps1` | FAIL。基準MainのTASK-021/022で生じた旧形式不一致に、同じ型のTASK-023の診断が増えた。 |
+| `test-governance-contract.ps1` | FAIL。基準Mainで既に旧一覧HTMLが古い。TASK-023追加で期待バイト数は変わったが、既存HTMLと失敗の種別は同じ。 |
+
+既存のShared 2.x検査・生成物の修復は移行に混ぜない。TASK-022の予定範囲にも手を付けていない。Windows実機のportable試験・試用、Cloud検証、CIは今回の対象外。実装・ローカル検査は済み、独立レビューは別途必要。
