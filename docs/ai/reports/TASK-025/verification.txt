@@ -1,0 +1,141 @@
+Tree: base 9399e79fc5d08b23b0da529e522598373ee09261
+Shell: powershell.exe 5.1.22621.6133
+tools/validate-project-overlay.ps1 -> exit 1
+governance error: PROJECT.md omits non-relaxable safety marker: monetary
+governance error: PROJECT.md omits non-relaxable safety marker: effective rule
+governance error: PROJECT.md omits non-relaxable safety marker: double counting
+governance error: PROJECT.md omits non-relaxable safety marker: data preservation
+tools/validate-ai-governance.ps1 -> exit 1
+governance error: PROJECT.md omits non-relaxable safety marker: monetary
+governance error: PROJECT.md omits non-relaxable safety marker: effective rule
+governance error: PROJECT.md omits non-relaxable safety marker: double counting
+governance error: PROJECT.md omits non-relaxable safety marker: data preservation
+tools/test-task-formats.ps1 -> exit 0
+TASK format contract passed: 62 cases.
+tools/test-governance-contract.ps1 -> exit 1
+Generated TASK HTML is stale: docs/ai/TASKS.html (existing=4946, expected=6167, first_difference=4916)
+tools/test-task-html-contract.ps1 -> exit 0
+TASK HTML contract passed: 28 checks.
+tools/test-shared2-bootstrap-smoke.ps1 -> exit 1
+Shared 2 bootstrap smoke failed: Shared lock source version is not released numeric semver
+tools/test-shared-sync-contract.ps1 -> exit 1
+SharedSync contract test failed: smoke accepts exact env target
+tools/test-task020-boundary.ps1 -> exit 1
+TASK-020 out-of-scope product/config path changed: .claude/skills/ci/SKILL.md
+Shell: pwsh.exe 7.7.0
+tools/validate-project-overlay.ps1 -> exit 1
+governance error: PROJECT.md omits non-relaxable safety marker: monetary
+governance error: PROJECT.md omits non-relaxable safety marker: effective rule
+governance error: PROJECT.md omits non-relaxable safety marker: double counting
+governance error: PROJECT.md omits non-relaxable safety marker: data preservation
+tools/validate-ai-governance.ps1 -> exit 1
+governance error: PROJECT.md omits non-relaxable safety marker: monetary
+governance error: PROJECT.md omits non-relaxable safety marker: effective rule
+governance error: PROJECT.md omits non-relaxable safety marker: double counting
+governance error: PROJECT.md omits non-relaxable safety marker: data preservation
+tools/test-task-formats.ps1 -> exit 0
+TASK format contract passed: 62 cases.
+tools/test-governance-contract.ps1 -> exit 1
+Generated TASK HTML is stale: docs/ai/TASKS.html (existing=4946, expected=6167, first_difference=4916)
+tools/test-task-html-contract.ps1 -> exit 0
+TASK HTML contract passed: 28 checks.
+tools/test-shared2-bootstrap-smoke.ps1 -> exit 1
+Shared 2 bootstrap smoke failed: Shared lock source version is not released numeric semver
+tools/test-shared-sync-contract.ps1 -> exit 1
+SharedSync contract test failed: smoke accepts exact env target
+tools/test-task020-boundary.ps1 -> exit 1
+TASK-020 out-of-scope product/config path changed: .claude/skills/ci/SKILL.md
+Root HTML blob: d393ba12064b8d72f7849ee27ac1969d36254537
+Root HTML SHA256: FF3D3E43B2595D335BF79E5AED476CD2F519FCF46D9B0D83A0482C293B3C6B56
+Product docs tree: e3af574e018b7fb95715ee68ddec076c89f5cd1d
+Source tree: 6a961e90d7c86a24619c03a5678af81cdf5ceff1
+
+Tree: candidate 8eee3035cbffec963ea6580c5e35cc57fed981d2
+Shell: powershell.exe 5.1.22621.6133
+tools/validate-project-overlay.ps1 -> exit 0
+Project overlay validation passed (product identity hashes and audit identities).
+tools/validate-ai-governance.ps1 -> exit 0
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+tools/test-task-formats.ps1 -> exit 0
+TASK format contract passed: 62 cases.
+tools/test-governance-contract.ps1 -> exit 1
+Generated TASK HTML is stale: docs/ai/TASKS.html (existing=4946, expected=6428, first_difference=4916)
+tools/test-task-html-contract.ps1 -> exit 0
+TASK HTML contract passed: 28 checks.
+tools/test-shared2-bootstrap-smoke.ps1 -> exit 1
+Shared 2 bootstrap smoke failed: Shared lock source version is not released numeric semver
+tools/test-shared-sync-contract.ps1 -> exit 1
+SharedSync contract test failed: smoke accepts exact env target
+tools/test-task020-boundary.ps1 -> exit 1
+TASK-020 out-of-scope product/config path changed: .claude/skills/ci/SKILL.md
+Shell: pwsh.exe 7.7.0
+tools/validate-project-overlay.ps1 -> exit 0
+Project overlay validation passed (product identity hashes and audit identities).
+tools/validate-ai-governance.ps1 -> exit 0
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+tools/test-task-formats.ps1 -> exit 0
+TASK format contract passed: 62 cases.
+tools/test-governance-contract.ps1 -> exit 1
+Generated TASK HTML is stale: docs/ai/TASKS.html (existing=4946, expected=6428, first_difference=4916)
+tools/test-task-html-contract.ps1 -> exit 0
+TASK HTML contract passed: 28 checks.
+tools/test-shared2-bootstrap-smoke.ps1 -> exit 1
+Shared 2 bootstrap smoke failed: Shared lock source version is not released numeric semver
+tools/test-shared-sync-contract.ps1 -> exit 1
+SharedSync contract test failed: smoke accepts exact env target
+tools/test-task020-boundary.ps1 -> exit 1
+TASK-020 out-of-scope product/config path changed: .claude/skills/ci/SKILL.md
+Root HTML blob: d393ba12064b8d72f7849ee27ac1969d36254537
+Root HTML SHA256: FF3D3E43B2595D335BF79E5AED476CD2F519FCF46D9B0D83A0482C293B3C6B56
+Product docs tree: e3af574e018b7fb95715ee68ddec076c89f5cd1d
+Source tree: 6a961e90d7c86a24619c03a5678af81cdf5ceff1
+
+Tree: main51 51746b9171c122873565f26abe047194f068b697
+Shell: powershell.exe 5.1.22621.6133
+tools/validate-project-overlay.ps1 -> exit 0
+Project overlay validation passed (product identity hashes and audit identities).
+tools/validate-ai-governance.ps1 -> exit 0
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+tools/test-task-formats.ps1 -> exit 0
+TASK format contract passed: 62 cases.
+tools/test-governance-contract.ps1 -> exit 1
+Generated TASK HTML is stale: docs/ai/TASKS.html (existing=4946, expected=6428, first_difference=4916)
+tools/test-task-html-contract.ps1 -> exit 0
+TASK HTML contract passed: 28 checks.
+tools/test-shared2-bootstrap-smoke.ps1 -> exit 1
+Shared 2 bootstrap smoke failed: Shared lock source version is not released numeric semver
+tools/test-shared-sync-contract.ps1 -> exit 1
+SharedSync contract test failed: smoke accepts exact env target
+tools/test-task020-boundary.ps1 -> exit 1
+TASK-020 out-of-scope product/config path changed: .claude/skills/ci/SKILL.md
+Root HTML blob: d393ba12064b8d72f7849ee27ac1969d36254537
+Root HTML SHA256: FF3D3E43B2595D335BF79E5AED476CD2F519FCF46D9B0D83A0482C293B3C6B56
+Product docs tree: e3af574e018b7fb95715ee68ddec076c89f5cd1d
+Source tree: 6a961e90d7c86a24619c03a5678af81cdf5ceff1
+
+Tree: main7 51746b9171c122873565f26abe047194f068b697
+Shell: pwsh.exe 7.7.0
+tools/validate-project-overlay.ps1 -> exit 0
+Project overlay validation passed (product identity hashes and audit identities).
+tools/validate-ai-governance.ps1 -> exit 0
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+tools/test-task-formats.ps1 -> exit 0
+TASK format contract passed: 62 cases.
+tools/test-governance-contract.ps1 -> exit 1
+Generated TASK HTML is stale: docs/ai/TASKS.html (existing=4946, expected=6428, first_difference=4916)
+tools/test-task-html-contract.ps1 -> exit 0
+TASK HTML contract passed: 28 checks.
+tools/test-shared2-bootstrap-smoke.ps1 -> exit 1
+Shared 2 bootstrap smoke failed: Shared lock source version is not released numeric semver
+tools/test-shared-sync-contract.ps1 -> exit 1
+SharedSync contract test failed: smoke accepts exact env target
+tools/test-task020-boundary.ps1 -> exit 1
+TASK-020 out-of-scope product/config path changed: .claude/skills/ci/SKILL.md
+Root HTML blob: d393ba12064b8d72f7849ee27ac1969d36254537
+Root HTML SHA256: FF3D3E43B2595D335BF79E5AED476CD2F519FCF46D9B0D83A0482C293B3C6B56
+Product docs tree: e3af574e018b7fb95715ee68ddec076c89f5cd1d
+Source tree: 6a961e90d7c86a24619c03a5678af81cdf5ceff1
