@@ -3,7 +3,7 @@ schema: 1
 id: TASK-023
 title: 新規開発のローカルCodex経路への移行
 kind: chore
-status: REVIEW
+status: DONE
 mode: strict
 risk: normal
 owner: ローカルCodex（進行）
@@ -11,8 +11,8 @@ branch: local/TASK-023
 touches_paths: ["AGENTS.md", "docs/ai/PROJECT.md", "docs/ai/tasks/TASK-023.md"]
 verification: PASS
 runtime: NOT_REQUIRED
-ci: PENDING
-next_action: 通常の作業枝とPRで自動CI・必須ゲートを照合し、条件を満たせばMainへ統合する
+ci: FAIL
+next_action: なし。旧governance CIの失敗は非必須として記録し、修復を本TASKに混ぜない
 shared:
 ---
 
@@ -93,3 +93,11 @@ Windowsローカル、Node.js 24.19.0／npm 11.17.0／PowerShell 7.7.0で確認�
 - 最終引継ぎ候補で型・lint・書式・全体27ファイル603件・ランチャー鮮度・`git diff --check`・参照と適用境界を再確認してPASS。差分はAGENTS.md・PROJECT.md・TASK-023.mdだけ。製品とroot HTMLは基準Mainと同一。製品の実機起動はしていない。
 - 旧governance検査は基準MainのTASK-021/022に各3件、候補ではTASK-023に同種の3件（id・status・phase）が追加。旧一覧HTMLも基準Mainから既に古く、TASK-023により期待バイト数だけが変わる。旧検査・旧生成物の修復を今回の差分に混ぜない。
 - 選択肢は既存枝の候補を通常PRに出す、実装をやり直す、旧検査を今回修復する、の3つ。既存枝の通常PRを採用。実装・レビューが済んでおり、他TASK・旧検査への変更を加えずに自動CIと実際の必須ゲートを照合できるため。
+
+## Main統合・統合後確認
+
+- [PR #1](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/1) で、TASK記録のみ追記したヘッド `c4621ef5466bf6b1b9fa45e937382c25efcb516d` を通常mergeし、統合SHA `e94f3bf7eedcb574d34a8120c303824a9cb34159` を取得した。
+- 自動CIの [作業枝push](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/46163793106)、[PR](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/46163818971)、[統合後Main](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/46163914156) はFAIL。作業枝・PRは旧governanceの最初の検査で止まり、型や全体試験などの後続段階はCI未実行。PRログでは基準MainにあるTASK-021/022の6件とTASK-023の3件を確認。手動CIは実行していない。
+- 選択肢は通常統合、任意CIの修復まで保留。通常統合を採用。GitHubで `governance` は非必須、Mainの必須チェック・保護ルールは設定なし、PRは最新Mainに対して競合・変更要求なし。Projectの統合前検査はローカルで全件PASSし、旧形式のFAILは隠さず記録した。CI、権限、保護の変更や回避操作はしていない。
+- `origin/main` の統合SHAをGitHubと照合し、統合ツリーがPR候補と一致することを確認した。AGENTS.mdからProjectの新規委任・明示単独・既存再開へ辿れる。root HTMLのGit blob `d393ba12064b8d72f7849ee27ac1969d36254537` は基準Mainと一致。製品・CI・TASK-021/022と固定Shared資料は無変更。root HTMLの実機起動とportable試験は未実施。
+- 検査・レビュー・照合の証拠を保存し、引継ぎで作った一時検査worktree 2つと共通規定の一時cloneを削除した。DEV-06は対象外。本TASKで専有した予約・保持はない。完了記録はこのTASKだけを変更する通常PRで反映し、反映確認後にこの引継ぎで作ったリモート作業枝を整理する。既存ローカル作業枝・通常フォルダー・ユーザーデータ・他TASKは残す。
