@@ -13,7 +13,36 @@ profiles: {"saving": {"roles": {}, "loop_on": ""}, "normal": {"roles": {}, "loop
 ---
 # PROJECT — 暮らしと資産プランナー
 
-`Osato-Gasu/Personal-Finance-Planner` 固有の恒久条件の正本（前半の front matter が値）。共通の規則・役割・手順は Shared の `docs/ai/shared/RULES.md`・`ROLES.md`・`.claude/skills/`（`docs/ai/SHARED_RULES.lock.yml` が版を固定）で、ここに繰り返さない。このrepositoryは公開なので、個人情報・実データ・ローカルの絶対パスを書かない。
+`Osato-Gasu/Personal-Finance-Planner` 固有の恒久条件の正本。front matter の `roles`・`profiles`・`verify_capabilities.cloud` は既存のShared経路用。新規ローカル経路の担当と工程は下記に定める。このrepositoryは公開なので、個人情報・実データ・ローカルの絶対パスを書かない。
+
+## ローカルCodexの新規開発
+
+**適用範囲。** TASK-023の移行を取り込んだ後に着手する、固定済みの適用経路がない新規の開発作業に適用する。固定済み・着手済み・経路記録済みのTASKと、合意済みのflow・例外には遡及しない。
+
+**参照版。** 共通規定は `Osato-Gasu/ai-dev-workflow` の同一コミット `ed43e24f4381e0fa345ef65d799c033481c9fb2d` にある [AGENTS.md](https://github.com/Osato-Gasu/ai-dev-workflow/blob/ed43e24f4381e0fa345ef65d799c033481c9fb2d/AGENTS.md) と [RULES.md](https://github.com/Osato-Gasu/ai-dev-workflow/blob/ed43e24f4381e0fa345ef65d799c033481c9fb2d/RULES.md) を参照し、複製しない。ローカルCodexにこの共通規定を直接適用せず、DEV-06の予約も対象外。Codexの役割・工程はこの節、個別の受入条件は対象TASKが正本。参照先のMainが進んでも、調査だけで適用版を差し替えない。
+
+### 担当と許可
+
+- **委任（既定）。** ローカルCodexの進行役が範囲・受入条件・維持すべき動作・レビュー要否と理由・許可を整理し、別のローカルCodexを実装担当にする。実装担当だけが候補を実装・修正し、ローカル検証を行う。進行役は候補と証拠を照合し、指摘を同じ実装担当へ返し、結果を報告する。
+- **単独。** 本人が実装方式として「単独」と明示したときだけ、同じ担当・同じセッションで実装・修正・ローカル検証を続ける。必須の独立レビューは省かない。
+- **独立レビュー。** 着手前に要否・理由・範囲を記録する。TASKの必須条件、`strict_when`、高リスクの変更（`risk_paths` も照合）、または操作権限や適用経路の変更では、進行・実装に関わっていない読み取り専用の別担当に試験済み候補SHAと証拠を渡す。判定に影響する変更をしたら再検証と再レビューを行う。必須の確認が得られなければ未確認とし、完了にしない。
+- **許可。** セッションの起動・再開と、実装・作業枝へのpush（claimを含む）・Main統合は別に確認する。TASKには各操作の可否・担当・対象を記録し、未確認の操作は行わない。「委任」「単独」、レビュー合格、ローカルコミットの許可は、push・PR・統合の許可を兼ねない。委任の実装・レビュー担当はpush・統合しない。進行役（単独時は窓口を兼ねる担当）だけが、別途許可された範囲で行う。
+
+### 着手、実装、確認
+
+1. 進行役は GitHub の最新Main（`git ls-remote origin refs/heads/main`）、現在の作業状態（`git status`・`git worktree list`）、TASK・担当・ローカルとリモートの枝・PRを照合する。ローカル作業の許可があり、`git fetch origin main` で取得したコミットが照合した基準SHAに一致し、クリーンな作業領域で重複がない場合にだけ、そのSHAから `git switch -c local/TASK-NNN <基準SHA>` でローカル作業枝を作る。ユーザーの差分やMainは動かさない。TASKは既存の形式を使い、経路・方式・参照版・基準SHA・担当・許可を記す。新規経路でSharedの `task start` を実行してclaimしない。
+2. 委任では、実装担当を別セッションで起動でき、同じ担当を再開できるローカルの手配経路と本人の許可を、起動前に確認する。利用中のローカル環境の起動・再開機能を使い、実装担当にTASK・基準SHA・作業枝・許可範囲を渡す。正確なセッションIDは非公開の実行記録に残す。再開は同じローカル環境・チェックアウト・セッションIDで照合し、「最新」で選んだり使い捨てのセッションに置き換えたりしない。経路や許可が確認できない場合は未確認で止め、単独・Cloud等に自動で切り替えない。手順に記載しただけの経路を実測済みとはしない。
+3. 実装担当はローカルで候補を固定し、受入条件と影響範囲を既存のコマンドで確認する。Node.js 24・npmを使い、依存導入は `npm ci`。製品差分の検査はfront matterの `commands`・`merge_check` と製品不変条件を参照し、Windows実機が必須なら `verify_capabilities.local` も確認する。文書のみの候補は参照整合・適用境界・保護対象の差分を確認する。どの候補も `git diff --check <基準SHA> <候補SHA>` と作業領域の状態を確認し、候補SHA・検証結果・未確認事項を記録する。
+4. 進行役は必須の独立レビューと試験を区別して確認し、未確認・既存FAIL・候補でのFAILを分けて返す。修正後は新候補と影響範囲の証拠を照合する。ローカル候補・push・Main統合の状態は別に報告し、許可がローカルコミットまでならそこで返す。旧経路の完了補助を新規経路の検証や統合に流用しない。
+
+## 既存TASKとSharedの経路
+
+既存の固定TASKはそのTASKの仕様・担当・検証条件・適用版・許可を保つ。ローカル経路を記録済みのTASKは同じ作業枝・方式・担当・参照版・許可を照合し、[着手、実装、確認](#着手実装確認)の第2項（委任）または同じ担当・同じセッション（単独）で再開する。既存枝を使い、新規の基準SHAで作り直したりShared経路に切り替えたりしない。
+
+以下は既存のShared経路に限る。[SHARED_RULES.lock.yml](SHARED_RULES.lock.yml) が版を固定する。[複製されたRULES](shared/RULES.md) と [ROLES](shared/ROLES.md) を読み、必要な手順は [既存のskills](../../.claude/skills/) を参照する。ひな形は [Sharedのtemplates](shared/templates/) に残す。
+
+- [TASK-021](tasks/TASK-021.md) はCloud実測が未完了。[TASK-022](tasks/TASK-022.md) は後続として仕様・履歴・レビュー条件を維持する。いずれも新規ローカル経路に移さない。
+- Shared経路での準備は [orchestrateの「作業の準備」](../../.claude/skills/orchestrate/SKILL.md#作業の準備task開始時ユーザーに確認せず最初に実行) を参照する。新規claimの `task start` は `work/TASK-NNN` をGitHubにpushするため、明示のpush許可がない場合は実行しない。claim済みなら、許可された既存の環境で担当・ブランチ・SHAを照合し、手順に従って `task start -Resume -ExpectSha <SHA>` で再開する。既存の環境や許可が揃わない場合は未確認とし、別経路で代替しない。
 
 ## 目的
 - 個人利用の資金計画（給与・手取り・家計・NISA・iDeCo・将来資産）をブラウザ内で試算するローカルファーストWebアプリ。バックエンドなし。
@@ -36,22 +65,23 @@ profiles: {"saving": {"roles": {}, "loop_on": ""}, "normal": {"roles": {}, "loop
 ## 完了と公開
 - 個人利用の製品。配布・Pages公開・releaseは通常の完了操作ではない。必要になったら、ユーザーの新しい依頼とTASKで行う（RELEASE.md が要る時に作る）。
 - root launcher `Personal-Finance-Planner.html` はsrc変更と一致していること（`npm run verify:launcher`）。launcherを守る。
-- ローカル完了の補助: `tools/complete-task-local.ps1`（Windows、PowerShell 7／5.1互換）。
+- 既存経路のローカル完了の補助: `tools/complete-task-local.ps1`（Windows、PowerShell 7／5.1互換）。
 
 ## 実機確認が必要な範囲（USER）
 - ブラウザでの画面操作・見た目、JSONバックアップの保存と復元。`npm run test:portable` はWindows＋Edge/Chromeが要る（クラウドでは「未検証」）。
 
-## 返却メッセージの形
+## Shared経路の返却メッセージの形
 - **返却メッセージの形**: Shared ROLES「表示」に従う。コピペ用ブロックには受け手のAIが使う内容だけを書き、実行表・渡し先・ユーザー向けの一言はブロックの外に置く。このProjectでは、ブロックの根拠に確認した検証コマンドと結果を、残課題に未実施・未確認の事項を含める。
 
 ## Codex Cloud の注意
-2026-10-11 に観測した事実。
+以下は既存Cloud経路で2026-10-11に観測した事実。現行環境への一般化やpushの許可を意味しない。TASK-021で予定したCloudの再実測（`verify:launcher` を含む）は未完了で、ローカルでの検査結果をCloudの結果にはしない。
 1. Cloudの既定のローカルブランチ名は `work` で、`task start` 後に作る `work/TASK-NNN` と衝突する。先に `git branch -m work cloud-work-saved` で改名する（削除しない）。
 2. `pwsh` はPATHに無い。ポータブルのPowerShell 7を、起動するプロセスのPATHにだけ足して使う。
 3. 環境のホストはallowlistで制限されている。GitHubのfetchと `work/*` のpushは通る。
 4. リポジトリの外への書込みは拒否される。出力はリポジトリ内とGitHubの作業ブランチに置く。
 
 ## 決定（日付つき）
+- 2026-11-29: TASK-023で新規経路をローカルCodexへ分離。以下の従来の決定は既存経路・履歴として維持し、新規経路の担当・環境・許可には使わない。
 - 2026-10-11: Shared 4.0 で再始動した（`AGENTS.md`・`CLAUDE.md`・この文書・`docs/ai/shared/`・`.claude/skills/`）。
 - 2026-10-11 開発の経路と実行環境（ユーザー決定）: クラウドのClaudeセッション（頭脳）が窓口で、必要に応じてChatGPT（Pro）の設計レビューを使う（ユーザーが運ぶ）。Codex（Cloud）がオーケストレーター・実装・検証・独立レビューの4役を別の実行で担い（4役の分担は 2026-10-16 の決定で置換）、ユーザーが動作確認できる状態になるまで自律で進める。Claudeが実装を担当するのは、UI/UXの刷新TASKと、Sharedの改修に付随する規則整合性の確認に限る。ゲーム等の実機が要らないため、CodexはCloudを使う。ただしWindows／Edge／Chromeが要る確認（`verify:launcher`、`test:portable`）はCodex Cloudでは行えず、「ユーザー確認待ち」として残す。Codex Cloudの具体的な使い方（TASKの渡し方、ネットワーク、sandbox）は、最初のTASKで確認して、ここへ反映する。
 - 2026-10-11 棚卸し（旧PROJECT.mdを振り分けた）:
