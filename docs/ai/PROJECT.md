@@ -54,10 +54,10 @@ profiles: {"saving": {"roles": {}, "loop_on": ""}, "normal": {"roles": {}, "loop
 - 位置づけ: `src/domain`（計算）・`src/rules`（制度ルール）・`src/data`（保存・インポート）・`src/modules`（画面）・`src/app`。
 
 ## 製品不変条件（どのTASKでも緩めない）
-1. 金額計算と端数処理の意味を変えない。
-2. 制度ルールの適用期間と出典（source identity）を保つ。
-3. 二重計上を防ぐ。連動値の正本は一つ。
-4. データ保全: 移行・インポート・エクスポートは無損失。検証失敗や取消で既存データを変えない。ユーザー保有データを守る。
+1. **Monetary calculation and rounding** — 金額計算と端数処理の意味を変えない。
+2. **Effective rule periods and sources** — 制度ルールの適用期間と出典（source identity）を保つ。
+3. **Double counting prevention** — 二重計上を防ぐ。連動値の正本は一つ。
+4. **Data preservation** — データ保全: 移行・インポート・エクスポートは無損失。検証失敗や取消で既存データを変えない。ユーザー保有データを守る。
 5. 古い値（stale）を表示しない。合計の整合を保つ。未対応の条件は黙らず明示する。
 6. XSS等の基本的なセキュリティ。
 7. 製品の要件・必須受入条件は `docs/product/REVIEW_POLICY.md` が正本で、その必須項目はそのまま有効。製品の意味・制度ルール・パッケージ版・保存形式の変更は、governanceの作業に混ぜない。変更時は該当の個別suite（`test:rules`・`test:nisa`・`test:ideco`・`test:overview`）と全体suiteを通す。
