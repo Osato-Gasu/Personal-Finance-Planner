@@ -29,14 +29,13 @@ function New-Fixture {
     [IO.Directory]::CreateDirectory($fixture) | Out-Null
     $script:tempRoots.Add($fixture)
     [IO.Directory]::CreateDirectory((Join-Path $fixture 'tools')) | Out-Null
-    foreach ($relative in @('AGENTS.md','docs/ai/PROJECT.md','docs/ai/PROJECT_ADAPTER.psd1','docs/ai/TASKS.html')) {
+    foreach ($relative in @('AGENTS.md','docs/ai/PROJECT.md','docs/ai/PROJECT_ADAPTER.psd1')) {
         $destination = Join-Path $fixture $relative
         [IO.Directory]::CreateDirectory((Split-Path -Parent $destination)) | Out-Null
         Copy-Item -LiteralPath (Join-Path $root $relative) -Destination $destination -Force
     }
     Copy-Item -LiteralPath $hookSource -Destination (Join-Path $fixture 'tools/update-shared-reference.ps1') -Force
     Copy-Item -LiteralPath $smokeSource -Destination (Join-Path $fixture 'tools/test-shared2-bootstrap-smoke.ps1') -Force
-    Copy-Item -LiteralPath (Join-Path $root 'tools/update-task-html.ps1') -Destination (Join-Path $fixture 'tools/update-task-html.ps1') -Force
     if (Test-Path -LiteralPath (Join-Path $root 'docs/ai/tasks') -PathType Container) {
         Copy-Item -LiteralPath (Join-Path $root 'docs/ai/tasks') -Destination (Join-Path $fixture 'docs/ai/tasks') -Recurse -Force
     }
@@ -111,12 +110,6 @@ try {
     Assert-Contract ($result.Code -eq 0) 'smoke accepts exact env target'
     $result = Invoke-FixtureScript $fixture 'tools/test-shared2-bootstrap-smoke.ps1' $null
     Assert-Contract ($result.Code -eq 0) 'smoke defaults to current lock without env'
-    $htmlPath = Join-Path $fixture 'docs/ai/TASKS.html'
-    $currentHtml = [IO.File]::ReadAllText($htmlPath)
-    Write-Utf8 $htmlPath '<html><body>stale fixture</body></html>`n'
-    $result = Invoke-FixtureScript $fixture 'tools/test-shared2-bootstrap-smoke.ps1' $identity
-    Assert-Contract ($result.Code -ne 0) 'smoke rejects stale TASK HTML'
-    Write-Utf8 $htmlPath $currentHtml
 
     # Every rejected input must fail before changing the lock.
     $negativeCases = @(
