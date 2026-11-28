@@ -3,16 +3,16 @@ schema: 1
 id: TASK-022
 title: TASK一覧HTML（docs/ai/TASKS.html）の退役（参照を先に外してから消す）
 kind: chore
-status: READY
+status: DONE
 mode: strict
 risk: normal
 owner:
-branch:
+branch: work/TASK-022
 touches_paths: [".github/workflows/ci.yml", "AGENTS.md", "docs/ai/PROJECT.md", "docs/ai/PROJECT_ADAPTER.psd1", "docs/ai/TASKS.html", "tools/update-task-html.ps1", "tools/test-task-html-contract.ps1", "tools/test-governance-contract.ps1", "tools/test-shared-sync-contract.ps1", "tools/test-shared2-bootstrap-smoke.ps1", "tools/validate-ai-governance.ps1"]
-verification: NOT_RUN
+verification: PASS
 runtime: NOT_REQUIRED
 ci: NOT_NEEDED
-next_action: Codex Cloud が `docs/ai/tasks/TASK-022.md` を読み、AGENTS.md の手順（作業の準備を最初に実行）に従って TASK-022 を始める。実装後は別の実行で検証する（標準）。厳格への昇格はユーザー判断（下の「ユーザー判断」）
+next_action: なし。2.x governance の残りの失敗（別理由）は別TASK
 shared:
 ---
 ## Requirements
@@ -99,4 +99,5 @@ shared:
 
 - 2026-10-11 Claude（頭脳の補助）が作成。status READY。
 - 2026-11-29 ユーザー許可で再開（claim・push・PR・統合・片付け）。実装6コミット。
+- 2026-11-29 独立レビュー NO_BLOCKING_FINDINGS（f18375f）。PR #7 を統合（Main 5b89780）。統合後のMainでも検査・製品が基準と同じ結果で、docs/ai/TASKS.html は無い。CI未実行（仕様）。
 - 2026-10-11 ユーザー決定（推奨を採用）: 依存ツール群の削除は決定表の推奨どおり実施。`.github/**` を含むためモードを strict（独立レビュー付き）に変更。公開リポジトリの個人パス（adapter内）は adapter 退役TASKで扱う。
