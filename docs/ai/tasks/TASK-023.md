@@ -3,16 +3,16 @@ schema: 1
 id: TASK-023
 title: 新規開発のローカルCodex経路への移行
 kind: chore
-status: REVIEW
+status: DONE
 mode: strict
 risk: normal
 owner: ローカルCodex（進行）
 branch: local/TASK-023
 touches_paths: ["AGENTS.md", "docs/ai/PROJECT.md", "docs/ai/tasks/TASK-023.md"]
-verification: INCONCLUSIVE
+verification: PASS
 runtime: NOT_REQUIRED
 ci: NOT_NEEDED
-next_action: 試験済み候補を別の読み取り専用担当が独立レビューする
+next_action: ローカル依頼分は完了。push・PR・Main統合は未許可のため行わない
 shared:
 ---
 
@@ -49,7 +49,9 @@ shared:
 
 ## 実行経路
 
-本人の追加許可を受け、今回の移行はローカルCodexの進行役と別のローカルCodex実装担当による委任で実行。実装担当セッションの起動を実測。同じセッションの再開はこの記録時点では未確認。TASK-023で文書化する汎用の起動・再開手順全体を実測したわけではない。起動・再開の許可は本TASKの委任に限り、push・PR・Main統合は引き続き不可。
+本人の追加許可を受け、今回の移行はローカルCodexの進行役と別のローカルCodex実装担当による委任で実行。同じ進行セッションからネイティブのローカルCodexサブエージェントを起動し、初回実装終了後に同じ担当セッションを再開した。同一のローカルチェックアウト、作業枝 `local/TASK-023`、候補HEAD、クリーンな作業ツリー、操作許可の継続を確認した。
+
+実測は今回の起動・再開経路に限る。別クライアントや進行セッションをまたぐ永続再開、単独と既存Cloud経路の起動は未確認。起動・再開の許可は本TASKの委任に限り、push・PR・Main統合は引き続き不可。
 
 ## 候補の検査証拠
 
@@ -75,4 +77,10 @@ Windowsローカル、Node.js 24.19.0／npm 11.17.0／PowerShell 7.7.0で確認�
 | `validate-ai-governance.ps1` | FAIL。基準MainのTASK-021/022で生じた旧形式不一致に、同じ型のTASK-023の診断が増えた。 |
 | `test-governance-contract.ps1` | FAIL。基準Mainで既に旧一覧HTMLが古い。TASK-023追加で期待バイト数は変わったが、既存HTMLと失敗の種別は同じ。 |
 
-既存のShared 2.x検査・生成物の修復は移行に混ぜない。TASK-022の予定範囲にも手を付けていない。Windows実機のportable試験・試用、Cloud検証、CIは今回の対象外。実装・ローカル検査は済み、独立レビューは別途必要。
+既存のShared 2.x検査・生成物の修復は移行に混ぜない。TASK-022の予定範囲にも手を付けていない。Windows実機のportable試験・試用、Cloud検証、CIは今回の対象外。
+
+## 独立レビューと返却
+
+- 対象は試験済み候補 `8dbb60c3367fa7dd5ac25b6340a85df99a63c525`。進行・実装に関わらない別の読み取り専用担当が、検査証拠、新規／固定／記録済みローカル再開の適用境界、権限と代替禁止、共通参照版とCodex対象外、旧TASK・Shared・製品の保全を確認した。判定は `NO_BLOCKING_FINDINGS`、修正要求なし。
+- この追記は結果の記録だけ。レビュー対象のAGENTS.md・PROJECT.mdは候補と同じGit blob。差分の範囲・空白と固定版を再確認したうえで、ローカル依頼分を返却する。
+- push（claimを含む）、PR、Main統合は未許可・未実施。TASK-021のCloud実測は未完了のまま、TASK-022は後続。
