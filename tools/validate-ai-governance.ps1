@@ -41,12 +41,63 @@ function Get-Frontmatter([string]$Text, [string]$Relative) {
     $result = @{}
     foreach ($line in ($match.Groups['body'].Value -split '\r?\n')) {
         if ([string]::IsNullOrWhiteSpace($line)) { continue }
-        if ($line -notmatch '^([A-Za-z_][A-Za-z0-9_-]*):(?:[ \t]*(.*))?$') { Fail "TASK frontmatter line is malformed: $Relative"; continue }
+        if ($line -notmatch '^([A-Za-z_][A-Za-z0-9_-]*):(?:[ \t]+(.*))?$') { Fail "TASK frontmatter line is malformed: $Relative"; continue }
         $key = $Matches[1]
         if ($result.ContainsKey($key)) { Fail "TASK frontmatter key is duplicated: $Relative/$key"; continue }
-        $result[$key] = $Matches[2].Trim().Trim("'", '"')
+        $result[$key] = ([string]$Matches[2]).Trim()
     }
     return $result
+}
+
+# Current TASK.md frontmatter is flat, with JSON-style touches_paths.
+$currentTaskValues = @{
+    schema = @('1')
+    kind = @('chore','fix','feature','spec','risk')
+    status = @('DRAFT','READY','ACTIVE','REVIEW','DONE','BLOCKED','CANCELLED')
+    mode = @('direct','standard','strict')
+    risk = @('low','normal','high','critical')
+    verification = @('NOT_RUN','PASS','FAIL','INCONCLUSIVE','SELF_ONLY','NOT_REQUIRED')
+    runtime = @('NOT_REQUIRED','PENDING','PASS','FAIL')
+    ci = @('NOT_NEEDED','NOT_REQUESTED','PASS','FAIL','PENDING_REMOTE_CI')
+}
+$currentTaskKeys = @($currentTaskValues.Keys) + @('id','title','owner','branch','touches_paths','next_action','shared')
+$currentOnlyKeys = @($currentTaskKeys | Where-Object { $_ -notin @('status','risk','next_action') })
+
+function Assert-CurrentTask([hashtable]$Front, [string]$FileId, [string]$Relative) {
+    foreach ($key in $currentTaskKeys) {
+        if (-not $Front.ContainsKey($key)) { Fail "current TASK field is missing: $Relative/$key" }
+    }
+    foreach ($key in $Front.Keys) {
+        if ($key -cnotin $currentTaskKeys) { Fail "current TASK field is not recognized (unknown or mixed format): $Relative/$key" }
+    }
+    foreach ($key in $currentTaskValues.Keys) {
+        if ($Front.ContainsKey($key) -and ($Front[$key] -replace '[ \t]+#.*$') -cnotin $currentTaskValues[$key]) {
+            Fail "current TASK $key is invalid: $Relative"
+        }
+    }
+    if ($Front.ContainsKey('id')) {
+        $id = $Front.id -replace '[ \t]+#.*$'
+        if ($id -cnotmatch '\ATASK-[0-9]{3}\z') { Fail "current TASK id is invalid: $Relative" }
+        if ($id -cne $FileId) { Fail "TASK filename and id do not match: $Relative" }
+    }
+    if ($Front.ContainsKey('title') -and $Front.title -match '\A(?:null|~|''''|""|)[ \t]*(?:#.*)?\z') {
+        Fail "current TASK title is empty: $Relative"
+    }
+    if ($Front.ContainsKey('touches_paths')) {
+        try {
+            if ($Front.touches_paths -notmatch '\A(?<array>\[.*\])(?:[ \t]+#.*)?\z') { throw 'expected a list' }
+            $json = $Matches['array']
+            # Windows PowerShell 5.1 returns the array intact by default.
+            $paths = if ($PSEdition -eq 'Core') {
+                ,(ConvertFrom-Json -InputObject $json -NoEnumerate)
+            } else {
+                ,(ConvertFrom-Json -InputObject $json)
+            }
+            foreach ($path in $paths) {
+                if ($path -isnot [string] -or [string]::IsNullOrWhiteSpace($path)) { throw 'expected non-empty strings' }
+            }
+        } catch { Fail "current TASK touches_paths must be an array of non-empty strings: $Relative" }
+    }
 }
 
 if (-not (Test-Path -LiteralPath $root -PathType Container)) { throw "ProjectRoot is not a directory: $ProjectRoot" }
@@ -112,6 +163,19 @@ if (Test-Path -LiteralPath $tasksDir -PathType Container) {
         $relative = ('docs/ai/tasks/' + $file.Name).Replace('\','/')
         $text = Read-NoBom $file.FullName $relative
         $front = Get-Frontmatter $text $relative
+        $currentKeysPresent = @($currentOnlyKeys | Where-Object { $front.ContainsKey($_) })
+        if ($front.ContainsKey('task_id')) {
+            if ($currentKeysPresent.Count -gt 0) { Fail "TASK frontmatter mixes current and legacy formats: $relative"; continue }
+        } elseif ($currentKeysPresent.Count -gt 0) {
+            Assert-CurrentTask $front $file.BaseName $relative
+            if (($front.status -replace '[ \t]+#.*$') -ceq 'ACTIVE') { $active++ }
+            continue
+        } else {
+            Fail "TASK frontmatter format is unrecognized: $relative"
+            continue
+        }
+        # Retain legacy scalar normalization and all legacy checks below.
+        foreach ($key in @($front.Keys)) { $front[$key] = $front[$key].Trim("'", '"') }
         if (-not $front.ContainsKey('task_id') -or [string]$front.task_id -notmatch '^TASK-\d+$') { Fail "canonical TASK id is invalid: $relative" }
         if ($front.ContainsKey('task_id') -and [string]$front.task_id -cne $file.BaseName) { Fail "TASK filename and task_id do not match: $relative" }
         $taskNumber = if ([string]$front.task_id -match '^TASK-(\d+)$') { [int]$Matches[1] } else { 0 }
