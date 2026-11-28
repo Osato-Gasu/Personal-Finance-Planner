@@ -3,7 +3,7 @@ schema: 1
 id: TASK-023
 title: 新規開発のローカルCodex経路への移行
 kind: chore
-status: DONE
+status: REVIEW
 mode: strict
 risk: normal
 owner: ローカルCodex（進行）
@@ -11,8 +11,8 @@ branch: local/TASK-023
 touches_paths: ["AGENTS.md", "docs/ai/PROJECT.md", "docs/ai/tasks/TASK-023.md"]
 verification: PASS
 runtime: NOT_REQUIRED
-ci: NOT_NEEDED
-next_action: ローカル依頼分は完了。push・PR・Main統合は未許可のため行わない
+ci: PENDING
+next_action: 通常の作業枝とPRで自動CI・必須ゲートを照合し、条件を満たせばMainへ統合する
 shared:
 ---
 
@@ -30,9 +30,9 @@ shared:
 
 ## 対象外と許可
 
-- 実装・関連検証・ローカルコミットのみ可。push（Shared claimを含む）、PR、Main統合は不可。
+- 当初は実装・関連検証・ローカルコミットのみ可。以下の「Main統合への引継ぎ」に今回の追加許可を記録する。Shared claimは行わない。
 - 製品コード・計算・保存形式・root HTML・実データ・依存・CI・GitHub権限・OS・設定は変更しない。
-- TASK-021/022の実装・移行・完了処理は行わない。CIと製品実機試用は対象外。
+- TASK-021/022の実装・移行・完了処理は行わない。手動CIと製品実機試用は対象外。通常push・PRで自動起動したCIは記録する。
 
 ## 着手時の照合
 
@@ -51,7 +51,7 @@ shared:
 
 本人の追加許可を受け、今回の移行はローカルCodexの進行役と別のローカルCodex実装担当による委任で実行。同じ進行セッションからネイティブのローカルCodexサブエージェントを起動し、初回実装終了後に同じ担当セッションを再開した。同一のローカルチェックアウト、作業枝 `local/TASK-023`、候補HEAD、クリーンな作業ツリー、操作許可の継続を確認した。
 
-実測は今回の起動・再開経路に限る。別クライアントや進行セッションをまたぐ永続再開、単独と既存Cloud経路の起動は未確認。起動・再開の許可は本TASKの委任に限り、push・PR・Main統合は引き続き不可。
+実測は今回の起動・再開経路に限る。別クライアントや進行セッションをまたぐ永続再開、単独と既存Cloud経路の起動は未確認。この時点では起動・再開の許可は本TASKの委任に限り、push・PR・Main統合は未許可。
 
 ## 候補の検査証拠
 
@@ -83,4 +83,13 @@ Windowsローカル、Node.js 24.19.0／npm 11.17.0／PowerShell 7.7.0で確認�
 
 - 対象は試験済み候補 `8dbb60c3367fa7dd5ac25b6340a85df99a63c525`。進行・実装に関わらない別の読み取り専用担当が、検査証拠、新規／固定／記録済みローカル再開の適用境界、権限と代替禁止、共通参照版とCodex対象外、旧TASK・Shared・製品の保全を確認した。判定は `NO_BLOCKING_FINDINGS`、修正要求なし。
 - この追記は結果の記録だけ。レビュー対象のAGENTS.md・PROJECT.mdは候補と同じGit blob。差分の範囲・空白と固定版を再確認したうえで、ローカル依頼分を返却する。
-- push（claimを含む）、PR、Main統合は未許可・未実施。TASK-021のCloud実測は未完了のまま、TASK-022は後続。
+- ローカル返却時点ではpush（claimを含む）、PR、Main統合は未許可・未実施。TASK-021のCloud実測は未完了のまま、TASK-022は後続。
+
+## Main統合への引継ぎ
+
+- 2026-11-29、本人がローカルCodexの引継ぎ担当に、TASK-023に限る必要最小限の修正・試験、既存 `local/TASK-023` への通常push、PR作成、必須ゲート後のMain統合、統合後確認、証拠保存と専有資源の整理を明示許可。引継ぎは単独で行い、元の委任実装を繰り返さず、製品・他TASK・CI設定・権限や保護・公開には手を付けない。手動CI、CI回避枝、Mainへの直pushは使わない。
+- GitHubのMainは基準 `d349bb7c0958eb5a568ae0dc2218063f033ffdbc`。作業枝の最終引継ぎ候補は `086d8b4dab6396348b54ed1e4953185813354d6a`。引継ぎ開始時に同じ作業を行うリモート枝・PR・稼働中の担当を確認できなかった。共通参照先の最新Mainは既存の固定版 `ed43e24f4381e0fa345ef65d799c033481c9fb2d` と一致し、AGENTS.mdとRULES.mdの原本を同一SHAで照合した。Codexの工程はProject側、旧Sharedは既存の固定経路に限り、DEV-06は対象外。
+- 独立レビュー原本は `8dbb60c3367fa7dd5ac25b6340a85df99a63c525` に修正要求なし。最終引継ぎ候補との差分はTASK記録のみで、規定本文・適用境界・検査は不変。統合準備の差分もTASKの状態・許可と照合結果の記録のみ。レビュー済みのAGENTS.md・PROJECT.mdのGit blobを保持する。
+- 最終引継ぎ候補で型・lint・書式・全体27ファイル603件・ランチャー鮮度・`git diff --check`・参照と適用境界を再確認してPASS。差分はAGENTS.md・PROJECT.md・TASK-023.mdだけ。製品とroot HTMLは基準Mainと同一。製品の実機起動はしていない。
+- 旧governance検査は基準MainのTASK-021/022に各3件、候補ではTASK-023に同種の3件（id・status・phase）が追加。旧一覧HTMLも基準Mainから既に古く、TASK-023により期待バイト数だけが変わる。旧検査・旧生成物の修復を今回の差分に混ぜない。
+- 選択肢は既存枝の候補を通常PRに出す、実装をやり直す、旧検査を今回修復する、の3つ。既存枝の通常PRを採用。実装・レビューが済んでおり、他TASK・旧検査への変更を加えずに自動CIと実際の必須ゲートを照合できるため。
