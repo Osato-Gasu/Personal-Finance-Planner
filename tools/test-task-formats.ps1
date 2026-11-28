@@ -66,12 +66,16 @@ source_commit: 1234567890abcdef1234567890abcdef12345678
     Assert-Validation 'current format below legacy threshold; template placeholders and comments' 'active_tasks=1' -Pass
     Write-Fixture $currentPath ($current -replace '(?m)^touches_paths: \[\]', 'touches_paths: ["docs/ai/tasks/TASK-019.md"]')
     Assert-Validation 'current single string path' 'active_tasks=1' -Pass
+    $quoted = $current.Replace('id: TASK-019', 'id: "TASK-019" # quoted id').Replace('status: ACTIVE', "status: 'ACTIVE'")
+    Write-Fixture $currentPath $quoted
+    Assert-Validation 'quoted current id and status, including ACTIVE counting' 'active_tasks=1' -Pass
     foreach ($key in 'schema','id','title','kind','status','mode','risk','owner','branch','touches_paths','verification','runtime','ci','next_action','shared') {
         Write-Fixture $currentPath ($current -replace "(?m)^${key}:[^\r\n]*\r?\n", '')
         Assert-Validation "missing $key" "current TASK field is missing: $currentPath/$key"
     }
     foreach ($variant in @(
         @('schema: 1', 'schema: 2', 'current TASK schema is invalid'),
+        @('schema: 1', 'schema: "1"', 'current TASK schema is invalid'),
         @('schema: 1', 'schema:1', 'TASK frontmatter line is malformed'),
         @('schema: 1', "schema: 1`nSchema: 1", 'TASK frontmatter key is duplicated'),
         @('id: TASK-019', 'id: TASK-020', 'TASK filename and id do not match'),
@@ -81,7 +85,9 @@ source_commit: 1234567890abcdef1234567890abcdef12345678
         @('id: TASK-019', "id: TASK-019`nphase: Completion", 'current TASK field is not recognized'),
         @('id: TASK-019', "id: TASK-019`nformal_ci_state: PASS", 'current TASK field is not recognized'),
         @('id: TASK-019', "id: TASK-019`nnew_marker: true", 'current TASK field is not recognized'),
-        @('title: Format test', 'title: null', 'current TASK title is empty'),
+        @('title: Format test', 'title: null', 'current TASK title must be a non-empty scalar'),
+        @('title: Format test', "title: '   ' # blank title", 'current TASK title must be a non-empty scalar'),
+        @('title: Format test', 'title: "unclosed', 'current TASK title must be a non-empty scalar'),
         @('kind: fix', 'kind: invalid', 'current TASK kind is invalid'),
         @('status: ACTIVE', 'status: COMPLETED', 'current TASK status is invalid'),
         @('mode: direct', 'mode: invalid', 'current TASK mode is invalid'),
@@ -101,6 +107,17 @@ source_commit: 1234567890abcdef1234567890abcdef12345678
     Assert-Validation 'unknown format' 'TASK frontmatter format is unrecognized'
     Write-Fixture $currentPath "id: TASK-019`n"
     Assert-Validation 'missing frontmatter' 'TASK frontmatter is missing or malformed'
+    Remove-Item -LiteralPath (Join-Path $fixture $currentPath)
+    foreach ($number in '1000','999999','99','1000000') {
+        $numberPath = "docs/ai/tasks/TASK-$number.md"
+        Write-Fixture $numberPath ($current.Replace('id: TASK-019', "id: TASK-$number"))
+        if ($number.Length -in 4,6) {
+            Assert-Validation "valid $($number.Length)-digit current ID" 'active_tasks=1' -Pass
+        } else {
+            Assert-Validation "invalid $($number.Length)-digit current ID" 'current TASK id is invalid'
+        }
+        Remove-Item -LiteralPath (Join-Path $fixture $numberPath)
+    }
 
     Write-Fixture $currentPath $current
     $legacyPath = 'docs/ai/tasks/TASK-020.md'

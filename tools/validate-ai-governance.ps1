@@ -64,6 +64,16 @@ $currentTaskKeys = @($currentTaskValues.Keys) + @('id','title','owner','branch',
 # Titles and branch names also occur in historical TASK metadata.
 $currentOnlyKeys = @($currentTaskKeys | Where-Object { $_ -notin @('title','status','risk','branch','next_action') })
 
+function Get-CurrentTaskScalar([string]$Value) {
+    if ($Value.StartsWith('"') -or $Value.StartsWith("'")) {
+        if ($Value -match '\A(?:"(?<value>(?:[^"\\]|\\.)*)"|''(?<value>(?:[^'']|'''')*)'')(?:[ \t]+#.*)?\z') {
+            return $Matches['value']
+        }
+        return $null
+    }
+    return ($Value -replace '\A#.*$|[ \t]+#.*$')
+}
+
 function Assert-CurrentTask([hashtable]$Front, [string]$FileId, [string]$Relative) {
     foreach ($key in $currentTaskKeys) {
         if (-not $Front.ContainsKey($key)) { Fail "current TASK field is missing: $Relative/$key" }
@@ -74,17 +84,18 @@ function Assert-CurrentTask([hashtable]$Front, [string]$FileId, [string]$Relativ
         $Front[$key] = $Front[$key].Trim()
     }
     foreach ($key in $currentTaskValues.Keys) {
-        if ($Front.ContainsKey($key) -and ($Front[$key] -replace '[ \t]+#.*$') -cnotin $currentTaskValues[$key]) {
-            Fail "current TASK $key is invalid: $Relative"
-        }
+        if (-not $Front.ContainsKey($key)) { continue }
+        $value = if ($key -eq 'schema') { $Front[$key] -replace '[ \t]+#.*$' } else { Get-CurrentTaskScalar $Front[$key] }
+        if ($value -cnotin $currentTaskValues[$key]) { Fail "current TASK $key is invalid: $Relative" }
     }
     if ($Front.ContainsKey('id')) {
-        $id = $Front.id -replace '[ \t]+#.*$'
-        if ($id -cnotmatch '\ATASK-[0-9]{3}\z') { Fail "current TASK id is invalid: $Relative" }
+        $id = Get-CurrentTaskScalar $Front.id
+        if ($id -cnotmatch '\ATASK-[0-9]{3,6}\z') { Fail "current TASK id is invalid: $Relative" }
         if ($id -cne $FileId) { Fail "TASK filename and id do not match: $Relative" }
     }
-    if ($Front.ContainsKey('title') -and $Front.title -match '\A(?:null|~|''''|""|)[ \t]*(?:#.*)?\z') {
-        Fail "current TASK title is empty: $Relative"
+    if ($Front.ContainsKey('title') -and ([string]::IsNullOrWhiteSpace((Get-CurrentTaskScalar $Front.title)) -or
+        $Front.title -match '\A(?:(?:null|~)(?:[ \t]+#.*)?\z|[\[\{])')) {
+        Fail "current TASK title must be a non-empty scalar: $Relative"
     }
     if ($Front.ContainsKey('touches_paths')) {
         try {
@@ -171,7 +182,7 @@ if (Test-Path -LiteralPath $tasksDir -PathType Container) {
             if ($currentKeysPresent.Count -gt 0) { Fail "TASK frontmatter mixes current and legacy formats: $relative"; continue }
         } elseif ($currentKeysPresent.Count -gt 0) {
             Assert-CurrentTask $front $file.BaseName $relative
-            if (($front.status -replace '[ \t]+#.*$') -ceq 'ACTIVE') { $active++ }
+            if ((Get-CurrentTaskScalar $front.status) -ceq 'ACTIVE') { $active++ }
             continue
         } else {
             Fail "TASK frontmatter format is unrecognized: $relative"
