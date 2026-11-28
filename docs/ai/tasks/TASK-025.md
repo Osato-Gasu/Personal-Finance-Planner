@@ -3,16 +3,16 @@ schema: 1
 id: TASK-025
 title: overlay検査の安全項目4件の誤診断を解消する
 kind: fix
-status: ACTIVE
+status: DONE
 mode: strict
 risk: normal
 owner: ローカルCodex（単独実装・進行）
 branch: local/TASK-025
 touches_paths: ["docs/ai/PROJECT.md", "docs/ai/tasks/TASK-025.md", "docs/ai/reports/TASK-025/**"]
-verification: NOT_RUN
+verification: PASS
 runtime: NOT_REQUIRED
-ci: NOT_REQUESTED
-next_action: 候補を固定して両PowerShellで検証し、別担当の独立レビューに渡す
+ci: FAIL
+next_action: なし。対象検査は合格、非必須CIの旧HTML鮮度失敗は既存の別件
 shared:
 ---
 
@@ -35,3 +35,7 @@ shared:
 ## 対象外
 
 検査スクリプト、CI設定・保護、製品・計算・制度ルール・保存・root HTML、旧HTML、SharedSync、TASK-021/022の固定経路とTASK-024の完了記録。最新版バッジでの試用、製品の起動・実機操作、手動CI、公開、本番データ・OS設定変更は行わない。
+
+## 完了
+
+試験済み候補 `8eee3035cbffec963ea6580c5e35cc57fed981d2` は独立レビューでPASS。[PR #5](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/5) でMain `51746b9171c122873565f26abe047194f068b697` に統合した。両PowerShellでoverlay・統制検査が通り、4件の誤診断が解消。専用回帰62件、差分、製品とroot HTMLの同一性を統合後の実ツリーで再確認した。[検証・統合記録](../reports/TASK-025/REPORT.md) に実行結果、残課題と自動CIの到達点を記録した。
