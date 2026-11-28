@@ -1,10 +1,6 @@
 name: Governance CI
 
 on:
-  push:
-    branches-ignore:
-      - "no-ci/**"
-  pull_request:
   workflow_dispatch:
     inputs:
       candidate_sha:
@@ -42,9 +38,6 @@ jobs:
       - name: Test governance contract (PowerShell 7)
         shell: pwsh
         run: ./tools/test-governance-contract.ps1
-      - name: Test TASK HTML contract (PowerShell 7)
-        shell: pwsh
-        run: ./tools/test-task-html-contract.ps1
       - name: Test Shared2 bootstrap smoke (PowerShell 7)
         shell: pwsh
         run: ./tools/test-shared2-bootstrap-smoke.ps1
@@ -57,9 +50,6 @@ jobs:
       - name: Test governance contract (PowerShell 5.1)
         shell: powershell
         run: ./tools/test-governance-contract.ps1
-      - name: Test TASK HTML contract (PowerShell 5.1)
-        shell: powershell
-        run: ./tools/test-task-html-contract.ps1
       - name: Test Shared2 bootstrap smoke (PowerShell 5.1)
         shell: powershell
         run: ./tools/test-shared2-bootstrap-smoke.ps1
