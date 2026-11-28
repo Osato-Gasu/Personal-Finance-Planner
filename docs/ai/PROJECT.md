@@ -82,6 +82,7 @@ profiles: {"saving": {"roles": {}, "loop_on": ""}, "normal": {"roles": {}, "loop
 
 ## 決定（日付つき）
 - 2026-11-29: TASK-023で新規経路をローカルCodexへ分離。以下の従来の決定は既存経路・履歴として維持し、新規経路の担当・環境・許可には使わない。
+- 2026-11-29: CIの起動条件を `workflow_dispatch` のみにし（`push`／`pull_request` を外した）、生成物の一覧 `docs/ai/TASKS.html` を、その生成器・試験・CI step・検査・adapter項目とともに削除した（TASK-022）。
 - 2026-10-11: Shared 4.0 で再始動した（`AGENTS.md`・`CLAUDE.md`・この文書・`docs/ai/shared/`・`.claude/skills/`）。
 - 2026-10-11 開発の経路と実行環境（ユーザー決定）: クラウドのClaudeセッション（頭脳）が窓口で、必要に応じてChatGPT（Pro）の設計レビューを使う（ユーザーが運ぶ）。Codex（Cloud）がオーケストレーター・実装・検証・独立レビューの4役を別の実行で担い（4役の分担は 2026-10-16 の決定で置換）、ユーザーが動作確認できる状態になるまで自律で進める。Claudeが実装を担当するのは、UI/UXの刷新TASKと、Sharedの改修に付随する規則整合性の確認に限る。ゲーム等の実機が要らないため、CodexはCloudを使う。ただしWindows／Edge／Chromeが要る確認（`verify:launcher`、`test:portable`）はCodex Cloudでは行えず、「ユーザー確認待ち」として残す。Codex Cloudの具体的な使い方（TASKの渡し方、ネットワーク、sandbox）は、最初のTASKで確認して、ここへ反映する。
 - 2026-10-11 棚卸し（旧PROJECT.mdを振り分けた）:
