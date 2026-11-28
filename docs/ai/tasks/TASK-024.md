@@ -3,16 +3,16 @@ schema: 1
 id: TASK-024
 title: 開発記録の検査で現行TASKと旧TASKを区別する
 kind: fix
-status: ACTIVE
+status: DONE
 mode: strict
 risk: normal
 owner: ローカルCodex（単独実装・進行）
 branch: local/TASK-024
 touches_paths: ["tools/validate-ai-governance.ps1", "tools/test-task-formats.ps1", "docs/ai/tasks/TASK-024.md", "docs/ai/reports/TASK-024/**"]
-verification: NOT_RUN
+verification: PASS
 runtime: NOT_REQUIRED
-ci: NOT_REQUESTED
-next_action: 専用回帰試験、基準Mainとの比較、独立レビュー、自動CIの確認
+ci: FAIL
+next_action: なし。局所検査は合格、非必須CIの既存overlay失敗は別件
 shared:
 ---
 
@@ -36,3 +36,7 @@ shared:
 ## 対象外
 
 TASK-021/022/023正本、旧HTML・overlay・SharedSync等の既存問題、製品・計算・保存・root HTML・旧Shared資料・CI設定・GitHub保護。既存検査を無効にしない。
+
+## 完了
+
+実装は [PR #3](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/3) でMain `791623a7b75f3f25b683efbcbfffaf271454d1c0` へ統合した。両PowerShellで局所修正の合格と基準由来のFAILを分離し、読み取り専用の独立再レビューを受けた。[検証・統合記録](../reports/TASK-024/REPORT.md) に候補SHA、試験、CI、後確認と片付けを記録した。
