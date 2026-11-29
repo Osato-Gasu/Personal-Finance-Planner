@@ -3,15 +3,15 @@ schema: 1
 id: TASK-046
 title: Vitest の lockfile 解決を 4.1.12 に限定更新
 kind: chore
-status: IN_PROGRESS
+status: ACTIVE
 mode: strict
 risk: high
 owner: ローカルCodex（初回実装・進行）
 branch: local/TASK-046
 touches_paths: ["package-lock.json", "docs/ai/tasks/TASK-046.md", "docs/ai/reports/TASK-046/**"]
-verification: PENDING
+verification: NOT_RUN
 runtime: PENDING
-ci: PENDING
+ci: NOT_REQUESTED
 next_action: 基準と候補の試験・独立レビュー
 shared:
 ---
