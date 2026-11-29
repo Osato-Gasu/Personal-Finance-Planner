@@ -49,7 +49,7 @@ function Invoke-Step {
 try {
     [IO.Directory]::CreateDirectory($fixtureTemp) | Out-Null
     [IO.File]::WriteAllText($tempSentinel, 'keep')
-    foreach ($relative in @('AGENTS.md', 'docs/ai/PROJECT.md', 'docs/ai/PROJECT_ADAPTER.psd1',
+    foreach ($relative in @('tools/fixtures/shared-sync-pre-migration', 'docs/ai/PROJECT_ADAPTER.psd1',
         'docs/ai/LEGACY_TASK_INVENTORY.json', 'docs/ai/tasks', 'tools/test-shared-sync-contract.ps1',
         'tools/update-shared-reference.ps1', 'tools/test-shared2-bootstrap-smoke.ps1')) {
         $destination = Join-Path $project $relative

@@ -8,7 +8,7 @@ mode: strict
 risk: high
 owner: ローカルCodex（初回実装・進行）
 branch: local/TASK-044
-touches_paths: ["tools/test-shared2-bootstrap-smoke.ps1", "tools/test-local-bootstrap-contract.ps1", "docs/ai/tasks/TASK-044.md", "docs/ai/reports/TASK-044/**"]
+touches_paths: ["tools/test-shared2-bootstrap-smoke.ps1", "tools/test-local-bootstrap-contract.ps1", "tools/test-shared-sync-contract.ps1", "tools/test-shared-sync-step-exit.ps1", "tools/fixtures/shared-sync-pre-migration/**", "docs/ai/tasks/TASK-044.md", "docs/ai/reports/TASK-044/**"]
 verification: NOT_RUN
 runtime: NOT_REQUIRED
 ci: NOT_REQUESTED
