@@ -1,6 +1,6 @@
-# TASK-041 Vite 8.2系 保守更新の証拠
+# TASK-042 Vite 8.2系 保守更新の証拠
 
-[タスク](../../tasks/TASK-041.md) · [基準監査](audit-baseline.json) · [候補監査](audit-candidate.json) · [基準依存経路](tree-baseline.txt) · [候補依存経路](tree-candidate.txt) · [Windows検査](verification.txt)
+[タスク](../../tasks/TASK-042.md) · [基準監査](audit-baseline.json) · [候補監査](audit-candidate.json) · [基準依存経路](tree-baseline.txt) · [候補依存経路](tree-candidate.txt) · [Windows検査](verification.txt)
 
 ## 選定
 
