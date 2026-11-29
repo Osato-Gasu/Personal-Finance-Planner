@@ -1,0 +1,48 @@
+Existing exact SHA runs: 0. Invoke ci.yml --ref main candidate_sha=5fb00c33c5747c4bd7d79b6332f33fb98e697227 once.
+dispatch CLI exit: 0
+Exact SHA runs at end: 1
+Run 46273916917 event=workflow_dispatch branch=main head_sha=5fb00c33c5747c4bd7d79b6332f33fb98e697227 attempt=1 status=completed conclusion=success
+Governance job 141380736564: success; started=11/29/2026 14:38:14 completed=11/29/2026 14:46:38
+Evidence: https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/46273916917 and https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/46273916917/job/141380736564
+
+1 Set up job: completed/success
+2 Run actions/checkout@v5: completed/success
+3 Exact candidate SHA guard: completed/success
+4 Validate TASK-001 candidate boundary: completed/skipped
+5 Validate governance (PowerShell 7): completed/success
+6 Test governance contract (PowerShell 7): completed/success
+7 Test Shared2 bootstrap smoke (PowerShell 7): completed/success
+8 Test SharedSync contract and step exit (PowerShell 7): completed/success
+9 Validate governance (PowerShell 5.1): completed/success
+10 Test governance contract (PowerShell 5.1): completed/success
+11 Test Shared2 bootstrap smoke (PowerShell 5.1): completed/success
+12 Test SharedSync contract and step exit (PowerShell 5.1): completed/success
+13 Run actions/setup-node@v5: completed/success
+14 Install dependencies: completed/success
+15 Typecheck: completed/success
+16 Lint: completed/success
+17 Check formatting: completed/success
+18 Test: completed/success
+19 Validate fixed 2026 rule package: completed/success
+20 Validate adult NISA rule package and state safety: completed/success
+21 Validate iDeCo rule package, linked tax source, and state safety: completed/success
+22 Validate integrated overview source selection and state safety: completed/success
+23 Build: completed/success
+24 Verify committed root launcher freshness: completed/success
+25 Test completion automation (PowerShell 7): completed/success
+26 Test completion automation (PowerShell 5.1): completed/success
+27 Test standalone file build: completed/success
+53 Post Run actions/setup-node@v5: completed/success
+54 Post Run actions/checkout@v5: completed/success
+55 Complete job: completed/success
+
+Log excerpt (local paths removed):
+2026-11-29T14:38:21.7330569Z   CANDIDATE_SHA: 5fb00c33c5747c4bd7d79b6332f33fb98e697227
+2026-11-29T14:38:21.3022740Z [command]git log -1 --format=%H
+2026-11-29T14:38:21.3485558Z 5fb00c33c5747c4bd7d79b6332f33fb98e697227
+2026-11-29T14:42:44.3165324Z  Test Files  28 passed (28)
+2026-11-29T14:42:44.3166698Z       Tests  610 passed (610)
+2026-11-29T14:46:32.4672338Z TASK-037 file handoff and real-download restore passed: channel=msedge, browser=158.0.4370.33, backup-sha256=c656a2954987cee80e85de60c71a2111b4b07f737d1eb6666a93660013e2a1d7, automatic-backup-sha256=bec96d4be8043fe01dde21fe95a3ba4338bad04ab74b32a5fef97ab8898fd013.
+2026-11-29T14:46:32.4685378Z Portable file:// browser test passed: channel=msedge, checks=TASK019-transient-no-write-confirm-cancel-atomic-persist-reload-explicit-link-manual-off-safe-unlink-plus-TASK018-TASK017-TASK016-regressions, routes=6, payrollContext=self-current-year, payrollPrimaryResults=3, task019CurrentContext=passed, task019AutomaticPayrollBinding=passed, task019ExplicitLink=passed, task019BudgetAndOverviewDownstream=passed, task019Viewport=360px, unsupportedYear2027=zero-write, unsupportedBindingImport=blocked, userOverride=passed, compactChoices=5, legacyNames=lossless-explicit-edit, localStorage=preserved, runtimeRequests=0, consoleErrors=0, pageErrors=0.
+Exact candidate_sha / workflow head_sha / checked-out HEAD: 5fb00c33c5747c4bd7d79b6332f33fb98e697227
+Final: PASS.

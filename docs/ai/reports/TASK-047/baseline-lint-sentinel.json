@@ -1,0 +1,1 @@
+[{"ruleId":"prefer-const","severity":2,"message":"'lintSentinel' is never reassigned. Use 'const' instead.","line":1,"column":5,"messageId":"useConst","endLine":1,"endColumn":17,"fix":{"range":[0,21],"text":"const lintSentinel = 1;"}}]

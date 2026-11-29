@@ -1,0 +1,10 @@
+personal-finance-planner@0.1.0 <checkout>
+├─┬ eslint@10.8.1
+│ ├─┬ @eslint/config-array@0.23.5
+│ │ └── minimatch@10.2.6 deduped
+│ └─┬ minimatch@10.2.6
+│   └─┬ brace-expansion@5.0.12
+│     └── balanced-match@4.0.4
+└─┬ typescript-eslint@8.67.0
+  └─┬ @typescript-eslint/typescript-estree@8.67.0
+    └── minimatch@10.2.6 deduped

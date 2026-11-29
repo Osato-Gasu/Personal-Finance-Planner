@@ -1,0 +1,16 @@
+lockfile: exactly one entry / version, resolved, integrity; minimatch 10.2.6 / ^5.0.8; only other file is TASK
+npm ls --all --json: full tree identical except brace-expansion (1 paths)
+GHSA-6j4f-fj2g-mc7p: baseline present / candidate absent
+GHSA-qhr7-859c-m2p7: baseline present / candidate absent
+GHSA-q2hr-2g5m-vwhr: baseline present / candidate absent
+new advisory IDs: 0; remaining direct minimatch advisory: GHSA-g3hv-75wg-m249
+baseline audit counts: {"info":0,"low":0,"moderate":9,"high":1,"critical":0,"total":10}
+candidate audit counts: {"info":0,"low":0,"moderate":9,"high":0,"critical":0,"total":9}
+configured npm lint command and normalized ESLint JSON: 82 files, same paths/results and zero diagnostics
+lint-config-src-main.ts.json: effective config identical
+lint-config-tests-overview.test.ts.json: effective config identical
+lint-config-tools-sync-root-launcher.mjs.json: effective config identical
+lint-config-vite.config.ts.json: effective config identical
+committed root & regenerated dist bytes across baseline/candidate: 322281 / f15628e98439d4e591421a73d6b5c64d720064213684db3651b82582779e0182
+in-memory TypeScript lint sentinel under src/main.ts config: same diagnostics, prefer-const detected
+merge_check and full suite: PASS both (28 files / 610 tests)
