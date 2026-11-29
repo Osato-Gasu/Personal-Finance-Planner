@@ -1,0 +1,32 @@
+personal-finance-planner@0.1.0 <TASK-042-worktree>/
++-- @eslint/js@10.0.1
+| `-- eslint@10.8.1 deduped
++-- eslint@10.8.1
+| +-- @eslint-community/eslint-utils@4.10.1
+| | `-- eslint@10.8.1 deduped
+| +-- @eslint/config-array@0.23.5
+| | `-- minimatch@10.2.6 deduped
+| `-- minimatch@10.2.6
+|   `-- brace-expansion@5.0.9
++-- typescript-eslint@8.67.0
+| +-- @typescript-eslint/eslint-plugin@8.67.0
+| | +-- @typescript-eslint/type-utils@8.67.0
+| | | `-- eslint@10.8.1 deduped
+| | `-- eslint@10.8.1 deduped
+| +-- @typescript-eslint/parser@8.67.0
+| | `-- eslint@10.8.1 deduped
+| +-- @typescript-eslint/typescript-estree@8.67.0
+| | `-- minimatch@10.2.6 deduped
+| +-- @typescript-eslint/utils@8.67.0
+| | `-- eslint@10.8.1 deduped
+| `-- eslint@10.8.1 deduped
++-- vite-plugin-singlefile@2.3.3
+| `-- vite@8.2.6 deduped
++-- vite@8.2.6
+| +-- postcss@8.5.26
+| | `-- source-map-js@1.2.1
+| `-- rolldown@1.2.19
+`-- vitest@4.1.10
+  +-- @vitest/mocker@4.1.10
+  | `-- vite@8.2.6 deduped
+  `-- vite@8.2.6 deduped
