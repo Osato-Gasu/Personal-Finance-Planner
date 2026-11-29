@@ -1,0 +1,140 @@
+--- matrix-51.txt ---
+PowerShell 5.1.22621.6133
+base SHA 8111a8818bd9652c285dddd273d770705bb73695
+base canonical rc.2 / validate-ai-governance -> exit 0
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=0).
+base canonical rc.2 / test-governance-contract -> exit 1
+FAIL: supported future Shared lock shape is present
+base historical 2.0.8 control / test-governance-contract -> exit 0
+Governance contract passed: 31 checks.
+test SHA 90a5e987e1da978e52fa3a64c857f1dd5ffa7c07
+test canonical rc.2 / validate-ai-governance -> exit 0
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=0).
+test canonical rc.2 / test-governance-contract -> exit 0
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=0).
+Governance contract passed: 31 checks.
+test historical 2.0.8 control / test-governance-contract -> exit 0
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=0).
+Governance contract passed: 31 checks.
+wrong repository / test-governance-contract -> exit 1
+governance error: lock source_repository is invalid: wrong/repository
+FAIL: supported future Shared lock shape is present (canonical governance validation)
+schema 1 / test-governance-contract -> exit 1
+governance error: lock schema_version must be 2 (actual '1')
+FAIL: supported future Shared lock shape is present (canonical governance validation)
+malformed version / test-governance-contract -> exit 1
+governance error: lock source_version is invalid: 4.0-rc.2
+FAIL: supported future Shared lock shape is present (canonical governance validation)
+zero SHA / test-governance-contract -> exit 1
+governance error: lock source_commit must be a non-zero full SHA
+FAIL: supported future Shared lock shape is present (canonical governance validation)
+invalid SHA / test-governance-contract -> exit 1
+governance error: lock source_commit must be a non-zero full SHA
+FAIL: supported future Shared lock shape is present (canonical governance validation)
+
+--- matrix-7.txt ---
+PowerShell 7.7.0
+base SHA 8111a8818bd9652c285dddd273d770705bb73695
+base canonical rc.2 / validate-ai-governance -> exit 0
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=0).
+base canonical rc.2 / test-governance-contract -> exit 1
+FAIL: supported future Shared lock shape is present
+base historical 2.0.8 control / test-governance-contract -> exit 0
+Governance contract passed: 31 checks.
+test SHA 90a5e987e1da978e52fa3a64c857f1dd5ffa7c07
+test canonical rc.2 / validate-ai-governance -> exit 0
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=0).
+test canonical rc.2 / test-governance-contract -> exit 0
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=0).
+Governance contract passed: 31 checks.
+test historical 2.0.8 control / test-governance-contract -> exit 0
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=0).
+Governance contract passed: 31 checks.
+wrong repository / test-governance-contract -> exit 1
+governance error: lock source_repository is invalid: wrong/repository
+FAIL: supported future Shared lock shape is present (canonical governance validation)
+schema 1 / test-governance-contract -> exit 1
+governance error: lock schema_version must be 2 (actual '1')
+FAIL: supported future Shared lock shape is present (canonical governance validation)
+malformed version / test-governance-contract -> exit 1
+governance error: lock source_version is invalid: 4.0-rc.2
+FAIL: supported future Shared lock shape is present (canonical governance validation)
+zero SHA / test-governance-contract -> exit 1
+governance error: lock source_commit must be a non-zero full SHA
+FAIL: supported future Shared lock shape is present (canonical governance validation)
+invalid SHA / test-governance-contract -> exit 1
+governance error: lock source_commit must be a non-zero full SHA
+FAIL: supported future Shared lock shape is present (canonical governance validation)
+
+--- baseline-adjacent.txt ---
+powershell.exe test-shared2-bootstrap-smoke -> exit 1
+Shared 2 bootstrap smoke failed: Shared lock source version is not released numeric semver
+powershell.exe test-shared-sync-contract -> exit 1
+SharedSync contract test failed: smoke accepts exact env target
+powershell.exe test-task-formats -> exit 0
+TASK format contract passed: 62 cases.
+pwsh.exe test-shared2-bootstrap-smoke -> exit 1
+Shared 2 bootstrap smoke failed: Shared lock source version is not released numeric semver
+pwsh.exe test-shared-sync-contract -> exit 1
+SharedSync contract test failed: smoke accepts exact env target
+pwsh.exe test-task-formats -> exit 0
+TASK format contract passed: 62 cases.
+
+--- candidate-adjacent.txt ---
+powershell.exe test-shared2-bootstrap-smoke -> exit 1
+Shared 2 bootstrap smoke failed: Shared lock source version is not released numeric semver
+powershell.exe test-shared-sync-contract -> exit 1
+SharedSync contract test failed: smoke accepts exact env target
+powershell.exe test-task-formats -> exit 0
+TASK format contract passed: 62 cases.
+pwsh.exe test-shared2-bootstrap-smoke -> exit 1
+Shared 2 bootstrap smoke failed: Shared lock source version is not released numeric semver
+pwsh.exe test-shared-sync-contract -> exit 1
+SharedSync contract test failed: smoke accepts exact env target
+pwsh.exe test-task-formats -> exit 0
+TASK format contract passed: 62 cases.
+
+--- merge-check.txt ---
+npm run typecheck -> exit 0
+npm run lint -> exit 0
+npm run format:check -> exit 0
+npm run test -> exit 0
+Test Files  27 passed (27)
+Tests  603 passed (603)
+npm run verify:launcher -> exit 0
+launcher freshness: PASS (316608 bytes)
+
+--- 331fdfd-powershell.exe.txt ---
+SHA 331fdfdb3d74c5c338dab8dec2c950beedec7a70 / PowerShell 5.1.22621.6133
+validate-ai-governance -> exit 0
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=0).
+test-governance-contract -> exit 0
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=0).
+Governance contract passed: 31 checks.
+
+--- 331fdfd-pwsh.exe.txt ---
+SHA 331fdfdb3d74c5c338dab8dec2c950beedec7a70 / PowerShell 7.7.0
+validate-ai-governance -> exit 0
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=0).
+test-governance-contract -> exit 0
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=0).
+Governance contract passed: 31 checks.
+
+--- merged-launcher.txt ---
+launcher freshness: PASS (316608 bytes)
+
+git diff --check <base> <candidate> -> exit 0
+git diff --exit-code <candidate> <merge> -> exit 0
+GitHub PR #9 checks -> [] (no CI run)
