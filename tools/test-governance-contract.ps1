@@ -37,11 +37,11 @@ $workflow = [IO.File]::ReadAllText($workflowPath, $utf8)
 # The canonical governance validator owns the Shared lock format.
 & $shell -NoProfile -NonInteractive -File $governance -ProjectRoot $root
 Assert-True ($LASTEXITCODE -eq 0) 'supported future Shared lock shape is present (canonical governance validation)'
-foreach ($fragment in @('workflow_dispatch:', 'candidate_sha:', 'head_sha', 'actions/setup-node@v4', 'tools/test-governance-contract.ps1')) {
+foreach ($fragment in @('workflow_dispatch:', 'candidate_sha:', 'head_sha', 'actions/setup-node@v5', 'tools/test-governance-contract.ps1')) {
     Assert-True $workflow.Contains($fragment) "CI contains $fragment"
 }
 $guardIndex = $workflow.IndexOf('Exact candidate SHA guard', [StringComparison]::Ordinal)
-$setupIndex = $workflow.IndexOf('actions/setup-node@v4', [StringComparison]::Ordinal)
+$setupIndex = $workflow.IndexOf('actions/setup-node@v5', [StringComparison]::Ordinal)
 Assert-True ($guardIndex -ge 0 -and $guardIndex -lt $setupIndex) 'exact candidate guard precedes Node setup/tests'
 Assert-True ($workflow -match '(?s)workflow_dispatch:.*candidate_sha.*required:\s*true') 'candidate_sha is required for workflow dispatch'
 $withoutHeadGuard = $workflow.Replace('$head_sha', '$removed_head')

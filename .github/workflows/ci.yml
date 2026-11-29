@@ -15,7 +15,7 @@ jobs:
   governance:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
       - name: Exact candidate SHA guard
@@ -57,7 +57,7 @@ jobs:
       - name: Test SharedSync contract and step exit (PowerShell 5.1)
         shell: powershell
         run: "& (Get-Process -Id $PID).Path -NoProfile -NonInteractive -File ./tools/test-shared-sync-step-exit.ps1"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version-file: .nvmrc
           cache: npm
