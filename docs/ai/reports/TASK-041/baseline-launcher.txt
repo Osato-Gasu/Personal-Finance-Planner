@@ -1,0 +1,21 @@
+
+> personal-finance-planner@0.1.0 verify:launcher
+> npm run build:app && node tools/sync-root-launcher.mjs --check
+
+
+> personal-finance-planner@0.1.0 build:app
+> vite build
+
+vite v8.2.1 building client environment for production...
+[2K
+transforming...✓ 44 modules transformed.
+rendering chunks...
+[plugin vite:singlefile]
+
+[plugin vite:singlefile] Inlining: index-Bs6koYC-.js
+[plugin vite:singlefile] Inlining: style-D0R3WNLH.css
+computing gzip size...
+dist/index.html  322.31 kB │ gzip: 81.49 kB
+
+✓ built in 82ms
+launcher freshness: PASS (322314 bytes)

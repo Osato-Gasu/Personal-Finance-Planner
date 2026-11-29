@@ -1,0 +1,27 @@
+
+> personal-finance-planner@0.1.0 test:portable
+> npm run build && node tools/test-portable-build.mjs
+
+
+> personal-finance-planner@0.1.0 build
+> npm run build:app && node tools/sync-root-launcher.mjs
+
+
+> personal-finance-planner@0.1.0 build:app
+> vite build
+
+vite v8.2.1 building client environment for production...
+[2K
+transforming...✓ 44 modules transformed.
+rendering chunks...
+[plugin vite:singlefile]
+
+[plugin vite:singlefile] Inlining: index-Bs6koYC-.js
+[plugin vite:singlefile] Inlining: style-D0R3WNLH.css
+computing gzip size...
+dist/index.html  322.31 kB │ gzip: 81.49 kB
+
+✓ built in 76ms
+launcher synchronized: <TASK-041-worktree>/Personal-Finance-Planner.html (322314 bytes)
+TASK-037 file handoff and real-download restore passed: channel=msedge, browser=158.0.4370.45, backup-sha256=ce1a5a3cabe909efd5e2a62c72850749e772d6c754fb46e210c4de542f2316f7, automatic-backup-sha256=b92b51ecf2977fc2e0e624da9d7950c82dfe477f313f8faaf3955ee9adaf5ddc.
+Portable file:// browser test passed: channel=msedge, checks=TASK019-transient-no-write-confirm-cancel-atomic-persist-reload-explicit-link-manual-off-safe-unlink-plus-TASK018-TASK017-TASK016-regressions, routes=6, payrollContext=self-current-year, payrollPrimaryResults=3, task019CurrentContext=passed, task019AutomaticPayrollBinding=passed, task019ExplicitLink=passed, task019BudgetAndOverviewDownstream=passed, task019Viewport=360px, unsupportedYear2027=zero-write, unsupportedBindingImport=blocked, userOverride=passed, compactChoices=5, legacyNames=lossless-explicit-edit, localStorage=preserved, runtimeRequests=0, consoleErrors=0, pageErrors=0.
