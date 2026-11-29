@@ -3,15 +3,15 @@ schema: 1
 id: TASK-032
 title: 手動CIのActionをNode.js 24対応版に更新
 kind: fix
-status: IN_PROGRESS
+status: ACTIVE
 mode: strict
 risk: high
 owner: ローカルCodex（単独実装・進行）
 branch: local/TASK-032
 touches_paths: [".github/workflows/ci.yml", "docs/ai/tasks/TASK-032.md", "docs/ai/reports/TASK-032/**"]
-verification: PENDING
+verification: NOT_RUN
 runtime: NOT_REQUIRED
-ci: PENDING
+ci: NOT_REQUESTED
 next_action: 候補の必須試験と独立レビュー後に通常PRで統合し、実装統合SHAの手動CIを確認
 shared:
 ---
