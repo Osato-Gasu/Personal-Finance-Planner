@@ -213,3 +213,7 @@ try {
         if (Test-Path -LiteralPath $resolved) { Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
+
+# Report the suite result, not the exit code of its last (expected) rejection.
+# Only reached after all assertions and the fixture cleanup block.
+exit 0
