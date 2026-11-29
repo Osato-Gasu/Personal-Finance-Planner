@@ -1,0 +1,5 @@
+SHA: 60359323442c10d4e35e7bb712570e1fa432f4c8
+Invocation: PORTABLE_BROWSER_CHANNEL=msedge node tools/test-portable-build.mjs
+Exit: 0
+TASK-037 file handoff and real-download restore passed: channel=msedge, browser=158.0.4370.45, backup-sha256=2d23519cd99a3c085e5905c8ccebb53b44d0dd4be04db8b21b9e9355ba509137, automatic-backup-sha256=cc43327dd9e16b1dde65e4e5bf4922b06d6081af48ba216b85d39f52beeed3bb.
+Portable file:// browser test passed: channel=msedge, checks=TASK019-transient-no-write-confirm-cancel-atomic-persist-reload-explicit-link-manual-off-safe-unlink-plus-TASK018-TASK017-TASK016-regressions, routes=6, payrollContext=self-current-year, payrollPrimaryResults=3, task019CurrentContext=passed, task019AutomaticPayrollBinding=passed, task019ExplicitLink=passed, task019BudgetAndOverviewDownstream=passed, task019Viewport=360px, unsupportedYear2027=zero-write, unsupportedBindingImport=blocked, userOverride=passed, compactChoices=5, legacyNames=lossless-explicit-edit, localStorage=preserved, runtimeRequests=0, consoleErrors=0, pageErrors=0.

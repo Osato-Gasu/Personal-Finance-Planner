@@ -1,0 +1,4 @@
+Integrated only exact tested head
+PR #40: normal non-draft Main target; candidate 60359323442c10d4e35e7bb712570e1fa432f4c8
+Before merge: mergeable, behind 0, changed files 2, checks [], Main branch protection false and branch rules empty
+After merge: state merged

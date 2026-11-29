@@ -1,0 +1,5 @@
+SHA: 60359323442c10d4e35e7bb712570e1fa432f4c8
+Invocation: PORTABLE_BROWSER_CHANNEL=chrome node tools/test-portable-build.mjs
+Exit: 0
+TASK-037 file handoff and real-download restore passed: channel=chrome, browser=158.0.8127.38, backup-sha256=f464333f62673cc8ecfde7a4d9460bddd6e711a7f5d5579abe76da0fc5cc37cf, automatic-backup-sha256=806e1045676b4f34fb50f6eb6c3cc9298db928e8f8abfcf7a05e9478e404b80c.
+Portable file:// browser test passed: channel=chrome, checks=TASK019-transient-no-write-confirm-cancel-atomic-persist-reload-explicit-link-manual-off-safe-unlink-plus-TASK018-TASK017-TASK016-regressions, routes=6, payrollContext=self-current-year, payrollPrimaryResults=3, task019CurrentContext=passed, task019AutomaticPayrollBinding=passed, task019ExplicitLink=passed, task019BudgetAndOverviewDownstream=passed, task019Viewport=360px, unsupportedYear2027=zero-write, unsupportedBindingImport=blocked, userOverride=passed, compactChoices=5, legacyNames=lossless-explicit-edit, localStorage=preserved, runtimeRequests=0, consoleErrors=0, pageErrors=0.

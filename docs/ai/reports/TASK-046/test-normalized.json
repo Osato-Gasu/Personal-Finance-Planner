@@ -1,0 +1,2638 @@
+{
+  "stats": [
+    [
+      "numTotalTests",
+      610
+    ],
+    [
+      "numPassedTests",
+      610
+    ],
+    [
+      "numFailedTests",
+      0
+    ],
+    [
+      "numPendingTests",
+      0
+    ],
+    [
+      "numTodoTests",
+      0
+    ],
+    [
+      "success",
+      true
+    ]
+  ],
+  "files": [
+    {
+      "name": "backup.test.ts",
+      "status": "passed",
+      "assertions": [
+        [
+          "schema v6 backup metadata distinguishes never exported, due, current, and dismissed reminders",
+          "passed"
+        ],
+        [
+          "schema v6 backup metadata migrates schema v5 without changing existing domain bytes",
+          "passed"
+        ],
+        [
+          "schema v6 backup metadata records export only through the explicit success action",
+          "passed"
+        ],
+        [
+          "schema v6 backup metadata records successful saves without mutating the caller state",
+          "passed"
+        ],
+        [
+          "schema v6 backup metadata rejects invalid reminder interval 0",
+          "passed"
+        ],
+        [
+          "schema v6 backup metadata rejects invalid reminder interval 1.5",
+          "passed"
+        ],
+        [
+          "schema v6 backup metadata rejects invalid reminder interval 366",
+          "passed"
+        ],
+        [
+          "schema v6 backup metadata updates export metadata only after the download handoff succeeds",
+          "passed"
+        ]
+      ]
+    },
+    {
+      "name": "budget-domain.test.ts",
+      "status": "passed",
+      "assertions": [
+        [
+          "expense normalization normalizes 120000 yen every 3 year with 1 occurrences",
+          "passed"
+        ],
+        [
+          "expense normalization normalizes 4500 yen every 2 month with 1 occurrences",
+          "passed"
+        ],
+        [
+          "expense normalization normalizes 500 yen every 1 week with 3 occurrences",
+          "passed"
+        ],
+        [
+          "expense normalization normalizes 80000 yen every 1 month with 1 occurrences",
+          "passed"
+        ],
+        [
+          "expense normalization rejects invalid cycleValue",
+          "passed"
+        ],
+        [
+          "expense normalization rejects invalid cycleValue",
+          "passed"
+        ],
+        [
+          "expense normalization rejects invalid occurrencesPerCycle",
+          "passed"
+        ],
+        [
+          "expense normalization rejects invalid occurrencesPerCycle",
+          "passed"
+        ],
+        [
+          "expense normalization rejects overflow",
+          "passed"
+        ],
+        [
+          "expense normalization supports the day boundary",
+          "passed"
+        ],
+        [
+          "expense normalization supports the month boundary",
+          "passed"
+        ],
+        [
+          "expense normalization supports the week boundary",
+          "passed"
+        ],
+        [
+          "expense normalization supports the year boundary",
+          "passed"
+        ],
+        [
+          "share allocation and budget summary accepts the exact MAX_SAFE_INTEGER household expense boundary",
+          "passed"
+        ],
+        [
+          "share allocation and budget summary allocates global 0 basis points",
+          "passed"
+        ],
+        [
+          "share allocation and budget summary allocates global 10000 basis points",
+          "passed"
+        ],
+        [
+          "share allocation and budget summary allocates global 3330 basis points",
+          "passed"
+        ],
+        [
+          "share allocation and budget summary allocates global 5000 basis points",
+          "passed"
+        ],
+        [
+          "share allocation and budget summary allocates global 6000 basis points",
+          "passed"
+        ],
+        [
+          "share allocation and budget summary allows negative remaining and labels division by zero as uncomputed",
+          "passed"
+        ],
+        [
+          "share allocation and budget summary does not include contribution sources in living expenses",
+          "passed"
+        ],
+        [
+          "share allocation and budget summary excludes inactive categories and items",
+          "passed"
+        ],
+        [
+          "share allocation and budget summary keeps rounded member totals equal to the household total",
+          "passed"
+        ],
+        [
+          "share allocation and budget summary keeps unresolved linked income uncomputed instead of zero",
+          "passed"
+        ],
+        [
+          "share allocation and budget summary makes self responsible for shared costs and excludes partner costs when partner is inactive",
+          "passed"
+        ],
+        [
+          "share allocation and budget summary rejects overflow in the active household income sum",
+          "passed"
+        ],
+        [
+          "share allocation and budget summary rejects overflow in the sum of individually calculable expenses",
+          "passed"
+        ],
+        [
+          "share allocation and budget summary reports category totals",
+          "passed"
+        ],
+        [
+          "share allocation and budget summary separates self and partner expenses",
+          "passed"
+        ],
+        [
+          "share allocation and budget summary uses item custom before category custom before global",
+          "passed"
+        ],
+        [
+          "share allocation and budget summary uses only simple input in simple mode and preserves detail data",
+          "passed"
+        ]
+      ]
+    },
+    {
+      "name": "budget-store.test.ts",
+      "status": "passed",
+      "assertions": [
+        [
+          "budget Store actions adds, edits, duplicates, disables, enables, and deletes expenses",
+          "passed"
+        ],
+        [
+          "budget Store actions adds, edits, reorders, disables, and enables categories with stable IDs",
+          "passed"
+        ],
+        [
+          "budget Store actions allows disabling the last active category without losing items",
+          "passed"
+        ],
+        [
+          "budget Store actions deletes an empty category",
+          "passed"
+        ],
+        [
+          "budget Store actions duplicates a partner expense under an active category and active partner",
+          "passed"
+        ],
+        [
+          "budget Store actions moves all items before deleting a populated category",
+          "passed"
+        ],
+        [
+          "budget Store actions persists the exact MAX_SAFE_INTEGER active expense boundary",
+          "passed"
+        ],
+        [
+          "budget Store actions preserves detailed and simple data while switching modes",
+          "passed"
+        ],
+        [
+          "budget Store actions rejects active expense sum overflow before persistence without effects",
+          "passed"
+        ],
+        [
+          "budget Store actions rejects duplicate expense sum overflow before persistence without effects",
+          "passed"
+        ],
+        [
+          "budget Store actions rejects duplicate-expense for inactive category without state, bytes, writer, listener, or source changes",
+          "passed"
+        ],
+        [
+          "budget Store actions rejects duplicate-expense for inactive partner without state, bytes, writer, listener, or source changes",
+          "passed"
+        ],
+        [
+          "budget Store actions rejects household income sum overflow before persistence without effects",
+          "passed"
+        ],
+        [
+          "budget Store actions rejects invalid category share before persistence",
+          "passed"
+        ],
+        [
+          "budget Store actions rejects manual overwrite of linked income without effects",
+          "passed"
+        ],
+        [
+          "budget Store actions rejects missing category action without effects",
+          "passed"
+        ],
+        [
+          "budget Store actions rejects missing category without effects",
+          "passed"
+        ],
+        [
+          "budget Store actions rejects missing expense without effects",
+          "passed"
+        ],
+        [
+          "budget Store actions rejects partner expense without active partner without effects",
+          "passed"
+        ],
+        [
+          "budget Store actions rejects populated category without move target without effects",
+          "passed"
+        ],
+        [
+          "budget Store actions rejects re-enabled expense sum overflow before persistence without effects",
+          "passed"
+        ],
+        [
+          "budget Store actions rejects re-enabling an item under an inactive category without effects",
+          "passed"
+        ],
+        [
+          "budget Store actions rejects single expense monthly overflow on add before persistence without effects",
+          "passed"
+        ],
+        [
+          "budget Store actions rejects single expense monthly overflow on update before persistence without effects",
+          "passed"
+        ],
+        [
+          "budget Store actions rejects unlink with a stale manual value without effects",
+          "passed"
+        ],
+        [
+          "budget Store actions updates household settings without deleting inactive partner data",
+          "passed"
+        ],
+        [
+          "budget Store actions validates schema version 2 invariants",
+          "passed"
+        ]
+      ]
+    },
+    {
+      "name": "display-name.test.ts",
+      "status": "passed",
+      "assertions": [
+        [
+          "lossless display-name editor keeps unknown escape sequences literal",
+          "passed"
+        ],
+        [
+          "lossless display-name editor round-trips CR byte-equivalently",
+          "passed"
+        ],
+        [
+          "lossless display-name editor round-trips CRLF byte-equivalently",
+          "passed"
+        ],
+        [
+          "lossless display-name editor round-trips LF byte-equivalently",
+          "passed"
+        ],
+        [
+          "lossless display-name editor round-trips literal escape text byte-equivalently",
+          "passed"
+        ],
+        [
+          "lossless display-name editor round-trips more than 50 characters byte-equivalently",
+          "passed"
+        ],
+        [
+          "lossless display-name editor round-trips surrounding whitespace byte-equivalently",
+          "passed"
+        ]
+      ]
+    },
+    {
+      "name": "file-storage.test.ts",
+      "status": "passed",
+      "assertions": [
+        [
+          "file state and one-time handoff depends on the document URL, not its hash or query, and does not mix paths",
+          "passed"
+        ],
+        [
+          "file state and one-time handoff leaves old bytes untouched, atomically binds only the confirmed path and retains the restore-validated backup",
+          "passed"
+        ],
+        [
+          "file state and one-time handoff publishes nothing when invalid",
+          "passed"
+        ],
+        [
+          "file state and one-time handoff publishes nothing when old tab changed",
+          "passed"
+        ],
+        [
+          "file state and one-time handoff publishes nothing when quota",
+          "passed"
+        ],
+        [
+          "file state and one-time handoff publishes nothing when too large",
+          "passed"
+        ],
+        [
+          "file state and one-time handoff refuses to replace a destination created in another tab or by another import",
+          "passed"
+        ]
+      ]
+    },
+    {
+      "name": "ideco-rules.test.ts",
+      "status": "passed",
+      "assertions": [
+        [
+          "iDeCo rule package rejects an invalid real date, duplicate ID, overlap, and gap",
+          "passed"
+        ],
+        [
+          "iDeCo rule package rejects changed statutory values",
+          "passed"
+        ],
+        [
+          "iDeCo rule package rejects duplicate official source URLs",
+          "passed"
+        ],
+        [
+          "iDeCo rule package rejects invalid and non-HTTPS source URLs",
+          "passed"
+        ],
+        [
+          "iDeCo rule package rejects invalid YearMonth 2030-00",
+          "passed"
+        ],
+        [
+          "iDeCo rule package rejects invalid YearMonth 2030-1",
+          "passed"
+        ],
+        [
+          "iDeCo rule package rejects invalid YearMonth 2030-13",
+          "passed"
+        ],
+        [
+          "iDeCo rule package rejects invalid YearMonth text",
+          "passed"
+        ],
+        [
+          "iDeCo rule package resolves 2024-12 without early scheduled application",
+          "passed"
+        ],
+        [
+          "iDeCo rule package resolves 2026-11 without early scheduled application",
+          "passed"
+        ],
+        [
+          "iDeCo rule package resolves 2026-12 without early scheduled application",
+          "passed"
+        ],
+        [
+          "iDeCo rule package validates the current and scheduled rules with official metadata",
+          "passed"
+        ],
+        [
+          "monthly contribution, payment month, and projection accepts exact scheduled limit and rejects one yen over",
+          "passed"
+        ],
+        [
+          "monthly contribution, payment month, and projection assigns a December contribution to the next January payment year",
+          "passed"
+        ],
+        [
+          "monthly contribution, payment month, and projection classifies contribution 0 as complete",
+          "passed"
+        ],
+        [
+          "monthly contribution, payment month, and projection classifies contribution 22999 as invalid",
+          "passed"
+        ],
+        [
+          "monthly contribution, payment month, and projection classifies contribution 23000 as complete",
+          "passed"
+        ],
+        [
+          "monthly contribution, payment month, and projection classifies contribution 23001 as invalid",
+          "passed"
+        ],
+        [
+          "monthly contribution, payment month, and projection classifies contribution 4999 as invalid",
+          "passed"
+        ],
+        [
+          "monthly contribution, payment month, and projection classifies contribution 5000 as complete",
+          "passed"
+        ],
+        [
+          "monthly contribution, payment month, and projection classifies contribution 5001 as invalid",
+          "passed"
+        ],
+        [
+          "monthly contribution, payment month, and projection classifies contribution 6000 as complete",
+          "passed"
+        ],
+        [
+          "monthly contribution, payment month, and projection classifies contribution null as incomplete",
+          "passed"
+        ],
+        [
+          "monthly contribution, payment month, and projection deducts fixed fees at month end and never makes balance negative",
+          "passed"
+        ],
+        [
+          "monthly contribution, payment month, and projection distinguishes missing past payments from future projections",
+          "passed"
+        ],
+        [
+          "monthly contribution, payment month, and projection does not auto-fill missed payments and requires an explicit reference date",
+          "passed"
+        ],
+        [
+          "monthly contribution, payment month, and projection does not make 5,000 valid when residual is below 5,000",
+          "passed"
+        ],
+        [
+          "monthly contribution, payment month, and projection does not project tax-year payments beyond the plan horizon",
+          "passed"
+        ],
+        [
+          "monthly contribution, payment month, and projection keeps annual-unit contribution unsupported without conversion",
+          "passed"
+        ],
+        [
+          "monthly contribution, payment month, and projection projects return -100 fee 0 timing end",
+          "passed"
+        ],
+        [
+          "monthly contribution, payment month, and projection projects return 0 fee 0 timing end",
+          "passed"
+        ],
+        [
+          "monthly contribution, payment month, and projection projects return 300 fee 50 timing beginning",
+          "passed"
+        ],
+        [
+          "monthly contribution, payment month, and projection projects return 300 fee 50 timing end",
+          "passed"
+        ],
+        [
+          "monthly contribution, payment month, and projection rejects duplicate snapshot years, wrong paid month, and inconsistent paid value",
+          "passed"
+        ],
+        [
+          "monthly contribution, payment month, and projection requires missing prior paid history instead of assuming zero",
+          "passed"
+        ],
+        [
+          "monthly contribution, payment month, and projection returns incomplete for blank scenario values and never recommends defaults",
+          "passed"
+        ],
+        [
+          "monthly contribution, payment month, and projection returns out-of-range for non-finite factors and safe integer overflow",
+          "passed"
+        ],
+        [
+          "monthly contribution, payment month, and projection stores receipt-age as a union and labels it as a projection only",
+          "passed"
+        ],
+        [
+          "monthly contribution, payment month, and projection uses actual payment months and combines a non-overlapping snapshot",
+          "passed"
+        ],
+        [
+          "monthly contribution, payment month, and projection uses inflation and separates market balance from contribution principal",
+          "passed"
+        ],
+        [
+          "monthly contribution, payment month, and projection uses the explicit reference date and the payment-day boundary",
+          "passed"
+        ],
+        [
+          "participant-category allowance matrix distinguishes explicit enterprise zero from blank",
+          "passed"
+        ],
+        [
+          "participant-category allowance matrix does not apply category5 before 2026-12",
+          "passed"
+        ],
+        [
+          "participant-category allowance matrix floors negative residuals at zero",
+          "passed"
+        ],
+        [
+          "participant-category allowance matrix separates missing and unsupported context",
+          "passed"
+        ],
+        [
+          "participant-category allowance matrix separates missing and unsupported context",
+          "passed"
+        ],
+        [
+          "participant-category allowance matrix separates missing and unsupported context",
+          "passed"
+        ],
+        [
+          "participant-category allowance matrix separates missing and unsupported context",
+          "passed"
+        ],
+        [
+          "participant-category allowance matrix separates missing and unsupported context",
+          "passed"
+        ],
+        [
+          "participant-category allowance matrix separates missing and unsupported context",
+          "passed"
+        ],
+        [
+          "participant-category allowance matrix subtracts National Pension Fund and additional premium for categories 1 and 4",
+          "passed"
+        ],
+        [
+          "participant-category allowance matrix uses current category1 base limit",
+          "passed"
+        ],
+        [
+          "participant-category allowance matrix uses current category2 no-pension, absolute, and residual limits",
+          "passed"
+        ],
+        [
+          "participant-category allowance matrix uses current category3 base limit",
+          "passed"
+        ],
+        [
+          "participant-category allowance matrix uses current category4 base limit",
+          "passed"
+        ],
+        [
+          "participant-category allowance matrix uses scheduled category1 limit",
+          "passed"
+        ],
+        [
+          "participant-category allowance matrix uses scheduled category2 and category5 pension residuals",
+          "passed"
+        ],
+        [
+          "participant-category allowance matrix uses scheduled category2 limit",
+          "passed"
+        ],
+        [
+          "participant-category allowance matrix uses scheduled category3 limit",
+          "passed"
+        ],
+        [
+          "participant-category allowance matrix uses scheduled category4 limit",
+          "passed"
+        ],
+        [
+          "participant-category allowance matrix uses scheduled category5 limit",
+          "passed"
+        ]
+      ]
+    },
+    {
+      "name": "ideco-state.test.ts",
+      "status": "passed",
+      "assertions": [
+        [
+          "AppState v5 iDeCo migration and validation keeps v1, v2, and v3 imports working through v5",
+          "passed"
+        ],
+        [
+          "AppState v5 iDeCo migration and validation loads v4 from its old key, preserves old bytes, and writes v5",
+          "passed"
+        ],
+        [
+          "AppState v5 iDeCo migration and validation migrates v4 to v5 without changing the manual annual iDeCo value",
+          "passed"
+        ],
+        [
+          "AppState v5 iDeCo migration and validation rejects a safe-integer input whose projection exceeds the supported range",
+          "passed"
+        ],
+        [
+          "AppState v5 iDeCo migration and validation rejects active plan duplicate",
+          "passed"
+        ],
+        [
+          "AppState v5 iDeCo migration and validation rejects broken and cross-member take-home links",
+          "passed"
+        ],
+        [
+          "AppState v5 iDeCo migration and validation rejects duplicate plan",
+          "passed"
+        ],
+        [
+          "AppState v5 iDeCo migration and validation rejects malformed v5 missing explicit link fields",
+          "passed"
+        ],
+        [
+          "AppState v5 iDeCo migration and validation rejects missing member",
+          "passed"
+        ],
+        [
+          "AppState v5 iDeCo migration and validation rejects scenario mismatch",
+          "passed"
+        ],
+        [
+          "AppState v5 iDeCo migration and validation rejects unsafe money, malformed month, target, and unknown enum",
+          "passed"
+        ],
+        [
+          "linked iDeCo source of truth and transactional Store derives annual contribution from IdecoPlan without overwriting the manual value",
+          "passed"
+        ],
+        [
+          "linked iDeCo source of truth and transactional Store does not copy a linked value back when switching explicitly to manual",
+          "passed"
+        ],
+        [
+          "linked iDeCo source of truth and transactional Store does not fallback for incomplete linked plan",
+          "passed"
+        ],
+        [
+          "linked iDeCo source of truth and transactional Store does not fallback for invalid linked plan",
+          "passed"
+        ],
+        [
+          "linked iDeCo source of truth and transactional Store does not fallback for missing-rule linked plan",
+          "passed"
+        ],
+        [
+          "linked iDeCo source of truth and transactional Store does not fallback for unsupported linked plan",
+          "passed"
+        ],
+        [
+          "linked iDeCo source of truth and transactional Store does not fallback or mutate state and storage for an out-of-range linked plan",
+          "passed"
+        ],
+        [
+          "linked iDeCo source of truth and transactional Store keeps an inactive linked plan without fallback and recalculates after reactivation",
+          "passed"
+        ],
+        [
+          "linked iDeCo source of truth and transactional Store keeps resident tax and total benefit explicitly uncomputed",
+          "passed"
+        ],
+        [
+          "linked iDeCo source of truth and transactional Store preserves State, storage bytes, writer and listeners after a rejected action",
+          "passed"
+        ],
+        [
+          "linked iDeCo source of truth and transactional Store preview and failed commit preserve bytes",
+          "passed"
+        ],
+        [
+          "linked iDeCo source of truth and transactional Store recalculates immediately when the linked plan changes",
+          "passed"
+        ],
+        [
+          "linked iDeCo source of truth and transactional Store rejects prototype pollution and leaves stored bytes intact",
+          "passed"
+        ],
+        [
+          "linked iDeCo source of truth and transactional Store supports normal add, update, deactivate, and guarded delete",
+          "passed"
+        ]
+      ]
+    },
+    {
+      "name": "life-plan-assets.test.ts",
+      "status": "passed",
+      "assertions": [
+        [
+          "life plan financial-assets selector aggregates both at exact December endpoints",
+          "passed"
+        ],
+        [
+          "life plan financial-assets selector aggregates iDeCo only at exact December endpoints",
+          "passed"
+        ],
+        [
+          "life plan financial-assets selector aggregates NISA only at exact December endpoints",
+          "passed"
+        ],
+        [
+          "life plan financial-assets selector detects a base-reference one-off repeated by TASK-014 from the first projected month",
+          "passed"
+        ],
+        [
+          "life plan financial-assets selector detects a future end contribution timing mismatch",
+          "passed"
+        ],
+        [
+          "life plan financial-assets selector detects a future NISA one-off in its exact month and propagates the mismatch",
+          "passed"
+        ],
+        [
+          "life plan financial-assets selector detects a future start contribution timing mismatch",
+          "passed"
+        ],
+        [
+          "life plan financial-assets selector excludes the iDeCo account fee from household contribution consistency",
+          "passed"
+        ],
+        [
+          "life plan financial-assets selector fails closed on defensive multiple active plans",
+          "passed"
+        ],
+        [
+          "life plan financial-assets selector keeps negative liquid visible but withholds the financial-assets total",
+          "passed"
+        ],
+        [
+          "life plan financial-assets selector keeps TASK-014 liquid output intact and treats no plan as explicit zero",
+          "passed"
+        ],
+        [
+          "life plan financial-assets selector never relabels target-month balances as December and does not invent pre-start values",
+          "passed"
+        ],
+        [
+          "life plan financial-assets selector propagates active NISA incomplete before lifecycle labels",
+          "passed"
+        ],
+        [
+          "life plan financial-assets selector propagates active NISA invalid before lifecycle labels",
+          "passed"
+        ],
+        [
+          "life plan financial-assets selector propagates active NISA missing-rule before lifecycle labels",
+          "passed"
+        ],
+        [
+          "life plan financial-assets selector propagates active NISA out-of-range before lifecycle labels",
+          "passed"
+        ],
+        [
+          "life plan financial-assets selector propagates active NISA unsupported before lifecycle labels",
+          "passed"
+        ],
+        [
+          "life plan financial-assets selector reconciles two active members and excludes persisted inactive-member plans",
+          "passed"
+        ],
+        [
+          "life plan financial-assets selector uses one fixed life-plan base reference for iDeCo instead of the row end",
+          "passed"
+        ],
+        [
+          "life plan financial-assets selector withholds unsafe integer aggregation without changing schema",
+          "passed"
+        ],
+        [
+          "shared investment evaluation points characterizes iDeCo complete and non-complete public diagnostics",
+          "passed"
+        ],
+        [
+          "shared investment evaluation points characterizes NISA complete and non-complete public diagnostics",
+          "passed"
+        ],
+        [
+          "shared investment evaluation points preserves the complete iDeCo public result and includes fees only in account math",
+          "passed"
+        ],
+        [
+          "shared investment evaluation points preserves the complete NISA public result and keeps rounding observational",
+          "passed"
+        ]
+      ]
+    },
+    {
+      "name": "life-plan.test.ts",
+      "status": "passed",
+      "assertions": [
+        [
+          "life plan annual cashflow applies one-time and recurring income/expense inclusively",
+          "passed"
+        ],
+        [
+          "life plan annual cashflow fails closed on annual multiplication, event sum, and cumulative overflow",
+          "passed"
+        ],
+        [
+          "life plan annual cashflow is deterministic across a browser-date rollover",
+          "passed"
+        ],
+        [
+          "life plan annual cashflow keeps the full-calendar projection identical for January 1 and December 31 base dates",
+          "passed"
+        ],
+        [
+          "life plan annual cashflow reports the first negative year while allowing later recovery",
+          "passed"
+        ],
+        [
+          "life plan annual cashflow returns deterministic incomplete when baseReferenceDate only are cleared",
+          "passed"
+        ],
+        [
+          "life plan annual cashflow returns deterministic incomplete when both anchors are cleared",
+          "passed"
+        ],
+        [
+          "life plan annual cashflow returns deterministic incomplete when projectionStartYear only are cleared",
+          "passed"
+        ],
+        [
+          "life plan annual cashflow returns incomplete instead of substituting zero for prerequisites",
+          "passed"
+        ],
+        [
+          "life plan annual cashflow uses the saved overview date and projects full calendar years",
+          "passed"
+        ],
+        [
+          "life plan state actions preserves every non-target event during update, toggle, and delete",
+          "passed"
+        ],
+        [
+          "life plan state actions rejects duplicate and missing event targets without effects",
+          "passed"
+        ],
+        [
+          "life plan state actions rejects horizon without publishing or saving",
+          "passed"
+        ],
+        [
+          "life plan state actions rejects invalid date without publishing or saving",
+          "passed"
+        ],
+        [
+          "life plan state actions rejects malformed date without publishing or saving",
+          "passed"
+        ],
+        [
+          "life plan state actions rejects negative assets without publishing or saving",
+          "passed"
+        ],
+        [
+          "life plan state actions rejects non-integer assets without publishing or saving",
+          "passed"
+        ],
+        [
+          "life plan state actions rejects start above range without publishing or saving",
+          "passed"
+        ],
+        [
+          "life plan state actions rejects start range without publishing or saving",
+          "passed"
+        ],
+        [
+          "life plan state actions rejects unsafe assets without publishing or saving",
+          "passed"
+        ],
+        [
+          "life plan state actions rejects years high without publishing or saving",
+          "passed"
+        ],
+        [
+          "life plan state actions rejects years low without publishing or saving",
+          "passed"
+        ],
+        [
+          "life plan state actions supports immutable-ID CRUD and precise active toggles",
+          "passed"
+        ],
+        [
+          "life plan state actions updates all settings atomically and preserves events and unrelated state",
+          "passed"
+        ]
+      ]
+    },
+    {
+      "name": "linked-contributions-pipeline.test.ts",
+      "status": "passed",
+      "assertions": [
+        [
+          "contribution separation and calculation pipeline does not mix member sources",
+          "passed"
+        ],
+        [
+          "contribution separation and calculation pipeline keeps living expenses and asset contributions in separate totals",
+          "passed"
+        ],
+        [
+          "contribution separation and calculation pipeline rejects duplicate active contribution source identity",
+          "passed"
+        ],
+        [
+          "contribution separation and calculation pipeline runs the fixture pipeline in the required order",
+          "passed"
+        ],
+        [
+          "linked values recalculates from the canonical source without a stale target copy",
+          "passed"
+        ],
+        [
+          "linked values rejects duplicate active links to one target",
+          "passed"
+        ],
+        [
+          "linked values reports a broken link instead of converting it to zero",
+          "passed"
+        ],
+        [
+          "linked values requires an explicit manual value when unlinking",
+          "passed"
+        ]
+      ]
+    },
+    {
+      "name": "migration-repository.test.ts",
+      "status": "passed",
+      "assertions": [
+        [
+          "schema version 1 to 2 migration adds one inactive partner and missing manual income targets",
+          "passed"
+        ],
+        [
+          "schema version 1 to 2 migration does not invent categories or items for an empty legacy budget",
+          "passed"
+        ],
+        [
+          "schema version 1 to 2 migration is idempotent for schema version 2",
+          "passed"
+        ],
+        [
+          "schema version 1 to 2 migration preserves a baseline-valid legacy display name with CR",
+          "passed"
+        ],
+        [
+          "schema version 1 to 2 migration preserves a baseline-valid legacy display name with CRLF",
+          "passed"
+        ],
+        [
+          "schema version 1 to 2 migration preserves a baseline-valid legacy display name with LF",
+          "passed"
+        ],
+        [
+          "schema version 1 to 2 migration preserves a baseline-valid legacy display name with more than 50 characters",
+          "passed"
+        ],
+        [
+          "schema version 1 to 2 migration preserves a baseline-valid legacy display name with surrounding whitespace",
+          "passed"
+        ],
+        [
+          "schema version 1 to 2 migration preserves a legacy newline through unrelated household save: \"\\n\"",
+          "passed"
+        ],
+        [
+          "schema version 1 to 2 migration preserves a legacy newline through unrelated household save: \"\\r\"",
+          "passed"
+        ],
+        [
+          "schema version 1 to 2 migration preserves a legacy newline through unrelated household save: \"\\r\\n\"",
+          "passed"
+        ],
+        [
+          "schema version 1 to 2 migration preserves a valid zero-yen legacy expense without inventing value",
+          "passed"
+        ],
+        [
+          "schema version 1 to 2 migration preserves legacy entities and migrates living expenses traceably",
+          "passed"
+        ],
+        [
+          "schema version 1 to 2 migration rejects a missing active link source during migration",
+          "passed"
+        ],
+        [
+          "schema version 1 to 2 migration rejects active link member mismatch during migration",
+          "passed"
+        ],
+        [
+          "schema version 1 to 2 migration rejects an empty legacy display name without changing v1 or v2 bytes",
+          "passed"
+        ],
+        [
+          "versioned repository migration and active link integrity accepts a valid active link and recalculates from its source",
+          "passed"
+        ],
+        [
+          "versioned repository migration and active link integrity accepts an intentional valid legacy-name change",
+          "passed"
+        ],
+        [
+          "versioned repository migration and active link integrity allows an inactive link to retain a missing historical source",
+          "passed"
+        ],
+        [
+          "versioned repository migration and active link integrity does not fall back to valid v1 when v2 is corrupt",
+          "passed"
+        ],
+        [
+          "versioned repository migration and active link integrity imports valid v2",
+          "passed"
+        ],
+        [
+          "versioned repository migration and active link integrity loads and previews structurally valid overflow data without changing existing bytes",
+          "passed"
+        ],
+        [
+          "versioned repository migration and active link integrity loads v1 only when v2 is absent, preserves v1 bytes, and writes validated v2",
+          "passed"
+        ],
+        [
+          "versioned repository migration and active link integrity persists an explicit CR legacy-name edit exactly",
+          "passed"
+        ],
+        [
+          "versioned repository migration and active link integrity persists an explicit CRLF legacy-name edit exactly",
+          "passed"
+        ],
+        [
+          "versioned repository migration and active link integrity persists an explicit LF legacy-name edit exactly",
+          "passed"
+        ],
+        [
+          "versioned repository migration and active link integrity persists an explicit more than 50 characters legacy-name edit exactly",
+          "passed"
+        ],
+        [
+          "versioned repository migration and active link integrity persists an explicit surrounding whitespace legacy-name edit exactly",
+          "passed"
+        ],
+        [
+          "versioned repository migration and active link integrity preserves baseline-valid v1 bytes when migrated totals exceed the calculation range",
+          "passed"
+        ],
+        [
+          "versioned repository migration and active link integrity preserves current v1 and v2 bytes when invalid import is rejected",
+          "passed"
+        ],
+        [
+          "versioned repository migration and active link integrity preserves legacy names byte-exactly through unrelated household saves and reload",
+          "passed"
+        ],
+        [
+          "versioned repository migration and active link integrity preserves v1 and v2 bytes when migration save fails after mutation",
+          "passed"
+        ],
+        [
+          "versioned repository migration and active link integrity preserves v1 and v2 bytes when migration save fails before mutation",
+          "passed"
+        ],
+        [
+          "versioned repository migration and active link integrity previews v1 import as v2 without changing persisted bytes",
+          "passed"
+        ],
+        [
+          "versioned repository migration and active link integrity rejects a missing active link source during import",
+          "passed"
+        ],
+        [
+          "versioned repository migration and active link integrity rejects a missing active link source during load",
+          "passed"
+        ],
+        [
+          "versioned repository migration and active link integrity rejects a missing active link source during state",
+          "passed"
+        ],
+        [
+          "versioned repository migration and active link integrity rejects an invalid intentional legacy-name change without effects",
+          "passed"
+        ]
+      ]
+    },
+    {
+      "name": "nisa-rules.test.ts",
+      "status": "passed",
+      "assertions": [
+        [
+          "adult NISA 2024 rule package contains the verified statutory limits and official metadata",
+          "passed"
+        ],
+        [
+          "adult NISA 2024 rule package rejects empty host in top-level and corroborating source URLs",
+          "passed"
+        ],
+        [
+          "adult NISA 2024 rule package rejects HTTP in top-level and corroborating source URLs",
+          "passed"
+        ],
+        [
+          "adult NISA 2024 rule package rejects invalid source fields, real-date errors, reversed and overlapping periods",
+          "passed"
+        ],
+        [
+          "adult NISA 2024 rule package rejects malformed rule metadata and inconsistent limits",
+          "passed"
+        ],
+        [
+          "adult NISA 2024 rule package rejects relative in top-level and corroborating source URLs",
+          "passed"
+        ],
+        [
+          "adult NISA 2024 rule package rejects space in host in top-level and corroborating source URLs",
+          "passed"
+        ],
+        [
+          "adult NISA 2024 rule package rejects wrong type in top-level and corroborating source URLs",
+          "passed"
+        ],
+        [
+          "adult NISA 2024 rule package resolves only the 2024-and-later adult rule period",
+          "passed"
+        ],
+        [
+          "adult NISA 2024 rule package strictly rejects invalid minimum age metadata",
+          "passed"
+        ],
+        [
+          "adult NISA 2024 rule package strictly rejects invalid notes metadata",
+          "passed"
+        ],
+        [
+          "adult NISA 2024 rule package strictly rejects invalid publishedAt metadata",
+          "passed"
+        ],
+        [
+          "adult NISA 2024 rule package strictly rejects invalid sourcePublisher metadata",
+          "passed"
+        ],
+        [
+          "adult NISA 2024 rule package strictly rejects invalid sourceRetrievedAt metadata",
+          "passed"
+        ],
+        [
+          "adult NISA 2024 rule package strictly rejects invalid sourceTitle metadata",
+          "passed"
+        ],
+        [
+          "adult NISA 2024 rule package strictly rejects invalid sourceUrl metadata",
+          "passed"
+        ],
+        [
+          "adult NISA 2024 rule package strictly rejects invalid status metadata",
+          "passed"
+        ],
+        [
+          "adult NISA 2024 rule package strictly rejects invalid verifiedAt metadata",
+          "passed"
+        ],
+        [
+          "adult NISA 2024 rule package strictly rejects invalid verifiedBy metadata",
+          "passed"
+        ],
+        [
+          "adult NISA limit boundaries does not use market value as book-value limit consumption",
+          "passed"
+        ],
+        [
+          "adult NISA limit boundaries evaluates annual combined 3599999 yen as complete",
+          "passed"
+        ],
+        [
+          "adult NISA limit boundaries evaluates annual combined 3600000 yen as complete",
+          "passed"
+        ],
+        [
+          "adult NISA limit boundaries evaluates annual combined 3600001 yen as invalid",
+          "passed"
+        ],
+        [
+          "adult NISA limit boundaries evaluates annual growth 2399999 yen as complete",
+          "passed"
+        ],
+        [
+          "adult NISA limit boundaries evaluates annual growth 2400000 yen as complete",
+          "passed"
+        ],
+        [
+          "adult NISA limit boundaries evaluates annual growth 2400001 yen as invalid",
+          "passed"
+        ],
+        [
+          "adult NISA limit boundaries evaluates annual tsumitate 1199999 yen as complete",
+          "passed"
+        ],
+        [
+          "adult NISA limit boundaries evaluates annual tsumitate 1200000 yen as complete",
+          "passed"
+        ],
+        [
+          "adult NISA limit boundaries evaluates annual tsumitate 1200001 yen as invalid",
+          "passed"
+        ],
+        [
+          "adult NISA limit boundaries evaluates lifetime growth 11999999 yen as complete",
+          "passed"
+        ],
+        [
+          "adult NISA limit boundaries evaluates lifetime growth 12000000 yen as complete",
+          "passed"
+        ],
+        [
+          "adult NISA limit boundaries evaluates lifetime growth 12000001 yen as invalid",
+          "passed"
+        ],
+        [
+          "adult NISA limit boundaries evaluates lifetime total 17999999 yen as complete",
+          "passed"
+        ],
+        [
+          "adult NISA limit boundaries evaluates lifetime total 18000000 yen as complete",
+          "passed"
+        ],
+        [
+          "adult NISA limit boundaries evaluates lifetime total 18000001 yen as invalid",
+          "passed"
+        ],
+        [
+          "adult NISA limit boundaries resets annual totals across calendar years while accumulating lifetime use",
+          "passed"
+        ],
+        [
+          "NISA applicability and projection applies the 2026 adult rule to legal-age boundary 2008-01-01",
+          "passed"
+        ],
+        [
+          "NISA applicability and projection applies the 2026 adult rule to legal-age boundary 2008-01-02",
+          "passed"
+        ],
+        [
+          "NISA applicability and projection derives annual limits, remaining amounts, and first lifetime reach months",
+          "passed"
+        ],
+        [
+          "NISA applicability and projection distinguishes incomplete, unsupported, and missing-rule",
+          "passed"
+        ],
+        [
+          "NISA applicability and projection handles a long plan deterministically without persisting derived values",
+          "passed"
+        ],
+        [
+          "NISA applicability and projection keeps blank money distinct from explicit zero",
+          "passed"
+        ],
+        [
+          "NISA applicability and projection keeps principal, gain, fee, inflation, and negative-return calculations explicit",
+          "passed"
+        ],
+        [
+          "NISA applicability and projection rejects actual minors while handling leap days and invalid dates",
+          "passed"
+        ],
+        [
+          "NISA applicability and projection rejects non-finite and underflowed inflation factors without breaking -100% return",
+          "passed"
+        ],
+        [
+          "NISA applicability and projection rejects structurally invalid periods and contribution entries",
+          "passed"
+        ],
+        [
+          "NISA applicability and projection rejects unsafe assumptions and values without clamping",
+          "passed"
+        ],
+        [
+          "NISA applicability and projection uses different deterministic order for beginning and end contributions",
+          "passed"
+        ]
+      ]
+    },
+    {
+      "name": "nisa-state.test.ts",
+      "status": "passed",
+      "assertions": [
+        [
+          "AppState schema v4 migration adds only deterministic empty NISA collections to schema v3",
+          "passed"
+        ],
+        [
+          "AppState schema v4 migration imports v1, v2, and v3 as v4 without changing preview storage bytes",
+          "passed"
+        ],
+        [
+          "AppState schema v4 migration loads schema v3 from its old key, preserves old bytes, and writes v4",
+          "passed"
+        ],
+        [
+          "NISA import safety rejects broken plan member without changing storage bytes",
+          "passed"
+        ],
+        [
+          "NISA import safety rejects broken scenario member without changing storage bytes",
+          "passed"
+        ],
+        [
+          "NISA import safety rejects duplicate plan ID without changing storage bytes",
+          "passed"
+        ],
+        [
+          "NISA import safety rejects non-finite inflation projection without changing storage bytes",
+          "passed"
+        ],
+        [
+          "NISA import safety rejects overflow without changing storage bytes",
+          "passed"
+        ],
+        [
+          "NISA import safety rejects recursive prototype pollution keys without changing storage bytes",
+          "passed"
+        ],
+        [
+          "NISA Store transitions and persistence adds scenarios and a plan, switches scenario, and derives fresh results",
+          "passed"
+        ],
+        [
+          "NISA Store transitions and persistence keeps inactive partner NISA data and separates member references",
+          "passed"
+        ],
+        [
+          "NISA Store transitions and persistence persists blank money as null and distinguishes it from explicit zero across reload and import",
+          "passed"
+        ],
+        [
+          "NISA Store transitions and persistence rejects a non-finite inflation projection before writer or listener effects",
+          "passed"
+        ],
+        [
+          "NISA Store transitions and persistence rejects cross-member scenario before Store side effects",
+          "passed"
+        ],
+        [
+          "NISA Store transitions and persistence rejects duplicate active plan before Store side effects",
+          "passed"
+        ],
+        [
+          "NISA Store transitions and persistence rejects missing member scenario before Store side effects",
+          "passed"
+        ],
+        [
+          "NISA Store transitions and persistence rejects overflow plan before Store side effects",
+          "passed"
+        ],
+        [
+          "NISA Store transitions and persistence rejects referenced scenario deletion before Store side effects",
+          "passed"
+        ],
+        [
+          "NISA Store transitions and persistence saves and reloads an over-limit input without clamping it",
+          "passed"
+        ],
+        [
+          "NISA Store transitions and persistence supports additional-contribution CRUD through whole-plan transactions",
+          "passed"
+        ]
+      ]
+    },
+    {
+      "name": "overview.test.ts",
+      "status": "passed",
+      "assertions": [
+        [
+          "integrated overview selector converts budget arithmetic overflow to item null and an out-of-range warning",
+          "passed"
+        ],
+        [
+          "integrated overview selector deduplicates identical stable keys but never across members",
+          "passed"
+        ],
+        [
+          "integrated overview selector distinguishes iDeCo before-start, start, target, and after-end months",
+          "passed"
+        ],
+        [
+          "integrated overview selector does not turn iDeCo null or annual-unit contributions into complete zero",
+          "passed"
+        ],
+        [
+          "integrated overview selector excludes an inactive partner and preserves the input state bytes",
+          "passed"
+        ],
+        [
+          "integrated overview selector exposes applied metadata with HTTPS-only evidence links",
+          "passed"
+        ],
+        [
+          "integrated overview selector includes an active partner and refuses partial household totals",
+          "passed"
+        ],
+        [
+          "integrated overview selector includes only same-month NISA extras and returns zero outside the plan period",
+          "passed"
+        ],
+        [
+          "integrated overview selector keeps household NISA, iDeCo, and combined contributions separate",
+          "passed"
+        ],
+        [
+          "integrated overview selector keeps known amounts for invalid NISA and iDeCo plans",
+          "passed"
+        ],
+        [
+          "integrated overview selector keeps known contributions while missing scenarios remain incomplete",
+          "passed"
+        ],
+        [
+          "integrated overview selector keeps negative remainders visible and emits deterministic overspent warnings",
+          "passed"
+        ],
+        [
+          "integrated overview selector keeps nonblocking warnings after blocking and overspent warnings",
+          "passed"
+        ],
+        [
+          "integrated overview selector marks duplicate active calculated sources invalid rather than choosing one",
+          "passed"
+        ],
+        [
+          "integrated overview selector matches complete person totals to household totals exactly",
+          "passed"
+        ],
+        [
+          "integrated overview selector preserves detailed budget allocation for self and an active partner",
+          "passed"
+        ],
+        [
+          "integrated overview selector preserves negative NISA and iDeCo projected gains",
+          "passed"
+        ],
+        [
+          "integrated overview selector preserves null NISA money and propagates it to member and household totals",
+          "passed"
+        ],
+        [
+          "integrated overview selector propagates a null projection component to member and household assets",
+          "passed"
+        ],
+        [
+          "integrated overview selector propagates iDeCo context, missing-rule, and out-of-range statuses",
+          "passed"
+        ],
+        [
+          "integrated overview selector propagates NISA missing-rule and out-of-range statuses",
+          "passed"
+        ],
+        [
+          "integrated overview selector recomputes from changed sources immediately and remains deterministic",
+          "passed"
+        ],
+        [
+          "integrated overview selector reports empty sources as not-configured without converting them to zero",
+          "passed"
+        ],
+        [
+          "integrated overview selector requires an explicit real ISO reference date and schema version 6",
+          "passed"
+        ],
+        [
+          "integrated overview selector selects only the unique active calculated take-home plan for the reference year",
+          "passed"
+        ],
+        [
+          "integrated overview selector supports iDeCo receipt-age targets without using the current clock",
+          "passed"
+        ],
+        [
+          "integrated overview selector uses existing budget allocation while excluding manual income and fixture contribution sources",
+          "passed"
+        ],
+        [
+          "integrated overview selector uses projection outputs without adding fixture balances or recomputing them",
+          "passed"
+        ]
+      ]
+    },
+    {
+      "name": "router.test.ts",
+      "status": "passed",
+      "assertions": [
+        [
+          "hash routing normalizes an unknown route to overview",
+          "passed"
+        ],
+        [
+          "hash routing reacts to hash changes and supports unsubscribe",
+          "passed"
+        ],
+        [
+          "hash routing resolves direct route budget",
+          "passed"
+        ],
+        [
+          "hash routing resolves direct route investments",
+          "passed"
+        ],
+        [
+          "hash routing resolves direct route overview",
+          "passed"
+        ],
+        [
+          "hash routing resolves direct route payroll",
+          "passed"
+        ],
+        [
+          "hash routing resolves direct route settings",
+          "passed"
+        ],
+        [
+          "hash routing resolves direct route take-home",
+          "passed"
+        ]
+      ]
+    },
+    {
+      "name": "rule-resolver.test.ts",
+      "status": "passed",
+      "assertions": [
+        [
+          "RuleResolver accepts a valid leap day",
+          "passed"
+        ],
+        [
+          "RuleResolver rejects an invalid effectiveFrom calendar date",
+          "passed"
+        ],
+        [
+          "RuleResolver rejects an invalid effectiveTo calendar date",
+          "passed"
+        ],
+        [
+          "RuleResolver rejects invalid target calendar date 2030-00-01",
+          "passed"
+        ],
+        [
+          "RuleResolver rejects invalid target calendar date 2030-02-29",
+          "passed"
+        ],
+        [
+          "RuleResolver rejects invalid target calendar date 2030-02-30",
+          "passed"
+        ],
+        [
+          "RuleResolver rejects invalid target calendar date 2030-13-01",
+          "passed"
+        ],
+        [
+          "RuleResolver resolves boundary date 2030-03-31 as missing-rule",
+          "passed"
+        ],
+        [
+          "RuleResolver resolves boundary date 2030-04-01 as selected",
+          "passed"
+        ],
+        [
+          "RuleResolver resolves boundary date 2031-03-31 as selected",
+          "passed"
+        ],
+        [
+          "RuleResolver resolves boundary date 2031-04-01 as missing-rule",
+          "passed"
+        ],
+        [
+          "RuleResolver returns missing-rule when no period matches",
+          "passed"
+        ],
+        [
+          "RuleResolver returns overlapping-rule when multiple periods match",
+          "passed"
+        ],
+        [
+          "RuleResolver supports an inclusive open-ended rule without assuming missing future rules",
+          "passed"
+        ]
+      ]
+    },
+    {
+      "name": "schema-v3.test.ts",
+      "status": "passed",
+      "assertions": [
+        [
+          "schema version 3 migration and storage adds and updates a calculated plan through the Store",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage allows a safe negative take-home result instead of treating it as overflow",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage completes only after all 12 monthly employment wages are explicit",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage derives TakeHomeResult without mutating or persisting it in AppState",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage does not fall back when v3 is corrupt",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage imports v1, v2, and v3 as v3 previews",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage keeps a linked age-65 transition unresolved through save, reload, and import",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage keeps a linked age-70 transition unresolved through save, reload, and import",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage keeps a linked age-75 transition unresolved through save, reload, and import",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage keeps calculated plan identity independent from later member profile changes",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage keeps v1 bytes while migrating directly to v3",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage leaves all storage bytes unchanged during import preview",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage loads v2 only when v3 is absent and preserves v2 bytes",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage loads v3 before older storage",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage maps every v2 manual value to a legacy plan",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage migrates v2 values without changing source and link IDs",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage normalizes pre-finding v3 calculated plans by snapshotting member identity",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage persists a linked plan transition to incomplete as unresolved without zero conversion",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage persists a linked plan transition to missing-rule as unresolved without zero conversion",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage persists a linked plan transition to unsupported as unresolved without zero conversion",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage preserves missing and explicit-zero monthly employment wages in v3",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage rejects a plan whose member is missing without side effects",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage rejects an annual plan whose declared salary does not include its bonus",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage rejects an invalid monthly wage before writer and listener side effects",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage rejects an invalid v2 link without writing v3",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage rejects calculation overflow before writer and listener side effects",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage rejects duplicate plan IDs without saving or notifying",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage rejects two active calculated plans for the same member and year",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage requires an explicit unlink before deleting a linked plan",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage restores every storage byte when v2-to-v3 persistence fails",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage round-trips missing and explicit-zero monthly wages through reload and import",
+          "passed"
+        ],
+        [
+          "schema version 3 migration and storage supports bonus add, update, and delete actions",
+          "passed"
+        ]
+      ]
+    },
+    {
+      "name": "schema-v7.test.ts",
+      "status": "passed",
+      "assertions": [
+        [
+          "schema v7 life plan migration accepts life-plan only in a valid schema v7 state",
+          "passed"
+        ],
+        [
+          "schema v7 life plan migration adds the exact deterministic default to schema v6 without mutation",
+          "passed"
+        ],
+        [
+          "schema v7 life plan migration does not use the wall clock during migration",
+          "passed"
+        ],
+        [
+          "schema v7 life plan migration fails closed on corrupt v7 without reading through or overwriting v6",
+          "passed"
+        ],
+        [
+          "schema v7 life plan migration imports every schema version through v7 without mutating storage",
+          "passed"
+        ],
+        [
+          "schema v7 life plan migration loads v6 only when v7 is absent, writes v7, and preserves exact v6 bytes",
+          "passed"
+        ],
+        [
+          "schema v7 life plan migration rejects life-plan as a schema v1 legacy route",
+          "passed"
+        ],
+        [
+          "schema v7 life plan migration rejects life-plan as a schema v2 legacy route",
+          "passed"
+        ],
+        [
+          "schema v7 life plan migration rejects life-plan as a schema v3 legacy route",
+          "passed"
+        ],
+        [
+          "schema v7 life plan migration rejects life-plan as a schema v4 legacy route",
+          "passed"
+        ],
+        [
+          "schema v7 life plan migration rejects life-plan as a schema v5 legacy route",
+          "passed"
+        ],
+        [
+          "schema v7 life plan migration rejects life-plan as a schema v6 legacy route",
+          "passed"
+        ]
+      ]
+    },
+    {
+      "name": "storage-repository.test.ts",
+      "status": "passed",
+      "assertions": [
+        [
+          "StorageRepository export/import transaction commits valid import before replacing Store state",
+          "passed"
+        ],
+        [
+          "StorageRepository export/import transaction loads, saves, and exports valid state under a versioned key",
+          "passed"
+        ],
+        [
+          "StorageRepository export/import transaction prepares without changing current state or persistence",
+          "passed"
+        ],
+        [
+          "StorageRepository export/import transaction preserves persisted bytes when an invalid Store action is rejected",
+          "passed"
+        ],
+        [
+          "StorageRepository export/import transaction preserves Store and persisted bytes when commit save fails",
+          "passed"
+        ],
+        [
+          "StorageRepository export/import transaction rejects an import with inactive self",
+          "passed"
+        ],
+        [
+          "StorageRepository export/import transaction rejects invalid JSON",
+          "passed"
+        ],
+        [
+          "StorageRepository export/import transaction rejects invariant violations",
+          "passed"
+        ],
+        [
+          "StorageRepository export/import transaction rejects oversized imports before parsing",
+          "passed"
+        ],
+        [
+          "StorageRepository export/import transaction rejects prototype pollution keys recursively",
+          "passed"
+        ],
+        [
+          "StorageRepository export/import transaction rejects unsupported schema without migration",
+          "passed"
+        ],
+        [
+          "StorageRepository export/import transaction restores exact bytes when import storage throws after mutation",
+          "passed"
+        ],
+        [
+          "StorageRepository export/import transaction runs the migration hook before invariant validation",
+          "passed"
+        ]
+      ]
+    },
+    {
+      "name": "store-state.test.ts",
+      "status": "passed",
+      "assertions": [
+        [
+          "Store and state invariants applies valid member, source, link, and unlink actions",
+          "passed"
+        ],
+        [
+          "Store and state invariants does not publish state when persistence fails",
+          "passed"
+        ],
+        [
+          "Store and state invariants keeps entity identity on rename and preserves inactive partner data",
+          "passed"
+        ],
+        [
+          "Store and state invariants persists an explicit rename-member CR value exactly",
+          "passed"
+        ],
+        [
+          "Store and state invariants persists an explicit rename-member CRLF value exactly",
+          "passed"
+        ],
+        [
+          "Store and state invariants persists an explicit rename-member LF value exactly",
+          "passed"
+        ],
+        [
+          "Store and state invariants persists an explicit rename-member more than 50 characters value exactly",
+          "passed"
+        ],
+        [
+          "Store and state invariants persists an explicit rename-member surrounding whitespace value exactly",
+          "passed"
+        ],
+        [
+          "Store and state invariants prevents direct mutation of state",
+          "passed"
+        ],
+        [
+          "Store and state invariants rejects a whitespace-only rename without state, writer, or listener effects",
+          "passed"
+        ],
+        [
+          "Store and state invariants rejects add-link with a duplicate active target link without side effects",
+          "passed"
+        ],
+        [
+          "Store and state invariants rejects add-link with a duplicate link ID without side effects",
+          "passed"
+        ],
+        [
+          "Store and state invariants rejects add-link with a missing source without side effects",
+          "passed"
+        ],
+        [
+          "Store and state invariants rejects add-link with a missing target without side effects",
+          "passed"
+        ],
+        [
+          "Store and state invariants rejects add-link with a source for another member without side effects",
+          "passed"
+        ],
+        [
+          "Store and state invariants rejects add-link with an inactive new link without side effects",
+          "passed"
+        ],
+        [
+          "Store and state invariants rejects more than one partner",
+          "passed"
+        ],
+        [
+          "Store and state invariants rejects rename of a missing member without side effects",
+          "passed"
+        ],
+        [
+          "Store and state invariants rejects set-partner-active on self without side effects",
+          "passed"
+        ],
+        [
+          "Store and state invariants rejects take-home update of a missing source without side effects",
+          "passed"
+        ],
+        [
+          "Store and state invariants rejects unlink of a missing target without side effects",
+          "passed"
+        ],
+        [
+          "Store and state invariants rejects unlink of a target without an active link without side effects",
+          "passed"
+        ],
+        [
+          "Store and state invariants rejects unsafe monetary values before persistence",
+          "passed"
+        ],
+        [
+          "Store and state invariants requires exactly one self",
+          "passed"
+        ],
+        [
+          "Store and state invariants requires self to remain active",
+          "passed"
+        ],
+        [
+          "Store and state invariants subscribes and unsubscribes listeners",
+          "passed"
+        ]
+      ]
+    },
+    {
+      "name": "take-home-rules.test.ts",
+      "status": "passed",
+      "assertions": [
+        [
+          "2026 fixed rule package calculates progressive income tax at 0",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package calculates progressive income tax at 18000000",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package calculates progressive income tax at 1949000",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package calculates progressive income tax at 1950000",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package calculates progressive income tax at 3300000",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package calculates progressive income tax at 40000000",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package calculates progressive income tax at 6950000",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package calculates progressive income tax at 9000000",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package calculates salary income at 0",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package calculates salary income at 20000000",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package calculates salary income at 2190999",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package calculates salary income at 2191000",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package calculates salary income at 2193000",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package calculates salary income at 2196000",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package calculates salary income at 2200000",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package calculates salary income at 3600000",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package calculates salary income at 6600000",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package calculates salary income at 740999",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package calculates salary income at 741000",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package calculates salary income at 8500000",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package calculates Tokyo 2026 month-specific insurance rates",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package contains complete official-source metadata",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package does not complete the age-65 transition year without later care premiums",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package does not complete the age-75 transition year without later medical premiums",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package does not expose a partial automatic result at the age-70 pension boundary",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package does not infer a first-category care premium for people already aged 65 to 74",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package keeps a 65-to-74 manual plan incomplete while a required premium is missing",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package keeps a person below age 65 throughout 2026 in automatic calculation",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package keeps resident tax explicitly uncomputed",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package keeps unsupported social insurance distinct with a concrete condition",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package preserves a migrated legacy manual result",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package produces a deterministic manual-social golden result",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package recalculates both iDeCo paths across the final 100-yen boundary",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package rejects a missing grade even when both standard-remuneration arrays are shortened",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package rejects a modified standard-remuneration official identity",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package rejects an HTTPS source outside the official publisher domain",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package rejects an invalid effective basis",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package rejects incomplete prefecture coverage",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package rejects missing official source metadata",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package rejects modified standard-remuneration boundaries and values",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package rejects overlapping rule periods",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package requires actual monthly employment-insurance wages in annual mode",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package requires monthly remuneration evidence for annual-mode automatic insurance",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package resets the health standard-bonus cap at the April fiscal boundary",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package resolves the 40, 65, 70, and 75 age boundaries by statutory month",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package returns incomplete when manual social insurance has a missing field",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package returns missing-rule outside 2026",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package returns unsupported above 20 million yen",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package returns unsupported for 2025年末に65歳到達 in kyokai-auto mode",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package returns unsupported for 2026年初日に65歳到達 in kyokai-auto mode",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package returns unsupported for 66歳 in kyokai-auto mode",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package returns unsupported for 69歳 in kyokai-auto mode",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package returns unsupported for 70歳 in kyokai-auto mode",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package returns unsupported for 74歳 in kyokai-auto mode",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package returns unsupported for employment outside the confirmed scope",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package selects the basic deduction at 23500001",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package selects the basic deduction at 24000001",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package selects the basic deduction at 24500001",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package selects the basic deduction at 25000001",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package selects the basic deduction at 4890000",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package selects the basic deduction at 4890001",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package selects the basic deduction at 6550000",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package selects the basic deduction at 6550001",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package shows the iDeCo income-tax difference",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package starts care insurance in the month containing the day before age 40",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package treats annual salary as bonus-inclusive without double counting",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package uses a fully entered manual first-category care premium exactly once",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package uses month-specific employment wages, eligible bonuses, and statutory rounding",
+          "passed"
+        ],
+        [
+          "2026 fixed rule package validates every rule and all 47 prefectures",
+          "passed"
+        ]
+      ]
+    },
+    {
+      "name": "task-016.test.ts",
+      "status": "passed",
+      "assertions": [
+        [
+          "TASK-016 budget policy and funding context auto-resolves the unique complete target-year take-home",
+          "passed"
+        ],
+        [
+          "TASK-016 budget policy and funding context keeps the current funding selector isolated from future projection evaluators",
+          "passed"
+        ],
+        [
+          "TASK-016 budget policy and funding context rejects duplicate, conflicting, orphan and invalid policies",
+          "passed"
+        ],
+        [
+          "TASK-016 budget policy and funding context reports oversubscription and propagates unavailable contributions without mutation",
+          "passed"
+        ],
+        [
+          "TASK-016 budget policy and funding context switches policy atomically, preserves legacy bytes and is idempotent",
+          "passed"
+        ],
+        [
+          "TASK-016 payroll arithmetic enforces one active payroll per member and year",
+          "passed"
+        ],
+        [
+          "TASK-016 payroll arithmetic handles zero, representative and exact half-up overtime",
+          "passed"
+        ],
+        [
+          "TASK-016 payroll arithmetic rejects invalid time, cross-year bonus and unsafe arithmetic",
+          "passed"
+        ],
+        [
+          "TASK-016 payroll arithmetic uses custom time/rate, excludes allowance from basis and counts bonus once",
+          "passed"
+        ],
+        [
+          "TASK-016 payroll to take-home authority applies a linked iDeCo deduction after resolving payroll compensation",
+          "passed"
+        ],
+        [
+          "TASK-016 payroll to take-home authority auto-links the new-user workflow without copying derived values",
+          "passed"
+        ],
+        [
+          "TASK-016 payroll to take-home authority does not guess an automatic payroll source for zero or multiple matches",
+          "passed"
+        ],
+        [
+          "TASK-016 payroll to take-home authority fails closed for inactive, wrong-year or ambiguous payroll sources",
+          "passed"
+        ],
+        [
+          "TASK-016 payroll to take-home authority masks stale direct compensation and counts payroll bonus exactly once",
+          "passed"
+        ],
+        [
+          "TASK-016 payroll to take-home authority preserves direct mode and builds the exact transient monthly contract",
+          "passed"
+        ],
+        [
+          "TASK-016 payroll to take-home authority publishes no partial plan or automatic binding on persistence failure",
+          "passed"
+        ],
+        [
+          "TASK-016 payroll to take-home authority rejects multiple active bindings for one calculated take-home",
+          "passed"
+        ],
+        [
+          "TASK-016 payroll to take-home authority rejects unsupported active bindings and leaves 2027 gross-only downstream unavailable",
+          "passed"
+        ],
+        [
+          "TASK-016 payroll to take-home authority uses one supported-year authority while preserving 2027 gross payroll",
+          "passed"
+        ],
+        [
+          "TASK-016 schema and routes migrates frozen v7 losslessly, maps life-plan and adds only empty v8 arrays",
+          "passed"
+        ],
+        [
+          "TASK-016 schema and routes requires all v8 arrays and exposes the exact six canonical routes",
+          "passed"
+        ]
+      ]
+    },
+    {
+      "name": "task-017.test.ts",
+      "status": "passed",
+      "assertions": [
+        [
+          "TASK-017 annual bonus compatibility adapter keeps zero records empty and creates one current-date record for nonzero",
+          "passed"
+        ],
+        [
+          "TASK-017 annual bonus compatibility adapter preserves unchanged arrays and changes only grossYen for one record",
+          "passed"
+        ],
+        [
+          "TASK-017 annual bonus compatibility adapter requires confirmation for multiple records and flattens only after approval",
+          "passed"
+        ],
+        [
+          "TASK-017 fixed-point practical-income calculation calculates the 7,200-yen example and exact half-up boundary",
+          "passed"
+        ],
+        [
+          "TASK-017 fixed-point practical-income calculation keeps incomplete values unavailable, rejects invalid values, and preserves deficits",
+          "passed"
+        ],
+        [
+          "TASK-017 fixed-point practical-income calculation keeps statutory Payroll and linked Take-home authority unchanged on fuel-only edits",
+          "passed"
+        ],
+        [
+          "TASK-017 schema v9 commuting-fuel persistence fails closed on corrupt current v10 instead of falling back to valid v8",
+          "passed"
+        ],
+        [
+          "TASK-017 schema v9 commuting-fuel persistence loads v8 from its frozen key, preserves bytes, and round-trips current export/import",
+          "passed"
+        ],
+        [
+          "TASK-017 schema v9 commuting-fuel persistence migrates v8 by adding only null commuting-fuel inputs to each payroll plan",
+          "passed"
+        ],
+        [
+          "TASK-017 self/current-year payroll resolution adds a missing current plan without modifying partner, past-year, or bindings",
+          "passed"
+        ],
+        [
+          "TASK-017 self/current-year payroll resolution filters to self/current year before selected, active, and first priority",
+          "passed"
+        ]
+      ]
+    },
+    {
+      "name": "task-018.test.ts",
+      "status": "passed",
+      "assertions": [
+        [
+          "TASK-018 commuting allowance authority ignores stale monthly compatibility bytes in car-daily and none",
+          "passed"
+        ],
+        [
+          "TASK-018 commuting allowance authority keeps statutory Payroll available when car fuel details are incomplete",
+          "passed"
+        ],
+        [
+          "TASK-018 commuting allowance authority preserves saved car values through OFF and re-ON state updates",
+          "passed"
+        ],
+        [
+          "TASK-018 commuting allowance authority rejects car-daily without workdays while accepting zero workdays",
+          "passed"
+        ],
+        [
+          "TASK-018 commuting allowance authority short-circuits car OFF to exact zero for 'complete fuel'",
+          "passed"
+        ],
+        [
+          "TASK-018 commuting allowance authority short-circuits car OFF to exact zero for 'incomplete fuel'",
+          "passed"
+        ],
+        [
+          "TASK-018 commuting allowance authority uses BigInt half-up for workdaysTenths=0 and daily=800",
+          "passed"
+        ],
+        [
+          "TASK-018 commuting allowance authority uses BigInt half-up for workdaysTenths=200 and daily=800",
+          "passed"
+        ],
+        [
+          "TASK-018 commuting allowance authority uses BigInt half-up for workdaysTenths=205 and daily=800",
+          "passed"
+        ],
+        [
+          "TASK-018 commuting allowance authority uses BigInt half-up for workdaysTenths=5 and daily=1",
+          "passed"
+        ],
+        [
+          "TASK-018 linked Take-home and UI adoption guards keeps gasoline out of Payroll and linked Take-home authority",
+          "passed"
+        ],
+        [
+          "TASK-018 linked Take-home and UI adoption guards links only the effective car-daily commuting allowance",
+          "passed"
+        ],
+        [
+          "TASK-018 linked Take-home and UI adoption guards links only the effective none commuting allowance",
+          "passed"
+        ],
+        [
+          "TASK-018 linked Take-home and UI adoption guards preserves untouched legacy mode and adopts only explicit checkbox state",
+          "passed"
+        ],
+        [
+          "TASK-018 schema v10 migration and storage fails closed on corrupt v10 and does not fall back to valid v9",
+          "passed"
+        ],
+        [
+          "TASK-018 schema v10 migration and storage loads the frozen v9 key without changing its bytes",
+          "passed"
+        ],
+        [
+          "TASK-018 schema v10 migration and storage preserves exact v9 Payroll, practical, and linked Take-home results for 'complete fuel'",
+          "passed"
+        ],
+        [
+          "TASK-018 schema v10 migration and storage preserves exact v9 Payroll, practical, and linked Take-home results for 'incomplete fuel'",
+          "passed"
+        ],
+        [
+          "TASK-018 schema v10 migration and storage round-trips v10 OFF-state values through export/import",
+          "passed"
+        ]
+      ]
+    },
+    {
+      "name": "task-019-domain.test.ts",
+      "status": "passed",
+      "assertions": [
+        [
+          "TASK-019 current Take-home domain applies only a matching resident-tax manual year and preserves false conditions",
+          "passed"
+        ],
+        [
+          "TASK-019 current Take-home domain does not publish either side when atomic preview persistence fails",
+          "passed"
+        ],
+        [
+          "TASK-019 current Take-home domain does not repair stale bindings or replace disabled current-year plans",
+          "passed"
+        ],
+        [
+          "TASK-019 current Take-home domain fails closed for unsupported reference years before preview creation",
+          "passed"
+        ],
+        [
+          "TASK-019 current Take-home domain keeps a current-year explicit unbound plan direct across repeated resolution",
+          "passed"
+        ],
+        [
+          "TASK-019 current Take-home domain keeps active legacy manual authority and bytes instead of replacing it",
+          "passed"
+        ],
+        [
+          "TASK-019 current Take-home domain keeps preview employment and residence fallbacks transient and visible",
+          "passed"
+        ],
+        [
+          "TASK-019 current Take-home domain keeps repeated previews and Payroll practical inputs out of persisted/statutory state",
+          "passed"
+        ],
+        [
+          "TASK-019 current Take-home domain persists the first preview as one plan-plus-binding transition",
+          "passed"
+        ],
+        [
+          "TASK-019 current Take-home domain preserves existing false employment conditions instead of estimate-overriding them",
+          "passed"
+        ],
+        [
+          "TASK-019 current Take-home domain rejects unsafe resident-tax inputs and keeps the annualized bonus average exact",
+          "passed"
+        ],
+        [
+          "TASK-019 current Take-home domain requires one unique current-year Payroll source without guessing or writing",
+          "passed"
+        ],
+        [
+          "TASK-019 current Take-home domain resolves a Payroll-backed current-year preview without writing state",
+          "passed"
+        ],
+        [
+          "TASK-019 current Take-home domain uses the current-year manual resident tax only when its year matches",
+          "passed"
+        ]
+      ]
+    },
+    {
+      "name": "task-019-explicit-link.test.ts",
+      "status": "passed",
+      "assertions": [
+        [
+          "TASK-019 explicit Budget income links applies the same current-context validation through link-budget-income-to-take-home-plan",
+          "passed"
+        ],
+        [
+          "TASK-019 explicit Budget income links keeps an out-of-current-year calculated source on strict unsupported semantics",
+          "passed"
+        ],
+        [
+          "TASK-019 explicit Budget income links keeps stale-year manual resident tax out of Budget and uses the same context average",
+          "passed"
+        ],
+        [
+          "TASK-019 explicit Budget income links keeps the existing strict partner path linkable",
+          "passed"
+        ],
+        [
+          "TASK-019 explicit Budget income links keeps the legacy-manual path on its existing strict value",
+          "passed"
+        ],
+        [
+          "TASK-019 explicit Budget income links links an estimate-dependent unsupported resident-tax plan via the current context",
+          "passed"
+        ],
+        [
+          "TASK-019 explicit Budget income links uses the estimate after resident-tax manual mode is turned off, then permits unlink/deactivate/delete",
+          "passed"
+        ]
+      ]
+    },
+    {
+      "name": "task-019-resident-tax-rule-year.test.ts",
+      "status": "passed",
+      "assertions": [
+        [
+          "TASK-019 resident-tax salary rule year keeps the bounded 2025 rule continuous at the official bands",
+          "passed"
+        ],
+        [
+          "TASK-019 resident-tax salary rule year keeps the existing 2026 salary-income conversion unchanged",
+          "passed"
+        ],
+        [
+          "TASK-019 resident-tax salary rule year uses the 2025 salary-income deduction for the 2026 cash-year estimate",
+          "passed"
+        ]
+      ]
+    },
+    {
+      "name": "task-019-ui.test.ts",
+      "status": "passed",
+      "assertions": [
+        [
+          "TASK-019 compact Take-home UI contract keeps statutory Payroll amounts visible and practical income outside the tax source",
+          "passed"
+        ],
+        [
+          "TASK-019 compact Take-home UI contract keeps technical controls collapsed and checkbox/layout CSS scoped",
+          "passed"
+        ],
+        [
+          "TASK-019 compact Take-home UI contract requires explicit one-time confirmation before atomic preview persistence",
+          "passed"
+        ],
+        [
+          "TASK-019 compact Take-home UI contract shows only the three primary KPIs with the annualized-average disclosure",
+          "passed"
+        ],
+        [
+          "TASK-019 compact Take-home UI contract uses an automatic self/current-year context and a two-column work layout",
+          "passed"
+        ]
+      ]
+    }
+  ]
+}
