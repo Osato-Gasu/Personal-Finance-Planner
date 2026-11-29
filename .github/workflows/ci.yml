@@ -41,9 +41,10 @@ jobs:
       - name: Test Shared2 bootstrap smoke (PowerShell 7)
         shell: pwsh
         run: ./tools/test-shared2-bootstrap-smoke.ps1 -LocalBootstrap
-      - name: Test SharedSync contract (PowerShell 7)
+      # Use the same shell in a separate process so only the harness result reaches the step.
+      - name: Test SharedSync contract and step exit (PowerShell 7)
         shell: pwsh
-        run: ./tools/test-shared-sync-contract.ps1
+        run: "& (Get-Process -Id $PID).Path -NoProfile -NonInteractive -File ./tools/test-shared-sync-step-exit.ps1"
       - name: Validate governance (PowerShell 5.1)
         shell: powershell
         run: ./tools/validate-ai-governance.ps1
@@ -53,9 +54,9 @@ jobs:
       - name: Test Shared2 bootstrap smoke (PowerShell 5.1)
         shell: powershell
         run: ./tools/test-shared2-bootstrap-smoke.ps1 -LocalBootstrap
-      - name: Test SharedSync contract (PowerShell 5.1)
+      - name: Test SharedSync contract and step exit (PowerShell 5.1)
         shell: powershell
-        run: ./tools/test-shared-sync-contract.ps1
+        run: "& (Get-Process -Id $PID).Path -NoProfile -NonInteractive -File ./tools/test-shared-sync-step-exit.ps1"
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
