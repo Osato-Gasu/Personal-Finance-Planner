@@ -31,6 +31,8 @@ $cases = @(
     ,@(0, $old, [regex]::Unescape($current), 'current entry has an invalid section for existing TASK/Shared route')
     ,@(0, $current, [regex]::Unescape($old), 'current entry has an invalid section for current Project conditions')
     ,@(0, $current, [regex]::Unescape('\u30ed\u30fc\u30ab\u30ebcodex\u306e\u65b0\u898f\u958b\u767a'), 'current entry has an invalid section for current Project conditions')
+    ,@(0, '(?m)^4\. [^\r\n]+', ('$0' + [Environment]::NewLine + '5. [Old route](docs/ai/PROJECT.md#' + [regex]::Unescape('\u30ed\u30fc\u30ab\u30ebcodex\u306e\u65b0\u898f\u958b\u767a') + ')'), 'current entry requires exactly steps 1 through 4 in order')
+    ,@(0, '\u8aad\u307f\u53d6\u308a\u306b\u9650\u308b\u3002', [regex]::Unescape('\u8aad\u307f\u53d6\u308a\u306b\u9650\u308b\u5fc5\u8981\u306f\u306a\u3044\u3002'), 'current entry omits new common workflow route')
     ,@(0, '\u8a18\u9332\u3057\u305f\u7248\u30fb\u62c5\u5f53\u30fb\u8a31\u53ef\u3092\u7167\u5408\u3059\u308b', '', 'current entry omits recorded TASK route')
     ,@(0, '\]\(docs/ai/PROJECT\.md\)', '](docs/ai/OTHER.md)', 'current entry omits Project owner')
     ,@(0, '\]\(docs/product/\)', '](docs/ai/)', 'current entry omits product owner')

@@ -92,10 +92,10 @@ function Assert-CurrentBootstrap([string]$Agents, [string]$Project, [switch]$Loc
             @{ Step = '2'; Target = 'docs/ai/PROJECT.md#'; Name = 'existing TASK/Shared route'; Heading = '^\u65E2\u5B58TASK\u3068Shared\u306E\u7D4C\u8DEF$' }
             @{ Step = '4'; Target = 'docs/ai/PROJECT.md#'; Name = 'current Project conditions'; Heading = '^\u65B0\u898F\u958B\u767A\uff08ai-dev-workflow\uff09$' }
         )
-        # Keep route selection and the fail-closed rules in their own numbered steps.
-        for ($step = 1; $step -le 4; $step++) {
-            Assert-Smoke ([regex]::Matches($Agents, "(?m)^$step\.[ \t]+").Count -eq 1) "current entry requires one step $step"
-        }
+        # Reject extra or reordered entry steps, including a second route after step 4.
+        $steps = @([regex]::Matches($Agents, '(?m)^[ \t]*(?<marker>[0-9]+[.)])[ \t]+') |
+            ForEach-Object { $_.Groups['marker'].Value })
+        Assert-Smoke (($steps -join '|') -ceq '1.|2.|3.|4.') 'current entry requires exactly steps 1 through 4 in order'
         foreach ($rule in @(
             @{ Step = '2'; Name = 'recorded TASK route'; Terms = @(
                 '\u56fa\u5b9a\u6e08\u307f\u30fb\u7740\u624b\u6e08\u307f\u30fb\u7d4c\u8def\u3092\u8a18\u9332\u6e08\u307f\u306e TASK \u3068\u5408\u610f\u6e08\u307f\u306e\u4f8b\u5916'
@@ -108,14 +108,14 @@ function Assert-CurrentBootstrap([string]$Agents, [string]$Project, [switch]$Loc
                 '\u305d\u308c\u3089\u306b\u8a72\u5f53\u3057\u306a\u3044\u91cd\u8907\u306e\u306a\u3044\u65b0\u898f\u4f5c\u696d'
                 '\u4ed5\u69d8\u672a\u56fa\u5b9a\u30fb\u5b9f\u88c5\u3084\u8a66\u4f5c\u304c\u672a\u7740\u624b\u30fb\u9069\u7528\u7d4c\u8def\u672a\u78ba\u5b9a\u306e DRAFT \u306b '
                 '\[Osato-Gasu/ai-dev-workflow\]\(https://github\.com/Osato-Gasu/ai-dev-workflow\) \u3092\u76f4\u63a5\u9069\u7528\u3059\u308b'
-                '\u65e2\u5b58\u4f5c\u696d\u304b\u65b0\u898f\u304b\u3092\u78ba\u304b\u3081\u3089\u308c\u306a\u3044\u5834\u5408\u306f\u8aad\u307f\u53d6\u308a\u306b\u9650\u308b'
+                '\u65e2\u5b58\u4f5c\u696d\u304b\u65b0\u898f\u304b\u3092\u78ba\u304b\u3081\u3089\u308c\u306a\u3044\u5834\u5408\u306f\u8aad\u307f\u53d6\u308a\u306b\u9650\u308b\u3002[ \t]*\z'
             ) }
             @{ Step = '3'; Name = 'same-SHA common rules read'; Terms = @(
                 '\u30ea\u30e2\u30fc\u30c8 `main` \u306e\u5b8c\u5168 SHA'
                 '\u540c\u4e00\u30b3\u30df\u30c3\u30c8\u306e `AGENTS\.md` \u3068 `RULES\.md` \u3092\u8aad\u307f'
                 '\u9069\u7528\u7248\u3068\u6700\u65b0\u306e\u8aad\u53d6\u7248\u306f\u533a\u5225'
-                '\u6700\u65b0\u306e\u4e21\u6587\u66f8\u3092\u7167\u5408\u3067\u304d\u306a\u3044\u9593\u306f\u8aad\u307f\u53d6\u308a\u306b\u9650\u308a'
-                '\u53e4\u3044\u30ed\u30fc\u30ab\u30eb\u5199\u3057\u3084\u65e7 Shared \u306b\u5207\u308a\u66ff\u3048\u306a\u3044'
+                '\u6700\u65b0\u306e\u4e21\u6587\u66f8\u3092\u7167\u5408\u3067\u304d\u306a\u3044\u9593\u306f\u8aad\u307f\u53d6\u308a\u306b\u9650\u308a\u3001'
+                '\u53e4\u3044\u30ed\u30fc\u30ab\u30eb\u5199\u3057\u3084\u65e7 Shared \u306b\u5207\u308a\u66ff\u3048\u306a\u3044\u3002[ \t]*\z'
             ) }
         )) {
             $line = [regex]::Match($Agents, ('(?m)^' + $rule.Step + '\.[ \t]+[^\r\n]+')).Value
@@ -133,8 +133,8 @@ function Assert-CurrentBootstrap([string]$Agents, [string]$Project, [switch]$Loc
         $target = [regex]::Escape($route.Target)
         # The two Project section links must point to different, existing headings.
         $fragment = if ($route.Target.EndsWith('#')) { '(?<fragment>[^)]+)' } else { '' }
-        $line = [regex]::Match($Agents, ('(?m)^' + $route.Step + '\.[ \t]+[^\r\n]+')).Value
         if ($LocalEntry -and $fragment) {
+            $line = [regex]::Match($Agents, ('(?m)^' + $route.Step + '\.[ \t]+[^\r\n]+')).Value
             Assert-Smoke ([regex]::Matches($line, '\]\(docs/ai/PROJECT\.md#[^)]+\)').Count -eq 1) ('current entry requires one section link for ' + $route.Name)
         }
         $match = [regex]::Match($Agents, ('(?m)^' + $route.Step + '\.[ \t]+[^\r\n]*\]\(' + $target + $fragment + '\)'))
