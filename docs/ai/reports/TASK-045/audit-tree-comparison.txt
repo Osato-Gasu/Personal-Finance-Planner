@@ -1,0 +1,49 @@
+{
+  "treeChanges": [
+    "vite / postcss / source-map-js"
+  ],
+  "effectsChanges": [
+    {
+      "name": "@typescript-eslint/type-utils",
+      "before": [],
+      "after": [
+        "@typescript-eslint/eslint-plugin"
+      ]
+    },
+    {
+      "name": "@typescript-eslint/utils",
+      "before": [
+        "@typescript-eslint/eslint-plugin",
+        "typescript-eslint"
+      ],
+      "after": [
+        "typescript-eslint"
+      ]
+    }
+  ],
+  "removed": "https://github.com/advisories/GHSA-68fv-2mgg-jv7q",
+  "baseline": {
+    "info": 0,
+    "low": 0,
+    "moderate": 11,
+    "high": 2,
+    "critical": 0,
+    "total": 13
+  },
+  "candidate": {
+    "info": 0,
+    "low": 0,
+    "moderate": 11,
+    "high": 1,
+    "critical": 0,
+    "total": 12
+  },
+  "unchangedIndividualAdvisories": [
+    "https://github.com/advisories/GHSA-6j4f-fj2g-mc7p",
+    "https://github.com/advisories/GHSA-82fw-gwwq-j7x9",
+    "https://github.com/advisories/GHSA-g3hv-75wg-m249",
+    "https://github.com/advisories/GHSA-q2hr-2g5m-vwhr",
+    "https://github.com/advisories/GHSA-qhr7-859c-m2p7",
+    "https://github.com/advisories/GHSA-qxg6-89mg-rqv8"
+  ]
+}

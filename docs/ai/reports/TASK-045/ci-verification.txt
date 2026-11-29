@@ -1,0 +1,48 @@
+workflow=ci.yml
+ref=main
+candidate_sha=0640ee46266f1e781955e683f337979104449778
+attempt=1
+Run API: id=46269303385, head_sha=0640ee46266f1e781955e683f337979104449778, head_branch=main, event=workflow_dispatch, attempt=1, conclusion=success
+Job API: id=141366363560, conclusion=success, started=11/29/2026 13:47:22, completed=11/29/2026 13:56:20
+
+1 Set up job: completed/success
+2 Run actions/checkout@v5: completed/success
+3 Exact candidate SHA guard: completed/success
+4 Validate TASK-001 candidate boundary: completed/skipped
+5 Validate governance (PowerShell 7): completed/success
+6 Test governance contract (PowerShell 7): completed/success
+7 Test Shared2 bootstrap smoke (PowerShell 7): completed/success
+8 Test SharedSync contract and step exit (PowerShell 7): completed/success
+9 Validate governance (PowerShell 5.1): completed/success
+10 Test governance contract (PowerShell 5.1): completed/success
+11 Test Shared2 bootstrap smoke (PowerShell 5.1): completed/success
+12 Test SharedSync contract and step exit (PowerShell 5.1): completed/success
+13 Run actions/setup-node@v5: completed/success
+14 Install dependencies: completed/success
+15 Typecheck: completed/success
+16 Lint: completed/success
+17 Check formatting: completed/success
+18 Test: completed/success
+19 Validate fixed 2026 rule package: completed/success
+20 Validate adult NISA rule package and state safety: completed/success
+21 Validate iDeCo rule package, linked tax source, and state safety: completed/success
+22 Validate integrated overview source selection and state safety: completed/success
+23 Build: completed/success
+24 Verify committed root launcher freshness: completed/success
+25 Test completion automation (PowerShell 7): completed/success
+26 Test completion automation (PowerShell 5.1): completed/success
+27 Test standalone file build: completed/success
+53 Post Run actions/setup-node@v5: completed/success
+54 Post Run actions/checkout@v5: completed/success
+55 Complete job: completed/success
+
+Selected GitHub Actions job log excerpts:
+2026-11-29T13:47:32.7619723Z 0640ee46266f1e781955e683f337979104449778
+2026-11-29T13:47:33.1113263Z 0640ee46266f1e781955e683f337979104449778
+2026-11-29T13:47:33.2497297Z   CANDIDATE_SHA: 0640ee46266f1e781955e683f337979104449778
+2026-11-29T13:48:57.0313581Z SharedSync contract tests passed: 59 checks.
+2026-11-29T13:50:27.3237838Z SharedSync contract tests passed: 59 checks.
+2026-11-29T13:50:34.6499048Z node: v24.22.3
+2026-11-29T13:52:16.0352873Z launcher freshness: PASS (322281 bytes)
+2026-11-29T13:56:12.3425510Z TASK-037 file handoff and real-download restore passed: channel=msedge, browser=158.0.4370.33, backup-sha256=0795e8216fce0e0558c954128776a4307224012ecdf4c8f715ea59e9345c8f09, automatic-backup-sha256=acd9f5e2606a464719cf796a8da277cf7a863d5095b95b0cc471a0a05136246d.
+2026-11-29T13:56:12.3440072Z Portable file:// browser test passed: channel=msedge, checks=TASK019-transient-no-write-confirm-cancel-atomic-persist-reload-explicit-link-manual-off-safe-unlink-plus-TASK018-TASK017-TASK016-regressions, routes=6, payrollContext=self-current-year, payrollPrimaryResults=3, task019CurrentContext=passed, task019AutomaticPayrollBinding=passed, task019ExplicitLink=passed, task019BudgetAndOverviewDownstream=passed, task019Viewport=360px, unsupportedYear2027=zero-write, unsupportedBindingImport=blocked, userOverride=passed, compactChoices=5, legacyNames=lossless-explicit-edit, localStorage=preserved, runtimeRequests=0, consoleErrors=0, pageErrors=0.
