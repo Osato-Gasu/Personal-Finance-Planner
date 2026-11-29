@@ -3,7 +3,7 @@ schema: 1
 id: TASK-042
 title: Vite 8.2系のセキュリティ保守更新
 kind: chore
-status: REVIEW
+status: DONE
 mode: strict
 risk: high
 owner: ローカルCodex（単独実装・進行）
@@ -12,7 +12,7 @@ touches_paths: ["package.json", "package-lock.json", "Personal-Finance-Planner.h
 verification: PASS
 runtime: PASS
 ci: NOT_REQUESTED
-next_action: 試験済み候補の独立実装レビューとMain統合
+next_action: なし。残存監査項目は別TASK候補
 shared:
 ---
 
@@ -40,3 +40,12 @@ shared:
 ## 証拠
 
 [選定・監査比較・隔離検査](../reports/TASK-042/REPORT.md)を参照。
+
+## 完了
+
+- [実装PR #33](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/33) で通常マージ。試験・レビュー済み候補は `d2d0bfbe497eac254a8bf7fb0e40d9600852c599`、tree `29fe4ee3c8d3387805d088b97a04d30b7dc76ebe`。同一候補の独立実装レビュー第1回は **APPROVED**。必須指摘・緩和なし。レビュー担当は候補とリモート枝、依存閉包、一次資料・残存警告、HTML差分と検査ログを読み取り専用で照合し、再ビルド・ブラウザー・CIは起動していない。
+- 任意指摘1件を採用。Vitestの残存レコードが波及だけでなく、`GHSA-82fw-gwwq-j7x9` に直接にも該当する点を報告に明記した。件数、製品・依存・生成物、候補およびレビュー判定は不変。監査の実測JSONを優先しており、既存TASKは書き換えていない。
+- 実装統合Mainは `386728925de32e53e0fa543fa0672096897e29bc`。親 `6eaf9da3c1ddbdb1e1f04427cd82da67e896e1f1` と候補SHA、および候補と同一のtreeを確認した。統合SHAで `npm ci --no-audit`、Project merge_check（単体610件）、両PowerShellの統制検査・Windows Edge/Chromeの隔離portableとJSON保存・復元回帰を再実行し、すべてPASS。前後の完全SHA・tree・検査は[候補・統合後の証跡](../reports/TASK-042/integration-verification.txt)を参照。
+- Vite 8.2.6、lockfile blob `dc18028fe01f0a470d69a12d01ebc46e4e96187b`。root HTMLは322,281 bytesで、Git blob `5f48d263c1f9a155ce12fb7bf6b9c50d49875b02`、SHA-256 `f15628e98439d4e591421a73d6b5c64d720064213684db3651b82582779e0182`。再生成したdistとバイト一致。統合SHAのnpm監査JSONは候補と完全一致し、13項目（高2、中11）、個別告知7件。製品ソース、保存・計算仕様、試験、CI定義、規定文書、移行側TASKは不変。
+- 対象SHA `d2d0bfb`（候補）と `3867289`（統合）でProjectが求める実機確認は隔離 `file://` の合成データ試験として実施。通常プロファイルでの正式起動、本人の手動試用、実データの操作は不要で実施していない。両SHAは手動CI推奨パスに該当するが、ローカルの必須確認は完了。dispatchは別許可が必要で未実施、同一SHAのGovernance CI実行は双方0件でPASS扱いにしていない。
+- この完了記録は文書だけの通常PRで同期し、別の製品更新や再dispatchは行わない。記録がMainから辿れ、製品差分がないことを確認してから、本件専用のworktree・枝・一時証跡だけを整理する。

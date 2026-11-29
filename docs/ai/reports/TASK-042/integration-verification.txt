@@ -1,0 +1,48 @@
+Candidate:
+subject=d2d0bfbe497eac254a8bf7fb0e40d9600852c599
+tree=29fe4ee3c8d3387805d088b97a04d30b7dc76ebe
+started=2026-11-29T21:43:53.3010125+09:00
+install PASS
+typecheck PASS
+lint PASS
+format-check PASS
+test PASS
+verify-launcher PASS
+governance-7 PASS
+governance-51 PASS
+portable-msedge PASS
+TASK-037 file handoff and real-download restore passed: channel=msedge, browser=158.0.4370.45, backup-sha256=e973c2ebd68ef323c86ef83753c5e5f391baaf34390ab0bd329ace19c8aa7cb4, automatic-backup-sha256=f2b0c7bfe425e10c83fe685d18a6d0b5b08698db2d0b74532de62519136db6bf.
+Portable file:// browser test passed: channel=msedge, checks=TASK019-transient-no-write-confirm-cancel-atomic-persist-reload-explicit-link-manual-off-safe-unlink-plus-TASK018-TASK017-TASK016-regressions, routes=6, payrollContext=self-current-year, payrollPrimaryResults=3, task019CurrentContext=passed, task019AutomaticPayrollBinding=passed, task019ExplicitLink=passed, task019BudgetAndOverviewDownstream=passed, task019Viewport=360px, unsupportedYear2027=zero-write, unsupportedBindingImport=blocked, userOverride=passed, compactChoices=5, legacyNames=lossless-explicit-edit, localStorage=preserved, runtimeRequests=0, consoleErrors=0, pageErrors=0.
+portable-chrome PASS
+TASK-037 file handoff and real-download restore passed: channel=chrome, browser=158.0.8127.38, backup-sha256=c57e23c1a22a44f107ee51874c0c47eeb9df7979c7c59f132ba670040fe40dab, automatic-backup-sha256=f944c3126986e758ac4af1fb596d0d64b5e89946dda9beb8b74aae88b48d9cc4.
+Portable file:// browser test passed: channel=chrome, checks=TASK019-transient-no-write-confirm-cancel-atomic-persist-reload-explicit-link-manual-off-safe-unlink-plus-TASK018-TASK017-TASK016-regressions, routes=6, payrollContext=self-current-year, payrollPrimaryResults=3, task019CurrentContext=passed, task019AutomaticPayrollBinding=passed, task019ExplicitLink=passed, task019BudgetAndOverviewDownstream=passed, task019Viewport=360px, unsupportedYear2027=zero-write, unsupportedBindingImport=blocked, userOverride=passed, compactChoices=5, legacyNames=lossless-explicit-edit, localStorage=preserved, runtimeRequests=0, consoleErrors=0, pageErrors=0.
+diff-check PASS
+launcher=f15628e98439d4e591421a73d6b5c64d720064213684db3651b82582779e0182
+lockfile=12d410ef19b831f43f6bce0c88d46d0c4154fad49184100c06e33a135b9f245d
+worktree clean
+finished=2026-11-29T21:45:20.4060361+09:00
+
+Merged Main:
+subject=386728925de32e53e0fa543fa0672096897e29bc
+tree=29fe4ee3c8d3387805d088b97a04d30b7dc76ebe
+started=2026-11-29T21:49:39.8881530+09:00
+install PASS
+typecheck PASS
+lint PASS
+format-check PASS
+test PASS
+verify-launcher PASS
+governance-7 PASS
+governance-51 PASS
+portable-msedge PASS
+TASK-037 file handoff and real-download restore passed: channel=msedge, browser=158.0.4370.45, backup-sha256=a6d52e7f09c5d326990e62f683aa8e69f08da6aca9878a16194f352ca2cfc35c, automatic-backup-sha256=39fb9f955f80b88c5fe85c9255202faf387ae4d61c3a4aae4bd6801373cf4074.
+Portable file:// browser test passed: channel=msedge, checks=TASK019-transient-no-write-confirm-cancel-atomic-persist-reload-explicit-link-manual-off-safe-unlink-plus-TASK018-TASK017-TASK016-regressions, routes=6, payrollContext=self-current-year, payrollPrimaryResults=3, task019CurrentContext=passed, task019AutomaticPayrollBinding=passed, task019ExplicitLink=passed, task019BudgetAndOverviewDownstream=passed, task019Viewport=360px, unsupportedYear2027=zero-write, unsupportedBindingImport=blocked, userOverride=passed, compactChoices=5, legacyNames=lossless-explicit-edit, localStorage=preserved, runtimeRequests=0, consoleErrors=0, pageErrors=0.
+portable-chrome PASS
+TASK-037 file handoff and real-download restore passed: channel=chrome, browser=158.0.8127.38, backup-sha256=756304fc7c628860f51733c228c7fe9657b19988bb92497d137fefbdd10565e1, automatic-backup-sha256=d185d1c99bc4c0c9b80f096549573511989dc1c947ff4944b5ca29fe7778a5bd.
+Portable file:// browser test passed: channel=chrome, checks=TASK019-transient-no-write-confirm-cancel-atomic-persist-reload-explicit-link-manual-off-safe-unlink-plus-TASK018-TASK017-TASK016-regressions, routes=6, payrollContext=self-current-year, payrollPrimaryResults=3, task019CurrentContext=passed, task019AutomaticPayrollBinding=passed, task019ExplicitLink=passed, task019BudgetAndOverviewDownstream=passed, task019Viewport=360px, unsupportedYear2027=zero-write, unsupportedBindingImport=blocked, userOverride=passed, compactChoices=5, legacyNames=lossless-explicit-edit, localStorage=preserved, runtimeRequests=0, consoleErrors=0, pageErrors=0.
+diff-check PASS
+launcher=f15628e98439d4e591421a73d6b5c64d720064213684db3651b82582779e0182
+lockfile=12d410ef19b831f43f6bce0c88d46d0c4154fad49184100c06e33a135b9f245d
+worktree clean
+finished=2026-11-29T21:51:03.6443090+09:00
+Main audit: identical to candidate JSON; 13 entries (moderate 11, high 2).
