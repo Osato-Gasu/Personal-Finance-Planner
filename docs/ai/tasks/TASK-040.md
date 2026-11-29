@@ -74,4 +74,4 @@ shared:
 - 文書検査: `tools/validate-ai-governance.ps1` をPowerShell 7.7.0とWindows PowerShell 5.1の両方でPASS。
 - 非該当の記録: 正式な製品起動・ブラウザー試用・手動CIは、記録だけの変更のため未実施（非該当）。`npm audit fix`・版更新・攻撃再現・実プロファイル・実データ・CI dispatch・公開は禁止のため未実施。製品・root HTML・依存・試験・CI・固定文書・既存TASK・固定参照は無変更（差分検査で確認）。
 - 修正要否: 製品の緊急修正は不要（配布影響0件）。依存更新は別TASKで着手時にレビュー要否を再判定する。推奨順と未確認は[報告](../reports/TASK-040/REPORT.md)に記録。
-- 本TASK記録と報告・証拠を文書だけの通常PRでMainに統合する。統合後、Mainの本TASK記録から報告へ辿れることを確認し、本TASKの専用作業領域（worktreeとローカル枝 `local/TASK-040`）だけを片付ける。リモートの作業枝は既存TASKの前例どおり保持する。
+- 本TASK記録と報告・証拠を文書だけの通常PR [#30](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/30) でMainに統合する。統合後、Mainの本TASK記録から報告へ辿れることを確認し、本TASKの専用作業領域（worktreeとローカル枝 `local/TASK-040`）だけを片付ける。リモートの作業枝は既存TASKの前例どおり保持する。
