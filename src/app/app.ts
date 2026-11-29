@@ -8,6 +8,12 @@ import { Store } from "./store";
 import { createInitialState, type RouteId } from "../domain/state";
 import { StorageRepository } from "../data/storage-repository";
 import {
+  FileStorage,
+  fileLocation,
+  fileWriteGate,
+  type WriteGate,
+} from "../data/file-storage";
+import {
   createBudgetRenderer,
   type EntityIdFactory,
 } from "../modules/budget/budget-view";
@@ -67,40 +73,147 @@ function browserDownload(
   };
 }
 
+interface AppOptions {
+  createId?: EntityIdFactory;
+  getReferenceDate?: () => string;
+  getNow?: () => string;
+  downloadBackup?: BackupDownload;
+}
+
 export function startApp(
   browserWindow: Window,
   document: Document,
-  options: {
-    createId?: EntityIdFactory;
-    getReferenceDate?: () => string;
-    getNow?: () => string;
-    downloadBackup?: BackupDownload;
-  } = {},
+  options: AppOptions = {},
 ): () => void {
   const root = document.querySelector<HTMLElement>("#app");
   if (!root) throw new Error("app root is missing");
-  const repository = new StorageRepository(browserWindow.localStorage);
-  let initialState;
-  try {
-    initialState = repository.load() ?? createInitialState();
-  } catch (error) {
-    const shell = element(document, "div");
-    shell.className = "app-shell fatal-error";
-    shell.append(element(document, "h1", "暮らしと資産プランナー"));
-    const alert = element(
-      document,
-      "p",
-      `保存データを読み込めません。既存データは変更していません。${
-        error instanceof Error ? ` ${error.message}` : ""
-      }`,
-    );
-    alert.setAttribute("role", "alert");
-    shell.append(alert);
-    root.replaceChildren(shell);
-    return () => undefined;
-  }
+  let stop = (): void => undefined;
+  const mount = (skipLegacy = false): void => {
+    try {
+      const storage = browserWindow.localStorage;
+      const href = browserWindow.location.href;
+      const file =
+        browserWindow.location.protocol === "file:"
+          ? new FileStorage(storage, href)
+          : null;
+      const repository = new StorageRepository(file ?? storage);
+      const gate = file
+        ? fileWriteGate(browserWindow.navigator.locks)
+        : undefined;
+      const offers = skipLegacy ? [] : (file?.legacyOffers() ?? []);
+      if (file && gate && offers.length > 0) {
+        const shell = element(document, "div");
+        shell.className = "app-shell";
+        const main = element(document, "main");
+        main.append(
+          element(document, "h1", "暮らしと資産プランナー"),
+          element(document, "h2", "旧データの引き継ぎ"),
+          element(
+            document,
+            "p",
+            "旧データの元の場所は確認できません。ほかのタブで旧版を編集中の場合は閉じてから、引き継ぎ先を確認してください。",
+          ),
+          element(document, "p", fileLocation(href).href),
+        );
+        const confirm = element(document, "button", "この場所に引き継ぐ");
+        const source = element(document, "select");
+        if (offers.length > 1) {
+          const label = element(document, "label", "引き継ぐ旧保存");
+          for (const [index, item] of offers.entries()) {
+            const option = element(
+              document,
+              "option",
+              `旧保存 ${item.key.split(":").at(-1) ?? ""}`,
+            );
+            option.value = String(index);
+            source.append(option);
+          }
+          label.append(source);
+          main.append(label);
+        }
+        const cancel = element(document, "button", "引き継ぎをキャンセル");
+        const skip = element(document, "button", "旧データを使わずに始める");
+        const status = element(document, "p");
+        const report = (message: string, failure = false): void => {
+          status.setAttribute("role", failure ? "alert" : "status");
+          status.textContent = message;
+        };
+        confirm.addEventListener("click", () => {
+          const offer = offers[Number(source.value)];
+          if (!offer) return;
+          confirm.disabled =
+            cancel.disabled =
+            skip.disabled =
+            source.disabled =
+              true;
+          report("退避JSONを検証して引き継いでいます。");
+          void gate(() => file.inherit(offer, repository)).then(
+            () => mount(),
+            (error: unknown) => {
+              report(
+                `引き継げませんでした。既存データは変更していません。${error instanceof Error ? ` ${error.message}` : ""}`,
+                true,
+              );
+              confirm.disabled =
+                cancel.disabled =
+                skip.disabled =
+                source.disabled =
+                  false;
+            },
+          );
+        });
+        cancel.addEventListener("click", () =>
+          report("引き継ぎをキャンセルしました。データは変更していません。"),
+        );
+        skip.addEventListener("click", () => mount(true));
+        main.append(confirm, cancel, skip, status);
+        shell.append(main);
+        root.replaceChildren(shell);
+        return;
+      }
+      const initialState = repository.load() ?? createInitialState();
+      stop = mountApplication(
+        browserWindow,
+        document,
+        root,
+        options,
+        repository,
+        initialState,
+        gate,
+        file,
+      );
+    } catch (error) {
+      const shell = element(document, "div");
+      shell.className = "app-shell fatal-error";
+      shell.append(element(document, "h1", "暮らしと資産プランナー"));
+      const alert = element(
+        document,
+        "p",
+        `保存データを読み込めません。既存データは変更していません。${
+          error instanceof Error ? ` ${error.message}` : ""
+        }`,
+      );
+      alert.setAttribute("role", "alert");
+      shell.append(alert);
+      root.replaceChildren(shell);
+    }
+  };
+  mount();
+  return () => stop();
+}
+
+function mountApplication(
+  browserWindow: Window,
+  document: Document,
+  root: HTMLElement,
+  options: AppOptions,
+  repository: StorageRepository,
+  initialState: ReturnType<typeof createInitialState>,
+  gate: WriteGate | undefined,
+  file: FileStorage | null,
+): () => void {
   const getNow = options.getNow ?? (() => new Date().toISOString());
-  const store = new Store(initialState, repository, getNow);
+  const store = new Store(initialState, repository, getNow, gate);
   const router = new HashRouter(createBrowserHashEnvironment(browserWindow));
   const getReferenceDate = options.getReferenceDate ?? localIsoDate;
   let currentRoute = initialState.activeRoute;
@@ -152,6 +265,7 @@ export function startApp(
     document,
     store,
     repository,
+    handoffBackup: file?.backup() ?? undefined,
     download:
       options.downloadBackup ?? browserDownload(browserWindow, document),
     now: getNow,
@@ -201,10 +315,10 @@ export function startApp(
   };
 
   const unsubscribe = store.subscribe((state) => render(state.activeRoute));
-  const stopRouter = router.start((route) => {
+  const navigate = async (route: RouteId): Promise<void> => {
     try {
       if (store.getState().activeRoute !== route) {
-        store.dispatch({ type: "navigate", route });
+        await store.dispatchFromUi({ type: "navigate", route });
       } else {
         render(route);
       }
@@ -219,6 +333,9 @@ export function startApp(
       alert.setAttribute("role", "alert");
       root.prepend(alert);
     }
+  };
+  const stopRouter = router.start((route) => {
+    void navigate(route);
   });
   return () => {
     unsubscribe();

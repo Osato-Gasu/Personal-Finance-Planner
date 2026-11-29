@@ -163,8 +163,10 @@ export class StorageRepository {
       this.#storage.setItem(key, serialized);
     } catch (error) {
       try {
-        if (before === null) this.#storage.removeItem(key);
-        else this.#storage.setItem(key, before);
+        if (this.#storage.getItem(key) !== before) {
+          if (before === null) this.#storage.removeItem(key);
+          else this.#storage.setItem(key, before);
+        }
       } catch {
         // Preserve the original write error; browser storage normally fails
         // before mutation, while test storage verifies byte restoration.

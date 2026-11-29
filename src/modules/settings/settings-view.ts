@@ -28,13 +28,14 @@ export async function saveBackup(
     serialized,
     `personal-finance-planner-${at.slice(0, 10)}.json`,
   );
-  store.dispatch({ type: "record-export-success", at });
+  await store.dispatchFromUi({ type: "record-export-success", at });
 }
 
 interface Options {
   document: Document;
   store: Store;
   repository: StorageRepository;
+  handoffBackup?: string | undefined;
   download: BackupDownload;
   now: () => string;
   getReferenceDate: () => string;
@@ -96,23 +97,25 @@ export function createSettingsRenderer(
       save.type = "submit";
       form.append(label, save);
       form.addEventListener("submit", (event) => {
-        event.preventDefault();
-        try {
-          if (touched)
-            options.store.dispatch({
-              type: "rename-member",
-              memberId: member.id,
-              displayName: displayNameFromEditor(input.value),
-            });
-          report("人物設定を保存しました。");
-        } catch (error) {
-          report(
-            error instanceof Error
-              ? error.message
-              : "人物設定を保存できません。",
-            true,
-          );
-        }
+        void (async () => {
+          event.preventDefault();
+          try {
+            if (touched)
+              await options.store.dispatchFromUi({
+                type: "rename-member",
+                memberId: member.id,
+                displayName: displayNameFromEditor(input.value),
+              });
+            report("人物設定を保存しました。");
+          } catch (error) {
+            report(
+              error instanceof Error
+                ? error.message
+                : "人物設定を保存できません。",
+              true,
+            );
+          }
+        })();
       });
       form.append(
         node(
@@ -131,7 +134,7 @@ export function createSettingsRenderer(
       node(
         options.document,
         "p",
-        "このHTMLの移動・folder名変更・file名変更によりブラウザの保存領域が変わる可能性があります。移動前にJSONバックアップを保存してください。",
+        "このHTMLの保存先はファイルの場所ごとに分かれます。移動や改名前にJSONバックアップを保存し、新しい場所で復元してください。",
       ),
       node(
         options.document,
@@ -198,6 +201,28 @@ export function createSettingsRenderer(
       })();
     });
     backup.append(exportButton);
+    if (options.handoffBackup !== undefined) {
+      const contents = options.handoffBackup;
+      const recovery = node(
+        options.document,
+        "button",
+        "引き継ぎ時のバックアップを保存",
+      );
+      recovery.addEventListener("click", () => {
+        void (async () => {
+          try {
+            await options.download(
+              contents,
+              "personal-finance-planner-handoff.json",
+            );
+            report("引き継ぎ時のバックアップを保存しました。");
+          } catch {
+            report("引き継ぎ時のバックアップを保存できません。", true);
+          }
+        })();
+      });
+      backup.append(recovery);
+    }
 
     const reminderForm = node(options.document, "form");
     const intervalLabel = node(options.document, "label", "通知間隔（日）");
@@ -212,29 +237,45 @@ export function createSettingsRenderer(
     intervalSave.type = "submit";
     reminderForm.append(intervalLabel, intervalSave);
     reminderForm.addEventListener("submit", (event) => {
-      event.preventDefault();
-      try {
-        options.store.dispatch({
-          type: "set-backup-reminder-interval",
-          days: Number(interval.value),
-        });
-        report("バックアップ通知間隔を保存しました。");
-      } catch (error) {
-        report(
-          error instanceof Error ? error.message : "通知間隔を保存できません。",
-          true,
-        );
-      }
+      void (async () => {
+        event.preventDefault();
+        try {
+          await options.store.dispatchFromUi({
+            type: "set-backup-reminder-interval",
+            days: Number(interval.value),
+          });
+          report("バックアップ通知間隔を保存しました。");
+        } catch (error) {
+          report(
+            error instanceof Error
+              ? error.message
+              : "通知間隔を保存できません。",
+            true,
+          );
+        }
+      })();
     });
     const dismiss = node(options.document, "button", "7日間通知しない");
     dismiss.type = "button";
     dismiss.addEventListener("click", () => {
-      const until = new Date(
-        Date.parse(`${options.getReferenceDate()}T00:00:00.000Z`) +
-          7 * 86_400_000,
-      ).toISOString();
-      options.store.dispatch({ type: "dismiss-backup-reminder", until });
-      report("バックアップ通知を7日間停止しました。");
+      void (async () => {
+        const until = new Date(
+          Date.parse(`${options.getReferenceDate()}T00:00:00.000Z`) +
+            7 * 86_400_000,
+        ).toISOString();
+        try {
+          await options.store.dispatchFromUi({
+            type: "dismiss-backup-reminder",
+            until,
+          });
+          report("バックアップ通知を7日間停止しました。");
+        } catch (error) {
+          report(
+            error instanceof Error ? error.message : "保存できません。",
+            true,
+          );
+        }
+      })();
     });
     reminderForm.append(dismiss);
     backup.append(reminderForm);
@@ -283,19 +324,33 @@ export function createSettingsRenderer(
       );
       const confirm = node(options.document, "button", "確認して復元");
       confirm.addEventListener("click", () => {
-        try {
-          if (!prepared) return;
-          commitPreparedImport(options.repository, options.store, prepared);
-          prepared = null;
-          report("バックアップを復元しました。");
-        } catch (error) {
-          report(
-            error instanceof Error
-              ? error.message
-              : "復元できません。既存データは変更していません。",
-            true,
-          );
-        }
+        void (async () => {
+          try {
+            if (!prepared) return;
+            const candidate = prepared;
+            confirm.disabled = cancel.disabled = file.disabled = true;
+            await options.store.write(() => {
+              if (prepared !== candidate)
+                throw new Error(
+                  "復元候補が変更されました。選び直してください。",
+                );
+              commitPreparedImport(
+                options.repository,
+                options.store,
+                candidate,
+              );
+            });
+            prepared = null;
+            report("バックアップを復元しました。");
+          } catch (error) {
+            report(
+              error instanceof Error
+                ? error.message
+                : "復元できません。既存データは変更していません。",
+              true,
+            );
+          }
+        })();
       });
       const cancel = node(options.document, "button", "復元をキャンセル");
       cancel.addEventListener("click", () => {

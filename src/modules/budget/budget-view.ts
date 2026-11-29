@@ -183,12 +183,10 @@ export function createBudgetRenderer(options: {
   };
   const perform = (action: AppAction): void => {
     ui.error = null;
-    try {
-      options.store.dispatch(action);
-    } catch (error) {
+    void options.store.dispatchFromUi(action).catch((error: unknown) => {
       ui.error = error instanceof Error ? error.message : "操作に失敗しました";
       options.requestRender();
-    }
+    });
   };
 
   return (main: HTMLElement): void => {

@@ -1,18 +1,18 @@
 ---
 schema: 1
 id: TASK-037
-title: 別パスの単一HTMLで保存領域が共有される挙動の調査と分離設計
+title: 別パスの単一HTMLの保存分離と明示的な初回引き継ぎ
 kind: risk
-status: DRAFT
+status: REVIEW
 mode: strict
 risk: high
-owner: ローカルCodex（単独調査・設計のみ）
+owner: ローカルCodex（単独実装・進行）
 branch: local/TASK-037
-touches_paths: ["docs/ai/tasks/TASK-037.md", "docs/ai/reports/TASK-037/**"]
-verification: PASS
+touches_paths: ["docs/ai/tasks/TASK-037.md", "docs/ai/reports/TASK-037/**", "src/app/**", "src/data/**", "src/modules/**", "tests/file-storage.test.ts", "tools/test-portable-build.mjs", "docs/product/FILE_STORAGE.md", "Personal-Finance-Planner.html"]
+verification: NOT_RUN
 runtime: PENDING
 ci: NOT_REQUESTED
-next_action: 本人の設計判断（仕様確定・製品実装は別依頼）
+next_action: 公式検査と独立実装レビュー
 shared:
 ---
 
@@ -45,3 +45,16 @@ shared:
 レビュー担当はいずれも進行・設計から独立し、ファイル書込・ブラウザー試験の再実行は行っていない。Mainと共通参照の最新版は正式試験前・レビュー前と修正後再照合時も着手時のSHAと同じ。文書の差分検査、相対リンク、PowerShell 7／5.1の統制バリデータで確認。製品差分なしのため製品統合ゲートは未実施。製品実装のruntimeは未確認で、今回の隔離診断の結果は証拠文書に分けた。
 
 別パス分離を製品の仕様として追加し、旧共通保存の初回のみ所属の明示確認を挟むかは本人判断。推奨はパスごとの論理分離と明示移行。仕様確定や製品実装の許可は含めない。製品・TASK-036・依存・CI・root HTML・Mainは無変更。push・PR・統合・公開は行っていない。
+
+## 実装の着手と受入
+
+- ユーザーが設計 `f96c4d405269977305130053fc7afbef83941517` を採用し、TASK-037の同じローカル枝・単独方式で後続実装を許可。基準Main `1c6ade29e6ac0dec35ac4f309ae2de64badc88b4` と共通参照 `02ea87a2ebfe6aab812b0ed8c5593dcca4e7af5f` を照合。Main・既存TASK・既存証拠は直接変更しない。TASK-036の試験候補は失敗の再現資料だけ。
+- 許可は範囲内の製品実装・修正、合成データでの隔離試験と規定上必要な正式確認、作業枝push・通常PR、必要な試験と独立レビューを通り条件が揃った後のMain統合、統合後確認、証拠・片付け・完了記録。公開、OS／GitHub設定変更、実データ操作、直pushは対象外。
+- **独立実装レビュー必須。** パス分離、初回引き継ぎ、バックアップの復元検証、中断・失敗時の保全、既存JSON互換性を試験済みの最終候補SHAと証拠で別の読み取り専用担当が照合する。
+- 単一HTML・file URL・オフラインを維持。通常は同じ文書URLで自動再読込。同じ隔離ブラウザーのA/Bは区別され、Aが保存した費目はBに自動表示しない。
+- 旧共通キーのデータは空いている現在の保存先に明示確認がある場合だけ引き継ぐ。旧保存がなければ表示せず、成功後は同じ保存領域で繰り返さない。旧データを確認前に表示・上書きしない。製品が復元可能な退避JSONを作り検証してから同じ確定操作で反映し、手動のJSON保存・再選択は不要。取消・中断・容量・競合では元と既存宛先が不変。既存の外部JSONの入出力とプレビュー・確認・取消は維持する。
+- Edge／ChromeのWindows実機でA/B独立、ブラウザーが実際に下ろしたファイルの往復、移行あり／なし、取消、再読込、並行／再実行、容量失敗と中断を合成データで検証する。
+
+- [file起動時の保存仕様](../../product/FILE_STORAGE.md)を追加。既存の凍結済み製品文書と履歴のidentityハッシュは保持する。
+
+- [実装方式と検証項目](../reports/TASK-037/IMPLEMENTATION.md)を参照。

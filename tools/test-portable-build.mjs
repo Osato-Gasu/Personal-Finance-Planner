@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
-import { copyFile, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -9,7 +17,9 @@ import { chromium } from "playwright-core";
 const projectRoot = path.resolve(import.meta.dirname, "..");
 const builtHtml = path.join(projectRoot, "Personal-Finance-Planner.html");
 const distHtml = path.join(projectRoot, "dist", "index.html");
-const storageKey = "personal-finance-planner:state:v10";
+const oldCurrentKey = "personal-finance-planner:state:v10";
+const handoffKey = "personal-finance-planner:file-handoff:v1";
+let storageKey;
 const schemaVersion9StorageKey = "personal-finance-planner:state:v9";
 const schemaVersion8StorageKey = "personal-finance-planner:state:v8";
 const schemaVersion6StorageKey = "personal-finance-planner:state:v6";
@@ -24,13 +34,9 @@ const routes = [
 ];
 
 async function launchSystemChromium() {
-  const channels = [
-    process.env.PORTABLE_BROWSER_CHANNEL,
-    "msedge",
-    "chrome",
-  ].filter(
-    (channel, index, values) => channel && values.indexOf(channel) === index,
-  );
+  const channels = process.env.PORTABLE_BROWSER_CHANNEL
+    ? [process.env.PORTABLE_BROWSER_CHANNEL]
+    : ["msedge", "chrome"];
   const failures = [];
   for (const channel of channels) {
     try {
@@ -70,12 +76,45 @@ async function expectRoute(page, standaloneUrl, route, label) {
 }
 
 async function assertContains(locator, expected) {
-  await locator.waitFor();
+  await locator.filter({ hasText: expected }).waitFor();
   const text = await locator.textContent();
   assert.ok(
     text?.includes(expected),
     `Expected ${JSON.stringify(text)} to contain ${expected}`,
   );
+}
+
+function fileKey(url) {
+  const file = new globalThis.URL(url);
+  file.hash = file.search = "";
+  return `personal-finance-planner:file-state:v1:${file.href}`;
+}
+
+async function readRaw(page, key) {
+  return page.evaluate((name) => globalThis.localStorage.getItem(name), key);
+}
+
+async function confirmHandoff(page) {
+  const confirm = page.getByRole("button", {
+    name: "この場所に引き継ぐ",
+    exact: true,
+  });
+  await confirm.click();
+  const alert = page.getByRole("alert");
+  await page
+    .getByRole("navigation", { name: "主要画面" })
+    .or(alert)
+    .first()
+    .waitFor();
+  if (await confirm.count()) assert.fail(await alert.first().textContent());
+}
+
+async function readEffective(page, destination) {
+  const bytes = await readRaw(page, destination);
+  if (bytes !== null) return bytes;
+  const receipt = JSON.parse(await readRaw(page, handoffKey));
+  assert.equal(receipt.destination, destination);
+  return receipt.backupJson;
 }
 
 async function addExpense(page, values) {
@@ -91,6 +130,355 @@ async function addExpense(page, values) {
   await form.getByLabel("周期内回数").fill(String(values.occurrences));
   await form.getByLabel("費目範囲").selectOption(values.scope);
   await form.getByRole("button", { name: "費目を追加" }).click();
+  await waitForWrites(page);
+}
+
+async function testFileHandoff(browser, directory, observe) {
+  const locations = [];
+  for (const side of ["A 分離", "B 分離"]) {
+    const folder = path.join(directory, side);
+    await mkdir(folder);
+    const filename = path.join(folder, "index.html");
+    await copyFile(builtHtml, filename);
+    assert.deepEqual(await readFile(filename), await readFile(builtHtml));
+    assert.deepEqual(await readdir(folder), ["index.html"]);
+    locations.push(pathToFileURL(filename).href);
+  }
+  const [aUrl, bUrl] = locations;
+  const aKey = fileKey(aUrl);
+  const bKey = fileKey(bUrl);
+  assert.notEqual(aKey, bKey);
+  const withContext = async (action) => {
+    const context = await browser.newContext({
+      acceptDownloads: true,
+      offline: true,
+    });
+    try {
+      const newPage = async (url) => {
+        const page = await context.newPage();
+        page.setDefaultNavigationTimeout(90_000);
+        observe(page, url);
+        return page;
+      };
+      await action(newPage);
+    } finally {
+      await context.close();
+    }
+  };
+  const confirm = (page) =>
+    page.getByRole("button", { name: "この場所に引き継ぐ", exact: true });
+  const heading = (page, name) =>
+    page.getByRole("heading", { level: 4, name, exact: true });
+  const snapshot = (page) =>
+    Promise.all(
+      [oldCurrentKey, aKey, bKey, handoffKey].map((key) => readRaw(page, key)),
+    );
+  const budgetUrl = (url) => url + "#/budget";
+  const loadBudget = async (page, url) => {
+    await page.goto(budgetUrl(url), { waitUntil: "load" });
+    assert.equal(page.url(), budgetUrl(url));
+  };
+  const saveFixture = async (page, url, suffix, amount) => {
+    await expectRoute(page, url, "budget", "家計簿");
+    await page.getByLabel("カテゴリ名").fill("生活費");
+    await page
+      .getByRole("button", { name: "カテゴリを追加", exact: true })
+      .click();
+    await addExpense(page, {
+      purpose: "合成費目" + suffix,
+      amount,
+      cycle: 1,
+      unit: "month",
+      occurrences: 1,
+      scope: "self",
+    });
+    await heading(page, "合成費目" + suffix).waitFor();
+    await expectRoute(page, url, "settings", "設定");
+    const name = page.getByLabel("本人の表示名", { exact: true });
+    await name.fill("合成" + suffix);
+    await name
+      .locator("xpath=ancestor::form")
+      .getByRole("button", { name: "表示名を保存" })
+      .click();
+    await page.getByText("人物設定を保存しました。", { exact: true }).waitFor();
+  };
+
+  const backupPath = path.join(directory, "actual-backup.json");
+  const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+  let legacyBytes;
+  let handoffBackupDigest;
+  await withContext(async (newPage) => {
+    const a = await newPage(aUrl);
+    const b = await newPage(bUrl);
+    assert.equal(a.context(), b.context());
+    await saveFixture(a, aUrl, "A", 1234);
+    assert.equal(await confirm(a).count(), 0);
+    await expectRoute(b, bUrl, "budget", "家計簿");
+    assert.equal(await confirm(b).count(), 0);
+    assert.equal(await heading(b, "合成費目A").count(), 0);
+    await saveFixture(b, bUrl, "B", 5678);
+
+    const beforeExport = JSON.parse(await readRaw(a, aKey));
+    const [download] = await Promise.all([
+      a.waitForEvent("download"),
+      a
+        .getByRole("button", { name: "JSONバックアップを保存", exact: true })
+        .click(),
+    ]);
+    await download.saveAs(backupPath);
+    legacyBytes = await readFile(backupPath, "utf8");
+    assert.deepEqual(JSON.parse(legacyBytes), beforeExport);
+    assert.equal(beforeExport.budget.items[0].amountYen, 1234);
+    await a
+      .getByText("JSONバックアップを保存しました。", { exact: true })
+      .waitFor();
+    const aAfterExport = await readRaw(a, aKey);
+    const bBefore = await readRaw(b, bKey);
+    assert.notEqual(bBefore, aAfterExport);
+    const choose = async () => {
+      await b.locator('input[name="backup-import"]').setInputFiles(backupPath);
+      await assertContains(b.locator(".import-preview"), "合成A");
+      assert.equal(await readRaw(b, bKey), bBefore);
+    };
+    await choose();
+    await b
+      .getByRole("button", { name: "復元をキャンセル", exact: true })
+      .click();
+    await b.getByText("復元をキャンセルしました。", { exact: true }).waitFor();
+    await b.reload();
+    assert.equal(await b.getByLabel("本人の表示名").inputValue(), "合成B");
+    assert.equal(await readRaw(b, bKey), bBefore);
+    await choose();
+    await b.getByRole("button", { name: "確認して復元", exact: true }).click();
+    await b
+      .getByText("バックアップを復元しました。", { exact: true })
+      .waitFor();
+    await b.reload();
+    assert.deepEqual(JSON.parse(await readRaw(b, bKey)), beforeExport);
+    await expectRoute(b, bUrl, "budget", "家計簿");
+    await assertContains(
+      heading(b, "合成費目A").locator(".."),
+      "月換算：1,234円",
+    );
+    assert.equal(await heading(b, "合成費目B").count(), 0);
+    await a.reload();
+    assert.equal(await readRaw(a, aKey), aAfterExport);
+    assert.equal(await a.getByLabel("本人の表示名").inputValue(), "合成A");
+  });
+  assert.ok(legacyBytes);
+
+  // Seed only the old, unscoped location. No target or receipt exists yet.
+  const seed = async (page, url) => {
+    await page.goto(url, { waitUntil: "load" });
+    assert.deepEqual(await snapshot(page), [null, null, null, null]);
+    await page.evaluate(
+      ([key, bytes]) => globalThis.localStorage.setItem(key, bytes),
+      [oldCurrentKey, legacyBytes],
+    );
+    await page.reload({ waitUntil: "load" });
+  };
+  const openOffer = async (page, url) => {
+    await loadBudget(page, url);
+    await confirm(page).waitFor();
+    await page.getByText(url, { exact: true }).waitFor();
+    assert.equal(await heading(page, "合成費目A").count(), 0);
+  };
+
+  await withContext(async (newPage) => {
+    const a = await newPage(aUrl);
+    const b = await newPage(bUrl);
+    assert.equal(a.context(), b.context());
+    await seed(a, aUrl);
+    await openOffer(a, aUrl);
+    await openOffer(b, bUrl);
+    const prior = await snapshot(a);
+    await b
+      .getByRole("button", { name: "引き継ぎをキャンセル", exact: true })
+      .click();
+    await b.getByText(/引き継ぎをキャンセルしました/u).waitFor();
+    assert.deepEqual(await snapshot(b), prior);
+    // Both tabs were offered the same snapshot. Only A may consume it.
+    await confirmHandoff(a);
+    await heading(a, "合成費目A").waitFor();
+    const after = await snapshot(a);
+    assert.equal(after[0], legacyBytes);
+    assert.equal(after[2], null);
+    const receipt = JSON.parse(after[3]);
+    assert.equal(receipt.destination, aKey);
+    assert.deepEqual(JSON.parse(receipt.backupJson), JSON.parse(legacyBytes));
+
+    await confirm(b).click();
+    await assertContains(b.getByRole("alert"), "別のタブ");
+    assert.deepEqual(await snapshot(b), after);
+    await b.reload();
+    await b.getByRole("heading", { name: "家計簿", level: 2 }).waitFor();
+    assert.equal(await confirm(b).count(), 0);
+    assert.equal(await heading(b, "合成費目A").count(), 0);
+    await a.reload();
+    await heading(a, "合成費目A").waitFor();
+    assert.equal(await confirm(a).count(), 0);
+    await expectRoute(a, aUrl, "settings", "設定");
+    const [recovery] = await Promise.all([
+      a.waitForEvent("download"),
+      a
+        .getByRole("button", {
+          name: "引き継ぎ時のバックアップを保存",
+          exact: true,
+        })
+        .click(),
+    ]);
+    const recoveryPath = path.join(directory, "actual-handoff-backup.json");
+    await recovery.saveAs(recoveryPath);
+    assert.equal(await readFile(recoveryPath, "utf8"), receipt.backupJson);
+    handoffBackupDigest = digest(await readFile(recoveryPath));
+    // The downloaded automatic backup must also pass the real restore UI.
+    await expectRoute(b, bUrl, "settings", "設定");
+    const bBefore = await readRaw(b, bKey);
+    await b.locator('input[name="backup-import"]').setInputFiles(recoveryPath);
+    await assertContains(b.locator(".import-preview"), "合成A");
+    await b.getByRole("button", { name: "復元をキャンセル" }).click();
+    await b.getByText("復元をキャンセルしました。", { exact: true }).waitFor();
+    assert.equal(await readRaw(b, bKey), bBefore);
+    const aBeforeRestore = await snapshot(a);
+    await b.locator('input[name="backup-import"]').setInputFiles(recoveryPath);
+    await assertContains(b.locator(".import-preview"), "合成A");
+    await b.getByRole("button", { name: "確認して復元", exact: true }).click();
+    await b
+      .getByText("バックアップを復元しました。", { exact: true })
+      .waitFor();
+    await b.reload();
+    assert.deepEqual(
+      JSON.parse(await readRaw(b, bKey)),
+      JSON.parse(receipt.backupJson),
+    );
+    const aAfterRestore = await snapshot(a);
+    assert.equal(aAfterRestore[0], aBeforeRestore[0]);
+    assert.equal(aAfterRestore[1], aBeforeRestore[1]);
+    assert.equal(aAfterRestore[3], aBeforeRestore[3]);
+  });
+
+  await withContext(async (newPage) => {
+    const a = await newPage(aUrl);
+    const b = await newPage(bUrl);
+    await seed(a, aUrl);
+    await openOffer(a, aUrl);
+    await openOffer(b, bUrl);
+    await Promise.all([confirm(a).click(), confirm(b).click()]);
+    for (const page of [a, b]) {
+      await page
+        .getByRole("navigation", { name: "主要画面" })
+        .or(page.getByRole("alert"))
+        .first()
+        .waitFor();
+    }
+    const after = await snapshot(a);
+    assert.equal(after[0], legacyBytes);
+    const destination = JSON.parse(after[3]).destination;
+    assert.ok(destination === aKey || destination === bKey);
+    const [winner, loser, loserKey] =
+      destination === aKey ? [a, b, bKey] : [b, a, aKey];
+    await heading(winner, "合成費目A").waitFor();
+    await assertContains(loser.getByRole("alert"), "別のタブ");
+    assert.equal(await readRaw(loser, loserKey), null);
+  });
+
+  await withContext(async (newPage) => {
+    const first = await newPage(aUrl);
+    const stale = await newPage(aUrl);
+    await seed(first, aUrl);
+    await openOffer(first, aUrl);
+    await openOffer(stale, aUrl);
+    await first
+      .getByRole("button", { name: "旧データを使わずに始める" })
+      .click();
+    await saveFixture(first, aUrl, "既存", 90);
+    const before = await snapshot(first);
+    await confirm(stale).click();
+    await assertContains(stale.getByRole("alert"), "別のタブ");
+    assert.deepEqual(await snapshot(stale), before);
+  });
+
+  await withContext(async (newPage) => {
+    const a = await newPage(aUrl);
+    await seed(a, aUrl);
+    await openOffer(a, aUrl);
+    await a.evaluate(() => {
+      // Fill the isolated browser's real localStorage quota without mocking setItem.
+      let low = 0,
+        high = 10_000_000;
+      while (low + 1 < high) {
+        const mid = Math.floor((low + high) / 2);
+        try {
+          globalThis.localStorage.setItem("task037-quota", "x".repeat(mid));
+          low = mid;
+        } catch (error) {
+          if (
+            !(error instanceof globalThis.DOMException) ||
+            error.name !== "QuotaExceededError"
+          )
+            throw error;
+          high = mid;
+        }
+      }
+      if (high === 10_000_000) throw new Error("did not reach the quota");
+    });
+    const before = await snapshot(a);
+    await confirm(a).click();
+    await assertContains(a.getByRole("alert"), "既存データは変更していません");
+    assert.deepEqual(await snapshot(a), before);
+    await a.evaluate(() => globalThis.localStorage.removeItem("task037-quota"));
+    await confirmHandoff(a);
+    await heading(a, "合成費目A").waitFor();
+  });
+
+  await withContext(async (newPage) => {
+    const a = await newPage(aUrl);
+    const pending = await newPage(bUrl);
+    await seed(a, aUrl);
+    await openOffer(a, aUrl);
+    await openOffer(pending, bUrl);
+    const before = await snapshot(a);
+    await a.evaluate(() => {
+      void globalThis.navigator.locks.request(
+        "personal-finance-planner:file-write:v1",
+        () =>
+          new Promise((release) => {
+            globalThis.releaseTestLock = release;
+          }),
+      );
+    });
+    await a.waitForFunction(
+      () => typeof globalThis.releaseTestLock === "function",
+    );
+    await confirm(pending).click();
+    assert.equal(await confirm(pending).isDisabled(), true);
+    await pending.close();
+    await a.evaluate(() => globalThis.releaseTestLock());
+    await a.evaluate(() =>
+      globalThis.navigator.locks.request(
+        "personal-finance-planner:file-write:v1",
+        () => undefined,
+      ),
+    );
+    assert.deepEqual(await snapshot(a), before);
+    await confirmHandoff(a);
+    await heading(a, "合成費目A").waitFor();
+  });
+  return { backupSha256: digest(legacyBytes), handoffBackupDigest };
+}
+
+function waitForWrites(page) {
+  return page.evaluate(() =>
+    globalThis.navigator.locks.request(
+      "personal-finance-planner:file-write:v1",
+      () => undefined,
+    ),
+  );
+}
+
+async function evaluateAfterWrites(page, action, args) {
+  await waitForWrites(page);
+  return page.evaluate(action, args);
 }
 
 const temporaryDirectory = await mkdtemp(
@@ -106,6 +494,7 @@ try {
   await copyFile(builtHtml, standaloneHtml);
   assert.deepEqual(await readdir(temporaryDirectory), ["index.html"]);
   const standaloneUrl = pathToFileURL(standaloneHtml).href;
+  storageKey = fileKey(standaloneUrl);
 
   const launched = await launchSystemChromium();
   browser = launched.browser;
@@ -118,7 +507,7 @@ try {
   const consoleErrors = [];
   const pageErrors = [];
   const unexpectedRequests = [];
-  const observeRuntimePage = (runtimePage) => {
+  const observeRuntimePage = (runtimePage, url = standaloneUrl) => {
     runtimePage.on("console", (message) => {
       if (message.type() === "error") consoleErrors.push(message.text());
     });
@@ -128,7 +517,7 @@ try {
       if (
         request.isNavigationRequest() &&
         request.resourceType() === "document" &&
-        requestUrl === standaloneUrl
+        requestUrl === url
       ) {
         return;
       }
@@ -178,7 +567,8 @@ try {
       );
       await page.setViewportSize({ width: 360, height: 800 });
       assert.equal(
-        await page.evaluate(
+        await evaluateAfterWrites(
+          page,
           () =>
             globalThis.document.documentElement.scrollWidth <=
             globalThis.document.documentElement.clientWidth,
@@ -451,10 +841,14 @@ try {
   await page.getByLabel("燃費", { exact: true }).fill("10.0");
   await page.getByRole("button", { name: "給与計画を保存" }).click();
   await page.getByRole("button", { name: "給与計画を更新" }).waitFor();
-  const createdPayroll = await page.evaluate((key) => {
-    const state = JSON.parse(globalThis.localStorage.getItem(key));
-    return state.payrollPlans[0];
-  }, storageKey);
+  const createdPayroll = await evaluateAfterWrites(
+    page,
+    (key) => {
+      const state = JSON.parse(globalThis.localStorage.getItem(key));
+      return state.payrollPlans[0];
+    },
+    storageKey,
+  );
   assert.ok(createdPayroll?.id);
   assert.equal(createdPayroll.commutingAllowanceMode, "car-daily");
   assert.equal(createdPayroll.nonTaxableCommutingAllowanceYenPerWorkday, 800);
@@ -617,7 +1011,8 @@ try {
   assert.equal(await dailyAllowanceHelp.getAttribute("aria-expanded"), "false");
   await page.getByText("詳細", { exact: true }).click();
 
-  const touchState = await page.evaluate(
+  const touchState = await evaluateAfterWrites(
+    page,
     (key) => globalThis.localStorage.getItem(key),
     storageKey,
   );
@@ -645,7 +1040,8 @@ try {
     touchPage.setDefaultNavigationTimeout(90_000);
     observeRuntimePage(touchPage);
     await touchPage.goto(`${standaloneUrl}#/payroll`, { waitUntil: "load" });
-    await touchPage.evaluate(
+    await evaluateAfterWrites(
+      touchPage,
       ({ key, value }) => globalThis.localStorage.setItem(key, value),
       { key: storageKey, value: touchState },
     );
@@ -677,7 +1073,8 @@ try {
     await touchCarCommute.tap();
     assert.equal(await touchCarCommute.isChecked(), true);
     assert.equal(
-      await touchPage.evaluate(
+      await evaluateAfterWrites(
+        touchPage,
         () =>
           globalThis.document.documentElement.scrollWidth <=
           globalThis.document.documentElement.clientWidth,
@@ -688,15 +1085,19 @@ try {
     await touchContext.close();
   }
 
-  const carValuesBeforeOff = await page.evaluate((key) => {
-    const state = JSON.parse(globalThis.localStorage.getItem(key));
-    const plan = state.payrollPlans[0];
-    return {
-      commutingFuelEstimate: plan.commutingFuelEstimate,
-      daily: plan.nonTaxableCommutingAllowanceYenPerWorkday,
-      monthlyCompatibility: plan.monthlyNonTaxableCommutingYen,
-    };
-  }, storageKey);
+  const carValuesBeforeOff = await evaluateAfterWrites(
+    page,
+    (key) => {
+      const state = JSON.parse(globalThis.localStorage.getItem(key));
+      const plan = state.payrollPlans[0];
+      return {
+        commutingFuelEstimate: plan.commutingFuelEstimate,
+        daily: plan.nonTaxableCommutingAllowanceYenPerWorkday,
+        monthlyCompatibility: plan.monthlyNonTaxableCommutingYen,
+      };
+    },
+    storageKey,
+  );
   await carCommute.uncheck();
   await assertContains(
     page.locator("#payroll-commuting-mode-status"),
@@ -708,10 +1109,14 @@ try {
   );
   await page.getByRole("button", { name: "給与計画を更新" }).click();
   await page.getByRole("button", { name: "給与計画を更新" }).waitFor();
-  const offPayroll = await page.evaluate((key) => {
-    const state = JSON.parse(globalThis.localStorage.getItem(key));
-    return state.payrollPlans[0];
-  }, storageKey);
+  const offPayroll = await evaluateAfterWrites(
+    page,
+    (key) => {
+      const state = JSON.parse(globalThis.localStorage.getItem(key));
+      return state.payrollPlans[0];
+    },
+    storageKey,
+  );
   assert.equal(offPayroll.commutingAllowanceMode, "none");
   assert.deepEqual(
     offPayroll.commutingFuelEstimate,
@@ -753,10 +1158,14 @@ try {
     "800",
   );
   await page.getByRole("button", { name: "給与計画を更新" }).click();
-  const restoredPayroll = await page.evaluate((key) => {
-    const state = JSON.parse(globalThis.localStorage.getItem(key));
-    return state.payrollPlans[0];
-  }, storageKey);
+  const restoredPayroll = await evaluateAfterWrites(
+    page,
+    (key) => {
+      const state = JSON.parse(globalThis.localStorage.getItem(key));
+      return state.payrollPlans[0];
+    },
+    storageKey,
+  );
   assert.equal(restoredPayroll.commutingAllowanceMode, "car-daily");
   assert.deepEqual(
     restoredPayroll.commutingFuelEstimate,
@@ -769,16 +1178,20 @@ try {
     "373,800円",
   );
 
-  const legacyV9Bytes = await page.evaluate((key) => {
-    const state = JSON.parse(globalThis.localStorage.getItem(key));
-    state.schemaVersion = 9;
-    for (const plan of state.payrollPlans) {
-      plan.monthlyNonTaxableCommutingYen = 5_000;
-      delete plan.commutingAllowanceMode;
-      delete plan.nonTaxableCommutingAllowanceYenPerWorkday;
-    }
-    return JSON.stringify(state);
-  }, storageKey);
+  const legacyV9Bytes = await evaluateAfterWrites(
+    page,
+    (key) => {
+      const state = JSON.parse(globalThis.localStorage.getItem(key));
+      state.schemaVersion = 9;
+      for (const plan of state.payrollPlans) {
+        plan.monthlyNonTaxableCommutingYen = 5_000;
+        delete plan.commutingAllowanceMode;
+        delete plan.nonTaxableCommutingAllowanceYenPerWorkday;
+      }
+      return JSON.stringify(state);
+    },
+    storageKey,
+  );
   const legacyContext = await browser.newContext({
     viewport: { width: 1280, height: 900 },
   });
@@ -787,29 +1200,33 @@ try {
     legacyPage.setDefaultNavigationTimeout(90_000);
     observeRuntimePage(legacyPage);
     await legacyPage.goto(`${standaloneUrl}#/payroll`, { waitUntil: "load" });
-    await legacyPage.evaluate(
-      ({ currentKey, previousKey, bytes }) => {
+    await evaluateAfterWrites(
+      legacyPage,
+      ({ currentKey, previousKey, receiptKey, bytes }) => {
         globalThis.localStorage.setItem(previousKey, bytes);
         globalThis.localStorage.removeItem(currentKey);
+        globalThis.localStorage.removeItem(receiptKey);
       },
       {
         currentKey: storageKey,
         previousKey: schemaVersion9StorageKey,
+        receiptKey: handoffKey,
         bytes: legacyV9Bytes,
       },
     );
     await legacyPage.reload({ waitUntil: "load" });
+    await confirmHandoff(legacyPage);
     assert.equal(
-      await legacyPage.evaluate(
+      await evaluateAfterWrites(
+        legacyPage,
         (key) => globalThis.localStorage.getItem(key),
         schemaVersion9StorageKey,
       ),
       legacyV9Bytes,
     );
-    const migratedLegacy = await legacyPage.evaluate((key) => {
-      const state = JSON.parse(globalThis.localStorage.getItem(key));
-      return state.payrollPlans[0];
-    }, storageKey);
+    const migratedLegacy = JSON.parse(
+      await readEffective(legacyPage, storageKey),
+    ).payrollPlans[0];
     assert.equal(migratedLegacy.commutingAllowanceMode, "legacy-monthly");
     assert.equal(migratedLegacy.nonTaxableCommutingAllowanceYenPerWorkday, 800);
     const legacyCheckbox = legacyPage.getByLabel("車で通勤", { exact: true });
@@ -846,34 +1263,46 @@ try {
     await legacyPage.getByLabel("基本給（月）", { exact: true }).fill("321000");
     await legacyPage.getByRole("button", { name: "給与計画を更新" }).click();
     assert.equal(
-      await legacyPage.evaluate((key) => {
-        const state = JSON.parse(globalThis.localStorage.getItem(key));
-        return state.payrollPlans[0].commutingAllowanceMode;
-      }, storageKey),
+      await evaluateAfterWrites(
+        legacyPage,
+        (key) => {
+          const state = JSON.parse(globalThis.localStorage.getItem(key));
+          return state.payrollPlans[0].commutingAllowanceMode;
+        },
+        storageKey,
+      ),
       "legacy-monthly",
     );
     await legacyCheckbox.check();
     await legacyPage.getByRole("button", { name: "給与計画を更新" }).click();
     assert.equal(
-      await legacyPage.evaluate((key) => {
-        const state = JSON.parse(globalThis.localStorage.getItem(key));
-        return state.payrollPlans[0].commutingAllowanceMode;
-      }, storageKey),
+      await evaluateAfterWrites(
+        legacyPage,
+        (key) => {
+          const state = JSON.parse(globalThis.localStorage.getItem(key));
+          return state.payrollPlans[0].commutingAllowanceMode;
+        },
+        storageKey,
+      ),
       "car-daily",
     );
 
-    await legacyPage.evaluate(
-      ({ currentKey, previousKey, bytes }) => {
+    await evaluateAfterWrites(
+      legacyPage,
+      ({ currentKey, previousKey, receiptKey, bytes }) => {
         globalThis.localStorage.setItem(previousKey, bytes);
         globalThis.localStorage.removeItem(currentKey);
+        globalThis.localStorage.removeItem(receiptKey);
       },
       {
         currentKey: storageKey,
         previousKey: schemaVersion9StorageKey,
+        receiptKey: handoffKey,
         bytes: legacyV9Bytes,
       },
     );
     await legacyPage.reload({ waitUntil: "load" });
+    await confirmHandoff(legacyPage);
     const legacyOffCheckbox = legacyPage.getByLabel("車で通勤", {
       exact: true,
     });
@@ -889,10 +1318,14 @@ try {
       true,
     );
     await legacyPage.getByRole("button", { name: "給与計画を更新" }).click();
-    const adoptedOff = await legacyPage.evaluate((key) => {
-      const state = JSON.parse(globalThis.localStorage.getItem(key));
-      return state.payrollPlans[0];
-    }, storageKey);
+    const adoptedOff = await evaluateAfterWrites(
+      legacyPage,
+      (key) => {
+        const state = JSON.parse(globalThis.localStorage.getItem(key));
+        return state.payrollPlans[0];
+      },
+      storageKey,
+    );
     assert.equal(adoptedOff.commutingAllowanceMode, "none");
     assert.equal(adoptedOff.monthlyNonTaxableCommutingYen, 5_000);
     assert.deepEqual(
@@ -903,7 +1336,8 @@ try {
     await legacyContext.close();
   }
 
-  await page.evaluate(
+  await evaluateAfterWrites(
+    page,
     ({ key, bonuses }) => {
       const state = JSON.parse(globalThis.localStorage.getItem(key));
       state.payrollPlans[0].bonuses = bonuses.map((bonus, index) => ({
@@ -916,16 +1350,24 @@ try {
   );
   await page.reload({ waitUntil: "load" });
   await page.getByText("賞与明細（既存データ）", { exact: true }).waitFor();
-  const beforeUnrelatedBonusEdit = await page.evaluate((key) => {
-    const state = JSON.parse(globalThis.localStorage.getItem(key));
-    return state.payrollPlans[0].bonuses;
-  }, storageKey);
+  const beforeUnrelatedBonusEdit = await evaluateAfterWrites(
+    page,
+    (key) => {
+      const state = JSON.parse(globalThis.localStorage.getItem(key));
+      return state.payrollPlans[0].bonuses;
+    },
+    storageKey,
+  );
   await page.getByLabel("基本給（月）", { exact: true }).fill("321000");
   await page.getByRole("button", { name: "給与計画を更新" }).click();
-  const savedPayroll = await page.evaluate((key) => {
-    const state = JSON.parse(globalThis.localStorage.getItem(key));
-    return state.payrollPlans[0];
-  }, storageKey);
+  const savedPayroll = await evaluateAfterWrites(
+    page,
+    (key) => {
+      const state = JSON.parse(globalThis.localStorage.getItem(key));
+      return state.payrollPlans[0];
+    },
+    storageKey,
+  );
   assert.equal(savedPayroll.baseMonthlyYen, 321_000);
   assert.deepEqual(savedPayroll.bonuses, beforeUnrelatedBonusEdit);
 
@@ -948,7 +1390,8 @@ try {
       mobileHelpBox.x >= 0 && mobileHelpBox.x + mobileHelpBox.width <= width,
     );
     assert.equal(
-      await page.evaluate(
+      await evaluateAfterWrites(
+        page,
         () =>
           globalThis.document.documentElement.scrollWidth <=
           globalThis.document.documentElement.clientWidth,
@@ -967,7 +1410,8 @@ try {
   await page.setViewportSize({ width: 1280, height: 900 });
 
   await page.getByLabel("賞与（年）", { exact: true }).fill("950000");
-  const beforeCancelledFlatten = await page.evaluate(
+  const beforeCancelledFlatten = await evaluateAfterWrites(
+    page,
     (key) => globalThis.localStorage.getItem(key),
     storageKey,
   );
@@ -975,7 +1419,8 @@ try {
   await page.getByRole("button", { name: "給与計画を更新" }).click();
   await page.getByText("賞与明細の置換を取り消しました").waitFor();
   assert.equal(
-    await page.evaluate(
+    await evaluateAfterWrites(
+      page,
       (key) => globalThis.localStorage.getItem(key),
       storageKey,
     ),
@@ -984,10 +1429,14 @@ try {
   page.once("dialog", async (dialog) => dialog.accept());
   await page.getByRole("button", { name: "給与計画を更新" }).click();
   await page.getByRole("button", { name: "給与計画を更新" }).waitFor();
-  const flattenedPayroll = await page.evaluate((key) => {
-    const state = JSON.parse(globalThis.localStorage.getItem(key));
-    return state.payrollPlans[0];
-  }, storageKey);
+  const flattenedPayroll = await evaluateAfterWrites(
+    page,
+    (key) => {
+      const state = JSON.parse(globalThis.localStorage.getItem(key));
+      return state.payrollPlans[0];
+    },
+    storageKey,
+  );
   assert.deepEqual(flattenedPayroll.bonuses, [
     {
       id: flattenedPayroll.bonuses[0].id,
@@ -1026,7 +1475,8 @@ try {
     /^personal-finance-planner-\d{4}-\d{2}-\d{2}\.json$/u,
   );
   await page.getByText("JSONバックアップを保存しました。").waitFor();
-  const exportedBytes = await page.evaluate(
+  const exportedBytes = await evaluateAfterWrites(
+    page,
     (key) => globalThis.localStorage.getItem(key),
     storageKey,
   );
@@ -1036,10 +1486,14 @@ try {
   );
   await page.getByLabel("通知間隔（日）").fill("14");
   await page.getByRole("button", { name: "通知間隔を保存" }).click();
+  await page
+    .getByText("バックアップ通知間隔を保存しました。", { exact: true })
+    .waitFor();
   await page.reload({ waitUntil: "load" });
   assert.equal(await page.getByLabel("通知間隔（日）").inputValue(), "14");
 
-  const beforeInvalidImport = await page.evaluate(
+  const beforeInvalidImport = await evaluateAfterWrites(
+    page,
     (key) => globalThis.localStorage.getItem(key),
     storageKey,
   );
@@ -1050,7 +1504,8 @@ try {
   });
   await page.getByRole("alert").waitFor();
   assert.equal(
-    await page.evaluate(
+    await evaluateAfterWrites(
+      page,
       (key) => globalThis.localStorage.getItem(key),
       storageKey,
     ),
@@ -1069,7 +1524,8 @@ try {
   await page.getByText(/復元候補を検証しました/u).waitFor();
   await page.getByRole("button", { name: "復元をキャンセル" }).click();
   assert.equal(
-    await page.evaluate(
+    await evaluateAfterWrites(
+      page,
       (key) => globalThis.localStorage.getItem(key),
       storageKey,
     ),
@@ -1084,7 +1540,8 @@ try {
   await page.getByText("バックアップを復元しました。").waitFor();
   assert.equal(
     JSON.parse(
-      await page.evaluate(
+      await evaluateAfterWrites(
+        page,
         (key) => globalThis.localStorage.getItem(key),
         storageKey,
       ),
@@ -1120,18 +1577,23 @@ try {
   }
   await page.getByRole("heading", { name: "iDeCoベータ" }).waitFor();
   await page.getByTestId("nisa-member-select").selectOption("member-partner");
+  await waitForWrites(page);
   assert.equal(
     await page.getByTestId("nisa-create-member-partner").isDisabled(),
     true,
   );
   await page.getByTestId("nisa-member-select").selectOption("member-self");
+  await waitForWrites(page);
   await page.getByTestId("nisa-birth-member-self").fill("2008-01-02");
   await page.getByTestId("nisa-birth-member-self").press("Tab");
+  await waitForWrites(page);
   await page.getByTestId("nisa-create-member-self").click();
+  await waitForWrites(page);
   await page
     .getByRole("heading", { name: "運用シナリオ（推奨値なし）" })
     .waitFor();
   await page.getByTestId("nisa-resident-confirmed").check();
+  await waitForWrites(page);
   await page.getByRole("heading", { name: "試算状態: incomplete" }).waitFor();
   for (const testId of [
     "nisa-current-balance",
@@ -1143,7 +1605,8 @@ try {
   ]) {
     assert.equal(await page.getByTestId(testId).inputValue(), "");
   }
-  const blankPlanBytes = await page.evaluate(
+  const blankPlanBytes = await evaluateAfterWrites(
+    page,
     (key) => globalThis.localStorage.getItem(key),
     storageKey,
   );
@@ -1160,10 +1623,13 @@ try {
   );
   await page.getByTestId("nisa-return-bp").pressSequentially("0");
   await page.getByTestId("nisa-return-bp").press("Tab");
+  await waitForWrites(page);
   await page.getByTestId("nisa-fee-bp").pressSequentially("0");
   await page.getByTestId("nisa-fee-bp").press("Tab");
+  await waitForWrites(page);
   await page.getByTestId("nisa-inflation-bp").pressSequentially("0");
   await page.getByTestId("nisa-inflation-bp").press("Tab");
+  await waitForWrites(page);
   for (const testId of [
     "nisa-current-balance",
     "nisa-current-book-value",
@@ -1173,9 +1639,11 @@ try {
   ]) {
     await page.getByTestId(testId).fill("0");
     await page.getByTestId(testId).press("Tab");
+    await waitForWrites(page);
   }
   await page.getByTestId("nisa-monthly-tsumitate").fill("100000");
   await page.getByTestId("nisa-monthly-tsumitate").press("Tab");
+  await waitForWrites(page);
   await page.getByRole("heading", { name: "試算状態: complete" }).waitFor();
   await assertContains(
     page.getByTestId("nisa-result"),
@@ -1194,8 +1662,10 @@ try {
   assert.ok(!limitReachText?.includes("1,200万円"));
   await page.getByTestId("nisa-current-balance").fill("");
   await page.getByTestId("nisa-current-balance").press("Tab");
+  await waitForWrites(page);
   await page.getByRole("heading", { name: "試算状態: incomplete" }).waitFor();
-  const clearBytes = await page.evaluate(
+  const clearBytes = await evaluateAfterWrites(
+    page,
     (key) => globalThis.localStorage.getItem(key),
     storageKey,
   );
@@ -1204,8 +1674,10 @@ try {
   assert.equal(await page.getByTestId("nisa-current-balance").inputValue(), "");
   await page.getByTestId("nisa-current-balance").fill("0");
   await page.getByTestId("nisa-current-balance").press("Tab");
+  await waitForWrites(page);
   await page.getByRole("heading", { name: "試算状態: complete" }).waitFor();
   await page.getByTestId("nisa-add-purchase").click();
+  await waitForWrites(page);
   const purchaseRow = page
     .locator(".inline-form")
     .filter({ has: page.getByRole("button", { name: "臨時拠出を削除" }) });
@@ -1213,9 +1685,11 @@ try {
   await page.getByRole("heading", { name: "試算状態: incomplete" }).waitFor();
   await purchaseRow.getByLabel("金額").fill("1");
   await purchaseRow.getByLabel("金額").press("Tab");
+  await waitForWrites(page);
   await page.getByRole("heading", { name: "試算状態: invalid" }).waitFor();
   await assertContains(page.getByTestId("nisa-issues"), "1円超過");
-  const nisaBytesBeforeReload = await page.evaluate(
+  const nisaBytesBeforeReload = await evaluateAfterWrites(
+    page,
     (key) => globalThis.localStorage.getItem(key),
     storageKey,
   );
@@ -1234,46 +1708,63 @@ try {
   assert.equal(await reloadedPurchaseRow.getByLabel("金額").inputValue(), "1");
   await reloadedPurchaseRow.getByLabel("金額").fill("2");
   await reloadedPurchaseRow.getByLabel("金額").press("Tab");
+  await waitForWrites(page);
   await assertContains(page.getByTestId("nisa-issues"), "2円超過");
   await page.getByRole("button", { name: "臨時拠出を削除" }).click();
+  await waitForWrites(page);
   await page.getByRole("heading", { name: "試算状態: complete" }).waitFor();
   await page
     .getByTestId("nisa-scenario-select")
     .selectOption({ label: "強気" });
+  await waitForWrites(page);
   await page.getByRole("heading", { name: "試算状態: incomplete" }).waitFor();
   assert.equal(await page.getByTestId("nisa-return-bp").inputValue(), "");
   await page
     .getByTestId("nisa-scenario-select")
     .selectOption({ label: "標準" });
+  await waitForWrites(page);
   await page.getByRole("heading", { name: "試算状態: complete" }).waitFor();
 
   await page.getByTestId("ideco-member-select").selectOption("member-partner");
+  await waitForWrites(page);
   assert.equal(
     await page.getByTestId("ideco-create-member-partner").isDisabled(),
     true,
   );
   await page.getByTestId("ideco-member-select").selectOption("member-self");
+  await waitForWrites(page);
   await page.getByTestId("ideco-create-member-self").click();
+  await waitForWrites(page);
   const idecoCard = page.locator(".ideco-card");
   await idecoCard
     .getByTestId("ideco-participant-category")
     .selectOption("category2");
+  await waitForWrites(page);
   await idecoCard.getByTestId("ideco-category-confirmed").check();
+  await waitForWrites(page);
   await idecoCard.getByLabel("企業年金区分").selectOption("none");
+  await waitForWrites(page);
   await idecoCard.getByLabel("マッチング拠出").selectOption("false");
+  await waitForWrites(page);
   await idecoCard.getByTestId("ideco-plus").selectOption("false");
+  await waitForWrites(page);
   await idecoCard.getByTestId("ideco-annual-unit").selectOption("false");
+  await waitForWrites(page);
   await idecoCard.getByTestId("ideco-start-month").fill("2026-11");
   await idecoCard.getByTestId("ideco-start-month").press("Tab");
+  await waitForWrites(page);
   await idecoCard.getByLabel("目標年月", { exact: true }).fill("2026-12");
   await idecoCard.getByLabel("目標年月", { exact: true }).press("Tab");
+  await waitForWrites(page);
   for (const testId of ["ideco-current-balance", "ideco-monthly-fee"]) {
     assert.equal(await idecoCard.getByTestId(testId).inputValue(), "");
     await idecoCard.getByTestId(testId).fill("0");
     await idecoCard.getByTestId(testId).press("Tab");
+    await waitForWrites(page);
   }
   await idecoCard.getByLabel("開始月直前までの本人拠出元本累計").fill("0");
   await idecoCard.getByLabel("開始月直前までの本人拠出元本累計").press("Tab");
+  await waitForWrites(page);
   assert.equal(
     await idecoCard.getByTestId("ideco-monthly-contribution").inputValue(),
     "",
@@ -1283,17 +1774,20 @@ try {
     .waitFor();
   await idecoCard.getByTestId("ideco-monthly-contribution").fill("0");
   await idecoCard.getByTestId("ideco-monthly-contribution").press("Tab");
+  await waitForWrites(page);
   await idecoCard
     .getByRole("heading", { name: "iDeCo試算状態: complete" })
     .waitFor();
   await idecoCard.getByTestId("ideco-monthly-contribution").fill("23001");
   await idecoCard.getByTestId("ideco-monthly-contribution").press("Tab");
+  await waitForWrites(page);
   await idecoCard
     .getByRole("heading", { name: "iDeCo試算状態: invalid" })
     .waitFor();
   await assertContains(idecoCard.getByTestId("ideco-result"), "1円");
   await idecoCard.getByTestId("ideco-monthly-contribution").fill("23000");
   await idecoCard.getByTestId("ideco-monthly-contribution").press("Tab");
+  await waitForWrites(page);
   await idecoCard
     .getByRole("heading", { name: "iDeCo試算状態: complete" })
     .waitFor();
@@ -1303,8 +1797,10 @@ try {
   );
   await idecoCard.getByTestId("ideco-start-month").fill("2026-12");
   await idecoCard.getByTestId("ideco-start-month").press("Tab");
+  await waitForWrites(page);
   await idecoCard.getByTestId("ideco-monthly-contribution").fill("62000");
   await idecoCard.getByTestId("ideco-monthly-contribution").press("Tab");
+  await waitForWrites(page);
   await idecoCard
     .getByRole("heading", { name: "iDeCo試算状態: complete" })
     .waitFor();
@@ -1314,18 +1810,23 @@ try {
   );
   await idecoCard.getByTestId("ideco-monthly-contribution").fill("62001");
   await idecoCard.getByTestId("ideco-monthly-contribution").press("Tab");
+  await waitForWrites(page);
   await idecoCard
     .getByRole("heading", { name: "iDeCo試算状態: invalid" })
     .waitFor();
   await assertContains(idecoCard.getByTestId("ideco-result"), "1円");
   await idecoCard.getByTestId("ideco-monthly-contribution").fill("62000");
   await idecoCard.getByTestId("ideco-monthly-contribution").press("Tab");
+  await waitForWrites(page);
   await idecoCard.getByTestId("ideco-plus").selectOption("true");
+  await waitForWrites(page);
   await idecoCard
     .getByRole("heading", { name: "iDeCo試算状態: unsupported" })
     .waitFor();
   await idecoCard.getByTestId("ideco-plus").selectOption("false");
+  await waitForWrites(page);
   await idecoCard.getByTestId("ideco-annual-unit").selectOption("true");
+  await waitForWrites(page);
   await idecoCard
     .getByRole("heading", { name: "iDeCo試算状態: unsupported" })
     .waitFor();
@@ -1334,15 +1835,18 @@ try {
     "月別指定（年単位）拠出は今回のベータでは未対応",
   );
   await idecoCard.getByTestId("ideco-annual-unit").selectOption("false");
+  await waitForWrites(page);
   await idecoCard
     .getByTestId("ideco-scenario-select")
     .selectOption({ label: "bull" });
+  await waitForWrites(page);
   await idecoCard
     .getByRole("heading", { name: "iDeCo試算状態: incomplete" })
     .waitFor();
   await idecoCard
     .getByTestId("ideco-scenario-select")
     .selectOption({ label: "standard" });
+  await waitForWrites(page);
   await idecoCard
     .getByRole("heading", { name: "iDeCo試算状態: complete" })
     .waitFor();
@@ -1360,8 +1864,10 @@ try {
   );
   await idecoCard.getByTestId("ideco-start-month").fill("2026-11");
   await idecoCard.getByTestId("ideco-start-month").press("Tab");
+  await waitForWrites(page);
   await idecoCard.getByTestId("ideco-monthly-contribution").fill("23000");
   await idecoCard.getByTestId("ideco-monthly-contribution").press("Tab");
+  await waitForWrites(page);
   await page.reload({ waitUntil: "load" });
   assert.equal(
     await page
@@ -1372,7 +1878,8 @@ try {
   );
   await page.setViewportSize({ width: 360, height: 800 });
   assert.equal(
-    await page.evaluate(
+    await evaluateAfterWrites(
+      page,
       () =>
         globalThis.document.documentElement.scrollWidth <=
         globalThis.document.documentElement.clientWidth,
@@ -1392,7 +1899,8 @@ try {
   );
   await page.setViewportSize({ width: 360, height: 800 });
   assert.equal(
-    await page.evaluate(
+    await evaluateAfterWrites(
+      page,
       () =>
         globalThis.document.documentElement.scrollWidth <=
         globalThis.document.documentElement.clientWidth,
@@ -1402,6 +1910,7 @@ try {
   await page.setViewportSize({ width: 1280, height: 900 });
 
   await page.getByRole("link", { name: "手取り計算" }).click();
+  await waitForWrites(page);
   await page.waitForURL(`${standaloneUrl}#/take-home`);
   await page.getByRole("heading", { level: 3, name: "計算条件" }).waitFor();
   await assertContains(page.locator("main"), "本人 / 2026年（自動）");
@@ -1411,7 +1920,8 @@ try {
   await assertContains(page.locator("main"), "月収（給与計算から）");
   await assertContains(page.locator("main"), "年間総支給（賞与込）");
   await assertContains(page.locator("main"), "通勤手当（月）");
-  const stateBeforeTransientPreview = await page.evaluate(
+  const stateBeforeTransientPreview = await evaluateAfterWrites(
+    page,
     (key) => globalThis.localStorage.getItem(key),
     storageKey,
   );
@@ -1420,7 +1930,8 @@ try {
   assert.equal(transientState.takeHomeCompensationBindings.length, 0);
   await page.reload({ waitUntil: "load" });
   assert.equal(
-    await page.evaluate(
+    await evaluateAfterWrites(
+      page,
       (key) => globalThis.localStorage.getItem(key),
       storageKey,
     ),
@@ -1429,6 +1940,7 @@ try {
 
   const employerPrefecture = page.getByLabel("事業所都道府県（計算に必要）");
   await employerPrefecture.selectOption("JP-13");
+  await waitForWrites(page);
   await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
   await assertContains(
     page.locator("main"),
@@ -1455,7 +1967,8 @@ try {
   }
   await page.setViewportSize({ width: 360, height: 800 });
   assert.equal(
-    await page.evaluate(
+    await evaluateAfterWrites(
+      page,
       () =>
         globalThis.document.documentElement.scrollWidth <=
         globalThis.document.documentElement.clientWidth,
@@ -1474,14 +1987,19 @@ try {
     });
   });
   await savePreview.click();
+  await waitForWrites(page);
   await dismissedConfirmation;
-  const stateAfterDismissal = await page.evaluate((key) => {
-    const state = JSON.parse(globalThis.localStorage.getItem(key));
-    return {
-      plans: state.takeHomePlans,
-      bindings: state.takeHomeCompensationBindings,
-    };
-  }, storageKey);
+  const stateAfterDismissal = await evaluateAfterWrites(
+    page,
+    (key) => {
+      const state = JSON.parse(globalThis.localStorage.getItem(key));
+      return {
+        plans: state.takeHomePlans,
+        bindings: state.takeHomeCompensationBindings,
+      };
+    },
+    storageKey,
+  );
   assert.deepEqual(stateAfterDismissal, { plans: [], bindings: [] });
 
   const acceptedConfirmation = new Promise((resolve) => {
@@ -1491,18 +2009,23 @@ try {
     });
   });
   await savePreview.click();
+  await waitForWrites(page);
   await acceptedConfirmation;
   await page
     .getByText("詳細計算設定（保存済みの値・例外設定）", { exact: true })
     .waitFor();
-  const persistedTakeHomeState = await page.evaluate((key) => {
-    const state = JSON.parse(globalThis.localStorage.getItem(key));
-    return {
-      plans: state.takeHomePlans,
-      bindings: state.takeHomeCompensationBindings,
-      policies: state.budgetIncomePolicies,
-    };
-  }, storageKey);
+  const persistedTakeHomeState = await evaluateAfterWrites(
+    page,
+    (key) => {
+      const state = JSON.parse(globalThis.localStorage.getItem(key));
+      return {
+        plans: state.takeHomePlans,
+        bindings: state.takeHomeCompensationBindings,
+        policies: state.budgetIncomePolicies,
+      };
+    },
+    storageKey,
+  );
   assert.equal(persistedTakeHomeState.plans.length, 1);
   assert.equal(persistedTakeHomeState.bindings.length, 1);
   assert.equal(
@@ -1528,6 +2051,7 @@ try {
   const advanced = page.locator("details.take-home-details");
   assert.equal(await advanced.getAttribute("open"), null);
   await advanced.locator("summary").click();
+  await waitForWrites(page);
   const payrollBinding = page.getByLabel("給与情報の入力元");
   assert.equal(await payrollBinding.inputValue(), savedPayroll.id);
   const persistedAverageMonthly = await page
@@ -1537,19 +2061,24 @@ try {
   assert.match(persistedAverageMonthly ?? "", /^[\d,]+円$/u);
   await page.reload({ waitUntil: "load" });
   await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
-  const stateAfterPersistenceReload = await page.evaluate((key) => {
-    const state = JSON.parse(globalThis.localStorage.getItem(key));
-    return {
-      planCount: state.takeHomePlans.length,
-      bindingCount: state.takeHomeCompensationBindings.length,
-    };
-  }, storageKey);
+  const stateAfterPersistenceReload = await evaluateAfterWrites(
+    page,
+    (key) => {
+      const state = JSON.parse(globalThis.localStorage.getItem(key));
+      return {
+        planCount: state.takeHomePlans.length,
+        bindingCount: state.takeHomeCompensationBindings.length,
+      };
+    },
+    storageKey,
+  );
   assert.deepEqual(stateAfterPersistenceReload, {
     planCount: 1,
     bindingCount: 1,
   });
 
   await page.getByRole("link", { name: "家計簿", exact: true }).click();
+  await waitForWrites(page);
   assert.equal(
     await page.getByLabel("本人手取りの連携方法").inputValue(),
     "auto-take-home",
@@ -1559,54 +2088,75 @@ try {
     persistedAverageMonthly,
   );
   await page.getByLabel("本人手取りの連携方法").selectOption("legacy");
+  await waitForWrites(page);
   await page.getByLabel("相手手取りの連携方法").selectOption("legacy");
+  await waitForWrites(page);
 
   // TASK-019 IR-01: exercise the real explicit-link route.  The persisted
   // plan intentionally keeps resident tax unsupported-uncomputed; the
   // current context estimate must still be linkable, survive a temporary
   // manual-tax edit, and be safely unlinkable after manual mode is turned off.
   await page.getByRole("link", { name: "手取り計算" }).click();
+  await waitForWrites(page);
   await page.waitForURL(`${standaloneUrl}#/take-home`);
   await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
   await page.locator("details.take-home-details summary").click();
+  await waitForWrites(page);
   await page.getByRole("button", { name: "家計の月間手取りへ連携" }).click();
-  const explicitLinkState = await page.evaluate((key) => {
-    const state = JSON.parse(globalThis.localStorage.getItem(key));
-    return {
-      sourceId: state.links.find(
-        (candidate) =>
-          candidate.targetId === "budget-income-self" && candidate.active,
-      )?.sourceId,
-      planId: state.takeHomePlans[0]?.id,
-    };
-  }, storageKey);
+  await waitForWrites(page);
+  const explicitLinkState = await evaluateAfterWrites(
+    page,
+    (key) => {
+      const state = JSON.parse(globalThis.localStorage.getItem(key));
+      return {
+        sourceId: state.links.find(
+          (candidate) =>
+            candidate.targetId === "budget-income-self" && candidate.active,
+        )?.sourceId,
+        planId: state.takeHomePlans[0]?.id,
+      };
+    },
+    storageKey,
+  );
   assert.equal(explicitLinkState.sourceId, explicitLinkState.planId);
 
   await page.locator("details.take-home-details summary").click();
+  await waitForWrites(page);
   await page.getByLabel("住民税年額を入力する").check();
+  await waitForWrites(page);
   await page.locator("details.take-home-details summary").click();
+  await waitForWrites(page);
   assert.equal(await page.getByLabel("住民税の年度").inputValue(), "2026");
   await page.getByLabel("住民税年額", { exact: true }).fill("1");
   await page.getByLabel("住民税年額", { exact: true }).press("Tab");
+  await waitForWrites(page);
   await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
   await page.locator("details.take-home-details summary").click();
+  await waitForWrites(page);
   await page.getByLabel("住民税年額を入力する").uncheck();
+  await waitForWrites(page);
   await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
   await assertContains(page.locator("main"), "住民税: 2026年支払額を自動概算");
   await page.locator("details.take-home-details summary").click();
+  await waitForWrites(page);
   await page.getByRole("button", { name: "家計連携を解除" }).click();
-  const explicitUnlinkState = await page.evaluate((key) => {
-    const state = JSON.parse(globalThis.localStorage.getItem(key));
-    return {
-      activeLinkCount: state.links.filter(
-        (candidate) =>
-          candidate.targetId === "budget-income-self" && candidate.active,
-      ).length,
-      manualYen: state.incomeTargets.find(
-        (candidate) => candidate.id === "budget-income-self",
-      )?.manualYen,
-    };
-  }, storageKey);
+  await waitForWrites(page);
+  const explicitUnlinkState = await evaluateAfterWrites(
+    page,
+    (key) => {
+      const state = JSON.parse(globalThis.localStorage.getItem(key));
+      return {
+        activeLinkCount: state.links.filter(
+          (candidate) =>
+            candidate.targetId === "budget-income-self" && candidate.active,
+        ).length,
+        manualYen: state.incomeTargets.find(
+          (candidate) => candidate.id === "budget-income-self",
+        )?.manualYen,
+      };
+    },
+    storageKey,
+  );
   assert.equal(explicitUnlinkState.activeLinkCount, 0);
   assert.equal(
     `${Number(explicitUnlinkState.manualYen).toLocaleString("ja-JP")}円`,
@@ -1614,6 +2164,7 @@ try {
   );
 
   await page.getByRole("link", { name: "家計簿", exact: true }).click();
+  await waitForWrites(page);
   assert.equal(
     await page.getByLabel("本人手取りの連携方法").inputValue(),
     "legacy",
@@ -1625,13 +2176,16 @@ try {
 
   await page.getByLabel("本人の月間手取り").fill("300000");
   await page.getByLabel("同棲モード").check();
+  await waitForWrites(page);
   await page.getByLabel("相手の月間手取り").fill("200000");
   await page.getByLabel("本人の既定負担割合（%）").fill("60");
   await page.getByRole("button", { name: "世帯設定を保存" }).click();
+  await waitForWrites(page);
 
   await page.getByLabel("カテゴリ名").fill("生活費");
   await page.getByLabel("カテゴリ説明").fill("毎月の生活費");
   await page.getByRole("button", { name: "カテゴリを追加" }).click();
+  await waitForWrites(page);
 
   await addExpense(page, {
     purpose: "家賃",
@@ -1661,6 +2215,7 @@ try {
 
   const search = page.getByLabel("用途検索");
   await search.click();
+  await waitForWrites(page);
   await page.keyboard.type("昼食");
   assert.equal(await search.inputValue(), "昼食");
   assert.equal(
@@ -1701,38 +2256,50 @@ try {
     has: page.getByRole("heading", { name: "生活費", exact: true }),
   });
   await categoryCard.getByText("編集", { exact: true }).click();
+  await waitForWrites(page);
   await categoryCard
     .getByLabel("生活費カテゴリ負担設定")
     .selectOption("custom");
+  await waitForWrites(page);
   await categoryCard.getByLabel("生活費カテゴリ本人割合（%）").fill("70");
   await categoryCard
     .getByRole("button", { name: "カテゴリ編集を保存" })
     .click();
+  await waitForWrites(page);
   await assertContains(page.getByTestId("self-summary"), "負担額 78,772円");
 
   const rentCard = page
     .locator("article.entity-card")
     .filter({ has: page.getByRole("heading", { name: "家賃", exact: true }) });
   await rentCard.getByText("編集", { exact: true }).click();
+  await waitForWrites(page);
   await rentCard.getByLabel("費目負担設定").selectOption("custom");
+  await waitForWrites(page);
   await rentCard.getByLabel("費目本人割合（%）").fill("80");
   await rentCard.getByRole("button", { name: "費目編集を保存" }).click();
+  await waitForWrites(page);
   await assertContains(page.getByTestId("self-summary"), "負担額 88,772円");
 
   await page.getByRole("button", { name: "日用品を無効化" }).click();
+  await waitForWrites(page);
   await assertContains(page.getByTestId("household-expense"), "106,522円");
   await page.getByRole("button", { name: "日用品を有効化" }).click();
+  await waitForWrites(page);
   await assertContains(page.getByTestId("household-expense"), "108,772円");
 
   await page.getByLabel("簡易集計").check();
+  await waitForWrites(page);
   await page.getByLabel("月間世帯生活費").fill("50000");
   await page.getByRole("button", { name: "簡易生活費を保存" }).click();
+  await waitForWrites(page);
   await assertContains(page.getByTestId("household-expense"), "50,000円");
   await page.getByLabel("詳細集計").check();
+  await waitForWrites(page);
   await assertContains(page.getByTestId("household-expense"), "108,772円");
   await page.getByRole("heading", { name: "家賃", exact: true }).waitFor();
 
-  const savedBeforeReload = await page.evaluate(
+  const savedBeforeReload = await evaluateAfterWrites(
+    page,
     (key) => globalThis.localStorage.getItem(key),
     storageKey,
   );
@@ -1744,13 +2311,15 @@ try {
   await page.reload({ waitUntil: "load" });
   await page.getByRole("heading", { level: 2, name: "家計簿" }).waitFor();
   await assertContains(page.getByTestId("household-expense"), "108,772円");
-  const savedAfterReload = await page.evaluate(
+  const savedAfterReload = await evaluateAfterWrites(
+    page,
     (key) => globalThis.localStorage.getItem(key),
     storageKey,
   );
   assert.equal(savedAfterReload, savedBeforeReload);
 
-  const portableV8Bytes = await page.evaluate(
+  const portableV8Bytes = await evaluateAfterWrites(
+    page,
     ({ currentKey, previousKey }) => {
       const current = JSON.parse(globalThis.localStorage.getItem(currentKey));
       current.schemaVersion = 8;
@@ -1768,18 +2337,15 @@ try {
   );
   await page.reload({ waitUntil: "load" });
   assert.equal(
-    await page.evaluate(
+    await evaluateAfterWrites(
+      page,
       (key) => globalThis.localStorage.getItem(key),
       schemaVersion8StorageKey,
     ),
     portableV8Bytes,
   );
-  const migratedV10 = JSON.parse(
-    await page.evaluate(
-      (key) => globalThis.localStorage.getItem(key),
-      storageKey,
-    ),
-  );
+  await confirmHandoff(page);
+  const migratedV10 = JSON.parse(await readEffective(page, storageKey));
   assert.equal(migratedV10.schemaVersion, 10);
   assert.deepEqual(migratedV10.payrollPlans[0].commutingFuelEstimate, {
     averageWorkdaysPerMonthTenths: null,
@@ -1797,6 +2363,7 @@ try {
   );
 
   await page.getByRole("link", { name: "総合サマリ" }).click();
+  await waitForWrites(page);
   await page.waitForURL(`${standaloneUrl}#/overview`);
   await page.getByRole("heading", { name: "世帯サマリー" }).waitFor();
   await page.getByRole("heading", { name: "人物別サマリー" }).waitFor();
@@ -1830,7 +2397,8 @@ try {
   const overviewWarningsBeforeReload = await page
     .getByTestId("overview-warnings")
     .innerText();
-  const overviewBytesBeforeReload = await page.evaluate(
+  const overviewBytesBeforeReload = await evaluateAfterWrites(
+    page,
     (key) => globalThis.localStorage.getItem(key),
     storageKey,
   );
@@ -1841,7 +2409,8 @@ try {
     overviewWarningsBeforeReload,
   );
   assert.equal(
-    await page.evaluate(
+    await evaluateAfterWrites(
+      page,
       (key) => globalThis.localStorage.getItem(key),
       storageKey,
     ),
@@ -1879,7 +2448,8 @@ try {
     },
   ];
   for (const periodCase of periodCases) {
-    const periodBytes = await page.evaluate(
+    const periodBytes = await evaluateAfterWrites(
+      page,
       ({ key, startMonth, targetMonth }) => {
         const bytes = globalThis.localStorage.getItem(key);
         if (bytes === null) throw new Error("overview state is missing");
@@ -1924,7 +2494,8 @@ try {
       );
     }
     assert.equal(
-      await page.evaluate(
+      await evaluateAfterWrites(
+        page,
         (key) => globalThis.localStorage.getItem(key),
         storageKey,
       ),
@@ -1934,7 +2505,8 @@ try {
   }
 
   const maliciousName = '<img src=x onerror="globalThis.__overviewXss=1">';
-  const maliciousBytes = await page.evaluate(
+  const maliciousBytes = await evaluateAfterWrites(
+    page,
     ({ key, displayName }) => {
       const bytes = globalThis.localStorage.getItem(key);
       if (bytes === null) throw new Error("overview state is missing");
@@ -1960,20 +2532,25 @@ try {
     });
   await maliciousRow.getByText(maliciousName, { exact: true }).waitFor();
   assert.equal(await page.locator("main img").count(), 0);
-  assert.equal(await page.evaluate(() => globalThis.__overviewXss), undefined);
+  assert.equal(
+    await evaluateAfterWrites(page, () => globalThis.__overviewXss),
+    undefined,
+  );
   assert.match(
     await maliciousRow.locator('td[data-label="投資差引後"]').innerText(),
     /^-/u,
   );
   assert.equal(
-    await page.evaluate(
+    await evaluateAfterWrites(
+      page,
       (key) => globalThis.localStorage.getItem(key),
       storageKey,
     ),
     maliciousBytes,
   );
 
-  await page.evaluate(
+  await evaluateAfterWrites(
+    page,
     ({ key, bytes }) => globalThis.localStorage.setItem(key, bytes),
     { key: storageKey, bytes: overviewBytesBeforeReload },
   );
@@ -1981,7 +2558,8 @@ try {
   await page.getByRole("heading", { name: "世帯サマリー" }).waitFor();
   await page.setViewportSize({ width: 360, height: 800 });
   assert.equal(
-    await page.evaluate(
+    await evaluateAfterWrites(
+      page,
       () =>
         globalThis.document.documentElement.scrollWidth <=
         globalThis.document.documentElement.clientWidth,
@@ -1997,6 +2575,7 @@ try {
   );
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.getByRole("link", { name: "家計簿", exact: true }).click();
+  await waitForWrites(page);
   await page.waitForURL(`${standaloneUrl}#/budget`);
 
   const legacyLongName = "長".repeat(51);
@@ -2039,7 +2618,8 @@ try {
   };
   const legacyFixtureSessionKey =
     "personal-finance-planner:test:legacy-fixture";
-  await page.evaluate(
+  await evaluateAfterWrites(
+    page,
     ({ fixtureKey, legacyKey, state }) => {
       globalThis.sessionStorage.setItem(
         fixtureKey,
@@ -2052,23 +2632,34 @@ try {
       state: legacyState,
     },
   );
-  await page.addInitScript((fixtureKey) => {
-    const fixtureBytes = globalThis.sessionStorage.getItem(fixtureKey);
-    if (fixtureBytes === null) return;
-    const fixture = JSON.parse(fixtureBytes);
-    for (const key of Object.keys(globalThis.localStorage)) {
-      if (key.startsWith("personal-finance-planner:state:v"))
-        globalThis.localStorage.removeItem(key);
-    }
-    globalThis.localStorage.setItem(
-      fixture.legacyKey,
-      JSON.stringify(fixture.state),
-    );
-    globalThis.sessionStorage.removeItem(fixtureKey);
-  }, legacyFixtureSessionKey);
+  await page.addInitScript(
+    ({ fixtureKey, receiptKey, currentKey }) => {
+      const fixtureBytes = globalThis.sessionStorage.getItem(fixtureKey);
+      if (fixtureBytes === null) return;
+      const fixture = JSON.parse(fixtureBytes);
+      for (const key of Object.keys(globalThis.localStorage)) {
+        if (key.startsWith("personal-finance-planner:state:v"))
+          globalThis.localStorage.removeItem(key);
+      }
+      globalThis.localStorage.removeItem(currentKey);
+      globalThis.localStorage.removeItem(receiptKey);
+      globalThis.localStorage.setItem(
+        fixture.legacyKey,
+        JSON.stringify(fixture.state),
+      );
+      globalThis.sessionStorage.removeItem(fixtureKey);
+    },
+    {
+      fixtureKey: legacyFixtureSessionKey,
+      receiptKey: handoffKey,
+      currentKey: storageKey,
+    },
+  );
   await page.reload({ waitUntil: "load" });
+  await confirmHandoff(page);
   assert.equal(
-    await page.evaluate(
+    await evaluateAfterWrites(
+      page,
       (key) => globalThis.localStorage.getItem(key),
       legacyStorageKey,
     ),
@@ -2083,12 +2674,18 @@ try {
   await page.getByLabel("本人の月間手取り").fill("345678");
   await page.getByLabel("本人の既定負担割合（%）").fill("64");
   await page.getByLabel("同棲モード").uncheck();
+  await waitForWrites(page);
   await page.getByRole("button", { name: "世帯設定を保存" }).click();
-  const legacyNamesAfterSave = await page.evaluate((key) => {
-    const bytes = globalThis.localStorage.getItem(key);
-    if (!bytes) throw new Error("migrated v4 state is missing");
-    return JSON.parse(bytes).members.map((member) => member.displayName);
-  }, storageKey);
+  await waitForWrites(page);
+  const legacyNamesAfterSave = await evaluateAfterWrites(
+    page,
+    (key) => {
+      const bytes = globalThis.localStorage.getItem(key);
+      if (!bytes) throw new Error("migrated v4 state is missing");
+      return JSON.parse(bytes).members.map((member) => member.displayName);
+    },
+    storageKey,
+  );
   assert.deepEqual(legacyNamesAfterSave, [
     "本人\r\n旧版更新",
     `${legacyLongName}更新`,
@@ -2102,21 +2699,25 @@ try {
     await page.getByLabel("相手表示名").inputValue(),
     `${legacyLongName}更新`,
   );
-  const beforeInvalidBudgetNameEdit = await page.evaluate(
+  const beforeInvalidBudgetNameEdit = await evaluateAfterWrites(
+    page,
     (key) => globalThis.localStorage.getItem(key),
     storageKey,
   );
   await page.getByLabel("本人表示名").fill(" \n ");
   await page.getByRole("button", { name: "世帯設定を保存" }).click();
+  await waitForWrites(page);
   assert.match(await page.getByRole("alert").innerText(), /self name/);
   assert.equal(
-    await page.evaluate(
+    await evaluateAfterWrites(
+      page,
       (key) => globalThis.localStorage.getItem(key),
       storageKey,
     ),
     beforeInvalidBudgetNameEdit,
   );
   await page.getByRole("link", { name: "設定" }).click();
+  await waitForWrites(page);
   await page.waitForURL(`${standaloneUrl}#/settings`);
   const settingsSelfName = page.getByLabel("本人の表示名");
   const settingsPartnerName = page.getByLabel("相手の表示名");
@@ -2129,16 +2730,22 @@ try {
     .locator("xpath=ancestor::form")
     .getByRole("button", { name: "表示名を保存" })
     .click();
+  await waitForWrites(page);
   await settingsPartnerName.fill(`${legacyLongName}${String.raw`\r`}更新`);
   await settingsPartnerName
     .locator("xpath=ancestor::form")
     .getByRole("button", { name: "表示名を保存" })
     .click();
-  const explicitLegacyNames = await page.evaluate((key) => {
-    const bytes = globalThis.localStorage.getItem(key);
-    if (!bytes) throw new Error("edited v6 state is missing");
-    return JSON.parse(bytes).members.map((member) => member.displayName);
-  }, storageKey);
+  await waitForWrites(page);
+  const explicitLegacyNames = await evaluateAfterWrites(
+    page,
+    (key) => {
+      const bytes = globalThis.localStorage.getItem(key);
+      if (!bytes) throw new Error("edited v6 state is missing");
+      return JSON.parse(bytes).members.map((member) => member.displayName);
+    },
+    storageKey,
+  );
   assert.deepEqual(explicitLegacyNames, [
     " 本人\n設定更新 ",
     `${legacyLongName}\r更新`,
@@ -2152,7 +2759,8 @@ try {
     await page.getByLabel("相手の表示名").inputValue(),
     `${legacyLongName}${String.raw`\r`}更新`,
   );
-  const beforeInvalidDisplayNameEdit = await page.evaluate(
+  const beforeInvalidDisplayNameEdit = await evaluateAfterWrites(
+    page,
     (key) => globalThis.localStorage.getItem(key),
     storageKey,
   );
@@ -2162,17 +2770,27 @@ try {
     .locator("xpath=ancestor::form")
     .getByRole("button", { name: "表示名を保存" })
     .click();
+  await waitForWrites(page);
   assert.match(await page.getByRole("alert").innerText(), /displayName/);
   assert.equal(
-    await page.evaluate(
+    await evaluateAfterWrites(
+      page,
       (key) => globalThis.localStorage.getItem(key),
       storageKey,
     ),
     beforeInvalidDisplayNameEdit,
   );
 
-  const migratedV6Bytes = await page.evaluate(
-    ({ currentKey, previousKey, version8Key, sourceBytes }) => {
+  const migratedV6Bytes = await evaluateAfterWrites(
+    page,
+    ({
+      currentKey,
+      previousKey,
+      version8Key,
+      receiptKey,
+      v1Key,
+      sourceBytes,
+    }) => {
       const previous = JSON.parse(sourceBytes);
       for (const member of previous.members)
         if (member.role === "partner") member.active = false;
@@ -2185,30 +2803,31 @@ try {
       globalThis.localStorage.setItem(previousKey, bytes);
       globalThis.localStorage.removeItem(currentKey);
       globalThis.localStorage.removeItem(version8Key);
+      globalThis.localStorage.removeItem(receiptKey);
+      globalThis.localStorage.removeItem(v1Key);
       return bytes;
     },
     {
       currentKey: storageKey,
       previousKey: schemaVersion6StorageKey,
       version8Key: schemaVersion8StorageKey,
+      receiptKey: handoffKey,
+      v1Key: legacyStorageKey,
       sourceBytes: overviewBytesBeforeReload,
     },
   );
   await page.reload({ waitUntil: "load" });
+  await confirmHandoff(page);
   assert.equal(
-    await page.evaluate(
+    await evaluateAfterWrites(
+      page,
       (key) => globalThis.localStorage.getItem(key),
       schemaVersion6StorageKey,
     ),
     migratedV6Bytes,
   );
   assert.equal(
-    JSON.parse(
-      await page.evaluate(
-        (key) => globalThis.localStorage.getItem(key),
-        storageKey,
-      ),
-    ).schemaVersion,
+    JSON.parse(await readEffective(page, storageKey)).schemaVersion,
     10,
   );
 
@@ -2233,7 +2852,8 @@ try {
     );
   }
   assert.equal(
-    await page.evaluate(
+    await evaluateAfterWrites(
+      page,
       (key) =>
         JSON.parse(globalThis.localStorage.getItem(key)).lifePlan
           .baseReferenceDate,
@@ -2249,22 +2869,27 @@ try {
     .fill("10000");
   await lifePlanSettings.getByLabel("投影年数（1～60年）").fill("3");
   await lifePlanSettings.getByRole("button", { name: "設定を保存" }).click();
+  await waitForWrites(page);
 
   let addLifeEvent = page.getByTestId("life-plan-add-event-form");
   await addLifeEvent.getByLabel("イベント名").fill("住宅購入");
   await addLifeEvent.getByLabel("種類").selectOption("expense");
+  await waitForWrites(page);
   await addLifeEvent.getByLabel("開始年").fill("2027");
   await addLifeEvent.getByLabel("終了年").fill("2027");
   await addLifeEvent.getByLabel("年間金額（円）").fill("900000000");
   await addLifeEvent.getByRole("button", { name: "イベントを追加" }).click();
+  await waitForWrites(page);
 
   addLifeEvent = page.getByTestId("life-plan-add-event-form");
   await addLifeEvent.getByLabel("イベント名").fill("副収入");
   await addLifeEvent.getByLabel("種類").selectOption("income");
+  await waitForWrites(page);
   await addLifeEvent.getByLabel("開始年").fill("2028");
   await addLifeEvent.getByLabel("終了年").fill("2029");
   await addLifeEvent.getByLabel("年間金額（円）").fill("100000");
   await addLifeEvent.getByRole("button", { name: "イベントを追加" }).click();
+  await waitForWrites(page);
 
   await assertContains(
     page.getByTestId("life-plan-result"),
@@ -2286,7 +2911,8 @@ try {
     .filter({ hasText: "住宅購入" });
   const housingEventId = await housingCard.getAttribute("data-event-id");
   assert.ok(housingEventId);
-  const housingEventBeforeEdit = await page.evaluate(
+  const housingEventBeforeEdit = await evaluateAfterWrites(
+    page,
     ({ key, eventId }) => {
       const bytes = globalThis.localStorage.getItem(key);
       if (!bytes) return null;
@@ -2299,11 +2925,13 @@ try {
   );
   assert.ok(housingEventBeforeEdit);
   await housingCard.getByRole("button", { name: "編集", exact: true }).click();
+  await waitForWrites(page);
   const housingEdit = page
     .locator(".life-plan-event")
     .filter({ hasText: "住宅購入" });
   await housingEdit.getByLabel("イベント名").fill("住宅購入（更新）");
   await housingEdit.getByRole("button", { name: "変更を保存" }).click();
+  await waitForWrites(page);
   const updatedHousingCard = page
     .locator(".life-plan-event")
     .filter({ hasText: "住宅購入（更新）" });
@@ -2323,24 +2951,28 @@ try {
     .locator(".life-plan-event")
     .filter({ hasText: "副収入" });
   await incomeCard.getByRole("button", { name: "無効にする" }).click();
+  await waitForWrites(page);
   await assertContains(
     page.locator(".life-plan-event").filter({ hasText: "副収入" }),
     "無効",
   );
-  const lifePlanBytesBeforeReload = await page.evaluate(
+  const lifePlanBytesBeforeReload = await evaluateAfterWrites(
+    page,
     (key) => globalThis.localStorage.getItem(key),
     storageKey,
   );
   await page.reload({ waitUntil: "load" });
   assert.equal(
-    await page.evaluate(
+    await evaluateAfterWrites(
+      page,
       (key) => globalThis.localStorage.getItem(key),
       storageKey,
     ),
     lifePlanBytesBeforeReload,
   );
   assert.deepEqual(
-    await page.evaluate(
+    await evaluateAfterWrites(
+      page,
       ({ key, eventId }) => {
         const bytes = globalThis.localStorage.getItem(key);
         if (!bytes) return null;
@@ -2356,7 +2988,8 @@ try {
   );
   await page.setViewportSize({ width: 360, height: 800 });
   assert.equal(
-    await page.evaluate(
+    await evaluateAfterWrites(
+      page,
       () =>
         globalThis.document.documentElement.scrollWidth <=
         globalThis.document.documentElement.clientWidth,
@@ -2365,12 +2998,14 @@ try {
   );
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.getByRole("link", { name: "総合サマリ" }).click();
+  await waitForWrites(page);
   await page.waitForURL(`${standaloneUrl}#/overview`);
   await page
     .locator(".life-plan-event")
     .filter({ hasText: "住宅購入（更新）" })
     .getByRole("button", { name: "削除" })
     .click();
+  await waitForWrites(page);
   assert.equal(
     await page
       .locator(".life-plan-event")
@@ -2379,6 +3014,7 @@ try {
     0,
   );
   await page.getByRole("link", { name: "家計簿", exact: true }).click();
+  await waitForWrites(page);
   await page.waitForURL(`${standaloneUrl}#/budget`);
   await page.waitForFunction((key) => {
     const bytes = globalThis.localStorage.getItem(key);
@@ -2390,45 +3026,50 @@ try {
     }
   }, storageKey);
 
-  const overflowBytes = await page.evaluate((key) => {
-    const bytes = globalThis.localStorage.getItem(key);
-    if (!bytes) throw new Error("v4 state is missing");
-    const state = JSON.parse(bytes);
-    state.activeRoute = "budget";
-    if (state.budget.categories.length === 0)
-      state.budget.categories.push({
-        id: "overflow-category",
-        name: "範囲検証",
-        description: "",
+  const overflowBytes = await evaluateAfterWrites(
+    page,
+    (key) => {
+      const bytes = globalThis.localStorage.getItem(key);
+      if (!bytes) throw new Error("v4 state is missing");
+      const state = JSON.parse(bytes);
+      state.activeRoute = "budget";
+      if (state.budget.categories.length === 0)
+        state.budget.categories.push({
+          id: "overflow-category",
+          name: "範囲検証",
+          description: "",
+          shareMode: "inherit",
+          sortOrder: 0,
+          active: true,
+        });
+      const source = state.budget.items[0] ?? {
+        id: "overflow-first",
+        categoryId: state.budget.categories[0].id,
+        purpose: "範囲検証費",
+        kind: "living-expense",
+        scope: "self",
+        amountYen: 1,
+        cycleValue: 1,
+        cycleUnit: "month",
+        occurrencesPerCycle: 1,
         shareMode: "inherit",
-        sortOrder: 0,
+        source: { type: "manual" },
+        memo: "",
         active: true,
-      });
-    const source = state.budget.items[0] ?? {
-      id: "overflow-first",
-      categoryId: state.budget.categories[0].id,
-      purpose: "範囲検証費",
-      kind: "living-expense",
-      scope: "self",
-      amountYen: 1,
-      cycleValue: 1,
-      cycleUnit: "month",
-      occurrencesPerCycle: 1,
-      shareMode: "inherit",
-      source: { type: "manual" },
-      memo: "",
-      active: true,
-    };
-    state.budget.items = [
-      { ...source, amountYen: Number.MAX_SAFE_INTEGER },
-      { ...source, id: "overflow-second", amountYen: 1 },
-    ];
-    const overflow = JSON.stringify(state);
-    globalThis.localStorage.setItem(key, overflow);
-    return overflow;
-  }, storageKey);
+      };
+      state.budget.items = [
+        { ...source, amountYen: Number.MAX_SAFE_INTEGER },
+        { ...source, id: "overflow-second", amountYen: 1 },
+      ];
+      const overflow = JSON.stringify(state);
+      globalThis.localStorage.setItem(key, overflow);
+      return overflow;
+    },
+    storageKey,
+  );
   assert.equal(
-    await page.evaluate(
+    await evaluateAfterWrites(
+      page,
       (key) => globalThis.localStorage.getItem(key),
       storageKey,
     ),
@@ -2440,12 +3081,14 @@ try {
     "計算範囲超過／未計算",
   );
   await page.getByLabel("並び替え").selectOption("monthly");
+  await waitForWrites(page);
   await assertContains(
     page.getByTestId("calculation-status"),
     "計算範囲超過／未計算",
   );
   assert.equal(
-    await page.evaluate(
+    await evaluateAfterWrites(
+      page,
       (key) => globalThis.localStorage.getItem(key),
       storageKey,
     ),
@@ -2453,18 +3096,31 @@ try {
   );
 
   await page.setViewportSize({ width: 360, height: 800 });
-  const viewportFits = await page.evaluate(
+  const viewportFits = await evaluateAfterWrites(
+    page,
     () =>
       globalThis.document.documentElement.scrollWidth <=
       globalThis.document.documentElement.clientWidth,
   );
   assert.equal(viewportFits, true);
   await page.keyboard.press("Tab");
+  await waitForWrites(page);
   assert.notEqual(
-    await page.evaluate(() => globalThis.document.activeElement?.tagName),
+    await evaluateAfterWrites(
+      page,
+      () => globalThis.document.activeElement?.tagName,
+    ),
     "BODY",
   );
 
+  const evidence = await testFileHandoff(
+    browser,
+    temporaryDirectory,
+    observeRuntimePage,
+  );
+  console.log(
+    `TASK-037 file handoff and real-download restore passed: channel=${launched.channel}, browser=${browser.version()}, backup-sha256=${evidence.backupSha256}, automatic-backup-sha256=${evidence.handoffBackupDigest}.`,
+  );
   assert.deepEqual(consoleErrors, []);
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(unexpectedRequests, []);
