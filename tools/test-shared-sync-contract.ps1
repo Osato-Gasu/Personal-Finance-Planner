@@ -111,9 +111,9 @@ function Assert-SmokeRejection([string]$Fixture, [hashtable]$Identity, [string]$
 }
 
 try {
-    $child = & $powershell.Source -NoProfile -NonInteractive -Command 'Write-Output ((Get-Process -Id $PID).Path + " " + $PSVersionTable.PSVersion)'
+    $child = & $powershell.Source -NoProfile -NonInteractive -Command 'Write-Output (Get-Process -Id $PID).Path; Write-Output $PSVersionTable.PSVersion.ToString()'
     if ($LASTEXITCODE -ne 0) { throw 'Could not identify the SharedSync fixture child host.' }
-    Write-Output ('SharedSync fixture child host: ' + $child)
+    Write-Output ('SharedSync fixture child host: ' + ($child -join ' '))
 
     # A released future Shared identity is supplied only by the three env values.
     $fixture = New-Fixture
