@@ -86,8 +86,8 @@ function Assert-CurrentBootstrap([string]$Agents, [string]$Project) {
     foreach ($route in @(
         @{ Step = '1'; Target = 'docs/ai/PROJECT.md'; Name = 'Project owner' }
         @{ Step = '1'; Target = 'docs/product/'; Name = 'product owner' }
-        @{ Step = '2'; Target = 'docs/ai/PROJECT.md#'; Name = 'new local route' }
-        @{ Step = '3'; Target = 'docs/ai/PROJECT.md#'; Name = 'existing TASK/Shared route' }
+        @{ Step = '2'; Target = 'docs/ai/PROJECT.md#'; Name = 'new local route'; Heading = '\u30ED\u30FC\u30AB\u30EB[ \t]*Codex.*\u65B0\u898F' } # local Codex, new work
+        @{ Step = '3'; Target = 'docs/ai/PROJECT.md#'; Name = 'existing TASK/Shared route'; Heading = '\u65E2\u5B58.*TASK.*Shared' } # existing TASK / Shared
     )) {
         $target = [regex]::Escape($route.Target)
         # The two Project section links must point to different, existing headings.
@@ -100,8 +100,7 @@ function Assert-CurrentBootstrap([string]$Agents, [string]$Project) {
             $heading = @($headings | Where-Object {
                 ($_.Groups[1].Value.ToLowerInvariant() -replace '[^\p{L}\p{N} -]' -replace ' ', '-') -ceq $anchor
             })
-            $routeMarker = if ($route.Step -eq '2') { 'Codex' } else { 'TASK.*Shared' }
-            Assert-Smoke ($heading.Count -eq 1 -and $heading[0].Groups[1].Value -match $routeMarker) ('current entry has an invalid section for ' + $route.Name)
+            Assert-Smoke ($heading.Count -eq 1 -and $heading[0].Groups[1].Value -match $route.Heading) ('current entry has an invalid section for ' + $route.Name)
         }
     }
     Assert-Smoke ($Agents -match '(?m)^1\. [^\r\n]*docs/ai/tasks/TASK-NNN\.md') 'current entry omits TASK ownership'
@@ -114,7 +113,13 @@ function Assert-CurrentBootstrap([string]$Agents, [string]$Project) {
         @{ Name = 'Monetary calculation and rounding'; Terms = @('\u91D1\u984D\u8A08\u7B97', '\u7AEF\u6570\u51E6\u7406') } # monetary calculations, rounding
         @{ Name = 'Effective rule periods and sources'; Terms = @('\u9069\u7528\u671F\u9593', '\u51FA\u5178') } # effective periods, sources
         @{ Name = 'Double counting prevention'; Terms = @('\u4E8C\u91CD\u8A08\u4E0A', '\u6B63\u672C') } # double counting, authoritative value
-        @{ Name = 'Data preservation'; Terms = @('\u7121\u640D\u5931', '\u65E2\u5B58\u30C7\u30FC\u30BF') } # losslessness, existing data
+        @{
+            Name = 'Data preservation'
+            Terms = @(
+                '\u79FB\u884C', '\u30A4\u30F3\u30DD\u30FC\u30C8', '\u30A8\u30AF\u30B9\u30DD\u30FC\u30C8', '\u7121\u640D\u5931' # lossless migration/import/export
+                '\u691C\u8A3C\u5931\u6557', '\u53D6\u6D88', '\u65E2\u5B58\u30C7\u30FC\u30BF[^\r\n]*\u5909\u3048\u306A\u3044' # failures/cancellation preserve existing data
+            )
+        }
     )) {
         $description = [regex]::Match($safety, ('(?im)^\d+\. \*\*' + [regex]::Escape($rule.Name) + '\*\*(?<text>[^\r\n]+)')).Groups['text'].Value
         foreach ($term in $rule.Terms) {
