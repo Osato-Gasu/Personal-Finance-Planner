@@ -15,6 +15,7 @@ $checks = 0
 
 function Assert-Contract([bool]$Condition, [string]$Name) {
     if (-not $Condition) { throw ('SharedSync contract test failed: ' + $Name) }
+    Write-Verbose ('PASS: ' + $Name)
     $script:checks++
 }
 
@@ -91,7 +92,29 @@ function Same-Bytes([byte[]]$Left, [byte[]]$Right) {
     return $true
 }
 
+function Get-FixtureFileInventory([string]$Fixture, [string]$Except) {
+    return @(Get-ChildItem -LiteralPath $Fixture -Recurse -Force -File | ForEach-Object {
+        if ($_.FullName -cne $Except) {
+            $_.FullName.Substring($Fixture.Length + 1) + ' ' + (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+        }
+    } | Sort-Object) -join "`n"
+}
+
+function Assert-SmokeRejection([string]$Fixture, [hashtable]$Identity, [string]$Name, [string]$Diagnostic) {
+    $before = Get-FixtureFileInventory $Fixture
+    $rejected = Invoke-FixtureScript $Fixture 'tools/test-shared2-bootstrap-smoke.ps1' $Identity
+    if ($rejected.Code -eq 0 -or -not $rejected.Output.Contains($Diagnostic)) {
+        throw "SharedSync contract test failed: ${Name}. Expected '$Diagnostic', got exit $($rejected.Code): $($rejected.Output)"
+    }
+    Assert-Contract $true ($Name + ': ' + $Diagnostic)
+    Assert-Contract ((Get-FixtureFileInventory $Fixture) -ceq $before) ($Name + ' leaves all fixture files unchanged')
+}
+
 try {
+    $child = & $powershell.Source -NoProfile -NonInteractive -Command 'Write-Output (Get-Process -Id $PID).Path; Write-Output $PSVersionTable.PSVersion.ToString()'
+    if ($LASTEXITCODE -ne 0) { throw 'Could not identify the SharedSync fixture child host.' }
+    Write-Output ('SharedSync fixture child host: ' + ($child -join ' '))
+
     # A released future Shared identity is supplied only by the three env values.
     $fixture = New-Fixture
     $identity = @{
@@ -99,15 +122,17 @@ try {
         Version = '2.0.7'
         Commit = ('a' * 40)
     }
-    $result = Invoke-FixtureScript $fixture 'tools/update-shared-reference.ps1' $identity
-    Assert-Contract ($result.Code -eq 0) 'valid future released identity applies'
     $lockPath = Join-Path $fixture 'docs/ai/SHARED_RULES.lock.yml'
+    $otherFiles = Get-FixtureFileInventory $fixture $lockPath
+    $result = Invoke-FixtureScript $fixture 'tools/update-shared-reference.ps1' $identity
+    Assert-Contract ($result.Code -eq 0) ('valid future released identity applies' + "`n" + $result.Output)
     $lock = [IO.File]::ReadAllText($lockPath)
     Assert-Contract ($lock -ceq "schema_version: 2`nsource_repository: Osato-Gasu/shared`nsource_version: 2.0.7`nsource_commit: $($identity.Commit)`n") 'applied lock is exact'
+    Assert-Contract ((Get-FixtureFileInventory $fixture $lockPath) -ceq $otherFiles) 'apply changes only the exact lock file'
     Assert-Contract (([IO.File]::ReadAllText((Join-Path $fixture 'keep.txt'))) -ceq 'user-owned sentinel`n') 'apply hook preserves user file'
     Assert-Contract (@(Get-ChildItem -LiteralPath $fixture -Recurse -Force -File | Where-Object { $_.Name -like '*.tmp' }).Count -eq 0) 'apply hook leaves no temporary file'
     $result = Invoke-FixtureScript $fixture 'tools/test-shared2-bootstrap-smoke.ps1' $identity
-    Assert-Contract ($result.Code -eq 0) 'smoke accepts exact env target'
+    Assert-Contract ($result.Code -eq 0) ('smoke accepts exact env target' + "`n" + $result.Output)
     $result = Invoke-FixtureScript $fixture 'tools/test-shared2-bootstrap-smoke.ps1' $null
     Assert-Contract ($result.Code -eq 0) 'smoke defaults to current lock without env'
 
@@ -116,6 +141,7 @@ try {
         @{ Name = 'wrong repository'; Identity = @{ Repository='Osato-Gasu/not-shared'; Version='2.0.8'; Commit=('b' * 40) } }
         @{ Name = 'unsupported major'; Identity = @{ Repository='Osato-Gasu/shared'; Version='1.9.9'; Commit=('b' * 40) } }
         @{ Name = 'malformed version'; Identity = @{ Repository='Osato-Gasu/shared'; Version=('2.0.8' + "`n"); Commit=('b' * 40) } }
+        @{ Name = 'prerelease'; Identity = @{ Repository='Osato-Gasu/shared'; Version='4.0.0-rc.2'; Commit=('b' * 40) } }
         @{ Name = 'malformed SHA'; Identity = @{ Repository='Osato-Gasu/shared'; Version='2.0.8'; Commit=('b' * 39) } }
         @{ Name = 'null SHA'; Identity = @{ Repository='Osato-Gasu/shared'; Version='2.0.8'; Commit=('0' * 40) } }
         @{ Name = 'trailing control in SHA'; Identity = @{ Repository='Osato-Gasu/shared'; Version='2.0.8'; Commit=(('b' * 40) + "`n") } }
@@ -123,18 +149,57 @@ try {
     )
     foreach ($case in $negativeCases) {
         $before = Get-Bytes $lockPath
+        $beforeTree = Get-FixtureFileInventory $fixture
         $result = Invoke-FixtureScript $fixture 'tools/update-shared-reference.ps1' $case.Identity
         Assert-Contract ($result.Code -ne 0) ($case.Name + ' is rejected')
         Assert-Contract (Same-Bytes $before (Get-Bytes $lockPath)) ($case.Name + ' is rejected before write')
+        Assert-Contract ((Get-FixtureFileInventory $fixture) -ceq $beforeTree) ($case.Name + ' leaves all fixture files unchanged')
     }
 
-    # Smoke refuses a well-formed but different target and accepts canonicalized SHA case.
-    $mismatch = @{ Repository='Osato-Gasu/shared'; Version='2.0.8'; Commit=('c' * 40) }
-    $result = Invoke-FixtureScript $fixture 'tools/test-shared2-bootstrap-smoke.ps1' $mismatch
-    Assert-Contract ($result.Code -ne 0) 'smoke rejects target mismatch'
+    # Invoke the adapter's argument-free smoke hook. Exercise both sides of
+    # identity matching, including no-env runs against a legacy fixture.
+    Assert-SmokeRejection $fixture @{ Version='2.0.7' } 'partial smoke env' 'environment must contain all three values or none'
+    Assert-SmokeRejection $fixture @{ Repository='Osato-Gasu/shared'; Version='2.0.8'; Commit=$identity.Commit } 'version mismatch' 'target version does not match the lock'
+    Assert-SmokeRejection $fixture @{ Repository='Osato-Gasu/shared'; Version=$identity.Version; Commit=('c' * 40) } 'commit mismatch' 'target commit does not match the lock'
+    Assert-SmokeRejection $fixture @{ Repository='Osato-Gasu/shared'; Version='4.0.0-rc.2'; Commit=$identity.Commit } 'prerelease env with released lock' 'environment version is not released numeric semver'
     $upper = @{ Repository='Osato-Gasu/shared'; Version='2.0.7'; Commit=(('a' * 40).ToUpperInvariant()) }
     $result = Invoke-FixtureScript $fixture 'tools/test-shared2-bootstrap-smoke.ps1' $upper
     Assert-Contract ($result.Code -eq 0) 'smoke canonicalizes upper-case full SHA'
+
+    foreach ($case in @(
+        @{ From='schema_version: 2'; To='schema_version: 1'; Diagnostic='lock schema_version is not 2' }
+        @{ From='Osato-Gasu/shared'; To='Osato-Gasu/other'; Diagnostic='lock source repository is invalid' }
+        @{ From='2.0.7'; To='2.0'; Diagnostic='lock source version is not released numeric semver' }
+        @{ From=$identity.Commit; To=('z' * 40); Diagnostic='lock source commit is not a full SHA-1' }
+        @{ From=$identity.Commit; To=('0' * 40); Diagnostic='lock source commit is the null SHA' }
+    )) {
+        Write-Utf8 $lockPath ($lock.Replace($case.From, $case.To))
+        Assert-SmokeRejection $fixture $null ('legacy lock ' + $case.To) $case.Diagnostic
+    }
+
+    Write-Utf8 $lockPath ($lock.Replace('2.0.7', '4.0.0-rc.2'))
+    Assert-SmokeRejection $fixture $null 'legacy prerelease without env' 'lock source version is not released numeric semver'
+    Assert-SmokeRejection $fixture @{ Repository='Osato-Gasu/shared'; Version='4.0.0-rc.2'; Commit=$identity.Commit } 'legacy prerelease with matching env' 'lock source version is not released numeric semver'
+    Write-Utf8 $lockPath $lock
+
+    $adapterPath = Join-Path $fixture 'docs/ai/PROJECT_ADAPTER.psd1'
+    $adapterText = [IO.File]::ReadAllText($adapterPath)
+    Write-Utf8 $adapterPath ($adapterText -creplace "(?m)^(\s*AllowedPaths\s*=\s*@\('docs/ai/SHARED_RULES\.lock\.yml')\)", "`$1,'keep.txt')")
+    Assert-SmokeRejection $fixture $identity 'adapter allows out-of-scope write to keep.txt' 'SharedSync allowlist is not lock-only'
+    Write-Utf8 $adapterPath $adapterText
+
+    # Preserve the historical documentation dialect and its no-env boundary.
+    Write-Utf8 (Join-Path $fixture 'AGENTS.md') "# Personal Finance Planner bootstrap`n`nRead the exact Shared commit."
+    Write-Utf8 (Join-Path $fixture 'docs/ai/PROJECT.md') @'
+- monetary calculations and rounding semantics;
+- effective rule periods and their source identity;
+- prevention of double counting;
+- data preservation and lossless migration/import/export behavior;
+'@
+    $result = Invoke-FixtureScript $fixture 'tools/test-shared2-bootstrap-smoke.ps1' $null
+    Assert-Contract ($result.Code -eq 0) ('historical bootstrap with released lock works without env' + "`n" + $result.Output)
+    Write-Utf8 $lockPath ($lock.Replace('2.0.7', '4.0.0-rc.2'))
+    Assert-SmokeRejection $fixture $null 'historical bootstrap with prerelease lock without env' 'lock source version is not released numeric semver'
 
     Write-Output ("SharedSync contract tests passed: $checks checks.")
 } finally {
