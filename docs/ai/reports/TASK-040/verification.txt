@@ -1,0 +1,96 @@
+TASK-040 依存監査の棚卸し — 検査証跡
+基準SHA 277a730ac0bfe1e869732192bc1a8d779236581a（GitHub Main、git ls-remote origin refs/heads/main と一致）
+隔離作業領域: 本TASK専用worktree・枝 local/TASK-040（基準SHAから作成）
+実行日 2026-11-29（JST）、Windows、Node.js 24.19.0、npm 11.17.0、PowerShell 7.7.0 と Windows PowerShell 5.1
+
+== 照合（着手時） ==
+$ git ls-remote origin refs/heads/main
+277a730ac0bfe1e869732192bc1a8d779236581a	refs/heads/main
+$ git ls-remote https://github.com/Osato-Gasu/ai-dev-workflow.git refs/heads/main
+4e1a7a56ab61ace50f4f8a791ea95d5147d468f3	refs/heads/main
+（Projectの固定参照 02ea87a2ebfe6aab812b0ed8c5593dcca4e7af5f は参照のみ。差し替えない）
+$ git status --short --branch   （基準checkout直後）
+## local/TASK-040   （変更なし）
+$ git diff --check              （基準checkout直後）→ 空
+$ gh pr list --state all        → 29件すべてMERGED、開いているPRなし
+$ git log --all --diff-filter=A -- 'docs/ai/tasks/TASK-034*' → 出力なし（番号未使用）
+
+== lockfile ==
+$ git hash-object package-lock.json
+0d7b8ba0ff954d08174ff26207fbc21b3d1b6408
+SHA-256（PowerShell）: a0c185d19e2d09f80bc78f37291ed2f49bbb249fccca7dcdb05d5392893ce91d
+サイズ: 85,128バイト
+$ git diff 0bc0e9630ea63d56da5568cc8527b31927012e79 HEAD -- package.json package-lock.json --stat
+（空 — TASK-032候補と依存は完全一致）
+
+== 依存導入 ==
+$ npm ci → 成功（exit 0）。package.json・package-lock.json はgit差分なし。
+
+== 監査採取（2026-11-29 20:54–20:56 JST） ==
+$ npm audit
+# npm audit report
+@vitest/mocker  <=4.1.11 …（vitest 2.1.0-beta.1 - 4.1.10 経由）
+brace-expansion  4.0.0 - 5.0.11 …（3 advisory）
+minimatch  7.0.0 - 11.0.0 …（@eslint/config-array、@typescript-eslint/typescript-estree、eslint 経由）
+source-map-js  1.0.0 - 1.2.1 …
+vite  8.2.0 - 8.2.2 …（6 advisory）
+14 vulnerabilities (11 moderate, 3 high)   exit code 1
+$ npm audit --json
+metadata.vulnerabilities = {"info":0,"low":0,"moderate":11,"high":3,"critical":0,"total":14}
+vulnerabilities のエントリ = 14（直接5＋間接9）
+保存: docs/ai/reports/TASK-040/npm-audit-2026-11-29.json（13,504バイト）
+
+== 依存経路（実測ツリー） ==
+$ npm ls brace-expansion minimatch source-map-js @vitest/mocker launch-editor
++-- eslint@10.8.1
+| +-- @eslint/config-array@0.23.5
+| | `-- minimatch@10.2.6 deduped
+| `-- minimatch@10.2.6
+|   `-- brace-expansion@5.0.9
++-- typescript-eslint@8.67.0
+| `-- @typescript-eslint/typescript-estree@8.67.0
+|   `-- minimatch@10.2.6 deduped
++-- vite@8.2.1
+| `-- postcss@8.5.26
+|   `-- source-map-js@1.2.1
+`-- vitest@4.1.10
+  `-- @vitest/mocker@4.1.10
+$ npm ls launch-editor → (empty)。vite@8.2.1 の dependencies =
+{"lightningcss":"^1.33.0","picomatch":"^4.0.5","postcss":"^8.5.25","rolldown":"~1.2.1","tinyglobby":"^0.2.17"}
+（launch-editorはlockfile・node_modulesに不在。launch-editor冠のadvisoryはnpm監査DBがvite本体range >=8.2.0 <=8.2.3に紐づけて報告）
+
+== src の import 照合 ==
+src/**/*.ts の `from "…"` を全件抽出 → すべて相対（./、../、../../）。node_modulesからのbare importは0件。
+
+== 配布HTMLのトークン照合 ==
+Personal-Finance-Planner.html（blob b03b32ce4a60a4d549c892d17322002fc9fd7a6f、322,314バイト）
+brace-expansion / minimatch / source-map-js / postcss / @vitest/mocker / vitest / launch-editor / rolldown / vite-plugin / eslint
+→ 10語すべて0件
+
+== Project merge_check（Node 24.19.0 / npm 11.17.0） ==
+$ npm run typecheck      → PASS
+$ npm run lint           → PASS
+$ npm run format:check   → PASS（All matched files use Prettier code style!）
+$ npm test               → PASS（Test Files 28 passed (28)、Tests 610 passed (610)）
+$ npm run verify:launcher → PASS（launcher freshness: PASS (322314 bytes)＝コミット済みroot HTMLと現行srcの再ビルドがバイト一致）
+$ git diff --check       → PASS（空）
+
+== 文書検査（Project所定） ==
+$ pwsh -NoProfile -ExecutionPolicy Bypass -File ./tools/validate-ai-governance.ps1
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=0).   exit 0
+$ powershell -NoProfile -ExecutionPolicy Bypass -File ./tools/validate-ai-governance.ps1
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=0).   exit 0
+
+== 差分の不変確認 ==
+$ git diff --name-only 277a730ac0bfe1e869732192bc1a8d779236581a HEAD
+docs/ai/reports/TASK-040/REPORT.md
+docs/ai/reports/TASK-040/npm-audit-2026-11-29.json
+docs/ai/reports/TASK-040/verification.txt
+docs/ai/tasks/TASK-040.md
+（製品・src・root HTML・package.json・package-lock.json・.github・AGENTS.md・docs/ai/PROJECT.md・docs/product/** は無変更）
+
+== 非該当 ==
+正式な製品起動・ブラウザー試用・手動CI: 記録だけの変更のため非該当（ci_skip_paths は docs/** を含む）。
+npm audit fix・版更新・攻撃再現・実プロファイル・実データ・CI dispatch・公開: 禁止のため未実施。
