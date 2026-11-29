@@ -4,6 +4,7 @@ param()
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $utf8 = New-Object Text.UTF8Encoding($false)
+$shell = Join-Path $PSHOME $(if ($PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })
 $checks = 0
 function Assert-True([bool]$Condition, [string]$Message) { if (-not $Condition) { throw "FAIL: $Message" }; $script:checks++ }
 function Assert-Failure([object]$Result, [string]$Diagnostic, [string]$Message) {
@@ -14,7 +15,6 @@ function Assert-Failure([object]$Result, [string]$Diagnostic, [string]$Message) 
 function Invoke-Failure([string]$ScriptPath, [string]$ProjectRoot) {
     $stdoutPath = Join-Path $ProjectRoot '.__governance-contract.stdout.txt'
     $stderrPath = Join-Path $ProjectRoot '.__governance-contract.stderr.txt'
-    $shell = Join-Path $PSHOME $(if ($PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })
     try {
         $process = Start-Process -FilePath $shell -ArgumentList @('-NoProfile','-File',"`"$ScriptPath`"",'-ProjectRoot',"`"$ProjectRoot`"") -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath -Wait -PassThru -WindowStyle Hidden
         $output = (Get-Content -Raw -LiteralPath $stdoutPath -ErrorAction SilentlyContinue) + (Get-Content -Raw -LiteralPath $stderrPath -ErrorAction SilentlyContinue)
@@ -34,10 +34,9 @@ Assert-True ($governanceText.Contains("if (`$status -eq 'ACTIVE') { `$active++ }
 
 $workflowPath = Join-Path $root '.github/workflows/ci.yml'
 $workflow = [IO.File]::ReadAllText($workflowPath, $utf8)
-$lockText = [IO.File]::ReadAllText((Join-Path $root 'docs/ai/SHARED_RULES.lock.yml'), $utf8)
-$lockVersion = [regex]::Match($lockText, '(?m)^source_version:\s*(\d+)\.\d+\.\d+\s*$')
-$lockCommit = [regex]::Match($lockText, '(?m)^source_commit:\s*([0-9a-fA-F]{40})\s*$')
-Assert-True ($lockText -match '(?m)^schema_version:\s*2\s*$' -and $lockVersion.Success -and [int]$lockVersion.Groups[1].Value -ge 2 -and $lockCommit.Success -and $lockCommit.Groups[1].Value -notmatch '\A0+\z') 'supported future Shared lock shape is present'
+# The canonical governance validator owns the Shared lock format.
+& $shell -NoProfile -NonInteractive -File $governance -ProjectRoot $root
+Assert-True ($LASTEXITCODE -eq 0) 'supported future Shared lock shape is present (canonical governance validation)'
 foreach ($fragment in @('workflow_dispatch:', 'candidate_sha:', 'head_sha', 'actions/setup-node@v4', 'tools/test-governance-contract.ps1')) {
     Assert-True $workflow.Contains($fragment) "CI contains $fragment"
 }
