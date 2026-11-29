@@ -52,7 +52,7 @@ export class Store {
   }
 
   dispatchFromUi(action: AppAction): Promise<void> {
-    return this.write(() => this.dispatch(action), action.type === "navigate");
+    return this.write(() => this.dispatch(action));
   }
 
   dispatch(action: AppAction): void {

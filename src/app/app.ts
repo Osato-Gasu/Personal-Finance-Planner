@@ -315,13 +315,22 @@ function mountApplication(
   };
 
   const unsubscribe = store.subscribe((state) => render(state.activeRoute));
-  const navigate = async (route: RouteId): Promise<void> => {
+  const navigate = async (): Promise<void> => {
     try {
-      if (store.getState().activeRoute !== route) {
-        await store.dispatchFromUi({ type: "navigate", route });
-      } else {
+      const route = router.current();
+      if (store.getState().activeRoute === route) {
         render(route);
+        return;
       }
+      await store.write(() => {
+        // The hash may have changed while another tab held the write lock.
+        const latest = router.current();
+        if (store.getState().activeRoute !== latest) {
+          store.dispatch({ type: "navigate", route: latest });
+        } else {
+          render(latest);
+        }
+      }, true);
     } catch (error) {
       const alert = element(
         document,
@@ -334,8 +343,8 @@ function mountApplication(
       root.prepend(alert);
     }
   };
-  const stopRouter = router.start((route) => {
-    void navigate(route);
+  const stopRouter = router.start(() => {
+    void navigate();
   });
   return () => {
     unsubscribe();

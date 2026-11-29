@@ -464,6 +464,42 @@ async function testFileHandoff(browser, directory, observe) {
     await confirmHandoff(a);
     await heading(a, "合成費目A").waitFor();
   });
+
+  // A queued route write must not publish a route the user already left.
+  await withContext(async (newPage) => {
+    const a = await newPage(aUrl);
+    const blocker = await newPage(bUrl);
+    await expectRoute(a, aUrl, "overview", "総合サマリ");
+    await expectRoute(blocker, bUrl, "overview", "総合サマリ");
+    const before = await snapshot(a);
+    await blocker.evaluate(() => {
+      void globalThis.navigator.locks.request(
+        "personal-finance-planner:file-write:v1",
+        () =>
+          new Promise((release) => {
+            globalThis.releaseTestLock = release;
+          }),
+      );
+    });
+    await blocker.waitForFunction(
+      () => typeof globalThis.releaseTestLock === "function",
+    );
+    await a.goto(budgetUrl(aUrl));
+    await blocker.waitForFunction(async () =>
+      (await globalThis.navigator.locks.query()).pending.some(
+        (pending) => pending.name === "personal-finance-planner:file-write:v1",
+      ),
+    );
+    await a.goto(aUrl + "#/overview");
+    await blocker.evaluate(() => globalThis.releaseTestLock());
+    await waitForWrites(a);
+    assert.equal(a.url(), aUrl + "#/overview");
+    assert.equal(
+      await a.getByRole("heading", { level: 2 }).textContent(),
+      "総合サマリ",
+    );
+    assert.deepEqual(await snapshot(a), before);
+  });
   return { backupSha256: digest(legacyBytes), handoffBackupDigest };
 }
 
