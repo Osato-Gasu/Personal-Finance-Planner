@@ -81,17 +81,62 @@ function Assert-RelativeProjectPath([string]$Path, [string]$Name) {
     return $Path.Replace('/', [IO.Path]::DirectorySeparatorChar)
 }
 
-function Assert-CurrentBootstrap([string]$Agents, [string]$Project) {
+function Assert-CurrentBootstrap([string]$Agents, [string]$Project, [switch]$LocalEntry) {
     # Verify the routes in the entry steps, not the wording of the heading.
-    foreach ($route in @(
+    $routes = @(
         @{ Step = '1'; Target = 'docs/ai/PROJECT.md'; Name = 'Project owner' }
         @{ Step = '1'; Target = 'docs/product/'; Name = 'product owner' }
-        @{ Step = '2'; Target = 'docs/ai/PROJECT.md#'; Name = 'new local route'; Heading = '\u30ED\u30FC\u30AB\u30EB[ \t]*Codex.*\u65B0\u898F' } # local Codex, new work
-        @{ Step = '3'; Target = 'docs/ai/PROJECT.md#'; Name = 'existing TASK/Shared route'; Heading = '\u65E2\u5B58.*TASK.*Shared' } # existing TASK / Shared
-    )) {
+    )
+    if ($LocalEntry) {
+        $routes += @(
+            @{ Step = '2'; Target = 'docs/ai/PROJECT.md#'; Name = 'existing TASK/Shared route'; Heading = '^\u65E2\u5B58TASK\u3068Shared\u306E\u7D4C\u8DEF$' }
+            @{ Step = '4'; Target = 'docs/ai/PROJECT.md#'; Name = 'current Project conditions'; Heading = '^\u65B0\u898F\u958B\u767A\uff08ai-dev-workflow\uff09$' }
+        )
+        # Keep route selection and the fail-closed rules in their own numbered steps.
+        for ($step = 1; $step -le 4; $step++) {
+            Assert-Smoke ([regex]::Matches($Agents, "(?m)^$step\.[ \t]+").Count -eq 1) "current entry requires one step $step"
+        }
+        foreach ($rule in @(
+            @{ Step = '2'; Name = 'recorded TASK route'; Terms = @(
+                '\u56fa\u5b9a\u6e08\u307f\u30fb\u7740\u624b\u6e08\u307f\u30fb\u7d4c\u8def\u3092\u8a18\u9332\u6e08\u307f\u306e TASK \u3068\u5408\u610f\u6e08\u307f\u306e\u4f8b\u5916'
+                '\u8a18\u9332\u3057\u305f\u7248\u30fb\u62c5\u5f53\u30fb\u8a31\u53ef\u3092\u7167\u5408\u3059\u308b'
+                '\u65e7\u30ed\u30fc\u30ab\u30ebCodex\u30fbShared\u306e\u4f5c\u696d\u306f '
+                ' \u3067\u518d\u958b\u3057\u3001\u5171\u901a\u898f\u5b9a\u3092\u76f4\u63a5\u9069\u7528\u3059\u308b\u7d4c\u8def\u3092\u65e2\u306b\u8a18\u9332\u3057\u305f\u4f5c\u696d\u3082\u3001\u65e2\u5b9a\u3092\u9078\u3073\u76f4\u3055\u305a\u8a18\u9332\u3057\u305f\u7d4c\u8def\u3067\u518d\u958b\u3059\u308b'
+            ) }
+            @{ Step = '2'; Name = 'new common workflow route'; Terms = @(
+                'Main \u3078\u7d71\u5408\u3055\u308c\u305f\u5f8c\u306b\u9650\u308a'
+                '\u305d\u308c\u3089\u306b\u8a72\u5f53\u3057\u306a\u3044\u91cd\u8907\u306e\u306a\u3044\u65b0\u898f\u4f5c\u696d'
+                '\u4ed5\u69d8\u672a\u56fa\u5b9a\u30fb\u5b9f\u88c5\u3084\u8a66\u4f5c\u304c\u672a\u7740\u624b\u30fb\u9069\u7528\u7d4c\u8def\u672a\u78ba\u5b9a\u306e DRAFT \u306b '
+                '\[Osato-Gasu/ai-dev-workflow\]\(https://github\.com/Osato-Gasu/ai-dev-workflow\) \u3092\u76f4\u63a5\u9069\u7528\u3059\u308b'
+                '\u65e2\u5b58\u4f5c\u696d\u304b\u65b0\u898f\u304b\u3092\u78ba\u304b\u3081\u3089\u308c\u306a\u3044\u5834\u5408\u306f\u8aad\u307f\u53d6\u308a\u306b\u9650\u308b'
+            ) }
+            @{ Step = '3'; Name = 'same-SHA common rules read'; Terms = @(
+                '\u30ea\u30e2\u30fc\u30c8 `main` \u306e\u5b8c\u5168 SHA'
+                '\u540c\u4e00\u30b3\u30df\u30c3\u30c8\u306e `AGENTS\.md` \u3068 `RULES\.md` \u3092\u8aad\u307f'
+                '\u9069\u7528\u7248\u3068\u6700\u65b0\u306e\u8aad\u53d6\u7248\u306f\u533a\u5225'
+                '\u6700\u65b0\u306e\u4e21\u6587\u66f8\u3092\u7167\u5408\u3067\u304d\u306a\u3044\u9593\u306f\u8aad\u307f\u53d6\u308a\u306b\u9650\u308a'
+                '\u53e4\u3044\u30ed\u30fc\u30ab\u30eb\u5199\u3057\u3084\u65e7 Shared \u306b\u5207\u308a\u66ff\u3048\u306a\u3044'
+            ) }
+        )) {
+            $line = [regex]::Match($Agents, ('(?m)^' + $rule.Step + '\.[ \t]+[^\r\n]+')).Value
+            $pattern = $rule.Terms -join '[^\r\n]*'
+            Assert-Smoke ($line -cmatch $pattern) ('current entry omits ' + $rule.Name)
+        }
+    } else {
+        # The no-argument adapter keeps the pre-migration checks.
+        $routes += @(
+            @{ Step = '2'; Target = 'docs/ai/PROJECT.md#'; Name = 'new local route'; Heading = '\u30ED\u30FC\u30AB\u30EB[ \t]*Codex.*\u65B0\u898F' } # local Codex, new work
+            @{ Step = '3'; Target = 'docs/ai/PROJECT.md#'; Name = 'existing TASK/Shared route'; Heading = '\u65E2\u5B58.*TASK.*Shared' } # existing TASK / Shared
+        )
+    }
+    foreach ($route in $routes) {
         $target = [regex]::Escape($route.Target)
         # The two Project section links must point to different, existing headings.
         $fragment = if ($route.Target.EndsWith('#')) { '(?<fragment>[^)]+)' } else { '' }
+        $line = [regex]::Match($Agents, ('(?m)^' + $route.Step + '\.[ \t]+[^\r\n]+')).Value
+        if ($LocalEntry -and $fragment) {
+            Assert-Smoke ([regex]::Matches($line, '\]\(docs/ai/PROJECT\.md#[^)]+\)').Count -eq 1) ('current entry requires one section link for ' + $route.Name)
+        }
         $match = [regex]::Match($Agents, ('(?m)^' + $route.Step + '\.[ \t]+[^\r\n]*\]\(' + $target + $fragment + '\)'))
         Assert-Smoke $match.Success ('current entry omits ' + $route.Name)
         if ($fragment) {
@@ -103,7 +148,15 @@ function Assert-CurrentBootstrap([string]$Agents, [string]$Project) {
             Assert-Smoke ($heading.Count -eq 1 -and $heading[0].Groups[1].Value -match $route.Heading) ('current entry has an invalid section for ' + $route.Name)
         }
     }
-    Assert-Smoke ($Agents -match '(?m)^1\. [^\r\n]*docs/ai/tasks/TASK-NNN\.md') 'current entry omits TASK ownership'
+    if ($LocalEntry) {
+        Assert-Smoke ($Agents -cmatch '(?m)^1\.[ \t]+[^\r\n]*\]\(docs/ai/BACKLOG\.md\)') 'current entry omits BACKLOG'
+        # TASK paths are no longer spelled out in step 1. Keep the target TASK
+        # lookup there and the TASK file's explicit authority in the entry.
+        Assert-Smoke ($Agents -cmatch '(?m)^1\.[ \t]+[^\r\n]*\u5BFE\u8C61 TASK' -and
+            $Agents -cmatch '(?m)^\u73FE\u5728\u72B6\u614B\u306E\u6B63\u672C\u306F TASK \u30D5\u30A1\u30A4\u30EB') 'current entry omits TASK ownership'
+    } else {
+        Assert-Smoke ($Agents -match '(?m)^1\. [^\r\n]*docs/ai/tasks/TASK-NNN\.md') 'current entry omits TASK ownership'
+    }
 
     # The numbered safeguards must live together in the product invariants section.
     # Check invariant names and the key concepts in their explanation, without
@@ -158,7 +211,7 @@ if (-not $LocalBootstrap -and $agents -cmatch '(?m)^# Personal Finance Planner b
     Assert-Smoke ($agents.Contains('Shared')) 'Project bootstrap is not the Shared 2 bootstrap'
     Assert-Smoke ($project.Contains('monetary calculations') -and $project.Contains('effective rule periods') -and $project.Contains('double counting') -and $project.Contains('data preservation')) 'financial safety owner is incomplete'
 } else {
-    Assert-CurrentBootstrap $agents $project
+    Assert-CurrentBootstrap $agents $project -LocalEntry:$LocalBootstrap
 }
 
 if ($LocalBootstrap) {
