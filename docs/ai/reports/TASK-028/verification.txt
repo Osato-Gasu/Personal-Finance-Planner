@@ -1,0 +1,644 @@
+TASK-028 - Windows local verification excerpts, freshly captured for each SHA and host.
+GitHub Actions was not dispatched. These are local executions of commands read from the workflow.
+SHA guard and step commands: extracted from each actual tree. SharedSync identity env: all unset before each run.
+Project checks: Node.js 24.19.0 / npm 11.17.0. npm ci passed in both isolated worktrees.
+Execution errors outside the expected rejections cause the verifier to fail.
+PR #13 merge parents: 5d4997b471d36455fcbb4e622d23ab793e9df538 2ea0d368277ee9da0b8ce4a21d3e80ef1a9c6a03
+PR #13 candidate and merge tree: 53b7696b9b45be338805fae36e1b6c291ee9782d
+GitHub premerge: PR checks []; main protected=false and applicable branch rules [].
+
+PHASE=baseline HEAD=5d4997b471d36455fcbb4e622d23ab793e9df538 WINDOWS_POWERSHELL=7.7.0 EXECUTABLE=pwsh.exe
+LOCK_SHA256=7B2EF8591CB74688CA2A8A0C44B480D4EDAE8E35937619787EF1611A27BA9198 ROOT_HTML_SHA256=FF3D3E43B2595D335BF79E5AED476CD2F519FCF46D9B0D83A0482C293B3C6B56
+source_version: 4.0.0-rc.2
+Workflow compares exactly to baseline except for the two allowed calls (no delta in baseline phase).
+SHA guard empty: rejected before next step (candidate_sha must be a non-zero full Git SHA)
+SHA guard malformed: rejected before next step (candidate_sha must be a non-zero full Git SHA)
+SHA guard zero: rejected before next step (candidate_sha must be a non-zero full Git SHA)
+SHA guard mismatch: rejected before next step (workflow head 5d4997b471d36455fcbb4e622d23ab793e9df538 does not equal candidate_sha aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
+SHA guard exact: accepted
+RUN ./tools/validate-ai-governance.ps1
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=0).
+RUN ./tools/test-governance-contract.ps1
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=0).
+Governance contract passed: 31 checks.
+CI smoke (pwsh) RUN ./tools/test-shared2-bootstrap-smoke.ps1
+Expected rejection: Shared 2 bootstrap smoke failed: Shared lock source version is not released numeric semver
+CI sequence stopped before SharedSync. Running explicit local bootstrap and the old fixture independently as controls.
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=0).
+Current local bootstrap smoke passed.
+SharedSync (pwsh) RUN ./tools/test-shared-sync-contract.ps1
+SharedSync fixture child host: pwsh.exe 7.7.0
+詳細: PASS: valid future released identity applies
+詳細: PASS: applied lock is exact
+詳細: PASS: apply changes only the exact lock file
+詳細: PASS: apply hook preserves user file
+詳細: PASS: apply hook leaves no temporary file
+詳細: PASS: smoke accepts exact env target
+Shared 2 bootstrap smoke passed.
+詳細: PASS: smoke defaults to current lock without env
+詳細: PASS: wrong repository is rejected
+詳細: PASS: wrong repository is rejected before write
+詳細: PASS: wrong repository leaves all fixture files unchanged
+詳細: PASS: unsupported major is rejected
+詳細: PASS: unsupported major is rejected before write
+詳細: PASS: unsupported major leaves all fixture files unchanged
+詳細: PASS: malformed version is rejected
+詳細: PASS: malformed version is rejected before write
+詳細: PASS: malformed version leaves all fixture files unchanged
+詳細: PASS: prerelease is rejected
+詳細: PASS: prerelease is rejected before write
+詳細: PASS: prerelease leaves all fixture files unchanged
+詳細: PASS: malformed SHA is rejected
+詳細: PASS: malformed SHA is rejected before write
+詳細: PASS: malformed SHA leaves all fixture files unchanged
+詳細: PASS: null SHA is rejected
+詳細: PASS: null SHA is rejected before write
+詳細: PASS: null SHA leaves all fixture files unchanged
+詳細: PASS: trailing control in SHA is rejected
+詳細: PASS: trailing control in SHA is rejected before write
+詳細: PASS: trailing control in SHA leaves all fixture files unchanged
+詳細: PASS: partial env is rejected
+詳細: PASS: partial env is rejected before write
+詳細: PASS: partial env leaves all fixture files unchanged
+詳細: PASS: partial smoke env: environment must contain all three values or none
+詳細: PASS: partial smoke env leaves all fixture files unchanged
+詳細: PASS: version mismatch: target version does not match the lock
+詳細: PASS: version mismatch leaves all fixture files unchanged
+詳細: PASS: commit mismatch: target commit does not match the lock
+詳細: PASS: commit mismatch leaves all fixture files unchanged
+詳細: PASS: prerelease env with released lock: environment version is not released numeric semver
+詳細: PASS: prerelease env with released lock leaves all fixture files unchanged
+詳細: PASS: smoke canonicalizes upper-case full SHA
+詳細: PASS: legacy lock schema_version: 1: lock schema_version is not 2
+詳細: PASS: legacy lock schema_version: 1 leaves all fixture files unchanged
+詳細: PASS: legacy lock Osato-Gasu/other: lock source repository is invalid
+詳細: PASS: legacy lock Osato-Gasu/other leaves all fixture files unchanged
+詳細: PASS: legacy lock 2.0: lock source version is not released numeric semver
+詳細: PASS: legacy lock 2.0 leaves all fixture files unchanged
+詳細: PASS: legacy lock zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz: lock source commit is not a full SHA-1
+詳細: PASS: legacy lock zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz leaves all fixture files unchanged
+詳細: PASS: legacy lock 0000000000000000000000000000000000000000: lock source commit is the null SHA
+詳細: PASS: legacy lock 0000000000000000000000000000000000000000 leaves all fixture files unchanged
+詳細: PASS: legacy prerelease without env: lock source version is not released numeric semver
+詳細: PASS: legacy prerelease without env leaves all fixture files unchanged
+詳細: PASS: legacy prerelease with matching env: lock source version is not released numeric semver
+詳細: PASS: legacy prerelease with matching env leaves all fixture files unchanged
+詳細: PASS: adapter allows out-of-scope write to keep.txt: SharedSync allowlist is not lock-only
+詳細: PASS: adapter allows out-of-scope write to keep.txt leaves all fixture files unchanged
+詳細: PASS: historical bootstrap with released lock works without env
+Shared 2 bootstrap smoke passed.
+詳細: PASS: historical bootstrap with prerelease lock without env: lock source version is not released numeric semver
+詳細: PASS: historical bootstrap with prerelease lock without env leaves all fixture files unchanged
+SharedSync contract tests passed: 59 checks.
+Unchanged no-argument contract on the real RC lock RUN ./tools/test-shared2-bootstrap-smoke.ps1
+Expected rejection: Shared 2 bootstrap smoke failed: Shared lock source version is not released numeric semver
+TASK format contract passed: 62 cases.
+PASS git diff --check 5d4997b471d36455fcbb4e622d23ab793e9df538 5d4997b471d36455fcbb4e622d23ab793e9df538
+RUN npm run typecheck
+PASS npm run typecheck
+RUN npm run lint
+PASS npm run lint
+RUN npm run format:check
+PASS npm run format:check
+RUN npm run test
+ Test Files  27 passed (27)
+      Tests  603 passed (603)
+PASS npm run test
+RUN npm run verify:launcher
+launcher freshness: PASS (316608 bytes)
+PASS npm run verify:launcher
+PASS root HTML byte identity before and after checks (FF3D3E43B2595D335BF79E5AED476CD2F519FCF46D9B0D83A0482C293B3C6B56), clean worktree
+
+PHASE=baseline HEAD=5d4997b471d36455fcbb4e622d23ab793e9df538 WINDOWS_POWERSHELL=5.1.22621.6133 EXECUTABLE=powershell.exe
+LOCK_SHA256=7B2EF8591CB74688CA2A8A0C44B480D4EDAE8E35937619787EF1611A27BA9198 ROOT_HTML_SHA256=FF3D3E43B2595D335BF79E5AED476CD2F519FCF46D9B0D83A0482C293B3C6B56
+source_version: 4.0.0-rc.2
+Workflow compares exactly to baseline except for the two allowed calls (no delta in baseline phase).
+SHA guard empty: rejected before next step (candidate_sha must be a non-zero full Git SHA)
+SHA guard malformed: rejected before next step (candidate_sha must be a non-zero full Git SHA)
+SHA guard zero: rejected before next step (candidate_sha must be a non-zero full Git SHA)
+SHA guard mismatch: rejected before next step (workflow head 5d4997b471d36455fcbb4e622d23ab793e9df538 does not equal candidate_sha aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
+SHA guard exact: accepted
+RUN ./tools/validate-ai-governance.ps1
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=0).
+RUN ./tools/test-governance-contract.ps1
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=0).
+Governance contract passed: 31 checks.
+CI smoke (powershell) RUN ./tools/test-shared2-bootstrap-smoke.ps1
+Expected rejection: Shared 2 bootstrap smoke failed: Shared lock source version is not released numeric semver
+CI sequence stopped before SharedSync. Running explicit local bootstrap and the old fixture independently as controls.
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=0).
+Current local bootstrap smoke passed.
+SharedSync (powershell) RUN ./tools/test-shared-sync-contract.ps1
+SharedSync fixture child host: powershell.exe 5.1.22621.6133
+VERBOSE: PASS: valid future released identity applies
+VERBOSE: PASS: applied lock is exact
+VERBOSE: PASS: apply changes only the exact lock file
+VERBOSE: PASS: apply hook preserves user file
+VERBOSE: PASS: apply hook leaves no temporary file
+VERBOSE: PASS: smoke accepts exact env target
+Shared 2 bootstrap smoke passed.
+VERBOSE: PASS: smoke defaults to current lock without env
+VERBOSE: PASS: wrong repository is rejected
+VERBOSE: PASS: wrong repository is rejected before write
+VERBOSE: PASS: wrong repository leaves all fixture files unchanged
+VERBOSE: PASS: unsupported major is rejected
+VERBOSE: PASS: unsupported major is rejected before write
+VERBOSE: PASS: unsupported major leaves all fixture files unchanged
+VERBOSE: PASS: malformed version is rejected
+VERBOSE: PASS: malformed version is rejected before write
+VERBOSE: PASS: malformed version leaves all fixture files unchanged
+VERBOSE: PASS: prerelease is rejected
+VERBOSE: PASS: prerelease is rejected before write
+VERBOSE: PASS: prerelease leaves all fixture files unchanged
+VERBOSE: PASS: malformed SHA is rejected
+VERBOSE: PASS: malformed SHA is rejected before write
+VERBOSE: PASS: malformed SHA leaves all fixture files unchanged
+VERBOSE: PASS: null SHA is rejected
+VERBOSE: PASS: null SHA is rejected before write
+VERBOSE: PASS: null SHA leaves all fixture files unchanged
+VERBOSE: PASS: trailing control in SHA is rejected
+VERBOSE: PASS: trailing control in SHA is rejected before write
+VERBOSE: PASS: trailing control in SHA leaves all fixture files unchanged
+VERBOSE: PASS: partial env is rejected
+VERBOSE: PASS: partial env is rejected before write
+VERBOSE: PASS: partial env leaves all fixture files unchanged
+VERBOSE: PASS: partial smoke env: environment must contain all three values or none
+VERBOSE: PASS: partial smoke env leaves all fixture files unchanged
+VERBOSE: PASS: version mismatch: target version does not match the lock
+VERBOSE: PASS: version mismatch leaves all fixture files unchanged
+VERBOSE: PASS: commit mismatch: target commit does not match the lock
+VERBOSE: PASS: commit mismatch leaves all fixture files unchanged
+VERBOSE: PASS: prerelease env with released lock: environment version is not released numeric semver
+VERBOSE: PASS: prerelease env with released lock leaves all fixture files unchanged
+VERBOSE: PASS: smoke canonicalizes upper-case full SHA
+VERBOSE: PASS: legacy lock schema_version: 1: lock schema_version is not 2
+VERBOSE: PASS: legacy lock schema_version: 1 leaves all fixture files unchanged
+VERBOSE: PASS: legacy lock Osato-Gasu/other: lock source repository is invalid
+VERBOSE: PASS: legacy lock Osato-Gasu/other leaves all fixture files unchanged
+VERBOSE: PASS: legacy lock 2.0: lock source version is not released numeric semver
+VERBOSE: PASS: legacy lock 2.0 leaves all fixture files unchanged
+VERBOSE: PASS: legacy lock zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz: lock source commit is not a full SHA-1
+VERBOSE: PASS: legacy lock zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz leaves all fixture files unchanged
+VERBOSE: PASS: legacy lock 0000000000000000000000000000000000000000: lock source commit is the null SHA
+VERBOSE: PASS: legacy lock 0000000000000000000000000000000000000000 leaves all fixture files unchanged
+VERBOSE: PASS: legacy prerelease without env: lock source version is not released numeric semver
+VERBOSE: PASS: legacy prerelease without env leaves all fixture files unchanged
+VERBOSE: PASS: legacy prerelease with matching env: lock source version is not released numeric semver
+VERBOSE: PASS: legacy prerelease with matching env leaves all fixture files unchanged
+VERBOSE: PASS: adapter allows out-of-scope write to keep.txt: SharedSync allowlist is not lock-only
+VERBOSE: PASS: adapter allows out-of-scope write to keep.txt leaves all fixture files unchanged
+VERBOSE: PASS: historical bootstrap with released lock works without env
+Shared 2 bootstrap smoke passed.
+VERBOSE: PASS: historical bootstrap with prerelease lock without env: lock source version is not released numeric
+VERBOSE: PASS: historical bootstrap with prerelease lock without env leaves all fixture files unchanged
+SharedSync contract tests passed: 59 checks.
+Unchanged no-argument contract on the real RC lock RUN ./tools/test-shared2-bootstrap-smoke.ps1
+Expected rejection: Shared 2 bootstrap smoke failed: Shared lock source version is not released numeric semver
+TASK format contract passed: 62 cases.
+PASS git diff --check 5d4997b471d36455fcbb4e622d23ab793e9df538 5d4997b471d36455fcbb4e622d23ab793e9df538
+RUN npm run typecheck
+PASS npm run typecheck
+RUN npm run lint
+PASS npm run lint
+RUN npm run format:check
+PASS npm run format:check
+RUN npm run test
+ Test Files  27 passed (27)
+      Tests  603 passed (603)
+PASS npm run test
+RUN npm run verify:launcher
+launcher freshness: PASS (316608 bytes)
+PASS npm run verify:launcher
+PASS root HTML byte identity before and after checks (FF3D3E43B2595D335BF79E5AED476CD2F519FCF46D9B0D83A0482C293B3C6B56), clean worktree
+
+PHASE=candidate HEAD=2ea0d368277ee9da0b8ce4a21d3e80ef1a9c6a03 WINDOWS_POWERSHELL=7.7.0 EXECUTABLE=pwsh.exe
+LOCK_SHA256=7B2EF8591CB74688CA2A8A0C44B480D4EDAE8E35937619787EF1611A27BA9198 ROOT_HTML_SHA256=FF3D3E43B2595D335BF79E5AED476CD2F519FCF46D9B0D83A0482C293B3C6B56
+source_version: 4.0.0-rc.2
+Workflow compares exactly to baseline except for the two allowed calls (no delta in baseline phase).
+SHA guard empty: rejected before next step (candidate_sha must be a non-zero full Git SHA)
+SHA guard malformed: rejected before next step (candidate_sha must be a non-zero full Git SHA)
+SHA guard zero: rejected before next step (candidate_sha must be a non-zero full Git SHA)
+SHA guard mismatch: rejected before next step (workflow head 2ea0d368277ee9da0b8ce4a21d3e80ef1a9c6a03 does not equal candidate_sha aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
+SHA guard exact: accepted
+RUN ./tools/validate-ai-governance.ps1
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+RUN ./tools/test-governance-contract.ps1
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+Governance contract passed: 31 checks.
+CI smoke (pwsh) RUN ./tools/test-shared2-bootstrap-smoke.ps1 -LocalBootstrap
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+Current local bootstrap smoke passed.
+SharedSync (pwsh) RUN ./tools/test-shared-sync-contract.ps1
+SharedSync fixture child host: pwsh.exe 7.7.0
+詳細: PASS: valid future released identity applies
+詳細: PASS: applied lock is exact
+詳細: PASS: apply changes only the exact lock file
+詳細: PASS: apply hook preserves user file
+詳細: PASS: apply hook leaves no temporary file
+詳細: PASS: smoke accepts exact env target
+Shared 2 bootstrap smoke passed.
+詳細: PASS: smoke defaults to current lock without env
+詳細: PASS: wrong repository is rejected
+詳細: PASS: wrong repository is rejected before write
+詳細: PASS: wrong repository leaves all fixture files unchanged
+詳細: PASS: unsupported major is rejected
+詳細: PASS: unsupported major is rejected before write
+詳細: PASS: unsupported major leaves all fixture files unchanged
+詳細: PASS: malformed version is rejected
+詳細: PASS: malformed version is rejected before write
+詳細: PASS: malformed version leaves all fixture files unchanged
+詳細: PASS: prerelease is rejected
+詳細: PASS: prerelease is rejected before write
+詳細: PASS: prerelease leaves all fixture files unchanged
+詳細: PASS: malformed SHA is rejected
+詳細: PASS: malformed SHA is rejected before write
+詳細: PASS: malformed SHA leaves all fixture files unchanged
+詳細: PASS: null SHA is rejected
+詳細: PASS: null SHA is rejected before write
+詳細: PASS: null SHA leaves all fixture files unchanged
+詳細: PASS: trailing control in SHA is rejected
+詳細: PASS: trailing control in SHA is rejected before write
+詳細: PASS: trailing control in SHA leaves all fixture files unchanged
+詳細: PASS: partial env is rejected
+詳細: PASS: partial env is rejected before write
+詳細: PASS: partial env leaves all fixture files unchanged
+詳細: PASS: partial smoke env: environment must contain all three values or none
+詳細: PASS: partial smoke env leaves all fixture files unchanged
+詳細: PASS: version mismatch: target version does not match the lock
+詳細: PASS: version mismatch leaves all fixture files unchanged
+詳細: PASS: commit mismatch: target commit does not match the lock
+詳細: PASS: commit mismatch leaves all fixture files unchanged
+詳細: PASS: prerelease env with released lock: environment version is not released numeric semver
+詳細: PASS: prerelease env with released lock leaves all fixture files unchanged
+詳細: PASS: smoke canonicalizes upper-case full SHA
+詳細: PASS: legacy lock schema_version: 1: lock schema_version is not 2
+詳細: PASS: legacy lock schema_version: 1 leaves all fixture files unchanged
+詳細: PASS: legacy lock Osato-Gasu/other: lock source repository is invalid
+詳細: PASS: legacy lock Osato-Gasu/other leaves all fixture files unchanged
+詳細: PASS: legacy lock 2.0: lock source version is not released numeric semver
+詳細: PASS: legacy lock 2.0 leaves all fixture files unchanged
+詳細: PASS: legacy lock zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz: lock source commit is not a full SHA-1
+詳細: PASS: legacy lock zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz leaves all fixture files unchanged
+詳細: PASS: legacy lock 0000000000000000000000000000000000000000: lock source commit is the null SHA
+詳細: PASS: legacy lock 0000000000000000000000000000000000000000 leaves all fixture files unchanged
+詳細: PASS: legacy prerelease without env: lock source version is not released numeric semver
+詳細: PASS: legacy prerelease without env leaves all fixture files unchanged
+詳細: PASS: legacy prerelease with matching env: lock source version is not released numeric semver
+詳細: PASS: legacy prerelease with matching env leaves all fixture files unchanged
+詳細: PASS: adapter allows out-of-scope write to keep.txt: SharedSync allowlist is not lock-only
+詳細: PASS: adapter allows out-of-scope write to keep.txt leaves all fixture files unchanged
+詳細: PASS: historical bootstrap with released lock works without env
+Shared 2 bootstrap smoke passed.
+詳細: PASS: historical bootstrap with prerelease lock without env: lock source version is not released numeric semver
+詳細: PASS: historical bootstrap with prerelease lock without env leaves all fixture files unchanged
+SharedSync contract tests passed: 59 checks.
+Unchanged no-argument contract on the real RC lock RUN ./tools/test-shared2-bootstrap-smoke.ps1
+Expected rejection: Shared 2 bootstrap smoke failed: Shared lock source version is not released numeric semver
+Rejects a missing -LocalBootstrap only on PowerShell 7.
+Rejects a missing -LocalBootstrap only on PowerShell 5.1.
+CI bootstrap contract passed for both named steps.
+TASK format contract passed: 62 cases.
+PASS git diff --check 5d4997b471d36455fcbb4e622d23ab793e9df538 2ea0d368277ee9da0b8ce4a21d3e80ef1a9c6a03
+RUN npm run typecheck
+PASS npm run typecheck
+RUN npm run lint
+PASS npm run lint
+RUN npm run format:check
+PASS npm run format:check
+RUN npm run test
+ Test Files  27 passed (27)
+      Tests  603 passed (603)
+PASS npm run test
+RUN npm run verify:launcher
+launcher freshness: PASS (316608 bytes)
+PASS npm run verify:launcher
+PASS root HTML byte identity before and after checks (FF3D3E43B2595D335BF79E5AED476CD2F519FCF46D9B0D83A0482C293B3C6B56), clean worktree
+
+PHASE=candidate HEAD=2ea0d368277ee9da0b8ce4a21d3e80ef1a9c6a03 WINDOWS_POWERSHELL=5.1.22621.6133 EXECUTABLE=powershell.exe
+LOCK_SHA256=7B2EF8591CB74688CA2A8A0C44B480D4EDAE8E35937619787EF1611A27BA9198 ROOT_HTML_SHA256=FF3D3E43B2595D335BF79E5AED476CD2F519FCF46D9B0D83A0482C293B3C6B56
+source_version: 4.0.0-rc.2
+Workflow compares exactly to baseline except for the two allowed calls (no delta in baseline phase).
+SHA guard empty: rejected before next step (candidate_sha must be a non-zero full Git SHA)
+SHA guard malformed: rejected before next step (candidate_sha must be a non-zero full Git SHA)
+SHA guard zero: rejected before next step (candidate_sha must be a non-zero full Git SHA)
+SHA guard mismatch: rejected before next step (workflow head 2ea0d368277ee9da0b8ce4a21d3e80ef1a9c6a03 does not equal candidate_sha aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
+SHA guard exact: accepted
+RUN ./tools/validate-ai-governance.ps1
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+RUN ./tools/test-governance-contract.ps1
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+Governance contract passed: 31 checks.
+CI smoke (powershell) RUN ./tools/test-shared2-bootstrap-smoke.ps1 -LocalBootstrap
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+Current local bootstrap smoke passed.
+SharedSync (powershell) RUN ./tools/test-shared-sync-contract.ps1
+SharedSync fixture child host: powershell.exe 5.1.22621.6133
+VERBOSE: PASS: valid future released identity applies
+VERBOSE: PASS: applied lock is exact
+VERBOSE: PASS: apply changes only the exact lock file
+VERBOSE: PASS: apply hook preserves user file
+VERBOSE: PASS: apply hook leaves no temporary file
+VERBOSE: PASS: smoke accepts exact env target
+Shared 2 bootstrap smoke passed.
+VERBOSE: PASS: smoke defaults to current lock without env
+VERBOSE: PASS: wrong repository is rejected
+VERBOSE: PASS: wrong repository is rejected before write
+VERBOSE: PASS: wrong repository leaves all fixture files unchanged
+VERBOSE: PASS: unsupported major is rejected
+VERBOSE: PASS: unsupported major is rejected before write
+VERBOSE: PASS: unsupported major leaves all fixture files unchanged
+VERBOSE: PASS: malformed version is rejected
+VERBOSE: PASS: malformed version is rejected before write
+VERBOSE: PASS: malformed version leaves all fixture files unchanged
+VERBOSE: PASS: prerelease is rejected
+VERBOSE: PASS: prerelease is rejected before write
+VERBOSE: PASS: prerelease leaves all fixture files unchanged
+VERBOSE: PASS: malformed SHA is rejected
+VERBOSE: PASS: malformed SHA is rejected before write
+VERBOSE: PASS: malformed SHA leaves all fixture files unchanged
+VERBOSE: PASS: null SHA is rejected
+VERBOSE: PASS: null SHA is rejected before write
+VERBOSE: PASS: null SHA leaves all fixture files unchanged
+VERBOSE: PASS: trailing control in SHA is rejected
+VERBOSE: PASS: trailing control in SHA is rejected before write
+VERBOSE: PASS: trailing control in SHA leaves all fixture files unchanged
+VERBOSE: PASS: partial env is rejected
+VERBOSE: PASS: partial env is rejected before write
+VERBOSE: PASS: partial env leaves all fixture files unchanged
+VERBOSE: PASS: partial smoke env: environment must contain all three values or none
+VERBOSE: PASS: partial smoke env leaves all fixture files unchanged
+VERBOSE: PASS: version mismatch: target version does not match the lock
+VERBOSE: PASS: version mismatch leaves all fixture files unchanged
+VERBOSE: PASS: commit mismatch: target commit does not match the lock
+VERBOSE: PASS: commit mismatch leaves all fixture files unchanged
+VERBOSE: PASS: prerelease env with released lock: environment version is not released numeric semver
+VERBOSE: PASS: prerelease env with released lock leaves all fixture files unchanged
+VERBOSE: PASS: smoke canonicalizes upper-case full SHA
+VERBOSE: PASS: legacy lock schema_version: 1: lock schema_version is not 2
+VERBOSE: PASS: legacy lock schema_version: 1 leaves all fixture files unchanged
+VERBOSE: PASS: legacy lock Osato-Gasu/other: lock source repository is invalid
+VERBOSE: PASS: legacy lock Osato-Gasu/other leaves all fixture files unchanged
+VERBOSE: PASS: legacy lock 2.0: lock source version is not released numeric semver
+VERBOSE: PASS: legacy lock 2.0 leaves all fixture files unchanged
+VERBOSE: PASS: legacy lock zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz: lock source commit is not a full SHA-1
+VERBOSE: PASS: legacy lock zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz leaves all fixture files unchanged
+VERBOSE: PASS: legacy lock 0000000000000000000000000000000000000000: lock source commit is the null SHA
+VERBOSE: PASS: legacy lock 0000000000000000000000000000000000000000 leaves all fixture files unchanged
+VERBOSE: PASS: legacy prerelease without env: lock source version is not released numeric semver
+VERBOSE: PASS: legacy prerelease without env leaves all fixture files unchanged
+VERBOSE: PASS: legacy prerelease with matching env: lock source version is not released numeric semver
+VERBOSE: PASS: legacy prerelease with matching env leaves all fixture files unchanged
+VERBOSE: PASS: adapter allows out-of-scope write to keep.txt: SharedSync allowlist is not lock-only
+VERBOSE: PASS: adapter allows out-of-scope write to keep.txt leaves all fixture files unchanged
+VERBOSE: PASS: historical bootstrap with released lock works without env
+Shared 2 bootstrap smoke passed.
+VERBOSE: PASS: historical bootstrap with prerelease lock without env: lock source version is not released numeric
+VERBOSE: PASS: historical bootstrap with prerelease lock without env leaves all fixture files unchanged
+SharedSync contract tests passed: 59 checks.
+Unchanged no-argument contract on the real RC lock RUN ./tools/test-shared2-bootstrap-smoke.ps1
+Expected rejection: Shared 2 bootstrap smoke failed: Shared lock source version is not released numeric semver
+Rejects a missing -LocalBootstrap only on PowerShell 7.
+Rejects a missing -LocalBootstrap only on PowerShell 5.1.
+CI bootstrap contract passed for both named steps.
+TASK format contract passed: 62 cases.
+PASS git diff --check 5d4997b471d36455fcbb4e622d23ab793e9df538 2ea0d368277ee9da0b8ce4a21d3e80ef1a9c6a03
+RUN npm run typecheck
+PASS npm run typecheck
+RUN npm run lint
+PASS npm run lint
+RUN npm run format:check
+PASS npm run format:check
+RUN npm run test
+ Test Files  27 passed (27)
+      Tests  603 passed (603)
+PASS npm run test
+RUN npm run verify:launcher
+launcher freshness: PASS (316608 bytes)
+PASS npm run verify:launcher
+PASS root HTML byte identity before and after checks (FF3D3E43B2595D335BF79E5AED476CD2F519FCF46D9B0D83A0482C293B3C6B56), clean worktree
+
+PHASE=main HEAD=4b19adeaf8bbdf256e06c0d6c50589c0d9d16db0 WINDOWS_POWERSHELL=7.7.0 EXECUTABLE=pwsh.exe
+LOCK_SHA256=7B2EF8591CB74688CA2A8A0C44B480D4EDAE8E35937619787EF1611A27BA9198 ROOT_HTML_SHA256=FF3D3E43B2595D335BF79E5AED476CD2F519FCF46D9B0D83A0482C293B3C6B56
+source_version: 4.0.0-rc.2
+Workflow compares exactly to baseline except for the two allowed calls (no delta in baseline phase).
+SHA guard empty: rejected before next step (candidate_sha must be a non-zero full Git SHA)
+SHA guard malformed: rejected before next step (candidate_sha must be a non-zero full Git SHA)
+SHA guard zero: rejected before next step (candidate_sha must be a non-zero full Git SHA)
+SHA guard mismatch: rejected before next step (workflow head 4b19adeaf8bbdf256e06c0d6c50589c0d9d16db0 does not equal candidate_sha aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
+SHA guard exact: accepted
+RUN ./tools/validate-ai-governance.ps1
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+RUN ./tools/test-governance-contract.ps1
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+Governance contract passed: 31 checks.
+CI smoke (pwsh) RUN ./tools/test-shared2-bootstrap-smoke.ps1 -LocalBootstrap
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+Current local bootstrap smoke passed.
+SharedSync (pwsh) RUN ./tools/test-shared-sync-contract.ps1
+SharedSync fixture child host: pwsh.exe 7.7.0
+詳細: PASS: valid future released identity applies
+詳細: PASS: applied lock is exact
+詳細: PASS: apply changes only the exact lock file
+詳細: PASS: apply hook preserves user file
+詳細: PASS: apply hook leaves no temporary file
+詳細: PASS: smoke accepts exact env target
+Shared 2 bootstrap smoke passed.
+詳細: PASS: smoke defaults to current lock without env
+詳細: PASS: wrong repository is rejected
+詳細: PASS: wrong repository is rejected before write
+詳細: PASS: wrong repository leaves all fixture files unchanged
+詳細: PASS: unsupported major is rejected
+詳細: PASS: unsupported major is rejected before write
+詳細: PASS: unsupported major leaves all fixture files unchanged
+詳細: PASS: malformed version is rejected
+詳細: PASS: malformed version is rejected before write
+詳細: PASS: malformed version leaves all fixture files unchanged
+詳細: PASS: prerelease is rejected
+詳細: PASS: prerelease is rejected before write
+詳細: PASS: prerelease leaves all fixture files unchanged
+詳細: PASS: malformed SHA is rejected
+詳細: PASS: malformed SHA is rejected before write
+詳細: PASS: malformed SHA leaves all fixture files unchanged
+詳細: PASS: null SHA is rejected
+詳細: PASS: null SHA is rejected before write
+詳細: PASS: null SHA leaves all fixture files unchanged
+詳細: PASS: trailing control in SHA is rejected
+詳細: PASS: trailing control in SHA is rejected before write
+詳細: PASS: trailing control in SHA leaves all fixture files unchanged
+詳細: PASS: partial env is rejected
+詳細: PASS: partial env is rejected before write
+詳細: PASS: partial env leaves all fixture files unchanged
+詳細: PASS: partial smoke env: environment must contain all three values or none
+詳細: PASS: partial smoke env leaves all fixture files unchanged
+詳細: PASS: version mismatch: target version does not match the lock
+詳細: PASS: version mismatch leaves all fixture files unchanged
+詳細: PASS: commit mismatch: target commit does not match the lock
+詳細: PASS: commit mismatch leaves all fixture files unchanged
+詳細: PASS: prerelease env with released lock: environment version is not released numeric semver
+詳細: PASS: prerelease env with released lock leaves all fixture files unchanged
+詳細: PASS: smoke canonicalizes upper-case full SHA
+詳細: PASS: legacy lock schema_version: 1: lock schema_version is not 2
+詳細: PASS: legacy lock schema_version: 1 leaves all fixture files unchanged
+詳細: PASS: legacy lock Osato-Gasu/other: lock source repository is invalid
+詳細: PASS: legacy lock Osato-Gasu/other leaves all fixture files unchanged
+詳細: PASS: legacy lock 2.0: lock source version is not released numeric semver
+詳細: PASS: legacy lock 2.0 leaves all fixture files unchanged
+詳細: PASS: legacy lock zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz: lock source commit is not a full SHA-1
+詳細: PASS: legacy lock zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz leaves all fixture files unchanged
+詳細: PASS: legacy lock 0000000000000000000000000000000000000000: lock source commit is the null SHA
+詳細: PASS: legacy lock 0000000000000000000000000000000000000000 leaves all fixture files unchanged
+詳細: PASS: legacy prerelease without env: lock source version is not released numeric semver
+詳細: PASS: legacy prerelease without env leaves all fixture files unchanged
+詳細: PASS: legacy prerelease with matching env: lock source version is not released numeric semver
+詳細: PASS: legacy prerelease with matching env leaves all fixture files unchanged
+詳細: PASS: adapter allows out-of-scope write to keep.txt: SharedSync allowlist is not lock-only
+詳細: PASS: adapter allows out-of-scope write to keep.txt leaves all fixture files unchanged
+詳細: PASS: historical bootstrap with released lock works without env
+Shared 2 bootstrap smoke passed.
+詳細: PASS: historical bootstrap with prerelease lock without env: lock source version is not released numeric semver
+詳細: PASS: historical bootstrap with prerelease lock without env leaves all fixture files unchanged
+SharedSync contract tests passed: 59 checks.
+Unchanged no-argument contract on the real RC lock RUN ./tools/test-shared2-bootstrap-smoke.ps1
+Expected rejection: Shared 2 bootstrap smoke failed: Shared lock source version is not released numeric semver
+Rejects a missing -LocalBootstrap only on PowerShell 7.
+Rejects a missing -LocalBootstrap only on PowerShell 5.1.
+CI bootstrap contract passed for both named steps.
+TASK format contract passed: 62 cases.
+PASS git diff --check 5d4997b471d36455fcbb4e622d23ab793e9df538 4b19adeaf8bbdf256e06c0d6c50589c0d9d16db0
+RUN npm run typecheck
+PASS npm run typecheck
+RUN npm run lint
+PASS npm run lint
+RUN npm run format:check
+PASS npm run format:check
+RUN npm run test
+ Test Files  27 passed (27)
+      Tests  603 passed (603)
+PASS npm run test
+RUN npm run verify:launcher
+launcher freshness: PASS (316608 bytes)
+PASS npm run verify:launcher
+PASS root HTML byte identity before and after checks (FF3D3E43B2595D335BF79E5AED476CD2F519FCF46D9B0D83A0482C293B3C6B56), clean worktree
+
+PHASE=main HEAD=4b19adeaf8bbdf256e06c0d6c50589c0d9d16db0 WINDOWS_POWERSHELL=5.1.22621.6133 EXECUTABLE=powershell.exe
+LOCK_SHA256=7B2EF8591CB74688CA2A8A0C44B480D4EDAE8E35937619787EF1611A27BA9198 ROOT_HTML_SHA256=FF3D3E43B2595D335BF79E5AED476CD2F519FCF46D9B0D83A0482C293B3C6B56
+source_version: 4.0.0-rc.2
+Workflow compares exactly to baseline except for the two allowed calls (no delta in baseline phase).
+SHA guard empty: rejected before next step (candidate_sha must be a non-zero full Git SHA)
+SHA guard malformed: rejected before next step (candidate_sha must be a non-zero full Git SHA)
+SHA guard zero: rejected before next step (candidate_sha must be a non-zero full Git SHA)
+SHA guard mismatch: rejected before next step (workflow head 4b19adeaf8bbdf256e06c0d6c50589c0d9d16db0 does not equal candidate_sha aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
+SHA guard exact: accepted
+RUN ./tools/validate-ai-governance.ps1
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+RUN ./tools/test-governance-contract.ps1
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+Governance contract passed: 31 checks.
+CI smoke (powershell) RUN ./tools/test-shared2-bootstrap-smoke.ps1 -LocalBootstrap
+Project overlay validation passed (product identity hashes and audit identities).
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+Current local bootstrap smoke passed.
+SharedSync (powershell) RUN ./tools/test-shared-sync-contract.ps1
+SharedSync fixture child host: powershell.exe 5.1.22621.6133
+VERBOSE: PASS: valid future released identity applies
+VERBOSE: PASS: applied lock is exact
+VERBOSE: PASS: apply changes only the exact lock file
+VERBOSE: PASS: apply hook preserves user file
+VERBOSE: PASS: apply hook leaves no temporary file
+VERBOSE: PASS: smoke accepts exact env target
+Shared 2 bootstrap smoke passed.
+VERBOSE: PASS: smoke defaults to current lock without env
+VERBOSE: PASS: wrong repository is rejected
+VERBOSE: PASS: wrong repository is rejected before write
+VERBOSE: PASS: wrong repository leaves all fixture files unchanged
+VERBOSE: PASS: unsupported major is rejected
+VERBOSE: PASS: unsupported major is rejected before write
+VERBOSE: PASS: unsupported major leaves all fixture files unchanged
+VERBOSE: PASS: malformed version is rejected
+VERBOSE: PASS: malformed version is rejected before write
+VERBOSE: PASS: malformed version leaves all fixture files unchanged
+VERBOSE: PASS: prerelease is rejected
+VERBOSE: PASS: prerelease is rejected before write
+VERBOSE: PASS: prerelease leaves all fixture files unchanged
+VERBOSE: PASS: malformed SHA is rejected
+VERBOSE: PASS: malformed SHA is rejected before write
+VERBOSE: PASS: malformed SHA leaves all fixture files unchanged
+VERBOSE: PASS: null SHA is rejected
+VERBOSE: PASS: null SHA is rejected before write
+VERBOSE: PASS: null SHA leaves all fixture files unchanged
+VERBOSE: PASS: trailing control in SHA is rejected
+VERBOSE: PASS: trailing control in SHA is rejected before write
+VERBOSE: PASS: trailing control in SHA leaves all fixture files unchanged
+VERBOSE: PASS: partial env is rejected
+VERBOSE: PASS: partial env is rejected before write
+VERBOSE: PASS: partial env leaves all fixture files unchanged
+VERBOSE: PASS: partial smoke env: environment must contain all three values or none
+VERBOSE: PASS: partial smoke env leaves all fixture files unchanged
+VERBOSE: PASS: version mismatch: target version does not match the lock
+VERBOSE: PASS: version mismatch leaves all fixture files unchanged
+VERBOSE: PASS: commit mismatch: target commit does not match the lock
+VERBOSE: PASS: commit mismatch leaves all fixture files unchanged
+VERBOSE: PASS: prerelease env with released lock: environment version is not released numeric semver
+VERBOSE: PASS: prerelease env with released lock leaves all fixture files unchanged
+VERBOSE: PASS: smoke canonicalizes upper-case full SHA
+VERBOSE: PASS: legacy lock schema_version: 1: lock schema_version is not 2
+VERBOSE: PASS: legacy lock schema_version: 1 leaves all fixture files unchanged
+VERBOSE: PASS: legacy lock Osato-Gasu/other: lock source repository is invalid
+VERBOSE: PASS: legacy lock Osato-Gasu/other leaves all fixture files unchanged
+VERBOSE: PASS: legacy lock 2.0: lock source version is not released numeric semver
+VERBOSE: PASS: legacy lock 2.0 leaves all fixture files unchanged
+VERBOSE: PASS: legacy lock zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz: lock source commit is not a full SHA-1
+VERBOSE: PASS: legacy lock zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz leaves all fixture files unchanged
+VERBOSE: PASS: legacy lock 0000000000000000000000000000000000000000: lock source commit is the null SHA
+VERBOSE: PASS: legacy lock 0000000000000000000000000000000000000000 leaves all fixture files unchanged
+VERBOSE: PASS: legacy prerelease without env: lock source version is not released numeric semver
+VERBOSE: PASS: legacy prerelease without env leaves all fixture files unchanged
+VERBOSE: PASS: legacy prerelease with matching env: lock source version is not released numeric semver
+VERBOSE: PASS: legacy prerelease with matching env leaves all fixture files unchanged
+VERBOSE: PASS: adapter allows out-of-scope write to keep.txt: SharedSync allowlist is not lock-only
+VERBOSE: PASS: adapter allows out-of-scope write to keep.txt leaves all fixture files unchanged
+VERBOSE: PASS: historical bootstrap with released lock works without env
+Shared 2 bootstrap smoke passed.
+VERBOSE: PASS: historical bootstrap with prerelease lock without env: lock source version is not released numeric
+VERBOSE: PASS: historical bootstrap with prerelease lock without env leaves all fixture files unchanged
+SharedSync contract tests passed: 59 checks.
+Unchanged no-argument contract on the real RC lock RUN ./tools/test-shared2-bootstrap-smoke.ps1
+Expected rejection: Shared 2 bootstrap smoke failed: Shared lock source version is not released numeric semver
+Rejects a missing -LocalBootstrap only on PowerShell 7.
+Rejects a missing -LocalBootstrap only on PowerShell 5.1.
+CI bootstrap contract passed for both named steps.
+TASK format contract passed: 62 cases.
+PASS git diff --check 5d4997b471d36455fcbb4e622d23ab793e9df538 4b19adeaf8bbdf256e06c0d6c50589c0d9d16db0
+RUN npm run typecheck
+PASS npm run typecheck
+RUN npm run lint
+PASS npm run lint
+RUN npm run format:check
+PASS npm run format:check
+RUN npm run test
+ Test Files  27 passed (27)
+      Tests  603 passed (603)
+PASS npm run test
+RUN npm run verify:launcher
+launcher freshness: PASS (316608 bytes)
+PASS npm run verify:launcher
+PASS root HTML byte identity before and after checks (FF3D3E43B2595D335BF79E5AED476CD2F519FCF46D9B0D83A0482C293B3C6B56), clean worktree
+
+Independent implementation review (read-only): PASS, exact tested head 2ea0d368277ee9da0b8ce4a21d3e80ef1a9c6a03. No blocking findings. The reviewer checked the diff, both hosts' baseline and candidate logs, unchanged trigger/permissions/checkout/SHA guard/ref condition/order, single-host negative controls, old SharedSync isolation and unchanged callers, merge checks and root HTML.
