@@ -40,7 +40,7 @@ jobs:
         run: ./tools/test-governance-contract.ps1
       - name: Test Shared2 bootstrap smoke (PowerShell 7)
         shell: pwsh
-        run: ./tools/test-shared2-bootstrap-smoke.ps1
+        run: ./tools/test-shared2-bootstrap-smoke.ps1 -LocalBootstrap
       - name: Test SharedSync contract (PowerShell 7)
         shell: pwsh
         run: ./tools/test-shared-sync-contract.ps1
@@ -52,7 +52,7 @@ jobs:
         run: ./tools/test-governance-contract.ps1
       - name: Test Shared2 bootstrap smoke (PowerShell 5.1)
         shell: powershell
-        run: ./tools/test-shared2-bootstrap-smoke.ps1
+        run: ./tools/test-shared2-bootstrap-smoke.ps1 -LocalBootstrap
       - name: Test SharedSync contract (PowerShell 5.1)
         shell: powershell
         run: ./tools/test-shared-sync-contract.ps1
