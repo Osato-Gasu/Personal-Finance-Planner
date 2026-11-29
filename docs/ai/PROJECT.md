@@ -41,7 +41,7 @@ profiles: {"saving": {"roles": {}, "loop_on": ""}, "normal": {"roles": {}, "loop
 
 以下は既存のShared経路に限る。[SHARED_RULES.lock.yml](SHARED_RULES.lock.yml) が版を固定する。[複製されたRULES](shared/RULES.md) と [ROLES](shared/ROLES.md) を読み、必要な手順は [既存のskills](../../.claude/skills/) を参照する。ひな形は [Sharedのtemplates](shared/templates/) に残す。
 
-- [TASK-021](tasks/TASK-021.md) はCloud実測が未完了。2026-11-29、ユーザー指示によりローカルのClaudeセッションがcloud欄コマンドのローカル実測と文書整備を行いMainへ統合した（Cloud実測の残りは次のCodex Cloudセッション。Shared claimは不使用）。[TASK-022](tasks/TASK-022.md) は後続として仕様・履歴・レビュー条件を維持する。いずれも恒久には新規ローカル経路へ移さない（TASK-021の上記はユーザー指示による一時的な実施で、恒久の移管ではない）。
+- [TASK-021](tasks/TASK-021.md) はローカル実測の範囲で完了（2026-11-29、ユーザー指示によりローカルのClaudeセッションがcloud欄コマンドのローカル実測と文書整備を行いMainへ統合。Cloud環境固有の残確認は同日のユーザー決定で対象外。Shared claimは不使用）。[TASK-022](tasks/TASK-022.md) は後続として仕様・履歴・レビュー条件を維持する。いずれも恒久には新規ローカル経路へ移さない（TASK-021の上記はユーザー指示による一時的な実施で、恒久の移管ではない）。
 - Shared経路での準備は [orchestrateの「作業の準備」](../../.claude/skills/orchestrate/SKILL.md#作業の準備task開始時ユーザーに確認せず最初に実行) を参照する。新規claimの `task start` は `work/TASK-NNN` をGitHubにpushするため、明示のpush許可がない場合は実行しない。claim済みなら、許可された既存の環境で担当・ブランチ・SHAを照合し、手順に従って `task start -Resume -ExpectSha <SHA>` で再開する。既存の環境や許可が揃わない場合は未確認とし、別経路で代替しない。
 
 ## 目的
@@ -79,10 +79,10 @@ profiles: {"saving": {"roles": {}, "loop_on": ""}, "normal": {"roles": {}, "loop
 2. `pwsh` はPATHに無い。ポータブルのPowerShell 7を、起動するプロセスのPATHにだけ足して使う。
 3. 環境のホストはallowlistで制限されている。GitHubのfetchと `work/*` のpushは通る。
 4. リポジトリの外への書込みは拒否される。出力はリポジトリ内とGitHubの作業ブランチに置く。
-5. 2026-11-29: TASK-021をユーザー指示でWindowsローカル（Claudeセッション）が単独実施し、cloud欄のコマンド群と `shared.ps1 check` をローカルで実測した（結果表・警告一覧は `docs/ai/reports/TASK-021/CLOUD_SETUP.md`）。`verify:launcher` は `tools/sync-root-launcher.mjs --check` の読み取り専用バイト比較でブラウザ不要、ローカルではPASS・root HTML不変だった。ただし **Cloud側の実測（許可ホスト・pwsh導入・Node版・浅いcloneでのcheck・cloud欄の全コマンド）は依然未実施** で、上の「ローカルでの検査結果をCloudの結果にはしない」は有効のまま。次のCloudセッションが CLOUD_SETUP.md を手掛かりに再実測する。
+5. 2026-11-29: TASK-021をユーザー指示でWindowsローカル（Claudeセッション）が単独実施し、cloud欄のコマンド群と `shared.ps1 check` をローカルで実測した（結果表・警告一覧は `docs/ai/reports/TASK-021/CLOUD_SETUP.md`）。`verify:launcher` は `tools/sync-root-launcher.mjs --check` の読み取り専用バイト比較でブラウザ不要、ローカルではPASS・root HTML不変だった。ただし **Cloud側の実測（許可ホスト・pwsh導入・Node版・浅いcloneでのcheck・cloud欄の全コマンド）は依然未実施** で、上の「ローカルでの検査結果をCloudの結果にはしない」は有効のまま。Cloud環境固有の確認は、ユーザー決定（2026-11-29）によりTASK-021の対象外とした。実際にその環境を使う作業が生じた時点で、その環境上の新規の確認として CLOUD_SETUP.md を参照する。
 
 ## 決定（日付つき）
-- 2026-11-29: TASK-021を、ユーザー指示（「そのままローカルでMain統合まで」）によりローカルのClaudeセッションが単独で実施しMain統合まで行った。規定のCodex Cloudはその実行から確認できず、Cloud実測（許可ホスト・pwsh導入・Node版・cloud欄全コマンドのCloud側実測）は未実施のまま残す。Sharedのclaimは作らない（Cloudのclaim条件が未成立のため）。作業枝は `local/TASK-021`（基準 1597b529）。残りは次のCodex Cloudセッションが `docs/ai/reports/TASK-021/CLOUD_SETUP.md` を手掛かりに再実測する。
+- 2026-11-29: TASK-021を、ユーザー指示（「そのままローカルでMain統合まで」）によりローカルのClaudeセッションが単独で実施しMain統合まで行った。規定のCodex Cloudはその実行から確認できず、Cloud実測（許可ホスト・pwsh導入・Node版・cloud欄全コマンドのCloud側実測）は未実施のまま残す。Sharedのclaimは作らない（Cloudのclaim条件が未成立のため）。作業枝は `local/TASK-021`（基準 1597b529）。残工程（Cloud環境固有の確認）は、同日のユーザー決定により本TASKの対象外とし、Codex Cloudを次の担当として指定しない。TASKはローカル実測の範囲で完了（`status: DONE`）。実際にそのCloud環境を使う作業が生じた時点で、その環境上の新規の確認として行う。
 - 2026-11-29: TASK-023で新規経路をローカルCodexへ分離。以下の従来の決定は既存経路・履歴として維持し、新規経路の担当・環境・許可には使わない。
 - 2026-11-29: CIの起動条件を `workflow_dispatch` のみにし（`push`／`pull_request` を外した）、生成物の一覧 `docs/ai/TASKS.html` を、その生成器・試験・CI step・検査・adapter項目とともに削除した（TASK-022）。
 - 2026-10-11: Shared 4.0 で再始動した（`AGENTS.md`・`CLAUDE.md`・この文書・`docs/ai/shared/`・`.claude/skills/`）。

@@ -6,7 +6,7 @@
 
 - TASK-021の本来の目的は **Codex Cloud 環境での実測** だが、2026-11-29時点で規定のCodex Cloud環境をこの実行から利用・確認できなかったため、**Cloud実測は未実施（未検証）**。ユーザーの指示（2026-11-29「そのままローカルでMain統合まで」）により、本TASKをWindowsローカルで単独実施しMain統合まで行った（PROJECT.md「決定」2026-11-29参照）。
 - したがって本書の数値・結果は **すべてWindowsローカルの実測** であり、Codex Cloud の結果ではない。「ローカルでの検査結果をCloudの結果にはしない」（PROJECT.md「Codex Cloud の注意」）に従い、Cloud側の項目はすべて「未実施」として残す。
-- 次のCodex Cloudセッションは、本書を手掛かりに末尾の「Codex Cloudでの未実施項目」を実測し、結果表をCloud列で更新・訂正すること。
+- Cloud環境固有の項目は、ユーザー決定（2026-11-29）により本TASKの対象外とした。実際にそのCloud環境を使う作業が生じた時点で、その環境上の新規の確認として末尾の「Cloud環境固有の未実施項目」を参照する。
 - 本報告は **自己確認のみ（独立検証なし）**（ユーザー指定。直行・低リスク・Cloud実測と文書のみのため）。
 
 ## 実測した環境セットアップ手順（Windowsローカル、2026-11-29）
@@ -54,7 +54,7 @@
 | `pwsh docs/ai/shared/tools/shared.ps1 check -Root .` | PASS | 1.6s | 0 fail / 2 warn（下記） |
 | `git diff --check` | PASS | <1s | 基準SHAとの差分に空白エラー無し |
 | `npm run test:portable` | 対象外 | — | Windows + Edge/Chrome（local/user_only。本TASKの対象外） |
-| （Codex Cloud での上記全行） | **未実施** | — | 規定のCloud環境を確認できず。次のCloudセッションで実測して更新する |
+| （Cloud環境での上記全行） | **未実施（対象外）** | — | 規定のCloud環境を確認できず。ユーザー決定（2026-11-29）により本TASKの対象外。この行は上の実測値がWindowsローカルのものであることの明示を兼ねる |
 | `pwsh tools/test-task-formats.ps1`（補助） | PASS | 36.4s | 62 cases 通過。正本020–023の `active_tasks=0` assertion は `status: READY` 前提（`ACTIVE` にするとFAIL。tools変更は本TASK対象外のため READY を維持） |
 | `pwsh tools/validate-ai-governance.ps1`（補助） | PASS | 15.1s | overlay（製品identityハッシュ・監査identity）を含み通過。`active_tasks=0` |
 
@@ -71,14 +71,15 @@
 
 - `npm run verify:launcher` = `npm run build:app && node tools/sync-root-launcher.mjs --check`。
 - `--check` モードは `dist/index.html` と root `Personal-Finance-Planner.html` の **バイト比較のみ**（`tools/sync-root-launcher.mjs` の実装確認済み）。**ブラウザを要求しない**。今回の実測でも root HTML は不変。
-- したがって2026-10-11の「verify:launcher は Windows／Edge／Chrome が要るため Cloud では行えず」趣旨の記述には、実装上の根拠が確認できない（`test:portable` とは異なりブラウザ不使用）。**ただし Cloud での実際の可否（依存導入と vite build の動作）は未実測のまま**で、PROJECT.md の矛盾の確定は Cloud実測待ち。ローカル実測で確定したのは「ブラウザ要因ではない」ことまで。
+- したがって2026-10-11の「verify:launcher は Windows／Edge／Chrome が要るため Cloud では行えず」趣旨の記述には、実装上の根拠が確認できない（`test:portable` とは異なりブラウザ不使用）。**Cloud での実際の可否（依存導入と vite build の動作）は未実測のまま**で、その確定はユーザー決定（2026-11-29）により本TASKの対象外。ローカル実測で確定したのは「ブラウザ要因ではない」ことまで。
 
 ## 補助検査の所見
 
 - `test-task-formats.ps1` は正本TASK-020〜023を実リポジトリの状態でスナップショット検査し、`active_tasks=0` を要求する。これは canonical TASK が誰も着手していない状態の検査であり、canonical TASK を `ACTIVE` にすると（governance validator 本体は「最大1」で許容するが）この検査だけがFAILになる。canonical TASK を着手状態にする場合は tools 側の期待値更新が別途必要（本TASKでは変更しない）。
 - `validate-ai-governance.ps1` は overlay（製品identityハッシュ・監査identity）を含めてPASS（TASK-022が記録していた2.x governance由来の既存FAILは、2026-11-29時点の本検査では出ていない）。
+- 閉じる時点（ユーザー決定2026-11-29で残工程を対象外とし `status: DONE`）でも両検査を再実行しPASS（`test-task-formats.ps1` 38.6s・62 cases、`validate-ai-governance.ps1` 16.1s・`active_tasks=0`）。
 
-## Codex Cloud での未実施項目（次のCloudセッションで実測する）
+## Cloud環境固有の未実施項目（本TASKでは対象外・ユーザー決定2026-11-29）
 
 1. 許可ホストの実測（github.com / objects.githubusercontent.com / registry.npmjs.org）とallowlistの確認。
 2. pwsh（PowerShell 7 linux-x64）の導入手順の実測と所要時間、導入物の置き場所（リポジトリ内/一時領域）。

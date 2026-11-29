@@ -3,7 +3,7 @@ schema: 1
 id: TASK-021
 title: Cloud動作確認（Codex Cloud で開発再開できる状態にする）
 kind: chore
-status: READY
+status: DONE
 mode: direct
 risk: low
 owner: ローカルClaude（単独実装・進行）
@@ -12,7 +12,7 @@ touches_paths: ["docs/ai/reports/TASK-021/**", "docs/ai/PROJECT.md"]
 verification: SELF_ONLY
 runtime: NOT_REQUIRED
 ci: NOT_NEEDED
-next_action: 次のCodex Cloudセッションが `docs/ai/reports/TASK-021/CLOUD_SETUP.md` を手掛かりに、Cloud側の未実施項目（許可ホスト・pwsh導入・Node版・浅いcloneでのcheck・cloud欄全コマンド・verify:launcher）を実測して結果表を更新する
+next_action: なし。Cloud環境固有の確認（許可ホスト・pwsh導入・浅いclone条件・リポジトリ外書込み・work枝改名の要否）はユーザー決定（2026-11-29）により本TASKの対象外。実際にそのCloud環境を使う作業が生じた時点で、その環境上の新規の確認として行う
 shared:
 ---
 ## Requirements
@@ -77,13 +77,14 @@ Codex Cloud 環境の前提（2026-10-11 に確認済みの事実）: GitHub の
 - 経路: 既存Shared経路（Codex Cloud実測）のTASKだが、規定のCloud環境をこの実行から確認できず、claim条件「実際のCodex Cloudと確認でき」が成立しなかった。2026-11-29のユーザー指示（「そのままローカルでMain統合まで」）により、ローカルのClaudeセッション（T3 Code・Windows）が単独で実施。Sharedのclaimは作らない（PROJECT.md「新規経路でSharedの task start を実行してclaimしない」に従い）。作業枝は基準 `1597b52936e17f0cc09440d5f0e55cff3de1e3bb`（`git ls-remote` で照合）から `local/TASK-021` を作成。
 - 独立レビュー: 未実施（ユーザー指定2026-11-29。直行・低リスク・Cloud実測と文書のみのため）。報告は「自己確認のみ（独立検証なし）」。
 - 実測環境の明示: 本実測はWindowsローカル（pwsh 7.7 / Node 24.19 / npm 11.17）。**Cloud実測は全項目未実施**。Windowsの結果・2026-10-11の旧観測をCloudの結果にはしない（PROJECT.mdどおり）。結果表は実行環境を明示して `CLOUD_SETUP.md` に記載し、Cloud行は「未実施」のまま。
-- `verify:launcher`: ローカルでPASS、root HTML不変（`--check` は `dist/index.html` との読み取り専用バイト比較、ブラウザ不要 — `tools/sync-root-launcher.mjs` 実装確認済み）。Cloudでの可否は未実測。PROJECT.md「Codex Cloud の注意」の矛盾は「ブラウザ要因ではない」ことまで解消し、確定はCloud実測待ち（注意欄に記載）。
+- `verify:launcher`: ローカルでPASS、root HTML不変（`--check` は `dist/index.html` との読み取り専用バイト比較、ブラウザ不要 — `tools/sync-root-launcher.mjs` 実装確認済み）。Cloudでの可否は未実測。PROJECT.md「Codex Cloud の注意」の矛盾は「ブラウザ要因ではない」ことまで解消した。Cloud側での確定はユーザー決定（2026-11-29）により本TASKの対象外（注意欄に記載）。
 - `npm ci`: `package-lock.json` 不変。npm audit の既存依存脆弱性報告14件は記録のみ（依存更新は対象外）。
 - 対象外の確認: `test:portable`・ブラウザ画面操作・JSONバックアップは実施せず結果表に「対象外」と記載。製品・root HTML・依存・固定Shared・adapter・CI・TASK-022 は未変更（`git diff --name-only` で確認予定／実施）。
 - 所見: `docs/ai/PROJECT_ADAPTER.psd1` の `CanonicalLocalMain` キーは基準Main時点で現存（値は転記しない。別TASK扱い）。
-- 受入の充足: ローカルで満たせる受入項目は満たした。Cloud実測を要する項目（結果表のCloud行・許可ホスト実測・pwsh導入実測・Node版・浅いcloneでのcheck）は未達のまま残す（未実施をPASSにしないため `status` は DONE にしない）。残りは次の規定担当（Codex Cloudセッション）の着手待ちであり、本TASKの語彙では `READY`（着手待ち）を保つ。`ACTIVE` は `tools/test-task-formats.ps1` の正本スナップショットassertion（canonical 020–023 で `active_tasks=0`、READYは対象外の実装確認済み）をTASK範囲外のtools変更なしには満たせないため使わない。Main統合はユーザー指示による（TASK対象外にあった `main` 変更の例外をユーザーが2026-11-29に明示）。
+- 受入の充足: ローカルで満たせる受入項目は満たした。Cloud環境固有の項目（結果表のCloud行・許可ホスト実測・pwsh導入実測・Node版のCloud側確認・浅いcloneでのcheck）は、ユーザー決定（2026-11-29: Codex Cloudを次の担当として指定しない）により本TASKの対象外として完了（`status: DONE`）。未実施の項目をPASSにはしていない（結果表・CLOUD_SETUP.md に未実施のまま明記）。`ACTIVE` は `tools/test-task-formats.ps1` の正本スナップショットassertion（canonical 020–023 で `active_tasks=0`）をTASK範囲外のtools変更なしには満たせないため使わない。Main統合はユーザー指示による（TASK対象外にあった `main` 変更の例外をユーザーが2026-11-29に明示）。
 
 ## 履歴
 
 - 2026-10-11 Claude（頭脳の補助）が作成。status READY。
-- 2026-11-29 ユーザー指示でローカルのClaudeセッション（T3 Code・Windows）が単独実施。基準 `1597b529` から `local/TASK-021` を作成。cloud欄コマンド群・`shared.ps1 check` をローカル実測（全PASS、root HTML不変、lockfile不変）。規定のCodex Cloud環境を確認できず **Cloud実測は未実施**（Windows結果での代用なし）。`CLOUD_SETUP.md`・`REPORT.md` を作成し、PROJECT.md の「Codex Cloud の注意」と「決定」を更新。ユーザー指示によりMain統合まで実施（統合コミットはGit履歴参照）。検証は自己確認のみ（独立検証なし）。Cloud実測の残りは次のCloudセッションへ（next_action）。
+- 2026-11-29 ユーザー指示でローカルのClaudeセッション（T3 Code・Windows）が単独実施。基準 `1597b529` から `local/TASK-021` を作成。cloud欄コマンド群・`shared.ps1 check` をローカル実測（全PASS、root HTML不変、lockfile不変）。規定のCodex Cloud環境を確認できず **Cloud実測は未実施**（Windows結果での代用なし）。`CLOUD_SETUP.md`・`REPORT.md` を作成し、PROJECT.md の「Codex Cloud の注意」と「決定」を更新。ユーザー指示によりMain統合まで実施（統合コミットはGit履歴参照）。検証は自己確認のみ（独立検証なし）。
+- 2026-11-29 ユーザー決定により、Cloud環境固有の残工程（許可ホスト・pwsh導入・浅いclone条件・リポジトリ外書込み等）を本TASKの対象外とし、Codex Cloudを次の担当として指定しない。本TASKはローカル実測の範囲で完了（`status: DONE`）。`CLOUD_SETUP.md`・`PROJECT.md`・`REPORT.md` をこの決定に合わせて更新。
