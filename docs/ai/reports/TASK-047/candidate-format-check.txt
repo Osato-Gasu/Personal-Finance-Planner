@@ -1,0 +1,6 @@
+
+> personal-finance-planner@0.1.0 format:check
+> prettier --check index.html src tests tools/*.mjs package.json package-lock.json tsconfig.json vite.config.ts eslint.config.js .github/workflows/ci.yml
+
+Checking formatting...
+All matched files use Prettier code style!

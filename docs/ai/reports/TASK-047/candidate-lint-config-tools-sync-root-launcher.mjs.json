@@ -1,0 +1,629 @@
+{
+  "linterOptions": {
+    "reportUnusedDisableDirectives": 1
+  },
+  "rules": {
+    "constructor-super": [
+      2
+    ],
+    "for-direction": [
+      2
+    ],
+    "getter-return": [
+      2,
+      {
+        "allowImplicit": false
+      }
+    ],
+    "no-async-promise-executor": [
+      2
+    ],
+    "no-case-declarations": [
+      2
+    ],
+    "no-class-assign": [
+      2
+    ],
+    "no-compare-neg-zero": [
+      2
+    ],
+    "no-cond-assign": [
+      2,
+      "except-parens"
+    ],
+    "no-const-assign": [
+      2
+    ],
+    "no-constant-binary-expression": [
+      2,
+      {
+        "checkRelationalComparisons": false
+      }
+    ],
+    "no-constant-condition": [
+      2,
+      {
+        "checkLoops": "allExceptWhileTrue"
+      }
+    ],
+    "no-control-regex": [
+      2
+    ],
+    "no-debugger": [
+      2
+    ],
+    "no-delete-var": [
+      2
+    ],
+    "no-dupe-args": [
+      2
+    ],
+    "no-dupe-class-members": [
+      2
+    ],
+    "no-dupe-else-if": [
+      2
+    ],
+    "no-dupe-keys": [
+      2
+    ],
+    "no-duplicate-case": [
+      2
+    ],
+    "no-empty": [
+      2,
+      {
+        "allowEmptyCatch": false
+      }
+    ],
+    "no-empty-character-class": [
+      2
+    ],
+    "no-empty-pattern": [
+      2,
+      {
+        "allowObjectPatternsAsParameters": false
+      }
+    ],
+    "no-empty-static-block": [
+      2
+    ],
+    "no-ex-assign": [
+      2
+    ],
+    "no-extra-boolean-cast": [
+      2,
+      {}
+    ],
+    "no-fallthrough": [
+      2,
+      {
+        "allowEmptyCase": false,
+        "reportUnusedFallthroughComment": false
+      }
+    ],
+    "no-func-assign": [
+      2
+    ],
+    "no-global-assign": [
+      2,
+      {
+        "exceptions": []
+      }
+    ],
+    "no-import-assign": [
+      2
+    ],
+    "no-invalid-regexp": [
+      2,
+      {}
+    ],
+    "no-irregular-whitespace": [
+      2,
+      {
+        "skipComments": false,
+        "skipJSXText": false,
+        "skipRegExps": false,
+        "skipStrings": true,
+        "skipTemplates": false
+      }
+    ],
+    "no-loss-of-precision": [
+      2
+    ],
+    "no-misleading-character-class": [
+      2,
+      {
+        "allowEscape": false
+      }
+    ],
+    "no-new-native-nonconstructor": [
+      2
+    ],
+    "no-nonoctal-decimal-escape": [
+      2
+    ],
+    "no-obj-calls": [
+      2
+    ],
+    "no-octal": [
+      2
+    ],
+    "no-prototype-builtins": [
+      2
+    ],
+    "no-redeclare": [
+      2,
+      {
+        "builtinGlobals": true
+      }
+    ],
+    "no-regex-spaces": [
+      2
+    ],
+    "no-self-assign": [
+      2,
+      {
+        "props": true
+      }
+    ],
+    "no-setter-return": [
+      2
+    ],
+    "no-shadow-restricted-names": [
+      2,
+      {
+        "reportGlobalThis": true
+      }
+    ],
+    "no-sparse-arrays": [
+      2
+    ],
+    "no-this-before-super": [
+      2
+    ],
+    "no-unassigned-vars": [
+      2
+    ],
+    "no-undef": [
+      2,
+      {
+        "typeof": false
+      }
+    ],
+    "no-unexpected-multiline": [
+      2
+    ],
+    "no-unreachable": [
+      2
+    ],
+    "no-unsafe-finally": [
+      2
+    ],
+    "no-unsafe-negation": [
+      2,
+      {
+        "enforceForOrderingRelations": false
+      }
+    ],
+    "no-unsafe-optional-chaining": [
+      2,
+      {
+        "disallowArithmeticOperators": false
+      }
+    ],
+    "no-unused-labels": [
+      2
+    ],
+    "no-unused-private-class-members": [
+      2
+    ],
+    "no-unused-vars": [
+      0,
+      {
+        "vars": "all",
+        "args": "after-used",
+        "ignoreRestSiblings": false,
+        "caughtErrors": "all",
+        "ignoreClassWithStaticInitBlock": false,
+        "ignoreUsingDeclarations": false,
+        "reportUsedIgnorePattern": false
+      }
+    ],
+    "no-useless-assignment": [
+      2
+    ],
+    "no-useless-backreference": [
+      2
+    ],
+    "no-useless-catch": [
+      2
+    ],
+    "no-useless-escape": [
+      2,
+      {
+        "allowRegexCharacters": []
+      }
+    ],
+    "no-with": [
+      2
+    ],
+    "preserve-caught-error": [
+      2,
+      {
+        "requireCatchParameter": false,
+        "errorClassNames": []
+      }
+    ],
+    "require-yield": [
+      2
+    ],
+    "use-isnan": [
+      2,
+      {
+        "enforceForIndexOf": false,
+        "enforceForSwitchCase": true
+      }
+    ],
+    "valid-typeof": [
+      2,
+      {
+        "requireStringLiterals": false
+      }
+    ],
+    "@typescript-eslint/await-thenable": [
+      0
+    ],
+    "@typescript-eslint/ban-ts-comment": [
+      2,
+      {
+        "minimumDescriptionLength": 10
+      }
+    ],
+    "no-array-constructor": [
+      0
+    ],
+    "@typescript-eslint/no-array-constructor": [
+      2
+    ],
+    "@typescript-eslint/no-array-delete": [
+      0
+    ],
+    "@typescript-eslint/no-base-to-string": [
+      0
+    ],
+    "@typescript-eslint/no-confusing-void-expression": [
+      0
+    ],
+    "@typescript-eslint/no-deprecated": [
+      0
+    ],
+    "@typescript-eslint/no-duplicate-enum-values": [
+      2
+    ],
+    "@typescript-eslint/no-duplicate-type-constituents": [
+      0
+    ],
+    "@typescript-eslint/no-dynamic-delete": [
+      2
+    ],
+    "@typescript-eslint/no-empty-object-type": [
+      2
+    ],
+    "@typescript-eslint/no-explicit-any": [
+      2
+    ],
+    "@typescript-eslint/no-extra-non-null-assertion": [
+      2
+    ],
+    "@typescript-eslint/no-extraneous-class": [
+      2
+    ],
+    "@typescript-eslint/no-floating-promises": [
+      0
+    ],
+    "@typescript-eslint/no-for-in-array": [
+      0
+    ],
+    "no-implied-eval": [
+      0
+    ],
+    "@typescript-eslint/no-implied-eval": [
+      0
+    ],
+    "@typescript-eslint/no-invalid-void-type": [
+      2
+    ],
+    "@typescript-eslint/no-meaningless-void-operator": [
+      0
+    ],
+    "@typescript-eslint/no-misused-new": [
+      2
+    ],
+    "@typescript-eslint/no-misused-promises": [
+      0
+    ],
+    "@typescript-eslint/no-misused-spread": [
+      0
+    ],
+    "@typescript-eslint/no-mixed-enums": [
+      0
+    ],
+    "@typescript-eslint/no-namespace": [
+      2
+    ],
+    "@typescript-eslint/no-non-null-asserted-nullish-coalescing": [
+      2
+    ],
+    "@typescript-eslint/no-non-null-asserted-optional-chain": [
+      2
+    ],
+    "@typescript-eslint/no-non-null-assertion": [
+      2
+    ],
+    "@typescript-eslint/no-redundant-type-constituents": [
+      0
+    ],
+    "@typescript-eslint/no-require-imports": [
+      2
+    ],
+    "@typescript-eslint/no-this-alias": [
+      2
+    ],
+    "@typescript-eslint/no-unnecessary-boolean-literal-compare": [
+      0
+    ],
+    "@typescript-eslint/no-unnecessary-condition": [
+      0
+    ],
+    "@typescript-eslint/no-unnecessary-template-expression": [
+      0
+    ],
+    "@typescript-eslint/no-unnecessary-type-arguments": [
+      0
+    ],
+    "@typescript-eslint/no-unnecessary-type-assertion": [
+      0
+    ],
+    "@typescript-eslint/no-unnecessary-type-constraint": [
+      2
+    ],
+    "@typescript-eslint/no-unnecessary-type-conversion": [
+      0
+    ],
+    "@typescript-eslint/no-unnecessary-type-parameters": [
+      0
+    ],
+    "@typescript-eslint/no-unsafe-argument": [
+      0
+    ],
+    "@typescript-eslint/no-unsafe-assignment": [
+      0
+    ],
+    "@typescript-eslint/no-unsafe-call": [
+      0
+    ],
+    "@typescript-eslint/no-unsafe-declaration-merging": [
+      2
+    ],
+    "@typescript-eslint/no-unsafe-enum-comparison": [
+      0
+    ],
+    "@typescript-eslint/no-unsafe-function-type": [
+      2
+    ],
+    "@typescript-eslint/no-unsafe-member-access": [
+      0
+    ],
+    "@typescript-eslint/no-unsafe-return": [
+      0
+    ],
+    "@typescript-eslint/no-unsafe-unary-minus": [
+      0
+    ],
+    "no-unused-expressions": [
+      0,
+      {
+        "allowShortCircuit": false,
+        "allowTernary": false,
+        "allowTaggedTemplates": false,
+        "enforceForJSX": false,
+        "ignoreDirectives": false
+      }
+    ],
+    "@typescript-eslint/no-unused-expressions": [
+      2,
+      {
+        "allowShortCircuit": false,
+        "allowTaggedTemplates": false,
+        "allowTernary": false
+      }
+    ],
+    "@typescript-eslint/no-unused-vars": [
+      2
+    ],
+    "no-useless-constructor": [
+      0
+    ],
+    "@typescript-eslint/no-useless-constructor": [
+      2
+    ],
+    "@typescript-eslint/no-useless-default-assignment": [
+      0
+    ],
+    "@typescript-eslint/no-wrapper-object-types": [
+      2
+    ],
+    "no-throw-literal": [
+      0
+    ],
+    "@typescript-eslint/only-throw-error": [
+      0
+    ],
+    "@typescript-eslint/prefer-as-const": [
+      2
+    ],
+    "@typescript-eslint/prefer-literal-enum-member": [
+      2
+    ],
+    "@typescript-eslint/prefer-namespace-keyword": [
+      2
+    ],
+    "prefer-promise-reject-errors": [
+      0,
+      {
+        "allowEmptyReject": false
+      }
+    ],
+    "@typescript-eslint/prefer-promise-reject-errors": [
+      0
+    ],
+    "@typescript-eslint/prefer-reduce-type-parameter": [
+      0
+    ],
+    "@typescript-eslint/prefer-return-this-type": [
+      0
+    ],
+    "@typescript-eslint/related-getter-setter-pairs": [
+      0
+    ],
+    "require-await": [
+      0
+    ],
+    "@typescript-eslint/require-await": [
+      0
+    ],
+    "@typescript-eslint/restrict-plus-operands": [
+      0,
+      {
+        "allowAny": false,
+        "allowBoolean": false,
+        "allowNullish": false,
+        "allowNumberAndString": false,
+        "allowRegExp": false
+      }
+    ],
+    "@typescript-eslint/restrict-template-expressions": [
+      0,
+      {
+        "allowAny": false,
+        "allowBoolean": false,
+        "allowNever": false,
+        "allowNullish": false,
+        "allowNumber": false,
+        "allowRegExp": false
+      }
+    ],
+    "no-return-await": [
+      0
+    ],
+    "@typescript-eslint/return-await": [
+      0,
+      "error-handling-correctness-only"
+    ],
+    "@typescript-eslint/triple-slash-reference": [
+      2
+    ],
+    "@typescript-eslint/unbound-method": [
+      0
+    ],
+    "@typescript-eslint/unified-signatures": [
+      2
+    ],
+    "@typescript-eslint/use-unknown-in-catch-callback-variable": [
+      0
+    ],
+    "@typescript-eslint/consistent-return": [
+      0,
+      {
+        "treatUndefinedAsUnspecified": false
+      }
+    ],
+    "@typescript-eslint/consistent-type-exports": [
+      0
+    ],
+    "@typescript-eslint/dot-notation": [
+      0,
+      {
+        "allowIndexSignaturePropertyAccess": false,
+        "allowKeywords": true,
+        "allowPattern": "",
+        "allowPrivateClassPropertyAccess": false,
+        "allowProtectedClassPropertyAccess": false
+      }
+    ],
+    "@typescript-eslint/naming-convention": [
+      0
+    ],
+    "@typescript-eslint/no-unnecessary-qualifier": [
+      0
+    ],
+    "@typescript-eslint/no-unsafe-type-assertion": [
+      0
+    ],
+    "@typescript-eslint/non-nullable-type-assertion-style": [
+      0
+    ],
+    "@typescript-eslint/prefer-destructuring": [
+      0
+    ],
+    "@typescript-eslint/prefer-find": [
+      0
+    ],
+    "@typescript-eslint/prefer-includes": [
+      0
+    ],
+    "@typescript-eslint/prefer-nullish-coalescing": [
+      0
+    ],
+    "@typescript-eslint/prefer-optional-chain": [
+      0
+    ],
+    "@typescript-eslint/prefer-readonly": [
+      0
+    ],
+    "@typescript-eslint/prefer-readonly-parameter-types": [
+      0
+    ],
+    "@typescript-eslint/prefer-regexp-exec": [
+      0
+    ],
+    "@typescript-eslint/prefer-string-starts-ends-with": [
+      0
+    ],
+    "@typescript-eslint/promise-function-async": [
+      0
+    ],
+    "@typescript-eslint/require-array-sort-compare": [
+      0
+    ],
+    "@typescript-eslint/strict-boolean-expressions": [
+      0
+    ],
+    "@typescript-eslint/strict-void-return": [
+      0
+    ],
+    "@typescript-eslint/switch-exhaustiveness-check": [
+      0
+    ]
+  },
+  "plugins": [
+    "@",
+    "@typescript-eslint:@typescript-eslint/eslint-plugin@8.67.0"
+  ],
+  "language": "@/js",
+  "languageOptions": {
+    "sourceType": "module",
+    "ecmaVersion": 2026,
+    "parser": "typescript-eslint/parser@8.67.0",
+    "parserOptions": {
+      "program": null,
+      "project": false,
+      "projectService": false
+    },
+    "globals": {
+      "console": "readonly",
+      "process": "readonly"
+    }
+  }
+}
