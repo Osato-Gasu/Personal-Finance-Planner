@@ -3,16 +3,16 @@ schema: 1
 id: TASK-041
 title: 新規開発への共通規定の直接適用
 kind: chore
-status: REVIEW
+status: DONE
 mode: strict
 risk: high
 owner: ローカル進行役（実装は別担当）
 branch: local/TASK-041
 touches_paths: ["AGENTS.md", "CLAUDE.md", "docs/ai/PROJECT.md", "docs/ai/tasks/TASK-041.md"]
-verification: NOT_RUN
+verification: PASS
 runtime: NOT_REQUIRED
 ci: NOT_NEEDED
-next_action: 試験と独立実装レビューの判定を候補SHAに結び付けてから通常PRとMain統合を判断する
+next_action: なし。次の新規開発から共通規定を直接適用する
 shared:
 ---
 
@@ -35,6 +35,8 @@ shared:
 - 両PowerShellの `tools/validate-ai-governance.ps1`、Projectの `merge_check`、`git diff --check` の結果を候補SHAに結び付ける。文書のみのため製品の手動試用・実データ操作・手動CIは非該当。起動や引継ぎを文書で照合しても、実測とはみなさない。
 - **独立実装レビュー必須。** 適用経路、自動読込、各操作の許可と停止境界が変わるため。進行・実装・修正に関わっていない読み取り専用の担当に、試験済み候補SHAと証拠を渡し、旧経路・固定条件の非遡及、Projectゲートと権限の不変、入口の参照・読取境界を確認する。判定に影響する変更は再検証・再レビューに戻す。
 
-## 現在地
+## 完了
 
-- 文書のローカル候補。必要な試験・独立実装レビュー・push・PR・Main統合・統合後の照合は別工程であり、この候補では未完了。
+- 試験済み候補 `7b8d8b6d6d1442794bf87192a07a27adda0d5ee9`、tree `8a4886d447f0be19f342da772c782d4855fbb483`。PowerShell 5.1／7 の統制・overlayと、Project merge_check（型、lint、書式、単体610件、root HTML鮮度、差分チェック）はPASS。担当とは別に、読み取り専用の独立実装レビューで同一候補への必須指摘なし。
+- [実装PR #31](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/31) で通常統合。Main `b0656132052877dc30e213f5573d867322c1d78c` のtreeは試験・レビュー済み候補と一致。新規対象に共通規定を直接適用し、既存TASK・旧経路の適用版・製品・CI定義は変更しない。
+- 文書のみのため手動CI・製品試用は非該当。実際の新規委任起動・引継ぎはこの変更では実測していない。新方式の確認と実行許可は着手時に照合する。
