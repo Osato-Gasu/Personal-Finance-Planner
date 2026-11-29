@@ -1,0 +1,4 @@
+Main origin and fetched: b7ce7efcac6da0263f13b538acf142e89b511c2c
+Parents: 4a0f455d7b16df2ae8f074cfccc9e42d59b802d6 60359323442c10d4e35e7bb712570e1fa432f4c8
+Candidate and integration tree: 6623c41121de73410bbc463267c735ff205e1de9
+Candidate -> merge git diff and baseline git diff --check: PASS

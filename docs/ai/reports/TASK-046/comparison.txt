@@ -1,0 +1,42 @@
+node_modules/@vitest/expect 4.1.10 -> 4.1.12
+node_modules/@vitest/mocker 4.1.10 -> 4.1.12
+node_modules/@vitest/pretty-format 4.1.10 -> 4.1.12
+node_modules/@vitest/runner 4.1.10 -> 4.1.12
+node_modules/@vitest/snapshot 4.1.10 -> 4.1.12
+node_modules/@vitest/spy 4.1.10 -> 4.1.12
+node_modules/@vitest/utils 4.1.10 -> 4.1.12
+node_modules/vitest 4.1.10 -> 4.1.12
+All other lock entries unchanged; optional browser-webdriverio peer absent.
+Installed dependency tree paths and data otherwise identical. Expected version occurrences: {"vitest":1,"@vitest/expect":1,"@vitest/spy":3,"@vitest/utils":4,"@vitest/mocker":1,"@vitest/pretty-format":3,"@vitest/runner":1,"@vitest/snapshot":1}
+Removed separately: @vitest/mocker:GHSA-82fw-gwwq-j7x9, @vitest/mocker:GHSA-qxg6-89mg-rqv8, vitest:GHSA-82fw-gwwq-j7x9
+Audit metadata: [{"info":0,"low":0,"moderate":11,"high":1,"critical":0,"total":12},{"info":0,"low":0,"moderate":9,"high":1,"critical":0,"total":10}]
+Normal test discovery and every full test name/status match: 28 files [["numTotalTests",610],["numPassedTests",610],["numFailedTests",0],["numPendingTests",0],["numTodoTests",0],["success",true]]
+backup.test.ts passed 8 mock file
+budget-domain.test.ts passed 31
+budget-store.test.ts passed 27 mock file
+display-name.test.ts passed 7
+file-storage.test.ts passed 7
+ideco-rules.test.ts passed 61
+ideco-state.test.ts passed 25 mock file
+life-plan-assets.test.ts passed 24
+life-plan.test.ts passed 24
+linked-contributions-pipeline.test.ts passed 8
+migration-repository.test.ts passed 38 mock file
+nisa-rules.test.ts passed 48
+nisa-state.test.ts passed 20 mock file
+overview.test.ts passed 28
+router.test.ts passed 8
+rule-resolver.test.ts passed 14
+schema-v3.test.ts passed 32 mock file
+schema-v7.test.ts passed 12
+storage-repository.test.ts passed 13
+store-state.test.ts passed 26 mock file
+take-home-rules.test.ts passed 69
+task-016.test.ts passed 21
+task-017.test.ts passed 11
+task-018.test.ts passed 19
+task-019-domain.test.ts passed 14
+task-019-explicit-link.test.ts passed 7
+task-019-resident-tax-rule-year.test.ts passed 3
+task-019-ui.test.ts passed 5
+Baseline and candidate root and regenerated dist identical: 322281 bytes
