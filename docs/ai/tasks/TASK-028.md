@@ -3,16 +3,16 @@ schema: 1
 id: TASK-028
 title: 手動CIの初期確認を現行モードで呼ぶ
 kind: fix
-status: ACTIVE
+status: DONE
 mode: strict
 risk: high
 owner: ローカルCodex（単独実装・進行）
 branch: local/TASK-028
 touches_paths: [".github/workflows/ci.yml", "tools/test-ci-bootstrap-contract.ps1", "docs/ai/tasks/TASK-028.md", "docs/ai/reports/TASK-028/**"]
-verification: NOT_RUN
+verification: PASS
 runtime: NOT_REQUIRED
 ci: NOT_REQUESTED
-next_action: 2stepの修正、両PowerShellで候補検証、独立レビュー、通常PR
+next_action: なし。実装・独立レビュー・Main統合と統合後確認を完了
 shared:
 ---
 
@@ -35,3 +35,7 @@ shared:
 - 旧契約は、リリース版で正確な3環境変数または3つともなしが成功し、一部・不一致・prereleaseは無変更で拒否する。実lockの無引数呼び出しの拒否は維持する。
 - 両ホストで現行初期確認、旧同期契約、統制契約、TASK形式、Projectのmerge_check・diff・root HTMLの鮮度とバイト一致を検証し、新規FAILを区別する。試験済み候補を独立レビュー後に通常PRで統合し、Mainの実ツリーで2stepと関連ローカル検査を再確認して証拠を残す。
 - 手動CIは未実行として扱う。「最新版」「レビュー候補」「Main」の製品ブラウザー試用は製品差分なしのため対象外。別途必須のCIや正式承認が判明した場合は、その工程だけ保留する。
+
+## 完了
+
+試験・読み取り専用の独立実装レビュー済み候補 `2ea0d368277ee9da0b8ce4a21d3e80ef1a9c6a03` を [実装PR #13](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/13) でMain `4b19adeaf8bbdf256e06c0d6c50589c0d9d16db0` に通常統合した。Main実ツリーのWindows PowerShell 5.1／7で両stepが現行lockを受理し、旧SharedSync契約59件、統制契約31件、TASK形式62件、SHAガードと対照、新回帰検査、Project merge_check、root HTMLの鮮度・バイト一致を再確認した。手動CIは未実行。固定lock・旧同期入口・製品は無変更。[検証・レビュー・統合記録](../reports/TASK-028/REPORT.md) に証拠を保存した。
