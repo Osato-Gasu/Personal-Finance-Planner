@@ -3,16 +3,16 @@ schema: 1
 id: TASK-031
 title: 手動CIでSharedSyncの終了コード回帰を検査する
 kind: fix
-status: ACTIVE
+status: DONE
 mode: strict
 risk: high
 owner: ローカルCodex（単独実装・進行）
 branch: local/TASK-031
 touches_paths: [".github/workflows/ci.yml", "docs/ai/tasks/TASK-031.md", "docs/ai/reports/TASK-031/**"]
-verification: NOT_RUN
+verification: PASS
 runtime: NOT_REQUIRED
-ci: PENDING_REMOTE_CI
-next_action: 試験済み候補の独立レビュー・通常PR統合・統合後確認
+ci: PASS
+next_action: なし。独立レビュー・通常PR統合・統合後の手動CIを確認
 shared:
 ---
 
@@ -35,3 +35,9 @@ shared:
 - 未改変ハーネスに隔離コピーから真の違反を検出させ、Actions標準shell相当でハーネス自体の失敗が非ゼロになり、次の検査に進まないことを両ホストで確認。
 - Project merge_checkとroot HTML同一性・鮮度を確認。試験済み候補の独立レビュー後に通常PRで統合し、実装統合Main SHA、candidate_sha、実行head・checkout、両ホストと最後のportableまでを照合する。最初の失敗と未到達は区別する。
 - 製品・起動差分なし。「最新版」「レビュー候補」「Main」のブラウザー試用は非該当。既存のportable自動試験は維持する。
+
+## 完了
+
+- 試験・レビュー済み候補 `6b0cf86fa8d1bfc4f4a21fc50b2acad8800a650d` を [実装PR #18](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/18) からMain `785c0dab6d56253eb0e23e76364969c15f00d81c` に通常マージした。独立レビューはAPPROVED。両ホストの正常59件、内側負例と外側負例の終了コード、後続到達制御と掃除、Project merge_check、root HTML同一性・鮮度はPASS。
+- [Actions実行 46241531299](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/46241531299) は対象の実装統合SHAで1回の起動。candidate_sha・head・checkoutは一致し、両SharedSync stepと最後のportableまでPASS。失敗・未到達なし（TASK-001専用refのみ非該当）。記録だけのSHAは起動しない。
+- [報告](../reports/TASK-031/REPORT.md) と [試験証跡](../reports/TASK-031/verification.txt) に保存。製品のブラウザー試用は非該当。
