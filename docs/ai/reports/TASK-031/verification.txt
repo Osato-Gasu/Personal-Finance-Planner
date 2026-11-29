@@ -1,0 +1,98 @@
+TASK-031 — SharedSync step-exit verification
+Base: 910e45d6da0a84f69ce0056bb28243c3f245dab1
+Candidate: 6b0cf86fa8d1bfc4f4a21fc50b2acad8800a650d
+Candidate tree: 224805688a469cf89cd1cb5a61d81b4688a1fefb
+Implementation merge: 785c0dab6d56253eb0e23e76364969c15f00d81c
+
+Local real PowerShell hosts
+pwsh 7.7.0
+Windows PowerShell 5.1.22621.6133
+
+Both hosts, base control (runner-equivalent shell)
+Old workflow direct contract: SharedSync contract tests passed: 59 checks. stepExit=0 next=True
+Direct harness control: SharedSync contract tests passed: 59 checks. stepExit=1 next=False
+Direct-harness control completes both harness assertions; exit 1 is the inner expected-failure child's code leaking to the step.
+
+Both hosts, tested candidate and fetched implementation merge (runner-equivalent shell)
+The run string was read from the matching workflow step:
+  & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -File ./tools/test-shared-sync-step-exit.ps1
+Each step executed under its real host with the runner's stop-on-error prologue and LASTEXITCODE propagation.
+Intact harness:
+  SharedSync contract tests passed: 59 checks. (exactly one marker per host)
+  Passing suite: step exit 0; project and unrelated temp file unchanged; no fixture remains.
+  Injected violation: step exit 1; SharedSync contract test failed: apply changes only the exact lock file
+  Failing suite: project and unrelated temp file unchanged; no fixture remains.
+  Outer stepExit=0 next=True
+Harness failure, with only the isolated source copy of apply injecting the forbidden sentinel write:
+  Expected 59 checks and step exit 0, got exit 1
+  SharedSync contract test failed: apply changes only the exact lock file
+  No success marker; outer stepExit=1 next=False
+All cases verified source file hashes, unchanged unrelated temp sentinel and no fixture residue.
+Isolation roots removed. Next-step sentinel simulated an Actions step with the default success condition.
+
+Candidate merge_check: typecheck PASS; lint PASS; format:check PASS; npm test 27 files / 603 PASS; verify:launcher PASS; git diff --check PASS.
+Governance validator: pwsh PASS; powershell PASS.
+Candidate and implementation merge: launcher freshness PASS (316608 bytes).
+Root HTML Git blob unchanged: d393ba12064b8d72f7849ee27ac1969d36254537
+Root HTML SHA-256 unchanged: ff3d3e43b2595d335bf79e5aed476cd2f519fcf46d9b0d83a0482c293b3c6b56
+Independent review: APPROVED for the candidate SHA/tree above, no required findings.
+
+Actions run: https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/46241531299
+Job: https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/46241531299/job/141279208637
+Workflow: .github/workflows/ci.yml, workflow_dispatch, attempt 1
+Pre-dispatch matching runs on the exact implementation SHA: 0
+Dispatch sent once: 2026-11-29T08:12:54.2888552Z, ref=main
+Dispatch candidate_sha: 785c0dab6d56253eb0e23e76364969c15f00d81c
+Run head_sha: 785c0dab6d56253eb0e23e76364969c15f00d81c
+Checkout git log -1 --format=%H: 785c0dab6d56253eb0e23e76364969c15f00d81c
+SHA guard CANDIDATE_SHA: 785c0dab6d56253eb0e23e76364969c15f00d81c (success)
+Job conclusion: success, run created 2026-11-29T08:12:55Z, job completed 2026-11-29T08:20:16Z
+Runner: 2.338.2 / windows-2025-vs2026
+Failure: none. Unreached: none. TASK-001 branch-only step not applicable.
+
+Number | Conclusion | Name
+1 | success | Set up job
+2 | success | Run actions/checkout@v4
+3 | success | Exact candidate SHA guard
+4 | skipped | Validate TASK-001 candidate boundary
+5 | success | Validate governance (PowerShell 7)
+6 | success | Test governance contract (PowerShell 7)
+7 | success | Test Shared2 bootstrap smoke (PowerShell 7)
+8 | success | Test SharedSync contract and step exit (PowerShell 7)
+9 | success | Validate governance (PowerShell 5.1)
+10 | success | Test governance contract (PowerShell 5.1)
+11 | success | Test Shared2 bootstrap smoke (PowerShell 5.1)
+12 | success | Test SharedSync contract and step exit (PowerShell 5.1)
+13 | success | Run actions/setup-node@v4
+14 | success | Install dependencies
+15 | success | Typecheck
+16 | success | Lint
+17 | success | Check formatting
+18 | success | Test
+19 | success | Validate fixed 2026 rule package
+20 | success | Validate adult NISA rule package and state safety
+21 | success | Validate iDeCo rule package, linked tax source, and state safety
+22 | success | Validate integrated overview source selection and state safety
+23 | success | Build
+24 | success | Verify committed root launcher freshness
+25 | success | Test completion automation (PowerShell 7)
+26 | success | Test completion automation (PowerShell 5.1)
+27 | success | Test standalone file build
+53 | success | Post Run actions/setup-node@v4
+54 | success | Post Run actions/checkout@v4
+55 | success | Complete job
+
+Log excerpt: step 8 / pwsh 7.6.10
+08:14:24.9033224Z SharedSync contract tests passed: 59 checks.
+08:14:24.9039324Z Passing suite: step exit 0; project and unrelated temp file unchanged; no fixture remains.
+08:14:26.7994166Z Injected violation: step exit 1; SharedSync contract test failed: apply changes only the exact lock file
+08:14:26.7995474Z Failing suite: project and unrelated temp file unchanged; no fixture remains.
+
+Log excerpt: step 12 / powershell 5.1.26100.33822
+08:15:48.2361734Z SharedSync contract tests passed: 59 checks.
+08:15:48.2372543Z Passing suite: step exit 0; project and unrelated temp file unchanged; no fixture remains.
+08:15:49.9191795Z Injected violation: step exit 1; SharedSync contract test failed: apply changes only the exact lock file
+08:15:49.9194095Z Failing suite: project and unrelated temp file unchanged; no fixture remains.
+
+Log: step 27
+Portable file:// browser test passed: channel=msedge, checks=TASK019-transient-no-write-confirm-cancel-atomic-persist-reload-explicit-link-manual-off-safe-unlink-plus-TASK018-TASK017-TASK016-regressions, routes=6, payrollContext=self-current-year, payrollPrimaryResults=3, task019CurrentContext=passed, task019AutomaticPayrollBinding=passed, task019ExplicitLink=passed, task019BudgetAndOverviewDownstream=passed, task019Viewport=360px, unsupportedYear2027=zero-write, unsupportedBindingImport=blocked, userOverride=passed, compactChoices=5, legacyNames=lossless-explicit-edit, localStorage=preserved, runtimeRequests=0, consoleErrors=0, pageErrors=0.
