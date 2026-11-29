@@ -1,0 +1,26 @@
+Evidence bound to tested candidate 3e6da427c27956e7ebe3e7a2ab3459a73458be0e
+Baseline e6bf0713ca018dfc6ac2da527c644c5a59a62d61
+Tree 75d586ec50041337ac0f2ae4ff4ab3a733a71230
+Windows, Node v24.19.0, npm 11.17.0, https://registry.npmjs.org/
+
+Baseline and candidate: clean npm ci --no-audit, exit 0, 137 installed each.
+Baseline and candidate: npm ls --all --json, exit 0 each, dependency trees attached.
+Baseline and candidate: npm audit --json, exit 1 each (completed with remaining findings), audit JSON attached.
+
+Candidate checks and outcomes:
+npm run typecheck             exit 0
+npm run lint                  exit 0
+npm run format:check          exit 0
+npm test                      exit 0, 28 files, 610 tests passed
+npm run test:rules            exit 0, 69 passed
+npm run test:nisa             exit 0, 68 passed
+npm run test:ideco            exit 0, 86 passed
+npm run test:overview         exit 0, 28 passed
+npm run verify:launcher       exit 0, root HTML matches dist, 322281 bytes
+git diff --check BASE HEAD    exit 0
+git status --porcelain=v1     empty
+Root HTML same blob as baseline: 5f48d263c1f9a155ce12fb7bf6b9c50d49875b02
+Root/dist SHA-256: f15628e98439d4e591421a73d6b5c64d720064213684db3651b82582779e0182
+PORTABLE_BROWSER_CHANNEL=msedge node tools/test-portable-build.mjs  exit 0
+PORTABLE_BROWSER_CHANNEL=chrome node tools/test-portable-build.mjs  exit 0
+Portable operator confirmed unchanged clean candidate HEAD before and after both runs.
