@@ -30,11 +30,15 @@ function New-Fixture {
     [IO.Directory]::CreateDirectory($fixture) | Out-Null
     $script:tempRoots.Add($fixture)
     [IO.Directory]::CreateDirectory((Join-Path $fixture 'tools')) | Out-Null
-    foreach ($relative in @('AGENTS.md','docs/ai/PROJECT.md','docs/ai/PROJECT_ADAPTER.psd1')) {
-        $destination = Join-Path $fixture $relative
-        [IO.Directory]::CreateDirectory((Split-Path -Parent $destination)) | Out-Null
-        Copy-Item -LiteralPath (Join-Path $root $relative) -Destination $destination -Force
-    }
+    $adapter = 'docs/ai/PROJECT_ADAPTER.psd1'
+    $destination = Join-Path $fixture $adapter
+    [IO.Directory]::CreateDirectory((Split-Path -Parent $destination)) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $root $adapter) -Destination $destination -Force
+    # The no-argument route expects the pre-TASK-041 dialect. These excerpts
+    # come from d21e9b26582722ec800cbac0e9fa5e74e1ef9d75, not today's entry.
+    $entryFixture = Join-Path $PSScriptRoot 'fixtures/shared-sync-pre-migration'
+    Copy-Item -LiteralPath (Join-Path $entryFixture 'legacy-agents.txt') -Destination (Join-Path $fixture 'AGENTS.md')
+    Copy-Item -LiteralPath (Join-Path $entryFixture 'legacy-project.txt') -Destination (Join-Path $fixture 'docs/ai/PROJECT.md')
     Copy-Item -LiteralPath $hookSource -Destination (Join-Path $fixture 'tools/update-shared-reference.ps1') -Force
     Copy-Item -LiteralPath $smokeSource -Destination (Join-Path $fixture 'tools/test-shared2-bootstrap-smoke.ps1') -Force
     if (Test-Path -LiteralPath (Join-Path $root 'docs/ai/tasks') -PathType Container) {
