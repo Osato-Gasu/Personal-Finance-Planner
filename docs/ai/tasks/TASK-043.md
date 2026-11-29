@@ -3,16 +3,16 @@ schema: 1
 id: TASK-043
 title: TASK-042統合Mainの手動CI確認と記録
 kind: chore
-status: ACTIVE
+status: DONE
 mode: direct
 risk: low
 owner: ローカルCodex（単独実装・進行）
 branch: local/TASK-043
 touches_paths: ["docs/ai/tasks/TASK-043.md", "docs/ai/reports/TASK-043/REPORT.md"]
-verification: NOT_RUN
+verification: PASS
 runtime: NOT_REQUIRED
-ci: PENDING_REMOTE_CI
-next_action: 対象SHAへのGovernance CI 1回の結果を確認し、証拠を記録して通常PRでMainへ統合
+ci: FAIL
+next_action: なし。CI失敗の対処・修正は本TASKに含めず、別TASKで判断する
 shared:
 ---
 
@@ -35,6 +35,20 @@ shared:
 
 - 対象SHAの手動CI実行1回のリンク・SHA一致・結果が本TASK記録に保存されていること。
 - 記録は文書だけの通常PRでMainに統合され、Mainから辿れること。
+
+## 証拠
+
+[対象SHA手動CI確認の証拠](../reports/TASK-043/REPORT.md)を参照。
+
+## 完了
+
+- 対象Main `c14a4e6582c4153d591e09d3b99b541f6255559b` に適格な既存実行がないこと（API照会0件、head `d21e9b2` の成功実行は対象SHA不一致で再利用せず）、実行中・キュー0件を確認し、Governance CIを1回だけ手動起動した（event `workflow_dispatch`、`candidate_sha` = 対象の完全SHA）。
+- [実行 46265301161](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/46265301161)・[ジョブ governance（141353828027）](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/46265301161/job/141353828027) は **failure**（2026-11-29T13:01:53Z開始、13:03:00Z終了）。`Exact candidate SHA guard`（step 3）の成功とAPI `headSha`、stepログの`CANDIDATE_SHA`で、入力・実行head・checkoutの完全SHA一致を確認した。一致しないものは合格に数えていない。
+- 区別の記録: **最初の失敗**はstep 7 `Test Shared2 bootstrap smoke (PowerShell 7)` の `current entry has an invalid section for new local route`。step 8以降（PS5.1系の統制検査、Node検査、npm ci、typecheck、lint、format:check、test系、Build、root HTML鮮度、Test standalone file build、portable）は**未到達**で、portableの合成JSON保存・復元やネットワーク要求・エラーのCIログは存在しない。step 4のTASK-001境界検査は**非該当**（refがmainでskip）。両PowerShellのうちCI上ではPS7系のみ到達。失敗内容は専用worktreeの両PowerShell（7・5.1）で同一に再現し、内容で決定的（環境由来ではない）。
+- 原因の切り分け: 対象SHAの`AGENTS.md`はTASK-041（`7b8d8b6`、共通規定直接適用）で入口経路を書き換えた一方、`tools/test-shared2-bootstrap-smoke.ps1` は旧入口構成（step 2が「ローカルCodexの新規開発」アンカー）を期待したまま不変で、両者の不整合が失敗の直接因。最後の緑実行 `d21e9b2` は移行前で、CIがdispatch専用のため移行後にこの検査が走る機会がなく本件で初めて顕在化した。製品・試験・CI定義の障害ではなく、**製品もCI定義も直さない**。対処は別TASKで判断する。
+- 本TASKの記録完了と対象SHAのCIのPASSは別扱い。CIは **FAIL** で合格扱いにせず、TASK-042の`ci: NOT_REQUESTED`は変更しない。本TASKは製品差分ゼロの記録のみのため、実機起動（最新版・レビュー候補・Mainのいずれも）は非該当。別ブラウザーのローカル結果でCIのportable未到達を補わない。
+- 本TASK記録（TASKファイルと証拠REPORTのみ）を文書だけの通常PRでMainに統合し、記録PRへの再dispatchはしない。統合後、Mainから記録が辿れることを確認し、本件専用のworktree・枝（ローカル/リモートの`local/TASK-043`）だけを片付ける。既存枝・元のMain checkout・ローカルmain（`1c6ade2`）は変更しない。
+
 
 ## 対象外
 
