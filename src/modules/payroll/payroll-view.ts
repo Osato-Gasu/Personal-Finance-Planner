@@ -600,17 +600,19 @@ export function createPayrollRenderer(
       activate.type = "button";
       activate.className = "payroll-activate";
       activate.addEventListener("click", () => {
-        try {
-          store.dispatch({
-            type: "set-payroll-plan-active",
-            planId: selected.id,
-            active: true,
-          });
-        } catch (error) {
-          status.textContent =
-            error instanceof Error ? error.message : "有効化できません。";
-          status.setAttribute("role", "alert");
-        }
+        void (async () => {
+          try {
+            await store.dispatchFromUi({
+              type: "set-payroll-plan-active",
+              planId: selected.id,
+              active: true,
+            });
+          } catch (error) {
+            status.textContent =
+              error instanceof Error ? error.message : "有効化できません。";
+            status.setAttribute("role", "alert");
+          }
+        })();
       });
       form.append(activate);
     }
@@ -623,103 +625,107 @@ export function createPayrollRenderer(
     submit.className = "payroll-submit";
     form.append(submit);
     form.addEventListener("submit", (event) => {
-      event.preventDefault();
-      try {
-        const nextAnnualBonus = nonNegativeInteger(
-          annualBonus.value,
-          "賞与（年）",
-        );
-        const needsConfirmation =
-          selected !== undefined &&
-          requiresAnnualBonusReplacementConfirmation(
-            selected.bonuses,
-            nextAnnualBonus,
+      void (async () => {
+        event.preventDefault();
+        try {
+          const nextAnnualBonus = nonNegativeInteger(
+            annualBonus.value,
+            "賞与（年）",
           );
-        let allowMultipleReplacement = false;
-        if (needsConfirmation) {
-          const confirm =
-            options.confirmBonusReplacement ??
-            ((message: string) =>
-              document.defaultView?.confirm(message) ?? false);
-          allowMultipleReplacement = confirm(
-            "賞与（年）を変更すると、既存の複数明細を現在日の1件へ置換し、支給日・保険対象区分を失います。置換しますか？",
-          );
-          if (!allowMultipleReplacement) {
-            status.textContent =
-              "賞与明細の置換を取り消しました。保存内容は変更していません。";
-            status.removeAttribute("role");
-            return;
+          const needsConfirmation =
+            selected !== undefined &&
+            requiresAnnualBonusReplacementConfirmation(
+              selected.bonuses,
+              nextAnnualBonus,
+            );
+          let allowMultipleReplacement = false;
+          if (needsConfirmation) {
+            const confirm =
+              options.confirmBonusReplacement ??
+              ((message: string) =>
+                document.defaultView?.confirm(message) ?? false);
+            allowMultipleReplacement = confirm(
+              "賞与（年）を変更すると、既存の複数明細を現在日の1件へ置換し、支給日・保険対象区分を失います。置換しますか？",
+            );
+            if (!allowMultipleReplacement) {
+              status.textContent =
+                "賞与明細の置換を取り消しました。保存内容は変更していません。";
+              status.removeAttribute("role");
+              return;
+            }
           }
+          const bonuses = adaptAnnualBonuses({
+            bonuses: selected?.bonuses ?? [],
+            annualBonusYen: nextAnnualBonus,
+            referenceDate,
+            createId: options.createId,
+            allowMultipleReplacement,
+          });
+          const commutingFuelEstimate: CommutingFuelEstimateInput = {
+            averageWorkdaysPerMonthTenths: decimalTenths(
+              workdays.value,
+              "出勤日数（月平均）",
+            ),
+            roundTripDistanceKmTenths: decimalTenths(
+              distance.value,
+              "往復距離（日）",
+            ),
+            fuelEfficiencyKmPerLiterTenths: decimalTenths(
+              efficiency.value,
+              "燃費",
+            ),
+            gasolinePriceYenPerLiter: nullableNonNegativeInteger(
+              price.value,
+              "ガソリン単価（1L）",
+            ),
+          };
+          const plan: PayrollPlan = {
+            id: selected?.id ?? options.createId(),
+            memberId: self.id,
+            targetYear: currentYear,
+            active: selected?.active ?? true,
+            baseMonthlyYen: nonNegativeInteger(base.value, "基本給（月）"),
+            taxableAllowanceMonthlyYen: nonNegativeInteger(
+              allowance.value,
+              "手当（月）",
+            ),
+            averageMonthlyOvertimeMinutes: hoursToMinutes(
+              overtime.value,
+              "残業（月平均）",
+            ),
+            scheduledMonthlyMinutes: hoursToMinutes(
+              scheduled.value,
+              "所定労働時間（月）",
+            ),
+            overtimeRateBasisPoints: basisPoints(rate.value, "時間外倍率"),
+            monthlyNonTaxableCommutingYen:
+              selected?.monthlyNonTaxableCommutingYen ?? 0,
+            commutingFuelEstimate,
+            commutingAllowanceMode: resolveCommutingAllowanceModeForSave({
+              selectedMode: selected?.commutingAllowanceMode ?? null,
+              checkboxChecked: carCommute.checked,
+              checkboxTouched: commutingModeTouched,
+            }),
+            nonTaxableCommutingAllowanceYenPerWorkday: nonNegativeInteger(
+              dailyCommutingAllowance.value,
+              "通勤手当（日）",
+            ),
+            bonuses,
+          };
+          await store.dispatchFromUi(
+            selected
+              ? { type: "update-payroll-plan", planId: selected.id, plan }
+              : { type: "add-payroll-plan", plan },
+          );
+          selectedPlanId = plan.id;
+        } catch (error) {
+          status.textContent =
+            error instanceof Error
+              ? error.message
+              : "給与計画を保存できません。";
+          status.setAttribute("role", "alert");
         }
-        const bonuses = adaptAnnualBonuses({
-          bonuses: selected?.bonuses ?? [],
-          annualBonusYen: nextAnnualBonus,
-          referenceDate,
-          createId: options.createId,
-          allowMultipleReplacement,
-        });
-        const commutingFuelEstimate: CommutingFuelEstimateInput = {
-          averageWorkdaysPerMonthTenths: decimalTenths(
-            workdays.value,
-            "出勤日数（月平均）",
-          ),
-          roundTripDistanceKmTenths: decimalTenths(
-            distance.value,
-            "往復距離（日）",
-          ),
-          fuelEfficiencyKmPerLiterTenths: decimalTenths(
-            efficiency.value,
-            "燃費",
-          ),
-          gasolinePriceYenPerLiter: nullableNonNegativeInteger(
-            price.value,
-            "ガソリン単価（1L）",
-          ),
-        };
-        const plan: PayrollPlan = {
-          id: selected?.id ?? options.createId(),
-          memberId: self.id,
-          targetYear: currentYear,
-          active: selected?.active ?? true,
-          baseMonthlyYen: nonNegativeInteger(base.value, "基本給（月）"),
-          taxableAllowanceMonthlyYen: nonNegativeInteger(
-            allowance.value,
-            "手当（月）",
-          ),
-          averageMonthlyOvertimeMinutes: hoursToMinutes(
-            overtime.value,
-            "残業（月平均）",
-          ),
-          scheduledMonthlyMinutes: hoursToMinutes(
-            scheduled.value,
-            "所定労働時間（月）",
-          ),
-          overtimeRateBasisPoints: basisPoints(rate.value, "時間外倍率"),
-          monthlyNonTaxableCommutingYen:
-            selected?.monthlyNonTaxableCommutingYen ?? 0,
-          commutingFuelEstimate,
-          commutingAllowanceMode: resolveCommutingAllowanceModeForSave({
-            selectedMode: selected?.commutingAllowanceMode ?? null,
-            checkboxChecked: carCommute.checked,
-            checkboxTouched: commutingModeTouched,
-          }),
-          nonTaxableCommutingAllowanceYenPerWorkday: nonNegativeInteger(
-            dailyCommutingAllowance.value,
-            "通勤手当（日）",
-          ),
-          bonuses,
-        };
-        store.dispatch(
-          selected
-            ? { type: "update-payroll-plan", planId: selected.id, plan }
-            : { type: "add-payroll-plan", plan },
-        );
-        selectedPlanId = plan.id;
-      } catch (error) {
-        status.textContent =
-          error instanceof Error ? error.message : "給与計画を保存できません。";
-        status.setAttribute("role", "alert");
-      }
+      })();
     });
     inputCard.append(form, status);
 

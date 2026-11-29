@@ -312,15 +312,17 @@ export function createTakeHomeRenderer(
   let transientEmployerPrefecture: PrefectureCode | null = null;
   let transientPrefectureContextKey: string | null = null;
   const dispatch = (action: Parameters<Store["dispatch"]>[0]): void => {
-    try {
-      store.dispatch(action);
-      lastError = null;
-      options.requestRender();
-    } catch (error) {
-      lastError =
-        error instanceof Error ? error.message : "保存できませんでした";
-      options.requestRender();
-    }
+    void store.dispatchFromUi(action).then(
+      () => {
+        lastError = null;
+        options.requestRender();
+      },
+      (error: unknown) => {
+        lastError =
+          error instanceof Error ? error.message : "保存できませんでした";
+        options.requestRender();
+      },
+    );
   };
 
   function update(

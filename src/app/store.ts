@@ -7,6 +7,7 @@ import {
   type AppState,
 } from "../domain/state";
 import { assertBudgetCalculable } from "../domain/budget";
+import type { WriteGate } from "../data/file-storage";
 
 export type StoreListener = (state: Readonly<AppState>) => void;
 export type Selector<T> = (state: Readonly<AppState>) => T;
@@ -26,6 +27,7 @@ export class Store {
     initialState: AppState,
     writer?: StateWriter,
     now = () => new Date().toISOString(),
+    private readonly writeGate?: WriteGate,
   ) {
     validateAppState(initialState);
     this.#state = deepFreeze(cloneState(initialState));
@@ -35,6 +37,22 @@ export class Store {
 
   getState(): Readonly<AppState> {
     return this.#state;
+  }
+
+  async write<T>(operation: () => T, useLatest = false): Promise<T> {
+    if (!this.writeGate) return operation();
+    const before = this.#state;
+    return this.writeGate(() => {
+      if (!useLatest && this.#state !== before)
+        throw new Error(
+          "保存内容が変更されました。表示を確認して再操作してください。",
+        );
+      return operation();
+    });
+  }
+
+  dispatchFromUi(action: AppAction): Promise<void> {
+    return this.write(() => this.dispatch(action));
   }
 
   dispatch(action: AppAction): void {

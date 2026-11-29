@@ -190,19 +190,21 @@ export function createInvestmentsRenderer(
   let selectedMemberId: string | null = null;
   const idecoRenderer = createIdecoRenderer(options);
 
-  const dispatch = (action: Parameters<Store["dispatch"]>[0]): boolean => {
-    try {
-      store.dispatch(action);
-      lastError = null;
-      options.requestRender();
-      return true;
-    } catch (error) {
-      lastError =
-        error instanceof Error ? error.message : "保存できませんでした";
-      options.requestRender();
-      return false;
-    }
+  const write = (operation: () => void): void => {
+    void store.write(operation).then(
+      () => {
+        lastError = null;
+        options.requestRender();
+      },
+      (error: unknown) => {
+        lastError =
+          error instanceof Error ? error.message : "保存できませんでした";
+        options.requestRender();
+      },
+    );
   };
+  const dispatch = (action: Parameters<Store["dispatch"]>[0]): void =>
+    write(() => store.dispatch(action));
 
   const updatePlan = (
     plan: NisaPlan,
@@ -226,25 +228,27 @@ export function createInvestmentsRenderer(
     });
   };
 
-  const createPlan = (memberId: string): void => {
-    const existing = store
-      .getState()
-      .investmentScenarios.filter((scenario) => scenario.memberId === memberId);
-    const ids = {
-      bear:
-        existing.find((scenario) => scenario.kind === "bear")?.id ??
-        options.createId(),
-      standard:
-        existing.find((scenario) => scenario.kind === "standard")?.id ??
-        options.createId(),
-      bull:
-        existing.find((scenario) => scenario.kind === "bull")?.id ??
-        options.createId(),
-    };
-    for (const kind of ["bear", "standard", "bull"] as const) {
-      if (existing.some((scenario) => scenario.kind === kind)) continue;
-      if (
-        !dispatch({
+  const createPlan = (memberId: string): void =>
+    write(() => {
+      const existing = store
+        .getState()
+        .investmentScenarios.filter(
+          (scenario) => scenario.memberId === memberId,
+        );
+      const ids = {
+        bear:
+          existing.find((scenario) => scenario.kind === "bear")?.id ??
+          options.createId(),
+        standard:
+          existing.find((scenario) => scenario.kind === "standard")?.id ??
+          options.createId(),
+        bull:
+          existing.find((scenario) => scenario.kind === "bull")?.id ??
+          options.createId(),
+      };
+      for (const kind of ["bear", "standard", "bull"] as const) {
+        if (existing.some((scenario) => scenario.kind === kind)) continue;
+        store.dispatch({
           type: "add-investment-scenario",
           scenario: {
             id: ids[kind],
@@ -254,31 +258,29 @@ export function createInvestmentsRenderer(
             annualFeeBasisPoints: null,
             annualInflationBasisPoints: null,
           },
-        })
-      )
-        return;
-    }
-    dispatch({
-      type: "add-nisa-plan",
-      plan: {
-        id: options.createId(),
-        memberId,
-        japanResidentConfirmed: false,
-        startMonth: "2026-01",
-        targetMonth: "2035-12",
-        currentBalanceYen: null,
-        currentBookValueYen: null,
-        usedLimitYen: null,
-        usedGrowthLimitYen: null,
-        monthlyTsumitateYen: null,
-        monthlyGrowthYen: null,
-        additionalPurchases: [],
-        contributionTiming: "end",
-        activeScenarioId: ids.standard,
-        active: true,
-      },
+        });
+      }
+      store.dispatch({
+        type: "add-nisa-plan",
+        plan: {
+          id: options.createId(),
+          memberId,
+          japanResidentConfirmed: false,
+          startMonth: "2026-01",
+          targetMonth: "2035-12",
+          currentBalanceYen: null,
+          currentBookValueYen: null,
+          usedLimitYen: null,
+          usedGrowthLimitYen: null,
+          monthlyTsumitateYen: null,
+          monthlyGrowthYen: null,
+          additionalPurchases: [],
+          contributionTiming: "end",
+          activeScenarioId: ids.standard,
+          active: true,
+        },
+      });
     });
-  };
 
   return (main: HTMLElement): void => {
     const state = store.getState();

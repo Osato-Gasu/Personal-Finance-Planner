@@ -236,28 +236,30 @@ export function createLifePlanRenderer(
       saveSettings,
     );
     settingsForm.addEventListener("submit", (event) => {
-      event.preventDefault();
-      try {
-        store.dispatch({
-          type: "update-life-plan-settings",
-          baseReferenceDate: baseDate.value === "" ? null : baseDate.value,
-          projectionStartYear:
-            startYear.value === ""
-              ? null
-              : parsePositiveInteger(startYear.value, "投影開始年"),
-          startingLiquidAssetsYen: parseInteger(
-            startingAssets.value,
-            "開始時現預金残高",
-          ),
-          projectionYears: parsePositiveInteger(years.value, "投影年数"),
-        });
-      } catch (error) {
-        setStatus(
-          status,
-          error instanceof Error ? error.message : "設定を保存できません。",
-          true,
-        );
-      }
+      void (async () => {
+        event.preventDefault();
+        try {
+          await store.dispatchFromUi({
+            type: "update-life-plan-settings",
+            baseReferenceDate: baseDate.value === "" ? null : baseDate.value,
+            projectionStartYear:
+              startYear.value === ""
+                ? null
+                : parsePositiveInteger(startYear.value, "投影開始年"),
+            startingLiquidAssetsYen: parseInteger(
+              startingAssets.value,
+              "開始時現預金残高",
+            ),
+            projectionYears: parsePositiveInteger(years.value, "投影年数"),
+          });
+        } catch (error) {
+          setStatus(
+            status,
+            error instanceof Error ? error.message : "設定を保存できません。",
+            true,
+          );
+        }
+      })();
     });
     settings.append(settingsForm);
     container.append(settings);
@@ -271,19 +273,23 @@ export function createLifePlanRenderer(
     addButton.type = "submit";
     addForm.append(addFields.root, addButton);
     addForm.addEventListener("submit", (event) => {
-      event.preventDefault();
-      try {
-        store.dispatch({
-          type: "add-life-plan-event",
-          event: { id: options.createId(), ...addFields.read() },
-        });
-      } catch (error) {
-        setStatus(
-          status,
-          error instanceof Error ? error.message : "イベントを追加できません。",
-          true,
-        );
-      }
+      void (async () => {
+        event.preventDefault();
+        try {
+          await store.dispatchFromUi({
+            type: "add-life-plan-event",
+            event: { id: options.createId(), ...addFields.read() },
+          });
+        } catch (error) {
+          setStatus(
+            status,
+            error instanceof Error
+              ? error.message
+              : "イベントを追加できません。",
+            true,
+          );
+        }
+      })();
     });
     eventsSection.append(addForm);
 
@@ -316,24 +322,26 @@ export function createLifePlanRenderer(
         });
         editForm.append(editFields.root, save, cancel);
         editForm.addEventListener("submit", (event) => {
-          event.preventDefault();
-          try {
-            store.dispatch({
-              type: "update-life-plan-event",
-              eventId: item.id,
-              event: editFields.read(),
-            });
-            editingEventId = null;
-            options.requestRender();
-          } catch (error) {
-            setStatus(
-              status,
-              error instanceof Error
-                ? error.message
-                : "イベントを更新できません。",
-              true,
-            );
-          }
+          void (async () => {
+            event.preventDefault();
+            try {
+              await store.dispatchFromUi({
+                type: "update-life-plan-event",
+                eventId: item.id,
+                event: editFields.read(),
+              });
+              editingEventId = null;
+              options.requestRender();
+            } catch (error) {
+              setStatus(
+                status,
+                error instanceof Error
+                  ? error.message
+                  : "イベントを更新できません。",
+                true,
+              );
+            }
+          })();
         });
         card.append(editForm);
       } else {
@@ -352,35 +360,41 @@ export function createLifePlanRenderer(
         );
         toggle.type = "button";
         toggle.addEventListener("click", () => {
-          try {
-            store.dispatch({
-              type: "set-life-plan-event-active",
-              eventId: item.id,
-              active: !item.active,
-            });
-          } catch (error) {
-            setStatus(
-              status,
-              error instanceof Error ? error.message : "状態を変更できません。",
-              true,
-            );
-          }
+          void (async () => {
+            try {
+              await store.dispatchFromUi({
+                type: "set-life-plan-event-active",
+                eventId: item.id,
+                active: !item.active,
+              });
+            } catch (error) {
+              setStatus(
+                status,
+                error instanceof Error
+                  ? error.message
+                  : "状態を変更できません。",
+                true,
+              );
+            }
+          })();
         });
         const remove = node(document, "button", "削除");
         remove.type = "button";
         remove.addEventListener("click", () => {
-          try {
-            store.dispatch({
-              type: "delete-life-plan-event",
-              eventId: item.id,
-            });
-          } catch (error) {
-            setStatus(
-              status,
-              error instanceof Error ? error.message : "削除できません。",
-              true,
-            );
-          }
+          void (async () => {
+            try {
+              await store.dispatchFromUi({
+                type: "delete-life-plan-event",
+                eventId: item.id,
+              });
+            } catch (error) {
+              setStatus(
+                status,
+                error instanceof Error ? error.message : "削除できません。",
+                true,
+              );
+            }
+          })();
         });
         buttons.append(edit, toggle, remove);
         card.append(buttons);
