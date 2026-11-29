@@ -3,16 +3,16 @@ schema: 1
 id: TASK-044
 title: 現行入口の明示 LocalBootstrap 検査を修正
 kind: chore
-status: ACTIVE
+status: DONE
 mode: strict
 risk: high
 owner: ローカルCodex（初回実装・進行）
 branch: local/TASK-044
 touches_paths: ["tools/test-shared2-bootstrap-smoke.ps1", "tools/test-local-bootstrap-contract.ps1", "tools/test-shared-sync-contract.ps1", "tools/test-shared-sync-step-exit.ps1", "tools/fixtures/shared-sync-pre-migration/**", "docs/ai/tasks/TASK-044.md", "docs/ai/reports/TASK-044/**"]
-verification: NOT_RUN
+verification: PASS
 runtime: NOT_REQUIRED
-ci: NOT_REQUESTED
-next_action: 隔離試験と独立実装レビュー
+ci: PASS
+next_action: なし
 shared:
 ---
 
@@ -29,3 +29,12 @@ shared:
 - 無引数の旧経路、環境照合、RC拒否、固定lock、adapter、apply、CI定義とSHAガードを変更しない。両PSでSharedSync隔離契約59件と親stepの正負終了コード、Project merge_check、root HTML鮮度および基準とのバイト一致を確認する。
 - 同一試験済み候補を独立レビューし、専用枝push・通常PR・必須ゲート後に統合ツリーを照合。実装統合SHAとMainが一致した状態で適格な既存実行を優先し、なければ完全 `candidate_sha` で手動CIを最大1回。入力・実行head・checkout、両PS・Node・HTML・Edge file:// portableを確認。FAIL・未到達・非該当を区別し、範囲拡張・再実行・未確認のDONE扱いをしない。
 - 差分は統制試験と記録のみ。起動して確認すべき製品変更がなく、製品の手動バッジ起動・本人試用は非該当。CIのEdge検査を手動起動で代用しない。TASK-041〜043の記録は不変。
+
+## 証拠
+
+[候補・独立レビュー・統合・CIの検証記録](../reports/TASK-044/REPORT.md)
+
+## 完了
+
+- 同一の試験・独立再レビュー済み候補 `b460f564d6879744bd385364d7a6d0913a81fa65` を[通常PR #36](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/36) でMainに統合。統合SHA `9bea892dd0b028b940dc9b8234dab00b13316300` と候補のtreeは一致。
+- 上記の実装統合SHAで[手動CIを1回](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/46267338150) 実行し **PASS**。入力・実行head・checkout一致。両PS、Node、root HTML、最後のEdge `file://` を確認。TASK-001候補境界のみ非該当。
