@@ -1,7 +1,8 @@
 # Personal Finance Planner — 開発の入口
 
-1. [PROJECT.md](docs/ai/PROJECT.md) と、対象があれば `docs/ai/tasks/TASK-NNN.md` を読み、固定済みの経路があるかを確認する。製品の要件・設計・計算は [docs/product/](docs/product/) が正本。
-2. **新規作業**は [ローカルCodexの新規開発](docs/ai/PROJECT.md#ローカルcodexの新規開発) の手順へ進む。参照版・適用範囲と着手から候補確認までの手順はそこにある。方式の指定だけでは操作を開始しない。
-3. **再開・引継ぎ**はTASK番号から記録を確認する。固定済み・着手済みのTASKや合意済みの経路は [既存TASKとSharedの経路](docs/ai/PROJECT.md#既存taskとsharedの経路) に従い、担当・適用版・許可を引き継ぐ。新規経路の既定へ切り替えず、経路を確認できない操作は行わない。
+1. 作業前に、GitHub の最新の `AGENTS.md`・[PROJECT.md](docs/ai/PROJECT.md)・[BACKLOG](docs/ai/BACKLOG.md)、対象 TASK、作業枝・PR・稼働状況を照合する。製品の要件・設計・計算は [docs/product/](docs/product/) が正本。
+2. **適用経路。** 固定済み・着手済み・経路を記録済みの TASK と合意済みの例外は、先に記録した版・担当・許可を照合する。旧ローカルCodex・Sharedの作業は [既存TASKとSharedの経路](docs/ai/PROJECT.md#既存taskとsharedの経路) で再開し、共通規定を直接適用する経路を既に記録した作業も、既定を選び直さず記録した経路で再開する。この変更が Project の Main へ統合された後に限り、それらに該当しない重複のない新規作業と、仕様未固定・実装や試作が未着手・適用経路未確定の DRAFT に [Osato-Gasu/ai-dev-workflow](https://github.com/Osato-Gasu/ai-dev-workflow) を直接適用する。既存作業か新規かを確かめられない場合は読み取りに限る。
+3. **共通規定の読取。** 直接適用の経路では開始・再開・引継ぎおよび正式な試験・レビュー・統合の前に、共通リポジトリのリモート `main` の完全 SHA を確かめ、その同一コミットの `AGENTS.md` と `RULES.md` を読み、版とファイル名を TASK 記録に残す。既存 TASK の適用版と最新の読取版は区別し、変更は共通 DEV-01 の許す範囲で適用する。最新の両文書を照合できない間は読み取りに限り、古いローカル写しや旧 Shared に切り替えない。
+4. [Project固有の開発・確認条件](docs/ai/PROJECT.md#新規開発ai-dev-workflow) と共通規定を両方守る。実装・セッション起動・作業枝への push・Main 統合の許可は別々に確認し、方式の指定だけでは操作しない。
 
-最新ルールを確認する区切り、引継ぎ、停止時の対処は [Projectの手順](docs/ai/PROJECT.md#版の確認と再開引継ぎ) を参照する。現在状態の正本はTASKファイル。生成物や古い表示から着手可否を決めない。Shared 2.x 時代の証跡・引継ぎ・TASK-020・状態文書は履歴として読むだけにする。
+現在状態の正本は TASK ファイル。生成物や古い表示から着手可否を決めない。Shared 2.x 時代の証跡・引継ぎ・TASK-020・状態文書は履歴として読む。
