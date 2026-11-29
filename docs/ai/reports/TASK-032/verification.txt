@@ -1,0 +1,94 @@
+TASK-032 verification
+Baseline: cf01d4755cbfe3faa649a49677924b58c777ca7d
+Candidate: 0bc0e9630ea63d56da5568cc8527b31927012e79
+Candidate tree: 24704b72d0cf62ac4adb5a425cbbb52721f09a2c
+Implementation merge: d053192553b0304f7d817d37cf6c543a01620201
+Comparison only: 785c0dab6d56253eb0e23e76364969c15f00d81c / run 46241531299
+Project rules reference: ed43e24f4381e0fa345ef65d799c033481c9fb2d
+
+Local candidate evidence (Windows, Node 24.19.0, npm 11.17.0)
+PASS npm ci; typecheck; lint; format:check; npm test (27 files / 603 tests)
+PASS verify:launcher; test:portable (Edge file://); git diff --check base candidate; clean tracked/untracked status
+PASS test:rules (69); test:nisa (68); test:ideco (86); test:overview (28)
+PASS root launcher blob d393ba12064b8d72f7849ee27ac1969d36254537 unchanged
+PASS root launcher SHA256 ff3d3e43b2595d335bf79e5aed476cd2f519fcf46d9b0d83a0482c293b3c6b56 (316608 bytes)
+PASS PowerShell 7.7.0 and 5.1.22621.6133: governance validation, governance contract (31 each), current bootstrap smoke, SharedSync (59 each, positive exit 0, expected negative exit 1, no fixture remains)
+PASS exact workflow substitutions, exact 2 approved governance-contract substitutions and protected objects unchanged
+APPROVED independent read-only review attempt 1; same candidate and tree; no mandatory findings
+
+Hosted evidence (selected log lines and step conclusions)
+Dispatch: 2026-11-29T08:56:17.5995257Z, ref main, candidate_sha d053192553b0304f7d817d37cf6c543a01620201
+Eligible previous runs: 0. Matching runs after completion: 1. No rerun.
+{"databaseId":46244948873,"attempt":1,"headSha":"d053192553b0304f7d817d37cf6c543a01620201","headBranch":"main","event":"workflow_dispatch","workflowName":"Governance CI","status":"completed","conclusion":"success","url":"https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/46244948873","startedAt":"2026-11-29T08:56:19Z","updatedAt":"2026-11-29T09:01:18Z"}
+job ID=141289875689 name=governance conclusion=success startedAt=11/29/2026 08:56:21 completedAt=11/29/2026 09:01:17
+1 | success | Set up job
+2 | success | Run actions/checkout@v5
+3 | success | Exact candidate SHA guard
+4 | skipped | Validate TASK-001 candidate boundary
+5 | success | Validate governance (PowerShell 7)
+6 | success | Test governance contract (PowerShell 7)
+7 | success | Test Shared2 bootstrap smoke (PowerShell 7)
+8 | success | Test SharedSync contract and step exit (PowerShell 7)
+9 | success | Validate governance (PowerShell 5.1)
+10 | success | Test governance contract (PowerShell 5.1)
+11 | success | Test Shared2 bootstrap smoke (PowerShell 5.1)
+12 | success | Test SharedSync contract and step exit (PowerShell 5.1)
+13 | success | Run actions/setup-node@v5
+14 | success | Install dependencies
+15 | success | Typecheck
+16 | success | Lint
+17 | success | Check formatting
+18 | success | Test
+19 | success | Validate fixed 2026 rule package
+20 | success | Validate adult NISA rule package and state safety
+21 | success | Validate iDeCo rule package, linked tax source, and state safety
+22 | success | Validate integrated overview source selection and state safety
+23 | success | Build
+24 | success | Verify committed root launcher freshness
+25 | success | Test completion automation (PowerShell 7)
+26 | success | Test completion automation (PowerShell 5.1)
+27 | success | Test standalone file build
+53 | success | Post Run actions/setup-node@v5
+54 | success | Post Run actions/checkout@v5
+55 | success | Complete job
+governance	Set up job	2026-11-29T08:56:22.3895436Z Current runner version: '2.338.2'
+governance	Set up job	2026-11-29T08:56:22.3944081Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+governance	Set up job	2026-11-29T08:56:22.3950660Z Image: windows-2025-vs2026
+governance	Set up job	2026-11-29T08:56:22.5798084Z Download action repository 'actions/checkout@v5' (SHA:fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09)
+governance	Set up job	2026-11-29T08:56:22.6672952Z Download action repository 'actions/setup-node@v5' (SHA:a0853c24544627f65ddf259abe73b1d18a591444)
+governance	Run actions/checkout@v5	2026-11-29T08:56:26.7323019Z d053192553b0304f7d817d37cf6c543a01620201
+governance	Run actions/checkout@v5	2026-11-29T08:56:26.9333950Z d053192553b0304f7d817d37cf6c543a01620201
+governance	Exact candidate SHA guard	2026-11-29T08:56:27.0144695Z   CANDIDATE_SHA: d053192553b0304f7d817d37cf6c543a01620201
+governance	Test governance contract (PowerShell 7)	2026-11-29T08:56:56.9681693Z Governance contract passed: 31 checks.
+governance	Test SharedSync contract and step exit (PowerShell 7)	2026-11-29T08:57:20.9532247Z SharedSync contract tests passed: 59 checks.
+governance	Test SharedSync contract and step exit (PowerShell 7)	2026-11-29T08:57:20.9536838Z Passing suite: step exit 0; project and unrelated temp file unchanged; no fixture remains.
+governance	Test SharedSync contract and step exit (PowerShell 7)	2026-11-29T08:57:22.0418457Z Injected violation: step exit 1; SharedSync contract test failed: apply changes only the exact lock file
+governance	Test SharedSync contract and step exit (PowerShell 7)	2026-11-29T08:57:22.0419038Z Failing suite: project and unrelated temp file unchanged; no fixture remains.
+governance	Test governance contract (PowerShell 5.1)	2026-11-29T08:57:58.5105563Z Governance contract passed: 31 checks.
+governance	Test SharedSync contract and step exit (PowerShell 5.1)	2026-11-29T08:58:20.0312879Z SharedSync contract tests passed: 59 checks.
+governance	Test SharedSync contract and step exit (PowerShell 5.1)	2026-11-29T08:58:20.0319226Z Passing suite: step exit 0; project and unrelated temp file unchanged; no fixture remains.
+governance	Test SharedSync contract and step exit (PowerShell 5.1)	2026-11-29T08:58:21.0751588Z Injected violation: step exit 1; SharedSync contract test failed: apply changes only the exact lock file
+governance	Test SharedSync contract and step exit (PowerShell 5.1)	2026-11-29T08:58:21.0752181Z Failing suite: project and unrelated temp file unchanged; no fixture remains.
+governance	Run actions/setup-node@v5	2026-11-29T08:58:21.2372529Z Resolved .nvmrc as 24
+governance	Run actions/setup-node@v5	2026-11-29T08:58:21.2984687Z (node:3344) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+governance	Run actions/setup-node@v5	2026-11-29T08:58:24.9407026Z node: v24.22.3
+governance	Run actions/setup-node@v5	2026-11-29T08:58:25.4860477Z Cache hit for: node-cache-Windows-x64-npm-57e80d932bff356025b1ead619b846336587d474429a9c1c07f44ff3816906d2
+governance	Run actions/setup-node@v5	2026-11-29T08:58:25.4933337Z (node:3344) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+governance	Run actions/setup-node@v5	2026-11-29T08:58:26.3279475Z Cache restored successfully
+governance	Run actions/setup-node@v5	2026-11-29T08:58:26.3317880Z Cache restored from key: node-cache-Windows-x64-npm-57e80d932bff356025b1ead619b846336587d474429a9c1c07f44ff3816906d2
+governance	Install dependencies	2026-11-29T08:58:30.5406418Z 14 vulnerabilities (11 moderate, 3 high)
+governance	Verify committed root launcher freshness	2026-11-29T08:58:52.9822009Z launcher freshness: PASS (316608 bytes)
+governance	Test standalone file build	2026-11-29T09:01:14.2894748Z Portable file:// browser test passed: channel=msedge, checks=TASK019-transient-no-write-confirm-cancel-atomic-persist-reload-explicit-link-manual-off-safe-unlink-plus-TASK018-TASK017-TASK016-regressions, routes=6, payrollContext=self-current-year, payrollPrimaryResults=3, task019CurrentContext=passed, task019AutomaticPayrollBinding=passed, task019ExplicitLink=passed, task019BudgetAndOverviewDownstream=passed, task019Viewport=360px, unsupportedYear2027=zero-write, unsupportedBindingImport=blocked, userOverride=passed, compactChoices=5, legacyNames=lossless-explicit-edit, localStorage=preserved, runtimeRequests=0, consoleErrors=0, pageErrors=0.
+governance	Post Run actions/setup-node@v5	2026-11-29T09:01:14.9288873Z Post job cleanup.
+governance	Post Run actions/setup-node@v5	2026-11-29T09:01:15.0321149Z (node:4540) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+governance	Post Run actions/setup-node@v5	2026-11-29T09:01:15.0323398Z Cache hit occurred on the primary key node-cache-Windows-x64-npm-57e80d932bff356025b1ead619b846336587d474429a9c1c07f44ff3816906d2, not saving cache.
+governance	Post Run actions/checkout@v5	2026-11-29T09:01:15.0546278Z Post job cleanup.
+PASS hosted job preserves baseline step names/order (Action ref changes only)
+Node20 warning lines: 0
+PASS dispatch identity, exact SHA evidence, expected action commits, SharedSync both hosts, portable, post steps and warning check
+
+
+Hosted completion automation was PASS (37 each), PowerShell 7 and 5.1.
+Checkout post explicitly removed the local Git HTTP auth header.
+Warnings separate from Node.js 20: setup-node DEP0040 (main/post), DEP0169 (main), npm audit 14 (11 moderate / 3 high).
+TASK-001 dedicated ref and manual product browser trial at latest/review candidate/Main: not applicable.
