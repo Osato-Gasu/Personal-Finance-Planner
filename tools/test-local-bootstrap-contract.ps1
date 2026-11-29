@@ -25,17 +25,17 @@ $common = '\[Osato-Gasu/ai-dev-workflow\]\(https://github\.com/Osato-Gasu/ai-dev
 $old = '\u65e2\u5b58task\u3068shared\u306e\u7d4c\u8def'
 $current = '\u65b0\u898f\u958b\u767aai-dev-workflow'
 $cases = @(
-    @(0, $common, '', 'current entry omits new common workflow route')
-    @(0, $common, '[Osato-Gasu/ai-dev-workflow](https://github.com/Osato-Gasu/shared)', 'current entry omits new common workflow route')
-    @(0, '\x60RULES\.md\x60', ' RULES.old', 'current entry omits same-SHA common rules read')
-    @(0, $old, [regex]::Unescape($current), 'current entry has an invalid section for existing TASK/Shared route')
-    @(0, $current, [regex]::Unescape($old), 'current entry has an invalid section for current Project conditions')
-    @(0, $current, [regex]::Unescape('\u30ed\u30fc\u30ab\u30ebcodex\u306e\u65b0\u898f\u958b\u767a'), 'current entry has an invalid section for current Project conditions')
-    @(0, '\u8a18\u9332\u3057\u305f\u7248\u30fb\u62c5\u5f53\u30fb\u8a31\u53ef\u3092\u7167\u5408\u3059\u308b', '', 'current entry omits recorded TASK route')
-    @(0, '\]\(docs/ai/PROJECT\.md\)', '](docs/ai/OTHER.md)', 'current entry omits Project owner')
-    @(0, '\]\(docs/product/\)', '](docs/ai/)', 'current entry omits product owner')
-    @(1, '(?m)^4\. \*\*Data preservation\*\*[^\r\n]+', '', 'current product invariants omit Data preservation')
-    @(1, 'docs/product/REVIEW_POLICY\.md', 'docs/ai/REVIEW_POLICY.md', 'current product invariants omit the review policy owner')
+    ,@(0, $common, '', 'current entry omits new common workflow route')
+    ,@(0, $common, '[Osato-Gasu/ai-dev-workflow](https://github.com/Osato-Gasu/shared)', 'current entry omits new common workflow route')
+    ,@(0, '\x60RULES\.md\x60', ' RULES.old', 'current entry omits same-SHA common rules read')
+    ,@(0, $old, [regex]::Unescape($current), 'current entry has an invalid section for existing TASK/Shared route')
+    ,@(0, $current, [regex]::Unescape($old), 'current entry has an invalid section for current Project conditions')
+    ,@(0, $current, [regex]::Unescape('\u30ed\u30fc\u30ab\u30ebcodex\u306e\u65b0\u898f\u958b\u767a'), 'current entry has an invalid section for current Project conditions')
+    ,@(0, '\u8a18\u9332\u3057\u305f\u7248\u30fb\u62c5\u5f53\u30fb\u8a31\u53ef\u3092\u7167\u5408\u3059\u308b', '', 'current entry omits recorded TASK route')
+    ,@(0, '\]\(docs/ai/PROJECT\.md\)', '](docs/ai/OTHER.md)', 'current entry omits Project owner')
+    ,@(0, '\]\(docs/product/\)', '](docs/ai/)', 'current entry omits product owner')
+    ,@(1, '(?m)^4\. \*\*Data preservation\*\*[^\r\n]+', '', 'current product invariants omit Data preservation')
+    ,@(1, 'docs/product/REVIEW_POLICY\.md', 'docs/ai/REVIEW_POLICY.md', 'current product invariants omit the review policy owner')
 )
 
 if (Test-Path -LiteralPath $scratch) { throw 'Fixture directory already exists.' }
