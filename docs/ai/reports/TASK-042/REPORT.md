@@ -1,6 +1,6 @@
 # TASK-042 Vite 8.2系 保守更新の証拠
 
-[タスク](../../tasks/TASK-042.md) · [基準監査](audit-baseline.json) · [候補監査](audit-candidate.json) · [基準依存経路](tree-baseline.txt) · [候補依存経路](tree-candidate.txt) · [Windows検査](verification.txt)
+[タスク](../../tasks/TASK-042.md) · [基準監査](audit-baseline.json) · [候補監査](audit-candidate.json) · [基準依存経路](tree-baseline.txt) · [候補依存経路](tree-candidate.txt) · [Windows検査](verification.txt) · [最終候補・統合後検査](integration-verification.txt)
 
 ## 選定
 
@@ -24,9 +24,9 @@
 | --- | --- |
 | source-map-js 1.2.1（高） | Vite → PostCSS 8.5.26 → source-map-js。Viteのパッチだけではlockの解決値は変わらない。[修正版1.2.2](https://github.com/7rulnik/source-map-js/releases/tag/v1.2.2)を別TASKで対象にし、PostCSSの許容範囲内の再解決とCSSビルド差分を検証する。 |
 | brace-expansion 5.0.9（高）と minimatch 10.2.6（中） | ESLint／typescript-eslint → minimatch → brace-expansion。[brace-expansion 3件](https://github.com/advisories/GHSA-q2hr-2g5m-vwhr)と[minimatch](https://github.com/advisories/GHSA-g3hv-75wg-m249)はViteの依存経路外。lint用依存の別TASKで上流修正版への経路を確認する。 |
-| @vitest/mocker 4.1.10（中） | Vitest → @vitest/mocker。[2件のうち1件](https://github.com/advisories/GHSA-82fw-gwwq-j7x9)を含む。Vitestを更新する別TASKで両advisoryの修正版とmock回帰を照合する。 |
+| Vitest / @vitest/mocker 4.1.10（中） | Vitest → @vitest/mocker。[GHSA-82fw-gwwq-j7x9](https://github.com/advisories/GHSA-82fw-gwwq-j7x9) はVitest本体とmockerの両方、[GHSA-qxg6-89mg-rqv8](https://github.com/advisories/GHSA-qxg6-89mg-rqv8) はmockerに該当。同一GHSAは重複計上しない。Vitestを更新する別TASKで修正版とmock回帰を照合する。 |
 
-残りの9項目は上記に依存する波及報告。すべての個別IDは候補監査JSONに保持。配布HTMLへの警告混入を依存種別だけで推定せず、製品ソース・依存経路・出力とオフライン試験を照合した。
+13項目のうち、上の5パッケージには個別advisoryが紐づく。Vitestの1項目は本体への直接該当とmockerからの波及の両方を含む。他の8項目はESLint系依存からの波及のみ。すべての個別IDは候補監査JSONに保持。配布HTMLへの警告混入を依存種別だけで推定せず、製品ソース・依存経路・出力とオフライン試験を照合した。
 
 ## launcherと動作
 
