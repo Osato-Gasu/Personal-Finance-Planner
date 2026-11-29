@@ -1,0 +1,723 @@
+TASK-027 verification excerpts. Local absolute paths and formatting diagnostics omitted.
+
+[baseline / powershell]
+PHASE baseline HEAD c8566acf2064417d4c5f51cea1b4e0f36cf2c213 TREE 13343e3d216d4c3391380887bf74480c8ed28b55
+CASE actual executable and version exit=0 expected=0
+Actual test host powershell.exe 5.1.22621.6133
+CASE argument-free adapter/CI smoke on checked-in RC lock exit=1 expected=1
+Shared 2 bootstrap smoke failed: Shared lock source version is not released numeric semver
+CASE original SharedSync contract exit=1 expected=1
+SharedSync contract test failed: smoke accepts exact env target
+CASE canonical validator on checked-in lock exit=0 expected=0
+AI governance validation passed (Shared lock schema 2; active_tasks=0).
+CASE same exact env as contract (direct child stderr) exit=1 expected=1
+Shared 2 bootstrap smoke failed: Project bootstrap is not the Shared 2 bootstrap
+CASE only historical AGENTS restored in fixture exit=1 expected=1
+Shared 2 bootstrap smoke failed: financial safety owner is incomplete
+CASE historical documents, released lock, exact env exit=0 expected=0
+Shared 2 bootstrap smoke passed.
+CASE historical documents, released lock, no env exit=0 expected=0
+Shared 2 bootstrap smoke passed.
+CASE historical documents, RC lock, no env exit=1 expected=1
+Shared 2 bootstrap smoke failed: Shared lock source version is not released numeric semver
+CASE TASK-026 governance contract exit=0 expected=0
+AI governance validation passed (Shared lock schema 2; active_tasks=0).
+Governance contract passed: 31 checks.
+CASE TASK format contract exit=0 expected=0
+TASK format contract passed: 62 cases.
+ALL EXPECTATIONS MET
+
+[baseline / pwsh]
+PHASE baseline HEAD c8566acf2064417d4c5f51cea1b4e0f36cf2c213 TREE 13343e3d216d4c3391380887bf74480c8ed28b55
+CASE actual executable and version exit=0 expected=0
+Actual test host pwsh.exe 7.7.0
+CASE argument-free adapter/CI smoke on checked-in RC lock exit=1 expected=1
+Shared 2 bootstrap smoke failed: Shared lock source version is not released numeric semver
+CASE original SharedSync contract exit=1 expected=1
+SharedSync contract test failed: smoke accepts exact env target
+CASE canonical validator on checked-in lock exit=0 expected=0
+AI governance validation passed (Shared lock schema 2; active_tasks=0).
+CASE same exact env as contract (direct child stderr) exit=1 expected=1
+Shared 2 bootstrap smoke failed: Project bootstrap is not the Shared 2 bootstrap
+CASE only historical AGENTS restored in fixture exit=1 expected=1
+Shared 2 bootstrap smoke failed: financial safety owner is incomplete
+CASE historical documents, released lock, exact env exit=0 expected=0
+Shared 2 bootstrap smoke passed.
+CASE historical documents, released lock, no env exit=0 expected=0
+Shared 2 bootstrap smoke passed.
+CASE historical documents, RC lock, no env exit=1 expected=1
+Shared 2 bootstrap smoke failed: Shared lock source version is not released numeric semver
+CASE TASK-026 governance contract exit=0 expected=0
+AI governance validation passed (Shared lock schema 2; active_tasks=0).
+Governance contract passed: 31 checks.
+CASE TASK format contract exit=0 expected=0
+TASK format contract passed: 62 cases.
+ALL EXPECTATIONS MET
+
+[baseline / Project merge_check and protected file SHA-256]
+HEAD c8566acf2064417d4c5f51cea1b4e0f36cf2c213 TREE 13343e3d216d4c3391380887bf74480c8ed28b55
+Node v24.19.0 npm 11.17.0
+CHECK typecheck exit=0
+CHECK lint exit=0
+CHECK format:check exit=0
+ Test Files  27 passed (27)
+      Tests  603 passed (603)
+CHECK test exit=0
+launcher freshness: PASS (316608 bytes)
+CHECK verify:launcher exit=0
+CHECK git diff --check exit=0
+ff3d3e43b2595d335bf79e5aed476cd2f519fcf46d9b0d83a0482c293b3c6b56  Personal-Finance-Planner.html
+71e2f37d109acafd34056b4d1ea841be6a67b4b7c0f2ba9a1495816037a44cc0  index.html
+7b2ef8591cb74688ca2a8a0c44b480d4edae8e35937619787ef1611a27ba9198  docs/ai/SHARED_RULES.lock.yml
+61338561996a396ab0b92d73a67369b1a152c2f4d945f16481860b10c4b3ba35  tools/validate-ai-governance.ps1
+c777aa3b9381ec96ac7cde7f04dc0c4646a662cd2189e40e309f9f7f706b9ed6  tools/update-shared-reference.ps1
+b93facde71db94efbb612fef48c04bb14282bb3dfff4e89c1a7d9c5e5881c0b3  docs/ai/PROJECT_ADAPTER.psd1
+b4f4e63b56fa301069926f129594a5297ffcfba8c122ddc0912fbd1c7e791a70  .github/workflows/ci.yml
+
+[candidate / powershell]
+PHASE candidate HEAD b64ac51a49fb50afea14383d7dcdcf4b1b40c0f8 TREE 557e8bbad1d42ead8d43218758f4b44aa5b222ab
+CASE actual executable and version exit=0 expected=0
+Actual test host powershell.exe 5.1.22621.6133
+CASE argument-free adapter/CI smoke on checked-in RC lock exit=1 expected=1
+Shared 2 bootstrap smoke failed: Shared lock source version is not released numeric semver
+CASE explicit local smoke on checked-in RC lock exit=0 expected=0
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+Current local bootstrap smoke passed.
+CASE legacy SharedSync contract exit=0 expected=0
+SharedSync fixture child host powershell.exe 5.1.22621.6133
+PASS: valid future released identity applies
+PASS: applied lock is exact
+PASS: apply changes only the exact lock file
+PASS: apply hook preserves user file
+PASS: apply hook leaves no temporary file
+PASS: smoke accepts exact env target
+Shared 2 bootstrap smoke passed.
+PASS: smoke defaults to current lock without env
+PASS: wrong repository is rejected
+PASS: wrong repository is rejected before write
+PASS: wrong repository leaves all fixture files unchanged
+PASS: unsupported major is rejected
+PASS: unsupported major is rejected before write
+PASS: unsupported major leaves all fixture files unchanged
+PASS: malformed version is rejected
+PASS: malformed version is rejected before write
+PASS: malformed version leaves all fixture files unchanged
+PASS: prerelease is rejected
+PASS: prerelease is rejected before write
+PASS: prerelease leaves all fixture files unchanged
+PASS: malformed SHA is rejected
+PASS: malformed SHA is rejected before write
+PASS: malformed SHA leaves all fixture files unchanged
+PASS: null SHA is rejected
+PASS: null SHA is rejected before write
+PASS: null SHA leaves all fixture files unchanged
+PASS: trailing control in SHA is rejected
+PASS: trailing control in SHA is rejected before write
+PASS: trailing control in SHA leaves all fixture files unchanged
+PASS: partial env is rejected
+PASS: partial env is rejected before write
+PASS: partial env leaves all fixture files unchanged
+PASS: partial smoke env: environment must contain all three values or none
+PASS: partial smoke env leaves all fixture files unchanged
+PASS: version mismatch: target version does not match the lock
+PASS: version mismatch leaves all fixture files unchanged
+PASS: commit mismatch: target commit does not match the lock
+PASS: commit mismatch leaves all fixture files unchanged
+PASS: prerelease env with released lock: environment version is not released numeric semver
+PASS: prerelease env with released lock leaves all fixture files unchanged
+PASS: smoke canonicalizes upper-case full SHA
+PASS: legacy lock schema_version: 1: lock schema_version is not 2
+PASS: legacy lock schema_version: 1 leaves all fixture files unchanged
+PASS: legacy lock Osato-Gasu/other: lock source repository is invalid
+PASS: legacy lock Osato-Gasu/other leaves all fixture files unchanged
+PASS: legacy lock 2.0: lock source version is not released numeric semver
+PASS: legacy lock 2.0 leaves all fixture files unchanged
+PASS: legacy lock zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz: lock source commit is not a full SHA-1
+PASS: legacy lock zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz leaves all fixture files unchanged
+PASS: legacy lock 0000000000000000000000000000000000000000: lock source commit is the null SHA
+PASS: legacy lock 0000000000000000000000000000000000000000 leaves all fixture files unchanged
+PASS: legacy prerelease without env: lock source version is not released numeric semver
+PASS: legacy prerelease without env leaves all fixture files unchanged
+PASS: legacy prerelease with matching env: lock source version is not released numeric semver
+PASS: legacy prerelease with matching env leaves all fixture files unchanged
+PASS: adapter allows out-of-scope write to keep.txt: SharedSync allowlist is not lock-only
+PASS: adapter allows out-of-scope write to keep.txt leaves all fixture files unchanged
+PASS: historical bootstrap with released lock works without env
+Shared 2 bootstrap smoke passed.
+PASS: historical bootstrap with prerelease lock without env: lock source version is not released numeric semver
+PASS: historical bootstrap with prerelease lock without env leaves all fixture files unchanged
+SharedSync contract tests passed: 59 checks.
+CASE Project owner link removed exit=1 expected=1
+Shared 2 bootstrap smoke failed: current entry omits Project owner
+NO CHANGE all fixture files
+CASE product owner link removed exit=1 expected=1
+Shared 2 bootstrap smoke failed: current entry omits product owner
+NO CHANGE all fixture files
+CASE new local link missing exit=1 expected=1
+Shared 2 bootstrap smoke failed: current entry omits new local route
+NO CHANGE all fixture files
+CASE existing Shared link missing exit=1 expected=1
+Shared 2 bootstrap smoke failed: current entry omits existing TASK/Shared route
+NO CHANGE all fixture files
+CASE dangling local section link exit=1 expected=1
+Shared 2 bootstrap smoke failed: current entry has an invalid section for new local route
+NO CHANGE all fixture files
+CASE local route incorrectly links to existing Codex Cloud section exit=1 expected=1
+Shared 2 bootstrap smoke failed: current entry has an invalid section for new local route
+NO CHANGE all fixture files
+CASE TASK owner path missing exit=1 expected=1
+Shared 2 bootstrap smoke failed: current entry omits TASK ownership
+NO CHANGE all fixture files
+CASE current product invariants omit Monetary calculation and rounding exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit Monetary calculation and rounding
+NO CHANGE all fixture files
+CASE current product invariants omit Effective rule periods and sources exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit Effective rule periods and sources
+NO CHANGE all fixture files
+CASE current product invariants omit Double counting prevention exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit Double counting prevention
+NO CHANGE all fixture files
+CASE current product invariants omit Data preservation exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit Data preservation
+NO CHANGE all fixture files
+CASE lossless migration only (import/export removed) exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit Data preservation
+NO CHANGE all fixture files
+CASE policy for cancellation removed exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit Data preservation
+NO CHANGE all fixture files
+CASE current product invariants omit freshness, totals or unsupported conditions exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit freshness, totals or unsupported conditions
+NO CHANGE all fixture files
+CASE current product invariants omit basic security exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit basic security
+NO CHANGE all fixture files
+CASE current product invariants omit the review policy owner exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit the review policy owner
+NO CHANGE all fixture files
+CASE canonical rejects schema_version: 1 exit=1 expected=1
+governance error: lock schema_version must be 2 (actual '1')
+Shared 2 bootstrap smoke failed: canonical governance validation failed
+NO CHANGE all fixture files
+CASE canonical rejects Osato-Gasu/other exit=1 expected=1
+governance error: lock source_repository is invalid: Osato-Gasu/other
+Shared 2 bootstrap smoke failed: canonical governance validation failed
+NO CHANGE all fixture files
+CASE canonical rejects 4.0-rc.2 exit=1 expected=1
+governance error: lock source_version is invalid: 4.0-rc.2
+Shared 2 bootstrap smoke failed: canonical governance validation failed
+NO CHANGE all fixture files
+CASE canonical rejects zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz exit=1 expected=1
+governance error: lock source_commit must be a non-zero full SHA
+Shared 2 bootstrap smoke failed: canonical governance validation failed
+NO CHANGE all fixture files
+CASE canonical rejects 0000000000000000000000000000000000000000 exit=1 expected=1
+governance error: lock source_commit must be a non-zero full SHA
+Shared 2 bootstrap smoke failed: canonical governance validation failed
+NO CHANGE all fixture files
+CASE local flag with partial env exit=1 expected=1
+Shared 2 bootstrap smoke failed: Shared identity environment must contain all three values or none
+CASE local flag with all valid release env values exit=1 expected=1
+Shared 2 bootstrap smoke failed: local bootstrap cannot be combined with SharedSync environment
+CASE TASK-026 governance contract exit=0 expected=0
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+Governance contract passed: 31 checks.
+CASE TASK format contract exit=0 expected=0
+TASK format contract passed: 62 cases.
+ALL EXPECTATIONS MET
+
+[candidate / pwsh]
+PHASE candidate HEAD b64ac51a49fb50afea14383d7dcdcf4b1b40c0f8 TREE 557e8bbad1d42ead8d43218758f4b44aa5b222ab
+CASE actual executable and version exit=0 expected=0
+Actual test host pwsh.exe 7.7.0
+CASE argument-free adapter/CI smoke on checked-in RC lock exit=1 expected=1
+Shared 2 bootstrap smoke failed: Shared lock source version is not released numeric semver
+CASE explicit local smoke on checked-in RC lock exit=0 expected=0
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+Current local bootstrap smoke passed.
+CASE legacy SharedSync contract exit=0 expected=0
+SharedSync fixture child host pwsh.exe 7.7.0
+PASS: valid future released identity applies
+PASS: applied lock is exact
+PASS: apply changes only the exact lock file
+PASS: apply hook preserves user file
+PASS: apply hook leaves no temporary file
+PASS: smoke accepts exact env target
+Shared 2 bootstrap smoke passed.
+PASS: smoke defaults to current lock without env
+PASS: wrong repository is rejected
+PASS: wrong repository is rejected before write
+PASS: wrong repository leaves all fixture files unchanged
+PASS: unsupported major is rejected
+PASS: unsupported major is rejected before write
+PASS: unsupported major leaves all fixture files unchanged
+PASS: malformed version is rejected
+PASS: malformed version is rejected before write
+PASS: malformed version leaves all fixture files unchanged
+PASS: prerelease is rejected
+PASS: prerelease is rejected before write
+PASS: prerelease leaves all fixture files unchanged
+PASS: malformed SHA is rejected
+PASS: malformed SHA is rejected before write
+PASS: malformed SHA leaves all fixture files unchanged
+PASS: null SHA is rejected
+PASS: null SHA is rejected before write
+PASS: null SHA leaves all fixture files unchanged
+PASS: trailing control in SHA is rejected
+PASS: trailing control in SHA is rejected before write
+PASS: trailing control in SHA leaves all fixture files unchanged
+PASS: partial env is rejected
+PASS: partial env is rejected before write
+PASS: partial env leaves all fixture files unchanged
+PASS: partial smoke env: environment must contain all three values or none
+PASS: partial smoke env leaves all fixture files unchanged
+PASS: version mismatch: target version does not match the lock
+PASS: version mismatch leaves all fixture files unchanged
+PASS: commit mismatch: target commit does not match the lock
+PASS: commit mismatch leaves all fixture files unchanged
+PASS: prerelease env with released lock: environment version is not released numeric semver
+PASS: prerelease env with released lock leaves all fixture files unchanged
+PASS: smoke canonicalizes upper-case full SHA
+PASS: legacy lock schema_version: 1: lock schema_version is not 2
+PASS: legacy lock schema_version: 1 leaves all fixture files unchanged
+PASS: legacy lock Osato-Gasu/other: lock source repository is invalid
+PASS: legacy lock Osato-Gasu/other leaves all fixture files unchanged
+PASS: legacy lock 2.0: lock source version is not released numeric semver
+PASS: legacy lock 2.0 leaves all fixture files unchanged
+PASS: legacy lock zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz: lock source commit is not a full SHA-1
+PASS: legacy lock zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz leaves all fixture files unchanged
+PASS: legacy lock 0000000000000000000000000000000000000000: lock source commit is the null SHA
+PASS: legacy lock 0000000000000000000000000000000000000000 leaves all fixture files unchanged
+PASS: legacy prerelease without env: lock source version is not released numeric semver
+PASS: legacy prerelease without env leaves all fixture files unchanged
+PASS: legacy prerelease with matching env: lock source version is not released numeric semver
+PASS: legacy prerelease with matching env leaves all fixture files unchanged
+PASS: adapter allows out-of-scope write to keep.txt: SharedSync allowlist is not lock-only
+PASS: adapter allows out-of-scope write to keep.txt leaves all fixture files unchanged
+PASS: historical bootstrap with released lock works without env
+Shared 2 bootstrap smoke passed.
+PASS: historical bootstrap with prerelease lock without env: lock source version is not released numeric semver
+PASS: historical bootstrap with prerelease lock without env leaves all fixture files unchanged
+SharedSync contract tests passed: 59 checks.
+CASE Project owner link removed exit=1 expected=1
+Shared 2 bootstrap smoke failed: current entry omits Project owner
+NO CHANGE all fixture files
+CASE product owner link removed exit=1 expected=1
+Shared 2 bootstrap smoke failed: current entry omits product owner
+NO CHANGE all fixture files
+CASE new local link missing exit=1 expected=1
+Shared 2 bootstrap smoke failed: current entry omits new local route
+NO CHANGE all fixture files
+CASE existing Shared link missing exit=1 expected=1
+Shared 2 bootstrap smoke failed: current entry omits existing TASK/Shared route
+NO CHANGE all fixture files
+CASE dangling local section link exit=1 expected=1
+Shared 2 bootstrap smoke failed: current entry has an invalid section for new local route
+NO CHANGE all fixture files
+CASE local route incorrectly links to existing Codex Cloud section exit=1 expected=1
+Shared 2 bootstrap smoke failed: current entry has an invalid section for new local route
+NO CHANGE all fixture files
+CASE TASK owner path missing exit=1 expected=1
+Shared 2 bootstrap smoke failed: current entry omits TASK ownership
+NO CHANGE all fixture files
+CASE current product invariants omit Monetary calculation and rounding exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit Monetary calculation and rounding
+NO CHANGE all fixture files
+CASE current product invariants omit Effective rule periods and sources exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit Effective rule periods and sources
+NO CHANGE all fixture files
+CASE current product invariants omit Double counting prevention exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit Double counting prevention
+NO CHANGE all fixture files
+CASE current product invariants omit Data preservation exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit Data preservation
+NO CHANGE all fixture files
+CASE lossless migration only (import/export removed) exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit Data preservation
+NO CHANGE all fixture files
+CASE policy for cancellation removed exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit Data preservation
+NO CHANGE all fixture files
+CASE current product invariants omit freshness, totals or unsupported conditions exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit freshness, totals or unsupported conditions
+NO CHANGE all fixture files
+CASE current product invariants omit basic security exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit basic security
+NO CHANGE all fixture files
+CASE current product invariants omit the review policy owner exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit the review policy owner
+NO CHANGE all fixture files
+CASE canonical rejects schema_version: 1 exit=1 expected=1
+governance error: lock schema_version must be 2 (actual '1')
+Shared 2 bootstrap smoke failed: canonical governance validation failed
+NO CHANGE all fixture files
+CASE canonical rejects Osato-Gasu/other exit=1 expected=1
+governance error: lock source_repository is invalid: Osato-Gasu/other
+Shared 2 bootstrap smoke failed: canonical governance validation failed
+NO CHANGE all fixture files
+CASE canonical rejects 4.0-rc.2 exit=1 expected=1
+governance error: lock source_version is invalid: 4.0-rc.2
+Shared 2 bootstrap smoke failed: canonical governance validation failed
+NO CHANGE all fixture files
+CASE canonical rejects zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz exit=1 expected=1
+governance error: lock source_commit must be a non-zero full SHA
+Shared 2 bootstrap smoke failed: canonical governance validation failed
+NO CHANGE all fixture files
+CASE canonical rejects 0000000000000000000000000000000000000000 exit=1 expected=1
+governance error: lock source_commit must be a non-zero full SHA
+Shared 2 bootstrap smoke failed: canonical governance validation failed
+NO CHANGE all fixture files
+CASE local flag with partial env exit=1 expected=1
+Shared 2 bootstrap smoke failed: Shared identity environment must contain all three values or none
+CASE local flag with all valid release env values exit=1 expected=1
+Shared 2 bootstrap smoke failed: local bootstrap cannot be combined with SharedSync environment
+CASE TASK-026 governance contract exit=0 expected=0
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+Governance contract passed: 31 checks.
+CASE TASK format contract exit=0 expected=0
+TASK format contract passed: 62 cases.
+ALL EXPECTATIONS MET
+
+[candidate / Project merge_check and protected file SHA-256]
+HEAD b64ac51a49fb50afea14383d7dcdcf4b1b40c0f8 TREE 557e8bbad1d42ead8d43218758f4b44aa5b222ab
+Node v24.19.0 npm 11.17.0
+CHECK typecheck exit=0
+CHECK lint exit=0
+CHECK format:check exit=0
+ Test Files  27 passed (27)
+      Tests  603 passed (603)
+CHECK test exit=0
+launcher freshness: PASS (316608 bytes)
+CHECK verify:launcher exit=0
+CHECK git diff --check exit=0
+ff3d3e43b2595d335bf79e5aed476cd2f519fcf46d9b0d83a0482c293b3c6b56  Personal-Finance-Planner.html
+71e2f37d109acafd34056b4d1ea841be6a67b4b7c0f2ba9a1495816037a44cc0  index.html
+7b2ef8591cb74688ca2a8a0c44b480d4edae8e35937619787ef1611a27ba9198  docs/ai/SHARED_RULES.lock.yml
+61338561996a396ab0b92d73a67369b1a152c2f4d945f16481860b10c4b3ba35  tools/validate-ai-governance.ps1
+c777aa3b9381ec96ac7cde7f04dc0c4646a662cd2189e40e309f9f7f706b9ed6  tools/update-shared-reference.ps1
+b93facde71db94efbb612fef48c04bb14282bb3dfff4e89c1a7d9c5e5881c0b3  docs/ai/PROJECT_ADAPTER.psd1
+b4f4e63b56fa301069926f129594a5297ffcfba8c122ddc0912fbd1c7e791a70  .github/workflows/ci.yml
+
+[integrated / powershell]
+PHASE integrated HEAD 008c3eeee4ce21e040e3ac78fd455225ceabce01 TREE 557e8bbad1d42ead8d43218758f4b44aa5b222ab
+CASE actual executable and version exit=0 expected=0
+Actual test host powershell.exe 5.1.22621.6133
+CASE argument-free adapter/CI smoke on checked-in RC lock exit=1 expected=1
+Shared 2 bootstrap smoke failed: Shared lock source version is not released numeric semver
+CASE explicit local smoke on checked-in RC lock exit=0 expected=0
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+Current local bootstrap smoke passed.
+CASE legacy SharedSync contract exit=0 expected=0
+SharedSync fixture child host powershell.exe 5.1.22621.6133
+PASS: valid future released identity applies
+PASS: applied lock is exact
+PASS: apply changes only the exact lock file
+PASS: apply hook preserves user file
+PASS: apply hook leaves no temporary file
+PASS: smoke accepts exact env target
+Shared 2 bootstrap smoke passed.
+PASS: smoke defaults to current lock without env
+PASS: wrong repository is rejected
+PASS: wrong repository is rejected before write
+PASS: wrong repository leaves all fixture files unchanged
+PASS: unsupported major is rejected
+PASS: unsupported major is rejected before write
+PASS: unsupported major leaves all fixture files unchanged
+PASS: malformed version is rejected
+PASS: malformed version is rejected before write
+PASS: malformed version leaves all fixture files unchanged
+PASS: prerelease is rejected
+PASS: prerelease is rejected before write
+PASS: prerelease leaves all fixture files unchanged
+PASS: malformed SHA is rejected
+PASS: malformed SHA is rejected before write
+PASS: malformed SHA leaves all fixture files unchanged
+PASS: null SHA is rejected
+PASS: null SHA is rejected before write
+PASS: null SHA leaves all fixture files unchanged
+PASS: trailing control in SHA is rejected
+PASS: trailing control in SHA is rejected before write
+PASS: trailing control in SHA leaves all fixture files unchanged
+PASS: partial env is rejected
+PASS: partial env is rejected before write
+PASS: partial env leaves all fixture files unchanged
+PASS: partial smoke env: environment must contain all three values or none
+PASS: partial smoke env leaves all fixture files unchanged
+PASS: version mismatch: target version does not match the lock
+PASS: version mismatch leaves all fixture files unchanged
+PASS: commit mismatch: target commit does not match the lock
+PASS: commit mismatch leaves all fixture files unchanged
+PASS: prerelease env with released lock: environment version is not released numeric semver
+PASS: prerelease env with released lock leaves all fixture files unchanged
+PASS: smoke canonicalizes upper-case full SHA
+PASS: legacy lock schema_version: 1: lock schema_version is not 2
+PASS: legacy lock schema_version: 1 leaves all fixture files unchanged
+PASS: legacy lock Osato-Gasu/other: lock source repository is invalid
+PASS: legacy lock Osato-Gasu/other leaves all fixture files unchanged
+PASS: legacy lock 2.0: lock source version is not released numeric semver
+PASS: legacy lock 2.0 leaves all fixture files unchanged
+PASS: legacy lock zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz: lock source commit is not a full SHA-1
+PASS: legacy lock zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz leaves all fixture files unchanged
+PASS: legacy lock 0000000000000000000000000000000000000000: lock source commit is the null SHA
+PASS: legacy lock 0000000000000000000000000000000000000000 leaves all fixture files unchanged
+PASS: legacy prerelease without env: lock source version is not released numeric semver
+PASS: legacy prerelease without env leaves all fixture files unchanged
+PASS: legacy prerelease with matching env: lock source version is not released numeric semver
+PASS: legacy prerelease with matching env leaves all fixture files unchanged
+PASS: adapter allows out-of-scope write to keep.txt: SharedSync allowlist is not lock-only
+PASS: adapter allows out-of-scope write to keep.txt leaves all fixture files unchanged
+PASS: historical bootstrap with released lock works without env
+Shared 2 bootstrap smoke passed.
+PASS: historical bootstrap with prerelease lock without env: lock source version is not released numeric semver
+PASS: historical bootstrap with prerelease lock without env leaves all fixture files unchanged
+SharedSync contract tests passed: 59 checks.
+CASE Project owner link removed exit=1 expected=1
+Shared 2 bootstrap smoke failed: current entry omits Project owner
+NO CHANGE all fixture files
+CASE product owner link removed exit=1 expected=1
+Shared 2 bootstrap smoke failed: current entry omits product owner
+NO CHANGE all fixture files
+CASE new local link missing exit=1 expected=1
+Shared 2 bootstrap smoke failed: current entry omits new local route
+NO CHANGE all fixture files
+CASE existing Shared link missing exit=1 expected=1
+Shared 2 bootstrap smoke failed: current entry omits existing TASK/Shared route
+NO CHANGE all fixture files
+CASE dangling local section link exit=1 expected=1
+Shared 2 bootstrap smoke failed: current entry has an invalid section for new local route
+NO CHANGE all fixture files
+CASE local route incorrectly links to existing Codex Cloud section exit=1 expected=1
+Shared 2 bootstrap smoke failed: current entry has an invalid section for new local route
+NO CHANGE all fixture files
+CASE TASK owner path missing exit=1 expected=1
+Shared 2 bootstrap smoke failed: current entry omits TASK ownership
+NO CHANGE all fixture files
+CASE current product invariants omit Monetary calculation and rounding exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit Monetary calculation and rounding
+NO CHANGE all fixture files
+CASE current product invariants omit Effective rule periods and sources exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit Effective rule periods and sources
+NO CHANGE all fixture files
+CASE current product invariants omit Double counting prevention exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit Double counting prevention
+NO CHANGE all fixture files
+CASE current product invariants omit Data preservation exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit Data preservation
+NO CHANGE all fixture files
+CASE lossless migration only (import/export removed) exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit Data preservation
+NO CHANGE all fixture files
+CASE policy for cancellation removed exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit Data preservation
+NO CHANGE all fixture files
+CASE current product invariants omit freshness, totals or unsupported conditions exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit freshness, totals or unsupported conditions
+NO CHANGE all fixture files
+CASE current product invariants omit basic security exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit basic security
+NO CHANGE all fixture files
+CASE current product invariants omit the review policy owner exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit the review policy owner
+NO CHANGE all fixture files
+CASE canonical rejects schema_version: 1 exit=1 expected=1
+governance error: lock schema_version must be 2 (actual '1')
+Shared 2 bootstrap smoke failed: canonical governance validation failed
+NO CHANGE all fixture files
+CASE canonical rejects Osato-Gasu/other exit=1 expected=1
+governance error: lock source_repository is invalid: Osato-Gasu/other
+Shared 2 bootstrap smoke failed: canonical governance validation failed
+NO CHANGE all fixture files
+CASE canonical rejects 4.0-rc.2 exit=1 expected=1
+governance error: lock source_version is invalid: 4.0-rc.2
+Shared 2 bootstrap smoke failed: canonical governance validation failed
+NO CHANGE all fixture files
+CASE canonical rejects zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz exit=1 expected=1
+governance error: lock source_commit must be a non-zero full SHA
+Shared 2 bootstrap smoke failed: canonical governance validation failed
+NO CHANGE all fixture files
+CASE canonical rejects 0000000000000000000000000000000000000000 exit=1 expected=1
+governance error: lock source_commit must be a non-zero full SHA
+Shared 2 bootstrap smoke failed: canonical governance validation failed
+NO CHANGE all fixture files
+CASE local flag with partial env exit=1 expected=1
+Shared 2 bootstrap smoke failed: Shared identity environment must contain all three values or none
+CASE local flag with all valid release env values exit=1 expected=1
+Shared 2 bootstrap smoke failed: local bootstrap cannot be combined with SharedSync environment
+CASE TASK-026 governance contract exit=0 expected=0
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+Governance contract passed: 31 checks.
+CASE TASK format contract exit=0 expected=0
+TASK format contract passed: 62 cases.
+ALL EXPECTATIONS MET
+
+[integrated / pwsh]
+PHASE integrated HEAD 008c3eeee4ce21e040e3ac78fd455225ceabce01 TREE 557e8bbad1d42ead8d43218758f4b44aa5b222ab
+CASE actual executable and version exit=0 expected=0
+Actual test host pwsh.exe 7.7.0
+CASE argument-free adapter/CI smoke on checked-in RC lock exit=1 expected=1
+Shared 2 bootstrap smoke failed: Shared lock source version is not released numeric semver
+CASE explicit local smoke on checked-in RC lock exit=0 expected=0
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+Current local bootstrap smoke passed.
+CASE legacy SharedSync contract exit=0 expected=0
+SharedSync fixture child host pwsh.exe 7.7.0
+PASS: valid future released identity applies
+PASS: applied lock is exact
+PASS: apply changes only the exact lock file
+PASS: apply hook preserves user file
+PASS: apply hook leaves no temporary file
+PASS: smoke accepts exact env target
+Shared 2 bootstrap smoke passed.
+PASS: smoke defaults to current lock without env
+PASS: wrong repository is rejected
+PASS: wrong repository is rejected before write
+PASS: wrong repository leaves all fixture files unchanged
+PASS: unsupported major is rejected
+PASS: unsupported major is rejected before write
+PASS: unsupported major leaves all fixture files unchanged
+PASS: malformed version is rejected
+PASS: malformed version is rejected before write
+PASS: malformed version leaves all fixture files unchanged
+PASS: prerelease is rejected
+PASS: prerelease is rejected before write
+PASS: prerelease leaves all fixture files unchanged
+PASS: malformed SHA is rejected
+PASS: malformed SHA is rejected before write
+PASS: malformed SHA leaves all fixture files unchanged
+PASS: null SHA is rejected
+PASS: null SHA is rejected before write
+PASS: null SHA leaves all fixture files unchanged
+PASS: trailing control in SHA is rejected
+PASS: trailing control in SHA is rejected before write
+PASS: trailing control in SHA leaves all fixture files unchanged
+PASS: partial env is rejected
+PASS: partial env is rejected before write
+PASS: partial env leaves all fixture files unchanged
+PASS: partial smoke env: environment must contain all three values or none
+PASS: partial smoke env leaves all fixture files unchanged
+PASS: version mismatch: target version does not match the lock
+PASS: version mismatch leaves all fixture files unchanged
+PASS: commit mismatch: target commit does not match the lock
+PASS: commit mismatch leaves all fixture files unchanged
+PASS: prerelease env with released lock: environment version is not released numeric semver
+PASS: prerelease env with released lock leaves all fixture files unchanged
+PASS: smoke canonicalizes upper-case full SHA
+PASS: legacy lock schema_version: 1: lock schema_version is not 2
+PASS: legacy lock schema_version: 1 leaves all fixture files unchanged
+PASS: legacy lock Osato-Gasu/other: lock source repository is invalid
+PASS: legacy lock Osato-Gasu/other leaves all fixture files unchanged
+PASS: legacy lock 2.0: lock source version is not released numeric semver
+PASS: legacy lock 2.0 leaves all fixture files unchanged
+PASS: legacy lock zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz: lock source commit is not a full SHA-1
+PASS: legacy lock zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz leaves all fixture files unchanged
+PASS: legacy lock 0000000000000000000000000000000000000000: lock source commit is the null SHA
+PASS: legacy lock 0000000000000000000000000000000000000000 leaves all fixture files unchanged
+PASS: legacy prerelease without env: lock source version is not released numeric semver
+PASS: legacy prerelease without env leaves all fixture files unchanged
+PASS: legacy prerelease with matching env: lock source version is not released numeric semver
+PASS: legacy prerelease with matching env leaves all fixture files unchanged
+PASS: adapter allows out-of-scope write to keep.txt: SharedSync allowlist is not lock-only
+PASS: adapter allows out-of-scope write to keep.txt leaves all fixture files unchanged
+PASS: historical bootstrap with released lock works without env
+Shared 2 bootstrap smoke passed.
+PASS: historical bootstrap with prerelease lock without env: lock source version is not released numeric semver
+PASS: historical bootstrap with prerelease lock without env leaves all fixture files unchanged
+SharedSync contract tests passed: 59 checks.
+CASE Project owner link removed exit=1 expected=1
+Shared 2 bootstrap smoke failed: current entry omits Project owner
+NO CHANGE all fixture files
+CASE product owner link removed exit=1 expected=1
+Shared 2 bootstrap smoke failed: current entry omits product owner
+NO CHANGE all fixture files
+CASE new local link missing exit=1 expected=1
+Shared 2 bootstrap smoke failed: current entry omits new local route
+NO CHANGE all fixture files
+CASE existing Shared link missing exit=1 expected=1
+Shared 2 bootstrap smoke failed: current entry omits existing TASK/Shared route
+NO CHANGE all fixture files
+CASE dangling local section link exit=1 expected=1
+Shared 2 bootstrap smoke failed: current entry has an invalid section for new local route
+NO CHANGE all fixture files
+CASE local route incorrectly links to existing Codex Cloud section exit=1 expected=1
+Shared 2 bootstrap smoke failed: current entry has an invalid section for new local route
+NO CHANGE all fixture files
+CASE TASK owner path missing exit=1 expected=1
+Shared 2 bootstrap smoke failed: current entry omits TASK ownership
+NO CHANGE all fixture files
+CASE current product invariants omit Monetary calculation and rounding exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit Monetary calculation and rounding
+NO CHANGE all fixture files
+CASE current product invariants omit Effective rule periods and sources exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit Effective rule periods and sources
+NO CHANGE all fixture files
+CASE current product invariants omit Double counting prevention exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit Double counting prevention
+NO CHANGE all fixture files
+CASE current product invariants omit Data preservation exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit Data preservation
+NO CHANGE all fixture files
+CASE lossless migration only (import/export removed) exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit Data preservation
+NO CHANGE all fixture files
+CASE policy for cancellation removed exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit Data preservation
+NO CHANGE all fixture files
+CASE current product invariants omit freshness, totals or unsupported conditions exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit freshness, totals or unsupported conditions
+NO CHANGE all fixture files
+CASE current product invariants omit basic security exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit basic security
+NO CHANGE all fixture files
+CASE current product invariants omit the review policy owner exit=1 expected=1
+Shared 2 bootstrap smoke failed: current product invariants omit the review policy owner
+NO CHANGE all fixture files
+CASE canonical rejects schema_version: 1 exit=1 expected=1
+governance error: lock schema_version must be 2 (actual '1')
+Shared 2 bootstrap smoke failed: canonical governance validation failed
+NO CHANGE all fixture files
+CASE canonical rejects Osato-Gasu/other exit=1 expected=1
+governance error: lock source_repository is invalid: Osato-Gasu/other
+Shared 2 bootstrap smoke failed: canonical governance validation failed
+NO CHANGE all fixture files
+CASE canonical rejects 4.0-rc.2 exit=1 expected=1
+governance error: lock source_version is invalid: 4.0-rc.2
+Shared 2 bootstrap smoke failed: canonical governance validation failed
+NO CHANGE all fixture files
+CASE canonical rejects zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz exit=1 expected=1
+governance error: lock source_commit must be a non-zero full SHA
+Shared 2 bootstrap smoke failed: canonical governance validation failed
+NO CHANGE all fixture files
+CASE canonical rejects 0000000000000000000000000000000000000000 exit=1 expected=1
+governance error: lock source_commit must be a non-zero full SHA
+Shared 2 bootstrap smoke failed: canonical governance validation failed
+NO CHANGE all fixture files
+CASE local flag with partial env exit=1 expected=1
+Shared 2 bootstrap smoke failed: Shared identity environment must contain all three values or none
+CASE local flag with all valid release env values exit=1 expected=1
+Shared 2 bootstrap smoke failed: local bootstrap cannot be combined with SharedSync environment
+CASE TASK-026 governance contract exit=0 expected=0
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+Governance contract passed: 31 checks.
+CASE TASK format contract exit=0 expected=0
+TASK format contract passed: 62 cases.
+ALL EXPECTATIONS MET
+
+[integrated / Project merge_check and protected file SHA-256]
+HEAD 008c3eeee4ce21e040e3ac78fd455225ceabce01 TREE 557e8bbad1d42ead8d43218758f4b44aa5b222ab
+Node v24.19.0 npm 11.17.0
+CHECK typecheck exit=0
+CHECK lint exit=0
+CHECK format:check exit=0
+ Test Files  27 passed (27)
+      Tests  603 passed (603)
+CHECK test exit=0
+launcher freshness: PASS (316608 bytes)
+CHECK verify:launcher exit=0
+CHECK git diff --check exit=0
+ff3d3e43b2595d335bf79e5aed476cd2f519fcf46d9b0d83a0482c293b3c6b56  Personal-Finance-Planner.html
+71e2f37d109acafd34056b4d1ea841be6a67b4b7c0f2ba9a1495816037a44cc0  index.html
+7b2ef8591cb74688ca2a8a0c44b480d4edae8e35937619787ef1611a27ba9198  docs/ai/SHARED_RULES.lock.yml
+61338561996a396ab0b92d73a67369b1a152c2f4d945f16481860b10c4b3ba35  tools/validate-ai-governance.ps1
+c777aa3b9381ec96ac7cde7f04dc0c4646a662cd2189e40e309f9f7f706b9ed6  tools/update-shared-reference.ps1
+b93facde71db94efbb612fef48c04bb14282bb3dfff4e89c1a7d9c5e5881c0b3  docs/ai/PROJECT_ADAPTER.psd1
+b4f4e63b56fa301069926f129594a5297ffcfba8c122ddc0912fbd1c7e791a70  .github/workflows/ci.yml
