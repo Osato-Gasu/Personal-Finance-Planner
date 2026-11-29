@@ -13,11 +13,19 @@ profiles: {"saving": {"roles": {}, "loop_on": ""}, "normal": {"roles": {}, "loop
 ---
 # PROJECT — 暮らしと資産プランナー
 
-`Osato-Gasu/Personal-Finance-Planner` 固有の恒久条件の正本。front matter の `roles`・`profiles`・`verify_capabilities.cloud` は既存のShared経路用。新規ローカル経路の担当と工程は下記に定める。このrepositoryは公開なので、個人情報・実データ・ローカルの絶対パスを書かない。
+`Osato-Gasu/Personal-Finance-Planner` 固有の恒久条件の正本。front matter の `roles`・`profiles`・`verify_capabilities.cloud` は既存のShared経路用。新規開発の共通手順とProject固有条件の境界は下記に定める。このrepositoryは公開なので、個人情報・実データ・ローカルの絶対パスを書かない。
+
+## 新規開発（ai-dev-workflow）
+
+この節の Main 統合後、固定された適用経路がない新規開発には、[入口](../../AGENTS.md) が同一 SHA で確認した共通 AGENTS.md・RULES.md を直接適用する。委任／単独・役割・調査・修正枠・独立レビュー・終了報告（DEV-05）・予約の適用対象（DEV-06）は共通規定を正本とし、ここに複製しない。
+
+このProjectの TASK 形式、必須の `merge_check`、`risk_paths` と `strict_when`、Windows の `file://` 実機条件、本人操作・試用の区分、公開禁止、CI の記録と実行条件、製品不変条件は維持する。新方式で旧 Shared の `task start`・完了補助・自動claimは使わない。担当・再開用セッションIDは認められた手配経路で管理し、公開記録に識別情報を載せない。経路や許可が未確認なら影響する操作だけ止め、別環境や別手順へ自動で切り替えない。
 
 ## ローカルCodexの新規開発
 
-**適用範囲。** TASK-023の移行を取り込んだ後に着手する、固定済みの適用経路がない新規の開発作業に適用する。固定済み・着手済み・経路記録済みのTASKと、合意済みのflow・例外には遡及しない。
+**履歴の見出し。** 以下および「版の確認と再開・引継ぎ」は、移行前に旧ローカルCodex経路を固定・着手・記録した TASK にだけ適用する。現在の新規作業には適用しない。
+
+**当時の適用範囲。** TASK-023の移行後、この新しい共通規定への切替前に旧ローカルCodex経路で固定・着手・記録した作業に適用する。既存の別経路や合意済みflow・例外には遡及しない。
 
 **参照版。** 共通規定は `Osato-Gasu/ai-dev-workflow` の同一コミット `02ea87a2ebfe6aab812b0ed8c5593dcca4e7af5f` にある [AGENTS.md](https://github.com/Osato-Gasu/ai-dev-workflow/blob/02ea87a2ebfe6aab812b0ed8c5593dcca4e7af5f/AGENTS.md) と [RULES.md](https://github.com/Osato-Gasu/ai-dev-workflow/blob/02ea87a2ebfe6aab812b0ed8c5593dcca4e7af5f/RULES.md) を参照し、複製しない。ローカルCodexにこの共通規定を直接適用せず、DEV-06の予約も対象外。Codexの役割・工程はこの節、個別の受入条件は対象TASKが正本。参照先のMainが進んでも、調査だけで適用版を差し替えない。
 
