@@ -3,7 +3,7 @@ schema: 1
 id: TASK-035
 title: 元セッションを開けない場合のローカル引継ぎ実測
 kind: chore
-status: REVIEW
+status: DONE
 mode: direct
 risk: low
 owner: ローカルCodex（単独実装・進行）
@@ -12,7 +12,7 @@ touches_paths: ["docs/ai/tasks/TASK-035.md", "docs/ai/reports/TASK-035/**"]
 verification: PASS
 runtime: NOT_REQUIRED
 ci: NOT_NEEDED
-next_action: 文書候補を照合して通常PRで統合
+next_action: なし
 shared:
 ---
 
@@ -33,3 +33,8 @@ shared:
 
 - [実測記録](../reports/TASK-035/REPORT.md)に試験条件・正常系・負例・選択理由・未確認を記録。別のローカルセッションが受領後に指定検証を1回実行してPASS。候補系列と残り枠は不変。停止・SHA・許可の負例はすべて読み取りで停止した。
 - セッションIDと実行イベントは非公開で保存。実障害の再現や旧経路の移管を合格に含めない。
+
+## 完了
+
+- 文書候補 `0ea1d360af0002ed34169d1c2e1f71397e98e6d9` を [通常PR #24](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/24) で統合。Mainの統合SHA `50ca2e5449746f02b9084a7a73cba8a486aa9ba6` から本TASK、実測記録、Projectの根拠見出しを辿れることを確認した。
+- 差分は本TASKと実測記録だけ。リンク・`git diff --check`・統制バリデータがPASS。既存TASK・規定・製品・依存・CI・root HTMLに差分なし。製品起動・手動CIは非該当。

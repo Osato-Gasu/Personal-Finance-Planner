@@ -33,3 +33,8 @@
 - 実障害で元セッションを開けなくなった状態、別端末・別UIでの成立、サンドボックス下で練習担当自身がGitコミットを作る経路は確認していない。本試験のPASSは、元セッションを参照しない条件での引継ぎと指定した検証に限る。
 - 本TASKで運用やツールの変更は不要。今後Gitメタデータへの書込を含む別の実測が必要なら、隔離の境界と承認方法を別TASKで設計する。サンドボックス・操作権限・検査条件や経路の変更を伴う場合は、独立実装レビュー必須として扱う。
 - 製品の正式起動・手動CIは非該当。独立実装レビューは非必須であり、実測とは別の判定。
+
+## Main統合後の確認
+
+- 文書候補 `0ea1d360af0002ed34169d1c2e1f71397e98e6d9` を [PR #24](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/24) で通常マージ。取得したMain `50ca2e5449746f02b9084a7a73cba8a486aa9ba6` の2親は基準Mainと文書候補で、treeは文書候補と一致。作業側のローカルMainはチェックアウト・更新していない。
+- 統合SHAからTASK→実測記録→Projectの根拠見出しとTASK-033への参照を確認。差分は新規の2文書に限定され、`git diff --check`、リンク検査、PowerShell 7とWindows PowerShell 5.1での `validate-ai-governance.ps1` はPASS。製品・依存・CI・Project規定・既存TASK・旧経路の変更なし。root HTMLのblobは基準・統合後ともに `d393ba12064b8d72f7849ee27ac1969d36254537`。
