@@ -3,16 +3,16 @@ schema: 1
 id: TASK-030
 title: SharedSync隔離契約の成功をCI stepの成功として返す
 kind: fix
-status: ACTIVE
+status: DONE
 mode: strict
 risk: normal
 owner: ローカルCodex（単独実装・進行）
 branch: local/TASK-030
 touches_paths: ["tools/test-shared-sync-contract.ps1", "tools/test-shared-sync-step-exit.ps1", "docs/ai/tasks/TASK-030.md", "docs/ai/reports/TASK-030/**"]
-verification: NOT_RUN
+verification: PASS
 runtime: NOT_REQUIRED
-ci: NOT_REQUESTED
-next_action: 基準の再現、候補の検証と独立レビュー
+ci: PASS
+next_action: なし。独立レビュー・通常PR統合・統合後回帰・手動CIを確認
 shared:
 ---
 
@@ -34,3 +34,9 @@ shared:
 - 隔離fixtureから既存の本物のアサーション違反を起こし、親stepが非ゼロと診断を返す。後片付けと許可外ファイルの不変、Project merge_check、該当回帰、root HTMLのバイト一致と鮮度を確認する。
 - 同じ試験済み候補の独立実装レビュー後に通常PRで統合し、統合の実ツリーで両ホストの回帰を確認する。手動CIはheadとcandidate_shaを照合し、送信不明・失敗でも重複起動しない。両SharedSync stepと後続を確認し、最初の失敗と未到達を記録する。
 - 製品・起動変更なし。「最新版」「レビュー候補」「Main」のブラウザー試用は非該当。既存CIのportable自動検査は別扱い。
+
+## 完了
+
+- 試験・独立実装レビュー済み候補 `0f686fca5cc60a8aedbd41c73c03fc85f34bd6a2` を [実装PR #16](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/16) からMain `3a38dedb9c045f429c7cf3d2c27a998fe617dcee` へ統合。第1回レビューはAPPROVED。両ホストの統合実ツリーの回帰、Project merge_check、root HTMLの鮮度・基準とのバイト一致を確認した。
+- [Actions実行 46239056382](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/46239056382) は実装統合SHAを `candidate_sha` に指定して1回だけ起動。head・checkout・SHAガード入力が一致。両SharedSync stepが各59件を通過し、後続のportable自動試験までPASS。通常Mainに該当しないTASK-001専用ref検査を除き、失敗・未到達なし。
+- [検証・統合報告](../reports/TASK-030/REPORT.md) と [試験証跡](../reports/TASK-030/verification.txt) に選択理由、両ホストの正負の実測、レビュー、step別判定を保存。製品ブラウザー試用は非該当。記録だけを統合したSHAのCIは起動しない。

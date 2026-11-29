@@ -1,0 +1,134 @@
+=== baseline-pwsh.log ===
+base=5762b7a40e02268f713839c7601a16e659e2e633 host=pwsh
+SharedSync fixture child host version: 7.7.0
+SharedSync contract tests passed: 59 checks.
+exit=1
+remaining_temp_entries=0
+root_html_sha256=FF3D3E43B2595D335BF79E5AED476CD2F519FCF46D9B0D83A0482C293B3C6B56
+
+=== baseline-powershell.exe.log ===
+base=5762b7a40e02268f713839c7601a16e659e2e633 host=powershell.exe
+SharedSync fixture child host version: 5.1.22621.6133
+SharedSync contract tests passed: 59 checks.
+exit=1
+remaining_temp_entries=0
+root_html_sha256=FF3D3E43B2595D335BF79E5AED476CD2F519FCF46D9B0D83A0482C293B3C6B56
+
+=== candidate-pwsh.log ===
+sha=0f686fca5cc60a8aedbd41c73c03fc85f34bd6a2 host=pwsh
+SharedSync fixture child host version: 7.7.0
+SharedSync contract tests passed: 59 checks.
+exit=0
+remaining_temp_entries=0
+
+=== candidate-powershell.exe.log ===
+sha=0f686fca5cc60a8aedbd41c73c03fc85f34bd6a2 host=powershell.exe
+SharedSync fixture child host version: 5.1.22621.6133
+SharedSync contract tests passed: 59 checks.
+exit=0
+remaining_temp_entries=0
+
+=== candidate-checks.txt ===
+Candidate 0f686fca5cc60a8aedbd41c73c03fc85f34bd6a2 tree c7e85e29496b608426f2ff7174310a72d032b278
+PowerShell 7
+SharedSync fixture child host version: 7.7.0
+SharedSync contract tests passed: 59 checks.
+Passing suite: step exit 0; project and unrelated temp file unchanged; no fixture remains.
+Injected violation: step exit 1; SharedSync contract test failed: apply changes only the exact lock file
+Failing suite: project and unrelated temp file unchanged; no fixture remains.
+Governance contract passed: 31 checks.
+CI bootstrap contract passed for both named steps.
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+Current local bootstrap smoke passed.
+Windows PowerShell 5.1
+Injected violation: step exit 1; SharedSync contract test failed: apply changes only the exact lock file
+Failing suite: project and unrelated temp file unchanged; no fixture remains.
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+Governance contract passed: 31 checks.
+CI bootstrap contract passed for both named steps.
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+Current local bootstrap smoke passed.
+Merge check
+PASS npm run lint
+PASS npm run format:check
+ Test Files  27 passed (27)
+      Tests  603 passed (603)
+PASS npm run test
+launcher freshness: PASS (316608 bytes)
+PASS npm run verify:launcher
+root_html_sha256=FF3D3E43B2595D335BF79E5AED476CD2F519FCF46D9B0D83A0482C293B3C6B56
+
+=== integration-local.txt ===
+integration=3a38dedb9c045f429c7cf3d2c27a998fe617dcee parents=5762b7a40e02268f713839c7601a16e659e2e633 0f686fca5cc60a8aedbd41c73c03fc85f34bd6a2 tree=c7e85e29496b608426f2ff7174310a72d032b278
+>>> host=pwsh
+SharedSync fixture child host version: 7.7.0
+SharedSync contract tests passed: 59 checks.
+Passing suite: step exit 0; project and unrelated temp file unchanged; no fixture remains.
+Injected violation: step exit 1; SharedSync contract test failed: apply changes only the exact lock file
+Failing suite: project and unrelated temp file unchanged; no fixture remains.
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+Current local bootstrap smoke passed.
+>>> host=powershell.exe
+SharedSync fixture child host version: 5.1.22621.6133
+SharedSync contract tests passed: 59 checks.
+Passing suite: step exit 0; project and unrelated temp file unchanged; no fixture remains.
+Injected violation: step exit 1; SharedSync contract test failed: apply changes only the exact lock file
+Failing suite: project and unrelated temp file unchanged; no fixture remains.
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+AI governance validation passed (Shared lock schema 2; active_tasks=1).
+Current local bootstrap smoke passed.
+launcher freshness: PASS (316608 bytes)
+root_html_sha256=FF3D3E43B2595D335BF79E5AED476CD2F519FCF46D9B0D83A0482C293B3C6B56
+
+=== integration-actions.txt ===
+Eligible same-SHA Main workflow runs before dispatch: 0
+Dispatch at 2026-11-29T07:40:17.2130821Z: {"ref":"main","inputs":{"candidate_sha":"3a38dedb9c045f429c7cf3d2c27a998fe617dcee"}}
+
+=== GitHub Actions run ===
+{"conclusion":"success","created_at":"2026-11-29T07:40:18Z","event":"workflow_dispatch","head_branch":"main","head_sha":"3a38dedb9c045f429c7cf3d2c27a998fe617dcee","html_url":"https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/46239056382","path":".github/workflows/ci.yml","run_attempt":1,"status":"completed","updated_at":"2026-11-29T07:48:51Z"}
+job 141271500061: completed/success; started 2026-11-29T07:40:21Z; completed 2026-11-29T07:48:50Z
+1 success Set up job
+2 success Run actions/checkout@v4
+3 success Exact candidate SHA guard
+4 skipped Validate TASK-001 candidate boundary
+5 success Validate governance (PowerShell 7)
+6 success Test governance contract (PowerShell 7)
+7 success Test Shared2 bootstrap smoke (PowerShell 7)
+8 success Test SharedSync contract (PowerShell 7)
+9 success Validate governance (PowerShell 5.1)
+10 success Test governance contract (PowerShell 5.1)
+11 success Test Shared2 bootstrap smoke (PowerShell 5.1)
+12 success Test SharedSync contract (PowerShell 5.1)
+13 success Run actions/setup-node@v4
+14 success Install dependencies
+15 success Typecheck
+16 success Lint
+17 success Check formatting
+18 success Test
+19 success Validate fixed 2026 rule package
+20 success Validate adult NISA rule package and state safety
+21 success Validate iDeCo rule package, linked tax source, and state safety
+22 success Validate integrated overview source selection and state safety
+23 success Build
+24 success Verify committed root launcher freshness
+25 success Test completion automation (PowerShell 7)
+26 success Test completion automation (PowerShell 5.1)
+27 success Test standalone file build
+53 success Post Run actions/setup-node@v4
+54 success Post Run actions/checkout@v4
+55 success Complete job
+
+=== GitHub Actions job log excerpts ===
+2026-11-29T07:40:22.7854853Z Current runner version: '2.338.2'
+2026-11-29T07:40:22.7890595Z Image: windows-2025-vs2026
+2026-11-29T07:40:30.8770102Z 3a38dedb9c045f429c7cf3d2c27a998fe617dcee
+2026-11-29T07:40:31.1776130Z 3a38dedb9c045f429c7cf3d2c27a998fe617dcee
+2026-11-29T07:40:31.2908788Z   CANDIDATE_SHA: 3a38dedb9c045f429c7cf3d2c27a998fe617dcee
+SharedSync fixture child host version: 7.6.10
+2026-11-29T07:41:51.9959088Z SharedSync contract tests passed: 59 checks.
+SharedSync fixture child host version: 5.1.26100.33822
+2026-11-29T07:43:12.1029805Z SharedSync contract tests passed: 59 checks.
+2026-11-29T07:44:55.8384832Z launcher freshness: PASS (316608 bytes)
+2026-11-29T07:48:43.6248587Z Portable file:// browser test passed: channel=msedge, checks=TASK019-transient-no-write-confirm-cancel-atomic-persist-reload-explicit-link-manual-off-safe-unlink-plus-TASK018-TASK017-TASK016-regressions, routes=6, payrollContext=self-current-year, payrollPrimaryResults=3, task019CurrentContext=passed, task019AutomaticPayrollBinding=passed, task019ExplicitLink=passed, task019BudgetAndOverviewDownstream=passed, task019Viewport=360px, unsupportedYear2027=zero-write, unsupportedBindingImport=blocked, userOverride=passed, compactChoices=5, legacyNames=lossless-explicit-edit, localStorage=preserved, runtimeRequests=0, consoleErrors=0, pageErrors=0.
