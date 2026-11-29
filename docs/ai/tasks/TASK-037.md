@@ -3,16 +3,16 @@ schema: 1
 id: TASK-037
 title: 別パスの単一HTMLの保存分離と明示的な初回引き継ぎ
 kind: risk
-status: REVIEW
+status: DONE
 mode: strict
 risk: high
 owner: ローカルCodex（単独実装・進行）
 branch: local/TASK-037
 touches_paths: ["docs/ai/tasks/TASK-037.md", "docs/ai/reports/TASK-037/**", "src/app/**", "src/data/**", "src/modules/**", "tests/file-storage.test.ts", "tools/test-portable-build.mjs", "docs/product/FILE_STORAGE.md", "Personal-Finance-Planner.html"]
-verification: NOT_RUN
-runtime: PENDING
+verification: PASS
+runtime: PASS
 ci: NOT_REQUESTED
-next_action: 公式検査と独立実装レビュー
+next_action: なし
 shared:
 ---
 
@@ -64,3 +64,8 @@ shared:
 - 候補 `7563968c6acb94d76b81c65ef7f9fd2d78847732`、tree `6054d4a22e4b062eda0289b24fae83dd8cc71b9a`。Windows Edge／Chromeのportable（既存・追加）、Projectの必須検査、統制検査は実装担当がPASSを確認。独立の読み取り専用担当は試験を再実行せず、SHAと差分・証拠を照合し **CHANGES_REQUESTED**。
 - 必須1件。別タブの書込ロック待機中に総合サマリ→家計簿→総合サマリの順に移動すると、解放後に古い家計簿が描画・保存される。実装担当がEdgeで `hash=#/overview`／見出し「家計簿」／保存route `budget` を再現。判定を採用し、ロック取得時点で最新のルートを判定する修正と同じ順序の回帰試験を追加。修正後は新候補で必須検査と再レビュー。
 - 任意1件。外部要因で引き継ぎ記録そのものが壊れた場合の、既存のパス専用保存と退避エラーの別表示は見送る。規定上の容量不足／途中停止とは別で、読み込みを停止して保存を上書きしない挙動は維持する。
+
+## 完了
+
+- [実装・統合結果](../reports/TASK-037/RESULTS.md)に、試験済み最終候補 `1a1b27f9aa3f3998b0d717c1bcac08572cc310cb`、独立実装レビュー第2回 **APPROVED**、委任された画面・実JSON操作、[PR #26](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/26)の実装統合SHA `17be2c82301c8a0b95a791c71f440a8792ef89c5` と統合後の再試験を保存した。
+- Windows Edge／Chrome両方で統合後のportableがPASS。実データ・実プロファイル、公開、CI dispatchは未実施。TASK-036の試験・状態は変更なし。
