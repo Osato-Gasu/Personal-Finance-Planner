@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param()
+param([switch]$LocalBootstrap)
 
 $ErrorActionPreference = 'Stop'
 
@@ -81,14 +81,65 @@ function Assert-RelativeProjectPath([string]$Path, [string]$Name) {
     return $Path.Replace('/', [IO.Path]::DirectorySeparatorChar)
 }
 
+function Assert-CurrentBootstrap([string]$Agents, [string]$Project) {
+    # Verify the routes in the entry steps, not the wording of the heading.
+    foreach ($route in @(
+        @{ Step = '1'; Target = 'docs/ai/PROJECT.md'; Name = 'Project owner' }
+        @{ Step = '1'; Target = 'docs/product/'; Name = 'product owner' }
+        @{ Step = '2'; Target = 'docs/ai/PROJECT.md#'; Name = 'new local route' }
+        @{ Step = '3'; Target = 'docs/ai/PROJECT.md#'; Name = 'existing TASK/Shared route' }
+    )) {
+        $target = [regex]::Escape($route.Target)
+        # The two Project section links must point to different, existing headings.
+        $fragment = if ($route.Target.EndsWith('#')) { '(?<fragment>[^)]+)' } else { '' }
+        $match = [regex]::Match($Agents, ('(?m)^' + $route.Step + '\.[ \t]+[^\r\n]*\]\(' + $target + $fragment + '\)'))
+        Assert-Smoke $match.Success ('current entry omits ' + $route.Name)
+        if ($fragment) {
+            $anchor = $match.Groups['fragment'].Value
+            $headings = [regex]::Matches($Project, '(?m)^##[ \t]+([^\r\n]+)')
+            $heading = @($headings | Where-Object {
+                ($_.Groups[1].Value.ToLowerInvariant() -replace '[^\p{L}\p{N} -]' -replace ' ', '-') -ceq $anchor
+            })
+            $routeMarker = if ($route.Step -eq '2') { 'Codex' } else { 'TASK.*Shared' }
+            Assert-Smoke ($heading.Count -eq 1 -and $heading[0].Groups[1].Value -match $routeMarker) ('current entry has an invalid section for ' + $route.Name)
+        }
+    }
+    Assert-Smoke ($Agents -match '(?m)^1\. [^\r\n]*docs/ai/tasks/TASK-NNN\.md') 'current entry omits TASK ownership'
+
+    # The numbered safeguards must live together in the product invariants section.
+    # Check invariant names and the key concepts in their explanation, without
+    # requiring an exact sentence (regex escapes keep this script ASCII on 5.1).
+    $safety = [regex]::Match($Project, '(?ms)^##[ \t]+[^\r\n]*\u88FD\u54C1\u4E0D\u5909\u6761\u4EF6[^\r\n]*\r?\n(?<body>.*?)(?=^##[ \t]|\z)').Groups['body'].Value
+    foreach ($rule in @(
+        @{ Name = 'Monetary calculation and rounding'; Terms = @('\u91D1\u984D\u8A08\u7B97', '\u7AEF\u6570\u51E6\u7406') } # monetary calculations, rounding
+        @{ Name = 'Effective rule periods and sources'; Terms = @('\u9069\u7528\u671F\u9593', '\u51FA\u5178') } # effective periods, sources
+        @{ Name = 'Double counting prevention'; Terms = @('\u4E8C\u91CD\u8A08\u4E0A', '\u6B63\u672C') } # double counting, authoritative value
+        @{ Name = 'Data preservation'; Terms = @('\u7121\u640D\u5931', '\u65E2\u5B58\u30C7\u30FC\u30BF') } # losslessness, existing data
+    )) {
+        $description = [regex]::Match($safety, ('(?im)^\d+\. \*\*' + [regex]::Escape($rule.Name) + '\*\*(?<text>[^\r\n]+)')).Groups['text'].Value
+        foreach ($term in $rule.Terms) {
+            Assert-Smoke ($description -match $term) ('current product invariants omit ' + $rule.Name)
+        }
+    }
+    Assert-Smoke ($safety -match '(?m)^\d+\. [^\r\n]*\bstale\b[^\r\n]*\u5408\u8A08[^\r\n]*\u672A\u5BFE\u5FDC') 'current product invariants omit freshness, totals or unsupported conditions'
+    Assert-Smoke ($safety -match '(?m)^\d+\. [^\r\n]*XSS') 'current product invariants omit basic security'
+    Assert-Smoke ($safety -match '(?m)^\d+\. [^\r\n]*docs/product/REVIEW_POLICY\.md') 'current product invariants omit the review policy owner'
+}
+
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $lockPath = Join-Path $root 'docs/ai/SHARED_RULES.lock.yml'
-$lock = Read-Lock $lockPath
-$environmentIdentity = Get-EnvironmentIdentity
-if ($null -ne $environmentIdentity) {
-    Assert-Smoke ($environmentIdentity.Repository -ceq $lock.Repository) 'smoke target repository does not match the lock'
-    Assert-Smoke ($environmentIdentity.Version -ceq $lock.Version) 'smoke target version does not match the lock'
-    Assert-Smoke ($environmentIdentity.Commit -ceq $lock.Commit) 'smoke target commit does not match the lock'
+if ($LocalBootstrap) {
+    Assert-Smoke ($null -eq (Get-EnvironmentIdentity)) 'local bootstrap cannot be combined with SharedSync environment'
+} else {
+    # The adapter invokes this script without arguments. No env still means
+    # legacy smoke against a released lock, not the local bootstrap mode.
+    $lock = Read-Lock $lockPath
+    $environmentIdentity = Get-EnvironmentIdentity
+    if ($null -ne $environmentIdentity) {
+        Assert-Smoke ($environmentIdentity.Repository -ceq $lock.Repository) 'smoke target repository does not match the lock'
+        Assert-Smoke ($environmentIdentity.Version -ceq $lock.Version) 'smoke target version does not match the lock'
+        Assert-Smoke ($environmentIdentity.Commit -ceq $lock.Commit) 'smoke target commit does not match the lock'
+    }
 }
 
 $agentsPath = Join-Path $root 'AGENTS.md'
@@ -98,8 +149,21 @@ Assert-Smoke (Test-Path -LiteralPath $agentsPath -PathType Leaf) 'Project AGENTS
 Assert-Smoke (Test-Path -LiteralPath $projectPath -PathType Leaf) 'Project.md is missing'
 $agents = [IO.File]::ReadAllText($agentsPath)
 $project = [IO.File]::ReadAllText($projectPath)
-Assert-Smoke ($agents.Contains('Personal Finance Planner bootstrap') -and $agents.Contains('Shared')) 'Project bootstrap is not the Shared 2 bootstrap'
-Assert-Smoke ($project.Contains('monetary calculations') -and $project.Contains('effective rule periods') -and $project.Contains('double counting') -and $project.Contains('data preservation')) 'financial safety owner is incomplete'
+if (-not $LocalBootstrap -and $agents -cmatch '(?m)^# Personal Finance Planner bootstrap\r?$') {
+    Assert-Smoke ($agents.Contains('Shared')) 'Project bootstrap is not the Shared 2 bootstrap'
+    Assert-Smoke ($project.Contains('monetary calculations') -and $project.Contains('effective rule periods') -and $project.Contains('double counting') -and $project.Contains('data preservation')) 'financial safety owner is incomplete'
+} else {
+    Assert-CurrentBootstrap $agents $project
+}
+
+if ($LocalBootstrap) {
+    $validator = Join-Path $PSScriptRoot 'validate-ai-governance.ps1'
+    $hostExe = (Get-Process -Id $PID).Path
+    & $hostExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $validator -ProjectRoot $root
+    Assert-Smoke ($LASTEXITCODE -eq 0) 'canonical governance validation failed'
+    Write-Output 'Current local bootstrap smoke passed.'
+    return
+}
 
 try { $adapter = Import-PowerShellDataFile -LiteralPath $adapterPath } catch { Stop-Smoke ('Project adapter cannot be parsed: ' + $_.Exception.Message) }
 $adapterKeys = @($adapter.Keys | ForEach-Object { [string]$_ } | Sort-Object)
