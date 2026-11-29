@@ -8,7 +8,7 @@ mode: strict
 risk: high
 owner: ローカルCodex（単独実装・進行）
 branch: local/TASK-032
-touches_paths: [".github/workflows/ci.yml", "docs/ai/tasks/TASK-032.md", "docs/ai/reports/TASK-032/**"]
+touches_paths: [".github/workflows/ci.yml", "tools/test-governance-contract.ps1", "docs/ai/tasks/TASK-032.md", "docs/ai/reports/TASK-032/**"]
 verification: NOT_RUN
 runtime: NOT_REQUIRED
 ci: NOT_REQUESTED
@@ -24,6 +24,8 @@ shared:
 - **独立実装レビュー必須。** 高リスク範囲 `.github/**` を変更する。進行・実装から独立した読み取り専用の別担当が、試験済み候補SHAと証拠、Actionの参照先、Node.js 24とランナーの互換性、checkout・認証・キャッシュ・検査順序の維持を照合する。判定に影響する変更は再検証・再レビューする。
 
 ## Requirements
+
+- 追加のユーザー許可により、統制契約テストの `actions/setup-node@v4` の固定2か所だけを `v5` に更新する。存在とSHAガードの順序の検査条件は不変。両ホストで旧固定による失敗を再現した。SharedSyncハーネスは対象外。
 
 - `.github/workflows/ci.yml` のcheckoutとsetup-nodeを安定したNode.js 24対応版へ最小更新する。公式リリース・action.ymlでランナー要件、入力、認証・キャッシュ・後処理を確認する。警告抑制・環境変数による切替はしない。
 - 手動起動のみ、candidate_shaガード、checkoutの履歴と対象SHA、`contents: read`、TASK-001専用refと検査順序を維持。権限拡張、.nvmrc・npmキャッシュ指定・依存・両PowerShellのSharedSyncハーネス・製品・root HTMLの変更は行わない。
