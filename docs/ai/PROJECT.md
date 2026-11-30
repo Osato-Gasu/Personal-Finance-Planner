@@ -23,6 +23,8 @@ profiles: {"saving": {"roles": {}, "loop_on": ""}, "normal": {"roles": {}, "loop
 
 ## ローカルCodexの新規開発
 
+端末の作業ルート・開発生成物・専用資源の撤収は横断運用として共通 [DEV-01](https://github.com/Osato-Gasu/ai-dev-workflow/blob/main/RULES.md#dev-01) と [DEV-05](https://github.com/Osato-Gasu/ai-dev-workflow/blob/main/RULES.md#dev-05) の該当項目を参照する。固定されている適用版・担当・受入・承認・予約条件の変更は伴わない。
+
 **履歴の見出し。** 以下および「版の確認と再開・引継ぎ」は、移行前に旧ローカルCodex経路を固定・着手・記録した TASK にだけ適用する。現在の新規作業には適用しない。
 
 **当時の適用範囲。** TASK-023の移行後、この新しい共通規定への切替前に旧ローカルCodex経路で固定・着手・記録した作業に適用する。既存の別経路や合意済みflow・例外には遡及しない。
