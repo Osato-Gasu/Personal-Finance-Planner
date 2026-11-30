@@ -1,4 +1,5 @@
 import type { AppState, HouseholdMember } from "./state";
+import { legacyEmploymentInsuranceWageField } from "./take-home-plan";
 import type {
   CalculatedTakeHomePlan,
   TakeHomePlan,
@@ -74,7 +75,7 @@ export function resolveEffectiveTakeHomePlan(
           annualOtherTaxableSalaryYen: 0,
           bonuses: structuredClone(payroll.bonuses),
           monthlyEmploymentInsuranceWagesYen: null,
-          employmentInsuranceWageOverrideYen: null,
+          ...legacyEmploymentInsuranceWageField(null),
         },
       },
     };
