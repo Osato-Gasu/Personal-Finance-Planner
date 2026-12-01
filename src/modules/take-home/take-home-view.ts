@@ -1276,7 +1276,7 @@ export function createTakeHomeRenderer(
       );
       card.append(existing);
     }
-    layout.append(card, output);
+    layout.append(output, card);
     main.append(layout);
   };
 }

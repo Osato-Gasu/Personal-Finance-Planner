@@ -274,10 +274,14 @@ function mountApplication(
   });
 
   render = (route: RouteId): void => {
+    const focusedNavigation = root.querySelector("nav a:focus");
+    const restoreNavigation =
+      focusedNavigation?.getAttribute("href") === hashForRoute(route);
+    let activeLink: HTMLAnchorElement | undefined;
     currentRoute = route;
     root.replaceChildren();
     const shell = element(document, "div");
-    shell.className = "app-shell";
+    shell.className = "app-shell planner-workspace";
     shell.append(element(document, "h1", "暮らしと資産プランナー"));
     const navigation = element(document, "nav");
     navigation.setAttribute("aria-label", "主要画面");
@@ -286,7 +290,10 @@ function mountApplication(
       const item = element(document, "li");
       const link = element(document, "a", routeLabels[routeId]);
       link.href = hashForRoute(routeId);
-      if (routeId === route) link.setAttribute("aria-current", "page");
+      if (routeId === route) {
+        link.setAttribute("aria-current", "page");
+        activeLink = link;
+      }
       item.append(link);
       list.append(item);
     }
@@ -312,6 +319,7 @@ function mountApplication(
     } else settingsRenderer(main);
     shell.append(main);
     root.append(shell);
+    if (restoreNavigation) activeLink?.focus({ preventScroll: true });
   };
 
   const unsubscribe = store.subscribe((state) => render(state.activeRoute));
