@@ -4,7 +4,10 @@ import type {
   TakeHomePlan,
   TakeHomeResult,
 } from "./take-home-plan";
-import { createCalculatedTakeHomePlan } from "./take-home-plan";
+import {
+  createCalculatedTakeHomePlan,
+  legacyEmploymentInsuranceWageField,
+} from "./take-home-plan";
 import type { PrefectureCode } from "../rules/jp/take-home/social-insurance/rules-2026";
 import { calculateTakeHomeFromState } from "./take-home-linked-calculator";
 import { createUnavailableTakeHomeResult } from "./take-home-calculator";
@@ -378,7 +381,7 @@ function transientPlanFromPayroll(
     annualOtherTaxableSalaryYen: 0,
     bonuses: structuredClone(payrollPlan.bonuses),
     monthlyEmploymentInsuranceWagesYen: null,
-    employmentInsuranceWageOverrideYen: null,
+    ...legacyEmploymentInsuranceWageField(null),
   };
   plan.employment.oneEmployerFullYearConfirmed = true;
   plan.employment.salaryIncomeOnlyConfirmed = true;

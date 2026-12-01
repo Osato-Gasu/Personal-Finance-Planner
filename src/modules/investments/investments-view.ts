@@ -733,6 +733,5 @@ export function createInvestmentsRenderer(
     }
     main.append(official);
     idecoRenderer(main);
-    void options.browserWindow;
   };
 }

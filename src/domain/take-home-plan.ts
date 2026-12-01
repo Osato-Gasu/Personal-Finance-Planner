@@ -211,6 +211,21 @@ function nullableYen(value: unknown, field: string): number | null {
   return value;
 }
 
+// Preserve this field for saved records. Calculators do not use it.
+export function legacyEmploymentInsuranceWageField(
+  storedCompensation: Record<string, unknown> | null,
+) {
+  return {
+    employmentInsuranceWageOverrideYen:
+      storedCompensation === null
+        ? null
+        : nullableYen(
+            storedCompensation.employmentInsuranceWageOverrideYen,
+            "employmentInsuranceWageOverrideYen",
+          ),
+  };
+}
+
 export function assertIsoDate(value: string, field: string): void {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     throw new Error(`${field} must be an ISO date`);
@@ -485,10 +500,7 @@ function parseCalculatedPlan(
       annualOtherTaxableSalaryYen,
       bonuses,
       monthlyEmploymentInsuranceWagesYen,
-      employmentInsuranceWageOverrideYen: nullableYen(
-        compensation.employmentInsuranceWageOverrideYen,
-        "employmentInsuranceWageOverrideYen",
-      ),
+      ...legacyEmploymentInsuranceWageField(compensation),
     },
     employment: {
       employmentType: "employee",
@@ -614,7 +626,7 @@ export function createCalculatedTakeHomePlan(options: {
       annualOtherTaxableSalaryYen: 0,
       bonuses: [],
       monthlyEmploymentInsuranceWagesYen: null,
-      employmentInsuranceWageOverrideYen: null,
+      ...legacyEmploymentInsuranceWageField(null),
     },
     employment: {
       employmentType: "employee",
