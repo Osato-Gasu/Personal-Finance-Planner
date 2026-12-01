@@ -3,7 +3,7 @@ schema: 1
 id: TASK-049
 title: minimatch の解決更新と lint の互換維持
 kind: chore
-status: REVIEW
+status: DONE
 mode: strict
 risk: high
 owner: ローカルCodex（初回実装・試験）
@@ -12,7 +12,7 @@ touches_paths: ["package-lock.json", "src/domain/take-home-current-context.ts", 
 verification: PASS
 runtime: PASS
 ci: NOT_REQUESTED
-next_action: 許可済み通常PRのヘッド・必須ゲートを照合して統合し、Mainと試験済み製品の同一性を確認する
+next_action: なし
 shared:
 ---
 
@@ -72,3 +72,9 @@ shared:
 - Windows Edge 158.0.4370.45 で正式 `npm run test:portable` の実終了コード **0**。6ルート、通信・console・page errorは各0。試験ログの SHA-256 は `8465384f161910b876ffc4f5905398ffe1cc24a78e810a6d0d00491659db0eb9`、終了コード原本の SHA-256 は `9fb15320ebd2cbe4060aee178a43de17ce3198a4d86a5c71c20ec62513b75377`。初回4件の exit 1 と終了コード未確認の再試験4件は履歴のまま。別の正式合格で不足を充足し、合成比較と独立レビューは同一候補の既存判定を再利用。
 - Project Main は基準のまま。固定適用版と、再開時点で変更なしの共通最新読取版について、各同一コミットの AGENTS.md と RULES.md を再照合。手動CIは対象外で `NOT_REQUESTED`。Main の適用ruleset・branch protectionに必須チェック指定はなく、既存CIは通常push／PRで起動しない。通常起動枠・本人試用・実データは使用しない。
 - 通常PRには試験済み候補の無改変コミットと、本記録のみの追記コミットを載せる。候補から記録のみが変わり、製品・依存・ハーネス・実機証拠の対象は同一のため再実装・再試験・再レビューはしない。
+
+## 完了・統合後確認
+
+- [実装PR #45](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/45) を通常マージ。実装統合SHAは `5543efe3a2e7fa63492957e931602fa6a1ed1df2`。両親は基準Main `3b9bb56402ccd13973bd590a83660a768e83390e` と検査済みPRヘッド `29e83e974b443c5739eb5a022b9e8899a1510fc2`。GitHub Mainから取得した統合treeはPRヘッドと同一。
+- 統合版と試験済み候補 `1d5760d81a88ef3bb4c7c74a38d3a4500b6e676d` の差分は本記録のみ。ルートHTMLのGit blobはともに `a633e5bcb1404225c1e2cf5e943aa730358a3473`。統合差分の `git diff --check` は合格。候補の全610テスト・独立レビュー・ノートPC正式 portable exit 0を、製品差分ゼロにより再利用。
+- 手動CI未実施。通常プロファイル起動・実データ操作・本人試用は本TASKの確認に含めない。完了記録は文書だけの追記として通常PRで反映し、CIや製品試験は再起動しない。
