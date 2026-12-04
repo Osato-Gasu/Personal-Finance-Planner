@@ -170,6 +170,9 @@ export function createLifePlanRenderer(
   return (container) => {
     const { document, store } = options;
     const state = store.getState();
+    const comparison = node(document, "div");
+    comparison.className = "life-plan-comparison";
+    const controls = node(document, "div");
     const status = node(document, "p");
     status.className = "operation-status";
     status.dataset.testid = "life-plan-operation-status";
@@ -191,7 +194,7 @@ export function createLifePlanRenderer(
       "金融資産合計は年末現預金・NISA・iDeCoだけを含み、負債を含む純資産ではありません。",
     ].forEach((text) => disclosureList.append(node(document, "li", text)));
     disclosure.append(disclosureList);
-    container.append(disclosure);
+    controls.append(disclosure);
 
     const settings = node(document, "section");
     settings.append(node(document, "h3", "投影設定"));
@@ -262,7 +265,7 @@ export function createLifePlanRenderer(
       })();
     });
     settings.append(settingsForm);
-    container.append(settings);
+    controls.append(settings);
 
     const eventsSection = node(document, "section");
     eventsSection.append(node(document, "h3", "ライフイベント"));
@@ -404,10 +407,11 @@ export function createLifePlanRenderer(
     if (state.lifePlan.events.length === 0)
       eventList.append(node(document, "p", "登録済みイベントはありません。"));
     eventsSection.append(eventList);
-    container.append(eventsSection);
+    controls.append(eventsSection);
 
     const resultSection = node(document, "section");
     resultSection.dataset.testid = "life-plan-result";
+    resultSection.dataset.wideFirst = "";
     resultSection.append(node(document, "h3", "年間金融資産"));
     try {
       const assets = selectLifePlanAssets(state);
@@ -578,6 +582,7 @@ export function createLifePlanRenderer(
         true,
       );
     }
-    container.append(resultSection, status);
+    comparison.append(controls, resultSection);
+    container.append(comparison, status);
   };
 }

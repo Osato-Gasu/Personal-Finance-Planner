@@ -216,6 +216,24 @@ function mountApplication(
   const store = new Store(initialState, repository, getNow, gate);
   const router = new HashRouter(createBrowserHashEnvironment(browserWindow));
   const getReferenceDate = options.getReferenceDate ?? localIsoDate;
+  const wideLayout = browserWindow.matchMedia("screen and (min-width: 74rem)");
+  const syncPanelOrder = (): void => {
+    for (const layout of root.querySelectorAll(
+      ".take-home-layout, .overview-start, .life-plan-comparison",
+    )) {
+      const [first, second] = layout.children;
+      if (
+        !first ||
+        !second ||
+        first.hasAttribute("data-wide-first") === wideLayout.matches
+      ) {
+        continue;
+      }
+      // Move the other panel when focus is inside the panel about to become first.
+      if (second.contains(document.activeElement)) layout.append(first);
+      else layout.prepend(second);
+    }
+  };
   let currentRoute = initialState.activeRoute;
   let render: (route: RouteId) => void = () => undefined;
   const budgetRenderer = createBudgetRenderer({
@@ -302,12 +320,11 @@ function mountApplication(
     const main = element(document, "main");
     main.append(element(document, "h2", routeLabels[route]));
     if (route === "overview") {
-      overviewRenderer(main);
       const lifePlan = element(document, "section");
-      lifePlan.className = "embedded-life-plan";
+      lifePlan.className = "dashboard-card embedded-life-plan";
       lifePlan.append(element(document, "h3", "将来資産シミュレーション"));
       lifePlanRenderer(lifePlan);
-      main.append(lifePlan);
+      overviewRenderer(main, lifePlan);
     } else if (route === "payroll") {
       payrollRenderer(main);
     } else if (route === "budget") {
@@ -319,6 +336,7 @@ function mountApplication(
     } else settingsRenderer(main);
     shell.append(main);
     root.append(shell);
+    syncPanelOrder();
     if (restoreNavigation) activeLink?.focus({ preventScroll: true });
   };
 
@@ -354,7 +372,9 @@ function mountApplication(
   const stopRouter = router.start(() => {
     void navigate();
   });
+  wideLayout.addEventListener("change", syncPanelOrder);
   return () => {
+    wideLayout.removeEventListener("change", syncPanelOrder);
     unsubscribe();
     stopRouter();
   };

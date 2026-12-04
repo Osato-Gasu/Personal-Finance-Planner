@@ -299,6 +299,9 @@ export function createIdecoRenderer(
       card.className = "entity-card ideco-card";
       card.dataset.memberId = member.id;
       card.append(node(document, "h4", `${member.displayName}のiDeCo計画`));
+      const layout = node(document, "div");
+      layout.className = "investment-plan-layout";
+      const conditions = node(document, "div");
       const form = node(document, "div");
       form.className = "form-grid ideco-form";
       form.dataset.area = "input";
@@ -541,7 +544,7 @@ export function createIdecoRenderer(
       );
       timing.append(timingSelect);
       form.append(timing);
-      card.append(form);
+      conditions.append(form);
 
       const snapshots = node(document, "section");
       snapshots.append(node(document, "h5", "税年の実払込スナップショット"));
@@ -618,7 +621,7 @@ export function createIdecoRenderer(
         }),
       );
       snapshots.append(addSnapshot);
-      card.append(snapshots);
+      conditions.append(snapshots);
 
       const memberScenarios = state.investmentScenarios.filter(
         (scenario) => scenario.memberId === member.id,
@@ -671,7 +674,7 @@ export function createIdecoRenderer(
               }),
           ),
         );
-      card.append(scenarioSection);
+      conditions.append(scenarioSection);
       const referenceDate = options.getReferenceDate();
       const result = calculateIdecoPlan(plan, selectedScenario, member, {
         taxYear: Number(referenceDate.slice(0, 4)),
@@ -692,9 +695,11 @@ export function createIdecoRenderer(
             referenceDate,
           ).incomeTaxBenefitFromIdecoYen
         : null;
-      card.append(
+      layout.append(
+        conditions,
         resultView(document, result, incomeTaxBenefit, referenceDate),
       );
+      card.append(layout);
       const actions = node(document, "div");
       actions.className = "button-row";
       const toggle = node(

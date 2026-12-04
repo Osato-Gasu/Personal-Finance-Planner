@@ -1251,6 +1251,7 @@ section + section {
 
 .dashboard-card,
 main > section,
+.overview-breakdown > section,
 .entity-card {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -1383,6 +1384,59 @@ select {
 
   .planner-workspace > nav ul {
     flex-direction: column;
+  }
+}
+
+.planner-workspace .overview-primary {
+  background: #e6f4f0;
+  border-block-start: 3px solid #438a81;
+  grid-column: 1 / -1;
+}
+
+.planner-workspace .overview-primary strong {
+  font-size: clamp(1.5rem, 3vw, 2.35rem);
+  white-space: nowrap;
+}
+
+.overview-layout,
+.life-plan-comparison > section,
+.investment-plan-layout > section {
+  margin-block-start: 1.25rem;
+}
+
+.overview-breakdown > section > h3 {
+  color: #15345f;
+  margin-top: 0;
+}
+
+@media screen and (min-width: 74rem) {
+  .planner-workspace .take-home-layout,
+  .overview-layout,
+  .investment-plan-layout {
+    align-items: start;
+    display: grid;
+    gap: 1.25rem;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .overview-layout > *,
+  .investment-plan-layout > * {
+    min-width: 0;
+  }
+
+  .take-home-layout > section,
+  .overview-layout > .embedded-life-plan,
+  .life-plan-comparison > section,
+  .investment-plan-layout > section {
+    margin-block-start: 0;
+  }
+
+  .take-home-layout > section {
+    margin-block-end: 0;
+  }
+
+  .life-plan-comparison > div {
+    margin-block-start: 1.25rem;
   }
 }
 
