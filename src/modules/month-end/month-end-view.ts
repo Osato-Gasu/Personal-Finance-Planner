@@ -209,6 +209,7 @@ export function createMonthEndRenderer({
       for (const [key, label] of actualFields)
         editing.append(field(label, values[key]));
       const loans = make("div");
+      loans.className = "month-end-loans";
       const reuse = make("select");
       reuse.setAttribute("aria-label", "過去の確定版にある借入をIDで選択");
       const newDebt = (id: string, name = "") => {
@@ -236,6 +237,7 @@ export function createMonthEndRenderer({
         }
         for (const debt of values.debts) {
           const group = make("fieldset");
+          group.className = "month-end-loan";
           group.append(make("legend", `借入 [${debt.id}]`));
           const label = make("label", "借入先名");
           const name = make("input");

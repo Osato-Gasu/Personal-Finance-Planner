@@ -2660,6 +2660,33 @@ try {
     overviewViewport.scroll <= overviewViewport.client,
     JSON.stringify(overviewViewport),
   );
+  await page.getByRole("button", { name: "借入を追加", exact: true }).click();
+  const addedLoan = page.getByRole("group", { name: /^借入 \[/u });
+  for (const width of [360, 375]) {
+    await page.setViewportSize({ width, height: 800 });
+    const viewport = await addedLoan.evaluate((loan) => {
+      const { clientWidth, scrollWidth } = loan.ownerDocument.documentElement;
+      const overflow = [...loan.querySelectorAll("legend, input, fieldset")]
+        .filter((node) => {
+          const { left, right } = node.getBoundingClientRect();
+          return left < 0 || right > clientWidth;
+        })
+        .map((node) => node.tagName);
+      return { clientWidth, scrollWidth, overflow };
+    });
+    assert.equal(viewport.clientWidth, width);
+    assert.ok(
+      viewport.scrollWidth <= width && viewport.overflow.length === 0,
+      `Added month-end loan overflows: ${JSON.stringify(viewport)}`,
+    );
+    console.log(
+      `Added month-end loan fits: viewport=${width}px, document=${viewport.scrollWidth}px`,
+    );
+  }
+  await addedLoan
+    .getByRole("button", { name: "この借入を下書きから外す" })
+    .click();
+  await page.setViewportSize({ width: 360, height: 800 });
   await page.getByRole("link", { name: "家計簿", exact: true }).focus();
   assert.equal(
     await page

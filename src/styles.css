@@ -1307,3 +1307,29 @@ select {
 .month-end-editor select {
   max-inline-size: 100%;
 }
+
+.month-end-loans {
+  flex: 0 1 100%;
+  min-inline-size: 0;
+}
+
+.month-end-loan > legend {
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
+.month-end-loan fieldset,
+.month-end-loan label {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.month-end-loan label {
+  flex-wrap: wrap;
+}
+
+.month-end-loan input {
+  min-inline-size: 0;
+}
