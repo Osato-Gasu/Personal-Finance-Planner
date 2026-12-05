@@ -306,7 +306,7 @@ function resultTable(document: Document, result: TakeHomeResult): HTMLElement {
 
 export function createTakeHomeRenderer(
   options: Options,
-): (main: HTMLElement) => void {
+): (main: HTMLElement, openAdvancedPlanIds?: ReadonlySet<string>) => void {
   const { document, store } = options;
   let lastError: string | null = null;
   let transientEmployerPrefecture: PrefectureCode | null = null;
@@ -334,7 +334,7 @@ export function createTakeHomeRenderer(
     dispatch({ type: "update-take-home-plan", planId: plan.id, plan: draft });
   }
 
-  return (main: HTMLElement): void => {
+  return (main, openAdvancedPlanIds): void => {
     const state = store.getState();
     if (lastError) {
       const error = node(document, "p", `保存できませんでした: ${lastError}`);
@@ -666,6 +666,8 @@ export function createTakeHomeRenderer(
       }
       const advanced = node(document, "details");
       advanced.className = "take-home-details";
+      advanced.dataset.takeHomeAdvancedPlanId = plan.id;
+      advanced.open = openAdvancedPlanIds?.has(plan.id) ?? false;
       advanced.append(
         node(document, "summary", "詳細計算設定（保存済みの値・例外設定）"),
       );
