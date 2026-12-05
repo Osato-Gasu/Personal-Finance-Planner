@@ -319,7 +319,12 @@ export function createSettingsRenderer(
         node(
           options.document,
           "p",
-          `確認: schema ${String(prepared.preview.schemaVersion)} / ${prepared.preview.members.map((member) => member.displayName).join("、")}`,
+          `確認: schema ${String(prepared.preview.schemaVersion)} / ${prepared.preview.members.map((member) => member.displayName).join("、")} / 月末実績 ${String(prepared.preview.monthEnds?.length ?? 0)}か月`,
+        ),
+        node(
+          options.document,
+          "p",
+          "復元すると現在の保存をすべて置き換えます。履歴はマージしません。",
         ),
       );
       const confirm = node(options.document, "button", "確認して復元");

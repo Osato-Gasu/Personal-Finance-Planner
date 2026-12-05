@@ -7,6 +7,8 @@ import {
 import { Store } from "./store";
 import { createInitialState, type RouteId } from "../domain/state";
 import { StorageRepository } from "../data/storage-repository";
+import { MonthEndStorage } from "../data/month-end-storage";
+import { createMonthEndRenderer } from "../modules/month-end/month-end-view";
 import {
   FileStorage,
   fileLocation,
@@ -35,6 +37,10 @@ const routeLabels: Record<RouteId, string> = {
   investments: "NISA + iDeCo",
   settings: "設定",
 };
+
+function portableMonthEndVerified(): boolean {
+  return false;
+}
 
 function element<K extends keyof HTMLElementTagNameMap>(
   document: Document,
@@ -96,11 +102,19 @@ export function startApp(
         browserWindow.location.protocol === "file:"
           ? new FileStorage(storage, href)
           : null;
-      const repository = new StorageRepository(file ?? storage);
       const gate = file
         ? fileWriteGate(browserWindow.navigator.locks)
         : undefined;
-      const offers = skipLegacy ? [] : (file?.legacyOffers() ?? []);
+      const persistence = new MonthEndStorage(
+        storage,
+        file ?? storage,
+        browserWindow.navigator.locks,
+        file?.key,
+      );
+      const offers =
+        skipLegacy || persistence.revision() !== null
+          ? []
+          : (file?.legacyOffers() ?? []);
       if (file && gate && offers.length > 0) {
         const shell = element(document, "div");
         shell.className = "app-shell";
@@ -147,7 +161,11 @@ export function startApp(
             source.disabled =
               true;
           report("退避JSONを検証して引き継いでいます。");
-          void gate(() => file.inherit(offer, repository)).then(
+          void gate(() => {
+            if (storage.getItem(persistence.key) !== null)
+              throw new Error("別のタブで保存済みです。再読込してください。");
+            file.inherit(offer, new StorageRepository(file));
+          }).then(
             () => mount(),
             (error: unknown) => {
               report(
@@ -171,6 +189,15 @@ export function startApp(
         root.replaceChildren(shell);
         return;
       }
+      // Keep month-end persistence unavailable in the portable build until
+      // the designated Edge/file:// two-tab and old-writer checks pass.
+      const useNewStorage = !file || portableMonthEndVerified();
+      const monthEndWritable = useNewStorage && !!browserWindow.navigator.locks;
+      const repository = new StorageRepository(
+        file && !useNewStorage ? file : persistence,
+        undefined,
+        monthEndWritable,
+      );
       const initialState = repository.load() ?? createInitialState();
       stop = mountApplication(
         browserWindow,
@@ -179,8 +206,9 @@ export function startApp(
         options,
         repository,
         initialState,
-        gate,
+        useNewStorage ? persistence.write : gate,
         file,
+        monthEndWritable,
       );
     } catch (error) {
       const shell = element(document, "div");
@@ -211,9 +239,17 @@ function mountApplication(
   initialState: ReturnType<typeof createInitialState>,
   gate: WriteGate | undefined,
   file: FileStorage | null,
+  monthEndWritable: boolean,
 ): () => void {
   const getNow = options.getNow ?? (() => new Date().toISOString());
   const store = new Store(initialState, repository, getNow, gate);
+  const monthEndRenderer = createMonthEndRenderer({
+    document,
+    store,
+    now: getNow,
+    createId: options.createId ?? defaultIdFactory(browserWindow),
+    writable: monthEndWritable,
+  });
   const router = new HashRouter(createBrowserHashEnvironment(browserWindow));
   const getReferenceDate = options.getReferenceDate ?? localIsoDate;
   let currentRoute = initialState.activeRoute;
@@ -301,6 +337,10 @@ function mountApplication(
       lifePlan.append(element(document, "h3", "将来資産シミュレーション"));
       lifePlanRenderer(lifePlan);
       main.append(lifePlan);
+      const monthEnd = element(document, "section");
+      monthEnd.append(element(document, "h3", "月末実績"));
+      monthEndRenderer(monthEnd);
+      main.append(monthEnd);
     } else if (route === "payroll") {
       payrollRenderer(main);
     } else if (route === "budget") {
