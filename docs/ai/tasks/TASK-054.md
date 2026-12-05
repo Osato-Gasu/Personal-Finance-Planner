@@ -10,7 +10,7 @@ owner:
 branch: work/TASK-054
 touches_paths: ["src/app/**","src/modules/take-home/**","src/modules/payroll/**","src/**","tests/**","tools/test-portable-build.mjs","Personal-Finance-Planner.html","docs/ai/tasks/TASK-054.md"]
 verification: NOT_RUN
-runtime: NOT_RUN
+runtime: PENDING
 ci: NOT_REQUESTED
 next_action: "本人の明示GO後に運航側が054の担当を手配。055/056は順番待ち"
 shared:
