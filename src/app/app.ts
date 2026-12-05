@@ -21,6 +21,7 @@ import { createTakeHomeRenderer } from "../modules/take-home/take-home-view";
 import { createPayrollRenderer } from "../modules/payroll/payroll-view";
 import { createInvestmentsRenderer } from "../modules/investments/investments-view";
 import { createOverviewRenderer } from "../modules/overview/overview-view";
+import { renderRepaymentView } from "../modules/overview/repayment-view";
 import { createLifePlanRenderer } from "../modules/life-plan/life-plan-view";
 import {
   createSettingsRenderer,
@@ -371,6 +372,7 @@ function mountApplication(
     }
   };
   let currentRoute = initialState.activeRoute;
+  let openRepayment = (): void => undefined;
   let render: (route: RouteId) => void = () => undefined;
   const budgetRenderer = createBudgetRenderer({
     browserWindow,
@@ -407,6 +409,7 @@ function mountApplication(
     document,
     store,
     getReferenceDate,
+    openRepayment: () => openRepayment(),
   });
   const lifePlanRenderer = createLifePlanRenderer({
     document,
@@ -457,6 +460,15 @@ function mountApplication(
     const main = element(document, "main");
     main.append(element(document, "h2", routeLabels[route]));
     if (route === "overview") {
+      openRepayment = () => {
+        main.replaceChildren(element(document, "h2", "返済計画"));
+        renderRepaymentView(main, store.getState(), () => {
+          render("overview");
+          root
+            .querySelector<HTMLAnchorElement>("[data-repayment-entry]")
+            ?.focus();
+        });
+      };
       const lifePlan = element(document, "section");
       lifePlan.className = "dashboard-card embedded-life-plan";
       lifePlan.append(element(document, "h3", "将来資産シミュレーション"));

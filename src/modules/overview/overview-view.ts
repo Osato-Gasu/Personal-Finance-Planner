@@ -12,6 +12,7 @@ interface Options {
   document: Document;
   store: Store;
   getReferenceDate: () => string;
+  openRepayment: () => void;
 }
 
 function node<K extends keyof HTMLElementTagNameMap>(
@@ -358,6 +359,19 @@ export function createOverviewRenderer(
         item.append(link, node(options.document, "span", status));
         steps.append(item);
       });
+      const repayment = node(options.document, "li");
+      const open = node(options.document, "a", "返済計画");
+      open.href = "#/overview";
+      open.dataset.repaymentEntry = "";
+      open.addEventListener("click", (event) => {
+        event.preventDefault();
+        options.openRepayment();
+      });
+      repayment.append(
+        open,
+        node(options.document, "span", "生活費後の余りから試算"),
+      );
+      steps.append(repayment);
       pipeline.append(steps);
       if (activePayroll.length > 0) {
         try {
