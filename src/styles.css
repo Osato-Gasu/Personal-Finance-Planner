@@ -1412,7 +1412,8 @@ select {
     grid-template-columns: 12.5rem minmax(0, 1fr);
   }
 
-  .planner-workspace > h1 {
+  .planner-workspace > h1,
+  .planner-workspace > .legacy-change-warning {
     grid-column: 1 / -1;
   }
 

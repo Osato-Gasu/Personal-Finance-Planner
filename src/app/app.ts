@@ -233,6 +233,7 @@ function mountApplication(
   const download =
     options.downloadBackup ?? browserDownload(browserWindow, document);
   const legacyWarning = element(document, "section");
+  legacyWarning.className = "legacy-change-warning";
   legacyWarning.hidden = true;
   const renderLegacyWarning = (): void => {
     const change = persistence.legacyChange();
