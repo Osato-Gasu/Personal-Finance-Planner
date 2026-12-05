@@ -4,6 +4,7 @@ id: TASK-050
 title: 全6タブの画面刷新
 kind: feature
 status: BLOCKED
+mode: strict
 risk: high
 owner: 現セッション（初回実装・自動試験）
 branch: work/TASK-050
