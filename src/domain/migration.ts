@@ -43,6 +43,11 @@ function uniqueId(preferred: string, used: Set<string>): string {
 export function migrateToCurrentState(value: unknown): AppState {
   if (!isRecord(value)) throw new Error("state must be an object");
   if (value.schemaVersion === SCHEMA_VERSION) return parseAppState(value);
+  if (
+    Object.hasOwn(value, "monthEnds") &&
+    (!Array.isArray(value.monthEnds) || value.monthEnds.length !== 0)
+  )
+    throw new Error("旧形式に月末実績を含めることはできません。");
   if (value.schemaVersion === 9)
     return migrateV9(parseSchemaVersion9AppState(value));
   if (value.schemaVersion === 8)
@@ -293,6 +298,7 @@ export function migrateV9(previous: SchemaVersion9AppState): AppState {
   const migrated: AppState = {
     ...structuredClone(previous),
     schemaVersion: 10,
+    monthEnds: [],
     payrollPlans: previous.payrollPlans.map((plan) => ({
       ...structuredClone(plan),
       commutingAllowanceMode: "legacy-monthly",

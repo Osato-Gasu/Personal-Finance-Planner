@@ -110,18 +110,27 @@ function statusList(document: Document, result: OverviewResult): HTMLElement {
 function renderOverview(
   document: Document,
   result: OverviewResult,
+  pipeline: HTMLElement,
+  lifePlan: HTMLElement,
 ): DocumentFragment {
   const fragment = document.createDocumentFragment();
   const intro = node(document, "p", `基準年月: ${result.referenceMonth}`);
   intro.dataset.testid = "overview-reference-month";
-  fragment.append(intro);
-
   const household = node(document, "section");
+  household.className = "dashboard-card";
   household.dataset.testid = "overview-household";
-  household.append(node(document, "h3", "世帯サマリー"));
+  household.dataset.wideFirst = "";
+  household.append(intro, node(document, "h3", "世帯サマリー"));
   const grid = node(document, "div");
   grid.className = "summary-grid";
+  const remaining = card(
+    document,
+    "投資差引後",
+    result.household.afterInvestmentYen,
+  );
+  remaining.classList.add("overview-primary");
   grid.append(
+    remaining,
     card(document, "月間総支給", result.household.grossMonthlyYen),
     card(document, "月間手取り", result.household.takeHomeMonthlyYen),
     card(document, "月間生活費", result.household.livingExpenseMonthlyYen),
@@ -129,14 +138,19 @@ function renderOverview(
     card(document, "月間NISA拠出", result.household.nisaContributionYen),
     card(document, "月間iDeCo掛金", result.household.idecoContributionYen),
     card(document, "月間投資額", result.household.investmentContributionYen),
-    card(document, "投資差引後", result.household.afterInvestmentYen),
     card(document, "想定元本", result.household.projectedPrincipalYen),
     card(document, "想定残高", result.household.projectedBalanceYen),
     card(document, "想定運用益", result.household.projectedGainYen),
     card(document, "実質価値", result.household.realValueYen),
   );
   household.append(grid);
-  fragment.append(household);
+  const start = node(document, "div");
+  start.className = "overview-start";
+  start.append(pipeline, household);
+  fragment.append(start);
+
+  const breakdown = node(document, "div");
+  breakdown.className = "overview-breakdown";
 
   const details = node(document, "section");
   details.append(node(document, "h3", "人物別サマリー"));
@@ -163,7 +177,7 @@ function renderOverview(
   table.append(caption, head, body);
   wrapper.append(table);
   details.append(wrapper);
-  fragment.append(details, statusList(document, result));
+  breakdown.append(details, statusList(document, result));
 
   const assets = node(document, "section");
   assets.append(node(document, "h3", "人物別資産形成"));
@@ -216,7 +230,7 @@ function renderOverview(
   assetTable.append(assetHead, assetBody);
   assetWrapper.append(assetTable);
   assets.append(assetWrapper);
-  fragment.append(assets);
+  breakdown.append(assets);
 
   const remediation = node(document, "p");
   remediation.className = "overview-remediation";
@@ -234,7 +248,7 @@ function renderOverview(
     link.setAttribute("aria-label", ariaLabel ?? label ?? "入力画面へ");
     remediation.append(link);
   });
-  fragment.append(remediation);
+  breakdown.append(remediation);
 
   const warnings = node(document, "section");
   warnings.dataset.testid = "overview-warnings";
@@ -250,7 +264,7 @@ function renderOverview(
     });
     warnings.append(list);
   }
-  fragment.append(warnings);
+  breakdown.append(warnings);
 
   const evidence = node(document, "section");
   evidence.dataset.testid = "overview-rules";
@@ -286,20 +300,25 @@ function renderOverview(
       evidence.append(article);
     }
   }
-  fragment.append(evidence);
+  breakdown.append(evidence);
+
+  const layout = node(document, "div");
+  layout.className = "overview-layout";
+  layout.append(breakdown, lifePlan);
+  fragment.append(layout);
   return fragment;
 }
 
 export function createOverviewRenderer(
   options: Options,
-): (container: HTMLElement) => void {
-  return (container) => {
+): (container: HTMLElement, lifePlan: HTMLElement) => void {
+  return (container, lifePlan) => {
     try {
       const state = options.store.getState();
       const referenceDate = options.getReferenceDate();
       const result = selectOverview(state, referenceDate);
       const pipeline = node(options.document, "section");
-      pipeline.className = "pipeline-overview";
+      pipeline.className = "dashboard-card pipeline-overview";
       pipeline.append(node(options.document, "h3", "お金の流れ"));
       const steps = node(options.document, "ol");
       steps.className = "pipeline-steps";
@@ -408,7 +427,9 @@ export function createOverviewRenderer(
           );
         }
       }
-      container.append(pipeline, renderOverview(options.document, result));
+      container.append(
+        renderOverview(options.document, result, pipeline, lifePlan),
+      );
     } catch (error) {
       const alert = node(
         options.document,
@@ -416,7 +437,7 @@ export function createOverviewRenderer(
         `統合サマリーを表示できません。${error instanceof Error ? ` ${error.message}` : ""}`,
       );
       alert.setAttribute("role", "alert");
-      container.append(alert);
+      container.append(alert, lifePlan);
     }
   };
 }

@@ -17,6 +17,7 @@ export interface StorageLike {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
   removeItem(key: string): void;
+  revision?(): string | null;
 }
 
 export interface PreparedImport {
@@ -56,10 +57,12 @@ function assertImportEnvelope(value: unknown): void {
 export class StorageRepository {
   readonly #storage: StorageLike;
   readonly #migrationHook: MigrationHook;
+  readonly #previews = new WeakMap<PreparedImport, string | null>();
 
   constructor(
     storage: StorageLike,
     migrationHook: MigrationHook = (value) => value,
+    private readonly allowMonthEndRestore = true,
   ) {
     this.#storage = storage;
     this.#migrationHook = migrationHook;
@@ -125,6 +128,12 @@ export class StorageRepository {
 
   save(state: AppState): void {
     validateAppState(state);
+    if (
+      (state.monthEnds?.length ?? 0) > 0 &&
+      new TextEncoder().encode(JSON.stringify(state, null, 2)).byteLength >
+        MAX_IMPORT_BYTES
+    )
+      throw new Error("復元可能なバックアップの容量上限を超えています。");
     this.#setAtomically(STORAGE_KEY, JSON.stringify(state));
   }
 
@@ -145,14 +154,31 @@ export class StorageRepository {
         ? bytes
         : new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     const state = this.#parseAndValidate(serialized);
-    return Object.freeze({
+    const prepared = Object.freeze({
       preview: Object.freeze(cloneState(state)),
       serialized: JSON.stringify(state),
     });
+    if (this.#storage.revision)
+      this.#previews.set(prepared, this.#storage.revision());
+    return prepared;
   }
 
   commitImport(prepared: PreparedImport): AppState {
     const state = this.#parseAndValidate(prepared.serialized);
+    if (
+      this.#storage.revision &&
+      (!this.#previews.has(prepared) ||
+        this.#previews.get(prepared) !== this.#storage.revision())
+    )
+      throw new Error(
+        "プレビュー後に保存が変更されました。選び直してください。",
+      );
+    if (
+      !this.allowMonthEndRestore &&
+      ((state.monthEnds?.length ?? 0) > 0 ||
+        (this.load()?.monthEnds?.length ?? 0) > 0)
+    )
+      throw new Error("この環境では月末実績を含む保存を復元できません。");
     this.save(state);
     return cloneState(state);
   }

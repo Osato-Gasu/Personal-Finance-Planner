@@ -32,6 +32,7 @@ describe("schema v6 backup metadata", () => {
     Reflect.deleteProperty(oldState, "payrollPlans");
     Reflect.deleteProperty(oldState, "takeHomeCompensationBindings");
     Reflect.deleteProperty(oldState, "budgetIncomePolicies");
+    Reflect.deleteProperty(oldState, "monthEnds");
     const v5 = { ...oldState, schemaVersion: 5 };
     const before = JSON.stringify(v5);
     const migrated = migrateToCurrentState(v5);
@@ -42,9 +43,11 @@ describe("schema v6 backup metadata", () => {
       payrollPlans,
       takeHomeCompensationBindings,
       budgetIncomePolicies,
+      monthEnds,
       ...domain
     } = migrated;
     expect(domain).toEqual({ ...v5, schemaVersion: 10 });
+    expect(monthEnds).toEqual([]);
     expect(payrollPlans).toEqual([]);
     expect(takeHomeCompensationBindings).toEqual([]);
     expect(budgetIncomePolicies).toEqual([]);
