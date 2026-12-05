@@ -32,7 +32,7 @@ export function repaymentNisaBalances(
     (plan) => plan.active && plan.memberId === memberId,
   );
   const plan = plans.length === 1 ? plans[0] : undefined;
-  if (!member || !plan || plan.startMonth !== months[0]?.month) return balances;
+  if (!member || !plan || months.length === 0) return balances;
   const scenario = state.investmentScenarios.find(
     (item) => item.id === plan.activeScenarioId && item.memberId === memberId,
   );
@@ -46,7 +46,10 @@ export function repaymentNisaBalances(
     evaluation.points.map((point) => [point.month, point.balanceYen]),
   );
   for (const { month, nisa } of months) {
-    if (nisaContributionForMonth(plan, month).amountYen !== nisa) break;
+    const contribution = nisaContributionForMonth(plan, month);
+    // A mismatch also invalidates every later balance on this projection path.
+    if (contribution.amountYen !== nisa) break;
+    if (contribution.period === "before-start") continue;
     const balance = points.get(month);
     if (balance === undefined) break;
     balances.set(month, balance);

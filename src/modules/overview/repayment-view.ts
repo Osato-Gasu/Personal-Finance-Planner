@@ -21,6 +21,28 @@ const cashFields = [
 const yen = (amount: bigint | number | null) =>
   amount === null ? "未計算" : amount.toLocaleString("ja-JP") + "円";
 
+function assertSameStartingLoans(
+  base: RepaymentPlan["loans"],
+  comparison: RepaymentPlan["loans"],
+) {
+  if (base.length !== comparison.length)
+    throw new Error("比較できません。両案で借入先の件数をそろえてください。");
+  const fields = [
+    ["name", "借入先名"],
+    ["principal", "開始元本"],
+    ["confirmedInterest", "確定未払利息"],
+    ["accruedInterest", "経過利息"],
+  ] as const;
+  for (const [index, loan] of base.entries()) {
+    const other = requireValue(comparison[index]);
+    for (const [key, label] of fields)
+      if (loan[key] !== other[key])
+        throw new Error(
+          `比較できません。借入先 ${String(index + 1)} の${label}を両案で同じにしてください。`,
+        );
+  }
+}
+
 function requireValue<T>(value: T | null | undefined): T {
   if (value == null)
     throw new Error("試算の入力欄または表示項目が見つかりません。");
@@ -106,6 +128,12 @@ export function renderRepaymentView(
   );
   const common = el("fieldset");
   common.append(el("legend", "両案の開始条件"));
+  common.append(
+    el(
+      "p",
+      "比較する場合は、両案で借入先の順番・名前、開始元本、開始時の利息をそろえてください。",
+    ),
+  );
   const person = select(common, "対象人物");
   option(person, "", "家計・NISAを参照しない");
   for (const member of state.members.filter((item) => item.active))
@@ -384,9 +412,13 @@ export function renderRepaymentView(
   const run = button("月別に試算する", () => {
     invalidate();
     try {
-      const baseline = simulateRepayment(read(base));
+      const baseInput = read(base);
+      const comparisonInput = comparison ? read(comparison) : null;
+      if (comparisonInput)
+        assertSameStartingLoans(baseInput.loans, comparisonInput.loans);
+      const baseline = simulateRepayment(baseInput);
       const plans = [baseline];
-      if (comparison) plans.push(simulateRepayment(read(comparison)));
+      if (comparisonInput) plans.push(simulateRepayment(comparisonInput));
       const balances = plans.map((plan) =>
         repaymentNisaBalances(state, person.value, plan.months),
       );
@@ -395,16 +427,8 @@ export function renderRepaymentView(
       for (const row of baseline.months) option(month, row.month, row.month);
       const lender = select(filters, "表示する借入先");
       option(lender, "", "全体");
-      for (
-        let i = 0;
-        i < Math.max(...plans.map((plan) => plan.byLoan.length));
-        i++
-      ) {
-        const names = [
-          ...new Set(plans.flatMap((plan) => plan.byLoan[i]?.name ?? [])),
-        ];
-        option(lender, String(i), `${String(i + 1)}・${names.join(" / ")}`);
-      }
+      for (const [i, loan] of baseline.byLoan.entries())
+        option(lender, String(i), `${String(i + 1)}・${loan.name}`);
       const results = el("div");
       results.className = "repayment-results";
       results.setAttribute("aria-live", "polite");

@@ -292,4 +292,59 @@ describe("TASK-051 月別の積立・返済", () => {
       ["2026-03", 20_000],
     ]);
   });
+
+  it("試算がNISA計画の途中からでも対象月の拠出と残高を照合する", () => {
+    const state = createFixtureState();
+    present(state.members[0]).birthDate = "1990-01-01";
+    state.investmentScenarios.push({
+      id: "scenario",
+      memberId: "self",
+      kind: "standard",
+      annualReturnBasisPoints: 0,
+      annualFeeBasisPoints: 0,
+      annualInflationBasisPoints: 0,
+    });
+    state.nisaPlans.push({
+      id: "plan",
+      memberId: "self",
+      active: true,
+      japanResidentConfirmed: true,
+      startMonth: "2025-12",
+      targetMonth: "2026-05",
+      currentBalanceYen: 5_000,
+      currentBookValueYen: 5_000,
+      usedLimitYen: 5_000,
+      usedGrowthLimitYen: 0,
+      monthlyTsumitateYen: 10_000,
+      monthlyGrowthYen: 0,
+      contributionTiming: "end",
+      additionalPurchases: [
+        { id: "extra", bucket: "growth", month: "2026-02", amountYen: 2_000 },
+      ],
+      activeScenarioId: "scenario",
+    });
+    const months = [
+      { month: "2026-02", nisa: 12_000 },
+      { month: "2026-03", nisa: 10_000 },
+      { month: "2026-04", nisa: 0 },
+      { month: "2026-05", nisa: 10_000 },
+    ];
+    expect([...repaymentNisaBalances(state, "self", months)]).toEqual([
+      ["2026-02", 37_000],
+      ["2026-03", 47_000],
+    ]);
+    expect(
+      repaymentNisaBalances(state, "self", [
+        { month: "2026-02", nisa: 10_000 },
+        ...months.slice(1),
+      ]).size,
+    ).toBe(0);
+    expect(repaymentNisaBalances(state, "partner", months).size).toBe(0);
+    expect([
+      ...repaymentNisaBalances(state, "self", [
+        { month: "2025-11", nisa: 0 },
+        { month: "2025-12", nisa: 10_000 },
+      ]),
+    ]).toEqual([["2025-12", 15_000]]);
+  });
 });

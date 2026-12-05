@@ -103,6 +103,34 @@ try {
     await page.getByLabel("表示する借入先").selectOption("0");
     await fit();
     check(await storage(), before);
+    const comparisonLoan = alternative.getByRole("group", {
+      name: "借入先",
+      exact: true,
+    });
+    const run = page.getByRole("button", { name: "月別に試算する" });
+    const reason = page.locator(".repayment-view > [role=status]");
+    for (const [field, changed, original, expected] of [
+      ["principal", 299_999, 300_000, /開始元本/],
+      ["confirmed", 1, 0, /確定未払利息/],
+      ["accrued", 1, 0, /経過利息/],
+      ["name", "別の合成借入先", "合成借入先".repeat(30), /借入先名/],
+    ] as const) {
+      await fields(comparisonLoan, { [field]: changed });
+      await run.click();
+      check(await results.count(), 0);
+      match(await reason.innerText(), expected);
+      await fit();
+      await fields(comparisonLoan, { [field]: original });
+    }
+    await run.click();
+    check(await results.locator("article").count(), 2);
+    await comparisonLoan
+      .getByRole("button", { name: "末尾の行を削除" })
+      .click();
+    await run.click();
+    check(await results.count(), 0);
+    match(await reason.innerText(), /借入先の件数/);
+    check(await storage(), before);
     await page.getByRole("button", { name: "総合サマリーへ戻る" }).click();
     await page.getByRole("link", { name: "返済計画", exact: true }).click();
     check(await page.getByLabel("前月末の現預金").inputValue(), "");
