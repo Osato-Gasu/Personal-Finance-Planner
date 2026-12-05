@@ -12,7 +12,9 @@ import {
   legacyChangeMessage,
 } from "../data/month-end-storage";
 import { createMonthEndRenderer } from "../modules/month-end/month-end-view";
-import { FileStorage, fileLocation, fileWriteGate } from "../data/file-storage";
+import { fileLocation } from "../data/file-storage";
+import { PortablePersistence, readPortable } from "../data/portable-storage";
+import { showPortableSetup, showRecoveryVerification } from "./portable-setup";
 import {
   createBudgetRenderer,
   type EntityIdFactory,
@@ -89,102 +91,28 @@ export function startApp(
   const root = document.querySelector<HTMLElement>("#app");
   if (!root) throw new Error("app root is missing");
   let stop = (): void => undefined;
-  const mount = (skipLegacy = false): void => {
+  let disposed = false;
+  let file: PortablePersistence | undefined;
+  const href = browserWindow.location.href;
+  const download =
+    options.downloadBackup ?? browserDownload(browserWindow, document);
+  const fatal = (): void => {
+    const shell = element(document, "div");
+    shell.className = "app-shell fatal-error";
+    const alert = element(
+      document,
+      "p",
+      "新版の保存を確認できないため通常編集を停止しました。再読込しても解消しない場合は、検証済みの完全アーカイブから別の確認済み領域へ復旧してください。",
+    );
+    alert.setAttribute("role", "alert");
+    shell.append(element(document, "h1", "暮らしと資産プランナー"), alert);
+    root.replaceChildren(shell);
+  };
+  const mountReady = (
+    persistence: MonthEndStorage | PortablePersistence,
+  ): void => {
+    if (disposed) return;
     try {
-      const storage = browserWindow.localStorage;
-      const href = browserWindow.location.href;
-      const file =
-        browserWindow.location.protocol === "file:"
-          ? new FileStorage(storage, href)
-          : null;
-      const gate = file
-        ? fileWriteGate(browserWindow.navigator.locks)
-        : undefined;
-      const persistence = new MonthEndStorage(
-        storage,
-        file ?? storage,
-        browserWindow.navigator.locks,
-        file?.key,
-      );
-      const offers =
-        skipLegacy || persistence.revision() !== null
-          ? []
-          : (file?.legacyOffers() ?? []);
-      if (file && gate && offers.length > 0) {
-        const shell = element(document, "div");
-        shell.className = "app-shell";
-        const main = element(document, "main");
-        main.append(
-          element(document, "h1", "暮らしと資産プランナー"),
-          element(document, "h2", "旧データの引き継ぎ"),
-          element(
-            document,
-            "p",
-            "旧データの元の場所は確認できません。ほかのタブで旧版を編集中の場合は閉じてから、引き継ぎ先を確認してください。",
-          ),
-          element(document, "p", fileLocation(href).href),
-        );
-        const confirm = element(document, "button", "この場所に引き継ぐ");
-        const source = element(document, "select");
-        if (offers.length > 1) {
-          const label = element(document, "label", "引き継ぐ旧保存");
-          for (const [index, item] of offers.entries()) {
-            const option = element(
-              document,
-              "option",
-              `旧保存 ${item.key.split(":").at(-1) ?? ""}`,
-            );
-            option.value = String(index);
-            source.append(option);
-          }
-          label.append(source);
-          main.append(label);
-        }
-        const cancel = element(document, "button", "引き継ぎをキャンセル");
-        const skip = element(document, "button", "旧データを使わずに始める");
-        const status = element(document, "p");
-        const report = (message: string, failure = false): void => {
-          status.setAttribute("role", failure ? "alert" : "status");
-          status.textContent = message;
-        };
-        confirm.addEventListener("click", () => {
-          const offer = offers[Number(source.value)];
-          if (!offer) return;
-          confirm.disabled =
-            cancel.disabled =
-            skip.disabled =
-            source.disabled =
-              true;
-          report("退避JSONを検証して引き継いでいます。");
-          void gate(() => {
-            if (storage.getItem(persistence.key) !== null)
-              throw new Error("別のタブで保存済みです。再読込してください。");
-            file.inherit(offer, new StorageRepository(file));
-          }).then(
-            () => mount(),
-            (error: unknown) => {
-              report(
-                `引き継げませんでした。既存データは変更していません。${error instanceof Error ? ` ${error.message}` : ""}`,
-                true,
-              );
-              confirm.disabled =
-                cancel.disabled =
-                skip.disabled =
-                source.disabled =
-                  false;
-            },
-          );
-        });
-        cancel.addEventListener("click", () =>
-          report("引き継ぎをキャンセルしました。データは変更していません。"),
-        );
-        skip.addEventListener("click", () => mount(true));
-        main.append(confirm, cancel, skip, status);
-        shell.append(main);
-        root.replaceChildren(shell);
-        return;
-      }
-      const monthEndWritable = !!browserWindow.navigator.locks;
       const repository = new StorageRepository(persistence);
       const initialState = repository.load() ?? createInitialState();
       stop = mountApplication(
@@ -195,27 +123,142 @@ export function startApp(
         repository,
         initialState,
         persistence,
-        file,
-        monthEndWritable,
+        !!browserWindow.navigator.locks,
       );
-    } catch (error) {
-      const shell = element(document, "div");
-      shell.className = "app-shell fatal-error";
-      shell.append(element(document, "h1", "暮らしと資産プランナー"));
-      const alert = element(
-        document,
-        "p",
-        `保存データを読み込めません。既存データは変更していません。${
-          error instanceof Error ? ` ${error.message}` : ""
-        }`,
-      );
-      alert.setAttribute("role", "alert");
-      shell.append(alert);
-      root.replaceChildren(shell);
+    } catch {
+      fatal();
     }
   };
-  mount();
-  return () => stop();
+  const boot =
+    browserWindow.location.protocol === "file:"
+      ? browserWindow.crypto.randomUUID()
+      : "";
+  let recoveryDb: IDBDatabase | undefined;
+  const launch = async (): Promise<void> => {
+    const locks = (browserWindow.navigator as Partial<Navigator>).locks;
+    if (!/^Win/i.test(browserWindow.navigator.platform) || !locks)
+      throw new Error("unsupported portable runtime");
+    const result = await readPortable(browserWindow.indexedDB);
+    if (disposed) {
+      result?.db.close();
+      return;
+    }
+    if (!result) {
+      showPortableSetup(browserWindow, document, root, boot, download, () => {
+        void launch().catch(fatal);
+      });
+      return;
+    }
+    if (result.root.recovery) {
+      recoveryDb = result.db;
+      await showRecoveryVerification(
+        browserWindow,
+        document,
+        root,
+        result.db,
+        result.root,
+        boot,
+        () => {
+          void launch().catch(fatal);
+        },
+      );
+      return;
+    }
+    const portable = new PortablePersistence(
+      result.db,
+      browserWindow.localStorage,
+      href,
+      locks,
+      result.root,
+    );
+    file = portable;
+    const offers = portable.legacyChange() ? [] : portable.offers();
+    if (offers.length > 0) {
+      const shell = element(document, "div");
+      shell.className = "app-shell";
+      const main = element(document, "main");
+      main.append(
+        element(document, "h1", "暮らしと資産プランナー"),
+        element(document, "h2", "旧データの引き継ぎ"),
+        element(
+          document,
+          "p",
+          "旧データの元の場所は確認できません。ほかのタブで旧版を編集中の場合は閉じてから、引き継ぎ先を確認してください。",
+        ),
+        element(document, "p", fileLocation(href).href),
+      );
+      const confirm = element(document, "button", "この場所に引き継ぐ");
+      const source = element(document, "select");
+      if (offers.length > 1) {
+        const label = element(document, "label", "引き継ぐ旧保存");
+        for (const [index, item] of offers.entries()) {
+          const option = element(
+            document,
+            "option",
+            `旧保存 ${item.key.split(":").at(-1) ?? ""}`,
+          );
+          option.value = String(index);
+          source.append(option);
+        }
+        label.append(source);
+        main.append(label);
+      }
+      const cancel = element(document, "button", "引き継ぎをキャンセル");
+      const skip = element(document, "button", "旧データを使わずに始める");
+      const status = element(document, "p");
+      const report = (message: string, failure = false): void => {
+        status.setAttribute("role", failure ? "alert" : "status");
+        status.textContent = message;
+      };
+      confirm.addEventListener("click", () => {
+        const offer = offers[Number(source.value)];
+        if (!offer) return;
+        confirm.disabled =
+          cancel.disabled =
+          skip.disabled =
+          source.disabled =
+            true;
+        report("退避JSONを検証して引き継いでいます。");
+        void portable.inherit(offer).then(
+          () => mountReady(portable),
+          (error: unknown) => {
+            report(
+              error instanceof Error
+                ? error.message
+                : "引き継げませんでした。再読込またはJSONの明示復元を使用してください。",
+              true,
+            );
+          },
+        );
+      });
+      cancel.addEventListener("click", () =>
+        report("引き継ぎをキャンセルしました。データは変更していません。"),
+      );
+      skip.addEventListener("click", () => mountReady(portable));
+      main.append(confirm, cancel, skip, status);
+      shell.append(main);
+      root.replaceChildren(shell);
+      return;
+    }
+    mountReady(portable);
+  };
+  if (browserWindow.location.protocol === "file:") void launch().catch(fatal);
+  else {
+    try {
+      const storage = browserWindow.localStorage;
+      mountReady(
+        new MonthEndStorage(storage, storage, browserWindow.navigator.locks),
+      );
+    } catch {
+      fatal();
+    }
+  }
+  return () => {
+    disposed = true;
+    stop();
+    file?.close();
+    recoveryDb?.close();
+  };
 }
 
 function mountApplication(
@@ -225,12 +268,17 @@ function mountApplication(
   options: AppOptions,
   repository: StorageRepository,
   initialState: ReturnType<typeof createInitialState>,
-  persistence: MonthEndStorage,
-  file: FileStorage | null,
+  persistence: MonthEndStorage | PortablePersistence,
   monthEndWritable: boolean,
 ): () => void {
   const getNow = options.getNow ?? (() => new Date().toISOString());
-  const store = new Store(initialState, repository, getNow, persistence.write);
+  const store = new Store(
+    initialState,
+    repository,
+    getNow,
+    persistence.write,
+    persistence instanceof PortablePersistence,
+  );
   const download =
     options.downloadBackup ?? browserDownload(browserWindow, document);
   const legacyWarning = element(document, "section");
@@ -251,16 +299,6 @@ function mountApplication(
         "新版の書き込みを停止しました。旧版と新版の保存は変更していません。旧版のタブを閉じてから、以下の手順で確認してください。",
       ),
     );
-    if (persistence.revision() === null) {
-      legacyWarning.append(
-        element(
-          document,
-          "p",
-          "新版にはまだ保存がありません。旧版で最後の保存を確認し、新版を再読込してから入力し直してください。",
-        ),
-      );
-      return;
-    }
     legacyWarning.append(
       element(
         document,
@@ -341,7 +379,9 @@ function mountApplication(
         },
       );
     });
-    legacyWarning.append(backup, backupReport, records, label, resume, report);
+    if (persistence.revision() !== null)
+      legacyWarning.append(backup, backupReport);
+    legacyWarning.append(records, label, resume, report);
   };
   persistence.onLegacyChange = renderLegacyWarning;
   const monthEndRenderer = createMonthEndRenderer({
@@ -428,7 +468,10 @@ function mountApplication(
     document,
     store,
     repository,
-    handoffBackup: file?.backup() ?? undefined,
+    handoffBackup:
+      persistence instanceof PortablePersistence
+        ? (persistence.backup() ?? undefined)
+        : undefined,
     download,
     now: getNow,
     getReferenceDate,
@@ -506,7 +549,46 @@ function mountApplication(
       takeHomeRenderer(main, openTakeHomePlanIds);
     } else if (route === "investments") {
       investmentsRenderer(main);
-    } else settingsRenderer(main);
+    } else {
+      settingsRenderer(main);
+      if (persistence instanceof PortablePersistence) {
+        const recovery = element(document, "section");
+        const button = element(
+          document,
+          "button",
+          "完全復旧用アーカイブを保存",
+        );
+        const status = element(document, "p");
+        status.setAttribute("role", "status");
+        button.addEventListener("click", () => {
+          button.disabled = true;
+          void persistence
+            .archive(browserWindow.crypto)
+            .then((bytes) => download(bytes, "portable-recovery.json"))
+            .then(() => {
+              status.textContent =
+                "確定した世代の完全アーカイブを保存しました。";
+            })
+            .catch(() => {
+              status.textContent = "完全アーカイブを保存できませんでした。";
+            })
+            .finally(() => {
+              button.disabled = false;
+            });
+        });
+        recovery.append(
+          element(document, "h3", "単一HTMLの完全復旧"),
+          element(
+            document,
+            "p",
+            "別の確認済み領域に復旧します。旧版への上書きでは復旧できません。保存領域の消失をあらかじめ検出できるとは限りません。",
+          ),
+          button,
+          status,
+        );
+        main.append(recovery);
+      }
+    }
     shell.append(main);
     root.append(shell, numericStatus);
     syncPanelOrder();
@@ -527,15 +609,17 @@ function mountApplication(
         render(route);
         return;
       }
+      let renderUnchanged: RouteId | undefined;
       await store.write(() => {
         // The hash may have changed while another tab held the write lock.
         const latest = router.current();
         if (store.getState().activeRoute !== latest) {
           store.dispatch({ type: "navigate", route: latest });
         } else {
-          render(latest);
+          renderUnchanged = latest;
         }
       }, true);
+      if (renderUnchanged) render(renderUnchanged);
     } catch (error) {
       render(router.current());
       const alert = element(

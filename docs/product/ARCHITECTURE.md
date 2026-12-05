@@ -19,7 +19,7 @@
 | Routing       | hash route                      |
 | Test          | Vitest                          |
 | Lint / Format | ESLint、Prettier                |
-| Storage       | localStorage behind repository  |
+| Storage       | localStorage (Web), IndexedDB (Windows file://) |
 | Chart         | MVPでは表・数値表示、後続で選定 |
 | Backend       | なし                            |
 | Build output  | standalone `dist/index.html`    |
@@ -34,7 +34,7 @@ UIフレームワークを導入しない。状態管理・ルーティングも
 
 end user向けの通常起動fileは常設main folder直下の`Personal-Finance-Planner.html`とする。root launcherはstandalone buildから決定的に同期し、手編集しない。source buildに対するfreshness checkをCI gateとし、launcher単体を空白・日本語pathへコピーしたportable browser testでも検証する。
 
-portable browser testは生成HTMLだけを空白・日本語を含む一時folderへコピーし、system Chromium browserで6 route、hash正規化、navigation、history、reload、console／page error、runtime request、same-path localStorageを動的に検証する。
+portable browser testは生成HTMLだけを空白・日本語を含む一時folderへコピーし、system Chromium browserで6 route、hash正規化、navigation、history、reload、console／page error、runtime request、同一ファイルURLの確定状態を動的に検証する。
 
 ## 3. モジュール境界
 
@@ -188,7 +188,7 @@ resolve(domain, targetDate, context)
 
 ## 11. 保存
 
-`StorageRepository`だけがlocalStorageへアクセスする。
+永続化はRepositoryと専用ストアの境界で扱う。Windows単一HTMLの保存先・照合・移行・完全復旧は[単一HTML保存契約](FILE_STORAGE.md)を正本とする。
 
 current schemaはv10、current storage keyは`personal-finance-planner:state:v10`とする。v10が存在する場合はparse失敗をfail closedとし、旧keyへfallbackしない。v10がなくv9以下が存在する場合だけ決定的なmigrationを実行し、legacy bytesを保持したままv10をatomic saveする。v9→v10では各`PayrollPlan`へ`legacy-monthly` modeと日額800円だけを追加し、旧月額、`commutingFuelEstimate`、賞与metadata、binding、他domainを変更しない。
 
@@ -214,7 +214,7 @@ commitImport()
 
 schema v1の表示名はLF、CR、CRLFを含む既存値をlosslessに保持する。single-line input用の編集bufferとpersisted compatibility valueを分け、画面表示、rerender、route変更、reload、名前と無関係な保存ではDOM正規化値をStateへ書き戻さない。
 
-`file://`利用時は同一file pathでlocalStorageを再利用する。HTMLの移動・folder名変更・file名変更ではbrowser origin相当の保存領域が変わる可能性があるため、移動前のJSON backupを案内する。
+`file://`利用時は同一ファイルURLでIndexedDBの確定状態を再利用する。HTMLの移動・folder名変更・file名変更ではbrowser origin相当の保存領域が変わる可能性があるため、移動前のJSON backupを案内する。
 
 ### インポート
 

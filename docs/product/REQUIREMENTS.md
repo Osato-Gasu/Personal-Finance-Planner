@@ -50,7 +50,7 @@
 - runtime CDN、外部script、外部stylesheet、modulepreload、dynamic import、外部network requestへ依存しない。
 - routingはhashだけを使用し、file pathをrouteとして扱わない。
 - Windows 10／11上のChromium系browserを初期対象とする。
-- 同じfile pathではlocalStorageのStateをreload後も復元する。
+- Windows単一HTMLの同一ファイルURLでは、IndexedDBの確定状態を再読込後に復元する。移行・復旧は[単一HTML保存契約](FILE_STORAGE.md)を適用する。
 - HTMLの移動・folder名変更・file名変更によりbrowserの保存領域が変わる可能性を利用者へ明示する。
 
 ## 4. 共通プロフィール
@@ -301,7 +301,7 @@ TASK-015のiDeCo評価は、保存済み`baseReferenceDate`とその年から作
 
 ## 11. 保存とバックアップ
 
-- localStorageへはRepositoryだけがアクセスし、有効なState遷移だけを保存する。
+- 保存はRepositoryと専用の永続化境界を経由し、有効なState遷移だけを保存する。Web版はlocalStorage、Windows単一HTMLはIndexedDBを正本とする。
 - current AppStateはschemaVersion 10とする。v9境界を凍結し、v9→v10では各`PayrollPlan`へ`commutingAllowanceMode: "legacy-monthly"`と`nonTaxableCommutingAllowanceYenPerWorkday: 800`だけを追加する。旧月額、通勤燃料4項目、賞与metadata、binding、他domainを変更せず、v1～currentを決定的かつidempotentに移行する。
 - current keyは`personal-finance-planner:state:v10`とし、v10が存在する場合は壊れていてもv9以下へfallbackしない。v10がなく有効なv9以下がある場合だけv10へ移行保存し、legacy bytesを変更しない。
 - migration前のlegacy bytesを削除・上書きしない。migration失敗時はlegacy/current双方を変更せず、corrupt currentを古いlegacyへ黙ってfallbackして上書きしない。
@@ -384,7 +384,7 @@ TASK-015のiDeCo評価は、保存済み`baseReferenceDate`とその年から作
 - 重要計算に自動テストがある。
 - `npm run build`、`npm run test`、`npm run lint`が成功する。
 - `npm run test:portable`が、空白・日本語を含む別folderのHTML単体を実browserの`file://`で検証する。
-- standalone HTMLで6 route、未知route正規化、戻る、進む、reload、same-path localStorage復元が機能する。
+- standalone HTMLで6 route、未知route正規化、戻る、進む、reload、同一ファイルURLの確定状態の復元が機能する。
 - ライフプランの保存基準日と開始年は現在時刻で再解釈されず、同じ保存Stateから同じ年次結果を返す。
 - v1～v9からv10への移行で旧bytesを保持し、壊れたv10から旧keyへ黙ってfallbackしない。
 - ライフイベントの追加・編集・有効切替・削除、暦年inclusive適用、負残高警告、安全整数範囲外停止が機能する。
