@@ -3,7 +3,7 @@ schema: 1
 id: TASK-052
 title: 月末実績のスナップショット
 kind: feature
-status: REVIEW
+status: DONE
 mode: strict
 risk: high
 owner:
@@ -11,8 +11,8 @@ branch: work/TASK-052
 touches_paths: ["src/**","tests/**","Personal-Finance-Planner.html","tools/test-portable-build.mjs","docs/ai/tasks/TASK-052.md"]
 verification: PASS
 runtime: PASS
-ci: PENDING_REMOTE_CI
-next_action: "Main向けPRで手動CIを確認し、別途の統合指示を待つ。統合・統合後確認を終えてからDONEにする"
+ci: PASS
+next_action: なし
 shared:
 ---
 
@@ -86,3 +86,10 @@ shared:
 - (最終候補の製品差分) 必須の保存競合、旧版共存、復元・移行の保全、不変IDと対象月の境界、古い編集・退避の拒否、360px・375pxの借入追加後の表示を確認済み。TASK-051との試算取込はこの候補に含めない。
 - Main `bbfe9b0295dfcc5534327406dde9092f58fb3ffa` と登録枝の基点 `ad3f7eeb39d9d81420403b0aebd89f87ea2d8133` を照合。Mainと製品候補の `git merge-tree` は競合なしで候補と同じtree。隔離した統合結果で merge_check 6項目がPASS（型検査、lint、整形、全621件、単一HTML一致、差分チェック）。
 - PRにはこの記録だけを製品候補に追記する。CIは `workflow_dispatch` で本記録込みのPRヘッド完全SHAを対象とし、結果未確定の間は合格としない。今回はpush・PR・CI開始まで。Main統合と統合後確認の結果は実施後に記録し、その後にDONEへ進める。
+
+## 完了・統合後確認
+
+- 2026-12-05、[実装PR #48](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/48) を通常マージ。Main統合SHAは `972a7e4fe6171d269b209ea25cf05b717084c737`、treeは `22d3709c053e74408854bb376d7227c8073250a8`。両親は基準Main `bbfe9b0295dfcc5534327406dde9092f58fb3ffa` とPRヘッド `61c18c20816c854d3385045efd8515ecfcb9f375`。統合treeはPRヘッドと同一で、試験済み製品候補 `ba20e03bd3da261eb812915378d21ebc284b95a7` からの差分はTASK記録だけ。
+- PRヘッドを指定した [Governance CI 第2試行](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/47502651870/attempts/2) がPASS。初回の旧版引継ぎ同時確定テストの警告待ちタイムアウトは、同一ヘッドでのCI再試行1回およびローカル連続5回で未再現。運航判断で単発の環境タイミングとして扱った。原因自体は未確定で、再発時は両タブのロック取得直後の引継ぎ記録の可視状態と終了時の画面・警告を採取する。
+- GitHub Mainを隔離取得し、単一HTMLのSHA-256が製品候補の `6a7f5af00f6b3b521493aeba55ce96930165c8b792a2db865b7b121bc93f5876` と一致することを再ビルド前後に確認。単一HTMLは338201バイト。Mainで `npm test` が29ファイル621件PASS、`npm run test:portable` が標準Edge 158.0.4370.45 の `file://` で終了コード0。360px・375pxの借入追加後の表示、旧版引継ぎ・JSON復元を含み、通信・コンソール・ページエラーは0。検査による追跡差分なし。
+- 実装の統合と統合後確認が完了したためDONEとする。本完了記録は文書のみ別PRで反映し、CIの二重実行や再公開はしない。
