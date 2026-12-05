@@ -1251,6 +1251,7 @@ section + section {
 
 .dashboard-card,
 main > section,
+.overview-breakdown > section,
 .entity-card {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -1332,4 +1333,150 @@ select {
 
 .month-end-loan input {
   min-inline-size: 0;
+}
+
+/* Six-tab workspace. Scope the layout to the normal routed shell. */
+.planner-workspace {
+  --border: #d9e4e2;
+  --surface: #fff;
+  --primary: #126159;
+  --primary-dark: #0d4843;
+  --shadow: 0 4px 18px rgb(15 46 47 / 7%);
+  display: grid;
+  gap: 1.125rem 1.75rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.planner-workspace > h1 {
+  margin: 0;
+  color: #163b39;
+}
+
+.planner-workspace > nav {
+  align-self: start;
+  background: #edf5f3;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  min-width: 0;
+}
+
+.planner-workspace > nav ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin: 0;
+  overflow: visible;
+  padding: 0.375rem;
+}
+
+.planner-workspace > nav a {
+  color: #294c49;
+  padding-inline: 0.7rem;
+}
+
+.planner-workspace > nav a[aria-current="page"] {
+  background: #d5ebe6;
+  color: #103d37;
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+}
+
+.planner-workspace main > h2 {
+  color: #163b39;
+  margin-block-end: 1.25rem;
+}
+
+.planner-workspace .work-tab-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.planner-workspace .result-card {
+  border-block-start: 3px solid #438a81;
+}
+
+.planner-workspace .summary-card {
+  background: #f4f9f8;
+}
+
+.planner-workspace :is(.summary-card, .member-summary) strong {
+  color: #174c46;
+  white-space: nowrap;
+}
+
+.planner-workspace :is(input, select, textarea) {
+  max-inline-size: 100%;
+}
+
+@media screen and (min-width: 58rem) {
+  .planner-workspace {
+    grid-template-columns: 12.5rem minmax(0, 1fr);
+  }
+
+  .planner-workspace > h1,
+  .planner-workspace > .legacy-change-warning {
+    grid-column: 1 / -1;
+  }
+
+  .planner-workspace > nav ul {
+    flex-direction: column;
+  }
+}
+
+.planner-workspace .overview-primary {
+  background: #e6f4f0;
+  border-block-start: 3px solid #438a81;
+  grid-column: 1 / -1;
+}
+
+.planner-workspace .overview-primary strong {
+  font-size: clamp(1.5rem, 3vw, 2.35rem);
+  white-space: nowrap;
+}
+
+.overview-layout,
+.life-plan-comparison > section,
+.investment-plan-layout > section {
+  margin-block-start: 1.25rem;
+}
+
+.overview-breakdown > section > h3 {
+  color: #15345f;
+  margin-top: 0;
+}
+
+@media screen and (min-width: 74rem) {
+  .planner-workspace .take-home-layout,
+  .overview-layout,
+  .investment-plan-layout {
+    align-items: start;
+    display: grid;
+    gap: 1.25rem;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .overview-layout > *,
+  .investment-plan-layout > * {
+    min-width: 0;
+  }
+
+  .take-home-layout > section,
+  .overview-layout > .embedded-life-plan,
+  .life-plan-comparison > section,
+  .investment-plan-layout > section {
+    margin-block-start: 0;
+  }
+
+  .take-home-layout > section {
+    margin-block-end: 0;
+  }
+
+  .life-plan-comparison > div {
+    margin-block-start: 1.25rem;
+  }
+}
+
+@media screen and (max-width: 30rem) {
+  .planner-workspace :is(.kpi-grid, .kpi-grid.payroll-primary-results) {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

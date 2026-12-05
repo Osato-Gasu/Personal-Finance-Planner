@@ -451,6 +451,9 @@ export function createInvestmentsRenderer(
         );
         planActions.append(toggle);
         card.append(planActions);
+        const layout = node(document, "div");
+        layout.className = "investment-plan-layout";
+        const conditions = node(document, "div");
         const form = node(document, "div");
         form.className = "form-grid nisa-form";
         form.dataset.area = "input";
@@ -564,7 +567,7 @@ export function createInvestmentsRenderer(
         );
         timing.append(timingSelect);
         form.append(timing);
-        card.append(form);
+        conditions.append(form);
 
         const purchases = node(document, "section");
         purchases.append(node(document, "h4", "臨時拠出"));
@@ -639,7 +642,7 @@ export function createInvestmentsRenderer(
           }),
         );
         purchases.append(addPurchase);
-        card.append(purchases);
+        conditions.append(purchases);
 
         const memberScenarios = state.investmentScenarios.filter(
           (item) => item.memberId === member.id,
@@ -706,10 +709,12 @@ export function createInvestmentsRenderer(
           );
           scenarioSection.append(scenarioForm);
         }
-        card.append(scenarioSection);
-        card.append(
+        conditions.append(scenarioSection);
+        layout.append(
+          conditions,
           resultView(document, calculateNisaPlan(plan, selected, member)),
         );
+        card.append(layout);
         const deletePlan = node(document, "button", "NISA計画を削除");
         deletePlan.type = "button";
         deletePlan.addEventListener("click", () =>
