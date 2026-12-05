@@ -382,7 +382,13 @@ function mountApplication(
     requestRender: () => render(currentRoute),
     getReferenceDate,
   });
+  const numericStatus = element(document, "span");
+  numericStatus.className = "numeric-sr-only";
+  numericStatus.setAttribute("role", "status");
   const takeHomeRenderer = createTakeHomeRenderer({
+    announceNumeric: (message) => {
+      numericStatus.textContent = message;
+    },
     browserWindow,
     document,
     store,
@@ -430,6 +436,10 @@ function mountApplication(
   });
 
   render = (route: RouteId): void => {
+    const numericFocus =
+      currentRoute === route
+        ? document.activeElement?.getAttribute("data-numeric-focus")
+        : null;
     const focusedNavigation = root.querySelector("nav a:focus");
     const restoreNavigation =
       focusedNavigation?.getAttribute("href") === hashForRoute(route);
@@ -497,8 +507,14 @@ function mountApplication(
       investmentsRenderer(main);
     } else settingsRenderer(main);
     shell.append(main);
-    root.append(shell);
+    root.append(shell, numericStatus);
     syncPanelOrder();
+    if (numericFocus) {
+      const match = Array.from(
+        root.querySelectorAll<HTMLElement>("[data-numeric-focus]"),
+      ).find((control) => control.dataset.numericFocus === numericFocus);
+      match?.focus({ preventScroll: true });
+    }
     if (restoreNavigation) activeLink?.focus({ preventScroll: true });
   };
 

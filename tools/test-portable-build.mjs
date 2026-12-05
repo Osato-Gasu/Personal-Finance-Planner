@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
+import { numericFields } from "../src/app/numeric-input.ts";
 
 const projectRoot = path.resolve(import.meta.dirname, "..");
 const builtHtml = path.join(projectRoot, "Personal-Finance-Planner.html");
@@ -940,6 +941,124 @@ try {
     storageKey,
   );
   assert.ok(createdPayroll?.id);
+  // TASK-054: the form must not round-trip its display as stored minutes.
+  const beforeMinuteProbe = await evaluateAfterWrites(
+    page,
+    (key) => globalThis.portableStateBytes(key),
+    storageKey,
+  );
+  await page.evaluate(
+    ({ key, bytes }) => {
+      const state = JSON.parse(bytes);
+      state.payrollPlans[0].averageMonthlyOvertimeMinutes = 31;
+      state.payrollPlans[0].scheduledMonthlyMinutes = 61;
+      globalThis.seedPortableState(key, JSON.stringify(state));
+    },
+    { key: storageKey, bytes: beforeMinuteProbe },
+  );
+  await page.reload({ waitUntil: "load" });
+  const paid = () =>
+    evaluateAfterWrites(
+      page,
+      (key) => {
+        const item = JSON.parse(globalThis.portableStateBytes(key))
+          .payrollPlans[0];
+        return [
+          item.averageMonthlyOvertimeMinutes,
+          item.scheduledMonthlyMinutes,
+        ];
+      },
+      storageKey,
+    );
+  const payrollInputs = page.locator(".payroll-form .numeric-control");
+  assert.deepEqual(
+    (
+      await payrollInputs.evaluateAll((els) =>
+        els.map((e) => e.dataset.numericKey),
+      )
+    ).sort(),
+    [
+      "payroll-allowance",
+      "payroll-annual-bonus",
+      "payroll-base",
+      "payroll-daily-commuting-allowance",
+      "payroll-distance",
+      "payroll-efficiency",
+      "payroll-gasoline-price",
+      "payroll-overtime",
+      "payroll-rate",
+      "payroll-scheduled",
+      "payroll-workdays",
+    ],
+  );
+  const overtimeControl = payrollInputs.filter({
+    has: page.locator("#payroll-overtime"),
+  });
+  const overtimePlus = overtimeControl.locator('[data-numeric-direction="1"]');
+  const overtimeInput = page.locator("#payroll-overtime");
+  const updatePayroll = page.getByRole("button", { name: "給与計画を更新" });
+  await assertContains(overtimeControl, "31分（正確な値）");
+  await page.locator("#payroll-base").fill("320001");
+  await updatePayroll.click();
+  assert.deepEqual(await paid(), [31, 61]);
+  await overtimePlus.focus();
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  assert.deepEqual(await paid(), [31, 61]);
+  await updatePayroll.click();
+  assert.deepEqual(await paid(), [32, 61]);
+  await overtimeInput.fill("0.51");
+  await overtimePlus.click();
+  await assertContains(overtimeControl, "入力を確定");
+  assert.equal(await overtimeInput.inputValue(), "0.51");
+  await overtimeInput.press("Tab");
+  await overtimePlus.click();
+  await assertContains(overtimeControl, "整数分に換算できません");
+  await updatePayroll.click();
+  await assertContains(
+    page.locator(".payroll-form + .operation-status"),
+    "分に換算",
+  );
+  assert.deepEqual(await paid(), [32, 61]);
+  await overtimeInput.fill("0.5");
+  await overtimeInput.dispatchEvent("compositionstart");
+  await overtimePlus.click();
+  await assertContains(overtimeControl, "入力を確定");
+  assert.equal(await overtimeInput.inputValue(), "0.5");
+  await overtimeInput.dispatchEvent("compositionend");
+  await overtimeInput.evaluate((el) =>
+    el.dispatchEvent(
+      new globalThis.InputEvent("input", {
+        inputType: "insertFromPaste",
+        data: "0.5",
+        bubbles: true,
+      }),
+    ),
+  );
+  await updatePayroll.click();
+  assert.deepEqual(await paid(), [30, 61]);
+  for (const width of [320, 360, 375, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    const area = await overtimePlus.boundingBox();
+    assert.ok(area && area.width >= 44 && area.height >= 44);
+    assert.equal(
+      await page.evaluate(
+        () =>
+          globalThis.document.documentElement.scrollWidth <=
+          globalThis.document.documentElement.clientWidth,
+      ),
+      true,
+    );
+  }
+  await page.evaluate(
+    ({ key, bytes }) => {
+      globalThis.seedPortableState(key, bytes);
+    },
+    { key: storageKey, bytes: beforeMinuteProbe },
+  );
+  await page.reload({ waitUntil: "load" });
+
   assert.equal(createdPayroll.commutingAllowanceMode, "car-daily");
   assert.equal(createdPayroll.nonTaxableCommutingAllowanceYenPerWorkday, 800);
   assert.equal(createdPayroll.monthlyNonTaxableCommutingYen, 0);
@@ -2156,6 +2275,191 @@ try {
     storageKey,
   );
   assert.equal(savedAdvancedSalary, editedSalary);
+  const salaryGroup = advanced.locator(
+    '[data-numeric-key="take-home-monthly-salary"]',
+  );
+  const salaryPlus = salaryGroup.locator('[data-numeric-direction="1"]');
+  const salaryMinus = salaryGroup.locator('[data-numeric-direction="-1"]');
+  const numericAnnouncement = page.locator(".app-shell + .numeric-sr-only");
+  const savedSalary = () =>
+    evaluateAfterWrites(
+      page,
+      (key) =>
+        JSON.parse(globalThis.portableStateBytes(key)).takeHomePlans[0]
+          .compensation.monthlyTaxableSalaryYen,
+      storageKey,
+    );
+  await salaryPlus.press("Enter");
+  assert.equal(await savedSalary(), editedSalary + 1);
+  await assertContains(numericAnnouncement, "円／月");
+  assert.equal(await advanced.getAttribute("open"), "");
+  assert.equal(
+    await salaryPlus.evaluate((e) => e === globalThis.document.activeElement),
+    true,
+  );
+  await salaryMinus.press("Space");
+  assert.equal(await savedSalary(), editedSalary);
+
+  await salaryGroup.evaluate((group) => {
+    const proto = globalThis.Storage.prototype;
+    const write = proto.setItem;
+    proto.setItem = function (key, value) {
+      if (key.startsWith("personal-finance-planner:monthly:v1:")) {
+        proto.setItem = write;
+        throw new Error("Synthetic save failure");
+      }
+      return write.call(this, key, value);
+    };
+    const plus = group.querySelector('[data-numeric-direction="1"]');
+    plus.click();
+    plus.click();
+  });
+  assert.equal(await savedSalary(), editedSalary);
+  await assertContains(page.locator(".form-error"), "Synthetic save failure");
+  assert.equal(await numericAnnouncement.textContent(), "");
+  // TASK-054: enumerate each visible form branch and compare DOM keys and units
+  // against the code ledger, including the repeated month and bonus instances.
+  const beforeLedgerProbe = await evaluateAfterWrites(
+    page,
+    (key) => globalThis.portableStateBytes(key),
+    storageKey,
+  );
+  const assertLedger = async (scope, expected) => {
+    const actual = await scope
+      .locator(".numeric-control")
+      .evaluateAll((groups) =>
+        groups.map((group) => ({
+          key: group.dataset.numericKey,
+          instance: group.dataset.numericInstance,
+          mode: group.dataset.numericMode,
+          unit: group.querySelector(".numeric-control-row > span")?.textContent,
+        })),
+      );
+    assert.deepEqual(
+      actual.map((field) => field.key).sort(),
+      [...expected].sort(),
+    );
+    assert.equal(
+      new Set(
+        actual.map((field) => JSON.stringify([field.key, field.instance])),
+      ).size,
+      actual.length,
+    );
+    for (const field of actual) {
+      assert.ok(Object.hasOwn(numericFields, field.key));
+      assert.equal(field.unit, numericFields[field.key].unit);
+      assert.equal(field.mode, numericFields[field.key].save);
+    }
+  };
+  const stableFields = [
+    "take-home-other-statutory",
+    "take-home-other-income",
+    "take-home-ideco",
+  ];
+  await assertLedger(advanced, [
+    ...stableFields,
+    "take-home-monthly-salary",
+    "take-home-monthly-commute",
+    "take-home-bonus",
+    "take-home-prior-health-bonus",
+    "take-home-monthly-remuneration",
+  ]);
+  await advanced.getByLabel("年収入力を使用", { exact: true }).check();
+  await waitForWrites(page);
+  await advanced
+    .getByLabel("標準報酬の入力方法")
+    .selectOption("exact-standard-remuneration");
+  await waitForWrites(page);
+  const wageFields = Array.from(
+    { length: 12 },
+    () => "take-home-employment-wage",
+  );
+  await assertLedger(advanced, [
+    ...stableFields,
+    ...wageFields,
+    "take-home-annual-salary",
+    "take-home-annual-commute",
+    "take-home-bonus",
+    "take-home-prior-health-bonus",
+    "take-home-standard-remuneration",
+  ]);
+  await advanced.getByLabel("社会保険計算方法").selectOption("manual");
+  await waitForWrites(page);
+  await advanced.getByLabel("住民税年額を入力する", { exact: true }).check();
+  await waitForWrites(page);
+  const addBonus = advanced.getByRole("button", {
+    name: "賞与を追加",
+    exact: true,
+  });
+  await addBonus.click();
+  await waitForWrites(page);
+  await assertLedger(advanced, [
+    ...stableFields,
+    ...wageFields,
+    "take-home-annual-salary",
+    "take-home-annual-commute",
+    "take-home-monthly-remuneration",
+    "take-home-assessment-year",
+    "take-home-resident-tax",
+    "take-home-annualHealthInsuranceYen",
+    "take-home-annualCareInsuranceYen",
+    "take-home-annualAdditionalInsuranceYen",
+    "take-home-annualPensionYen",
+    "take-home-annualEmploymentInsuranceYen",
+    "take-home-bonus",
+    "take-home-bonus",
+  ]);
+  const bonusGroups = advanced.locator('[data-numeric-key="take-home-bonus"]');
+  const retainedBonusInstance = await bonusGroups
+    .nth(1)
+    .getAttribute("data-numeric-instance");
+  const bonusesBefore = await page.evaluate(
+    (key) =>
+      JSON.parse(globalThis.portableStateBytes(key)).takeHomePlans[0]
+        .compensation.bonuses,
+    storageKey,
+  );
+  await advanced
+    .getByRole("button", { name: "削除", exact: true })
+    .first()
+    .click();
+  await waitForWrites(page);
+  assert.equal(
+    await bonusGroups.getAttribute("data-numeric-instance"),
+    retainedBonusInstance,
+  );
+  await bonusGroups.locator('[data-numeric-direction="1"]').evaluate((plus) => {
+    plus.click();
+    plus.click();
+  });
+  const bonusesAfter = await evaluateAfterWrites(
+    page,
+    (key) =>
+      JSON.parse(globalThis.portableStateBytes(key)).takeHomePlans[0]
+        .compensation.bonuses,
+    storageKey,
+  );
+  assert.deepEqual(bonusesAfter, [
+    { ...bonusesBefore[1], grossYen: bonusesBefore[1].grossYen + 1 },
+  ]);
+  for (const width of [320, 360, 375, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    const plus = bonusGroups.locator('[data-numeric-direction="1"]');
+    const rect = await plus.boundingBox();
+    assert.ok(rect && rect.height >= 44 && rect.width >= 44);
+    await plus.focus();
+    assert.equal(
+      await plus.evaluate((el) => el === globalThis.document.activeElement),
+      true,
+    );
+  }
+  await page.evaluate(
+    ({ key, bytes }) => globalThis.seedPortableState(key, bytes),
+    { key: storageKey, bytes: beforeLedgerProbe },
+  );
+  await page.reload({ waitUntil: "load" });
+  await advanced.locator("summary").click();
+
   assert.equal(await advanced.getAttribute("open"), "");
   assert.equal(await monthlySalary.inputValue(), String(editedSalary));
   await advanced.locator("summary").click();
@@ -2233,7 +2537,10 @@ try {
   await page.getByLabel("住民税年額を入力する").check();
   await waitForWrites(page);
   assert.equal(await advanced.getAttribute("open"), "");
-  assert.equal(await page.getByLabel("住民税の年度").inputValue(), "2026");
+  assert.equal(
+    await page.getByLabel("住民税の年度", { exact: true }).inputValue(),
+    "2026",
+  );
   await page.getByLabel("住民税年額", { exact: true }).fill("1");
   await page.getByLabel("住民税年額", { exact: true }).press("Tab");
   await waitForWrites(page);
