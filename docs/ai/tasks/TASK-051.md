@@ -3,16 +3,16 @@ schema: 1
 id: TASK-051
 title: 月別の積立・返済シミュレーション
 kind: feature
-status: IN_PROGRESS
+status: REVIEW
 mode: strict
 risk: high
 owner:
 branch: work/TASK-051
-touches_paths: ["src/**","tests/**","Personal-Finance-Planner.html","docs/ai/tasks/TASK-051.md"]
+touches_paths: ["src/**","tests/**","Personal-Finance-Planner.html","tools/test-portable-build.mjs","docs/ai/tasks/TASK-051.md"]
 verification: PASS
-runtime: NOT_RUN
+runtime: PASS
 ci: NOT_REQUESTED
-next_action: "最新Mainとの統合候補で差分レビューと再検証を実施し、統合は別途許可を待つ"
+next_action: "許可済み統合候補を手動CIで確認し、合格後にマージコミット方式でMainに統合する"
 shared:
 ---
 
@@ -76,3 +76,9 @@ shared:
 - 初回統合候補 `c9ceff7bcb4116bf6ef39b29ea153dcfed26722d` は、独立差分レビュー（Codex CLI、GPT-6.2 Astra／Medium）必須指摘0件・PASS、631件の自動試験と正式Edge portableは合格。一方、320pxの総合サマリー入口でページ幅349pxとなり、TASK-051固有の幅試験はFAIL。Main単体でも同じ症状を確認した。
 - 進行管理の許可を受け、既存の月末実績の数値金額欄だけに狭幅のCSSを追加した。入力処理・保存経路や他画面の製品コードは変更せず、正式portableの入口試験を320px／375pxに追加した。共通の適用固定版は維持し、着手と検証前に最新 `6e3a274bee69e88541f475778e0b20fd2ec87c89` の AGENTS.md／RULES.md を照合した。
 - Chromeの合成画面で修正前後を比較。総合サマリーは320pxで349→320px。375pxと1280pxは全6タブでviewport幅と一致し、320pxの他5画面も修正前後でページ幅と6ナビ表示が不変（家計簿の既存339pxは今回範囲外）。320px／375pxの返済計画は入口から比較・借入先切替まで合格。
+
+## 本人のMain統合許可（2026-12-05）
+
+- 進行管理を通じて本人のMain統合許可を受領。承認対象の製品候補は `e6de335112209bb73ce701b000fb077ea979117c`、tree `81fcfc585b53a2eb39e250758a7dad175b42d5a0`。本記録のみをその後に追加し、製品差分と単一HTMLは変更しない。基準Mainは `1a9aed3940a0dc27f3b5e461023ff81aed798e4a`。
+- 同候補の読み取り専用 Codex CLI GPT-6.2 Astra／Medium 独立差分レビューはPASS、必須指摘0件。自動試験30ファイル631件・型検査・lint・整形・差分検査に合格。正式Edge 158.0.4370.45の `file://` は初回の旧データ引継ぎ警告待ちタイムアウト後、同一候補で再実行し終了0。320px／375pxの入口、保存／復元、実行時通信・コンソール／ページエラー各0を確認。単一HTMLは358,307 bytes、SHA-256 `B87A73DCE7B7F3521B67C3022315CD5004AD7521FC7D8967E894BEE28C5BC00B` で候補blobと再ビルド結果が一致。
+- 共通適用固定版 `c321d41439b23ddb12c9bbb5a13955f08fc2dc69` は変更せず、統合着手前の最新読取版 `923226e064a89f707b53defca977820683b32d93` の AGENTS.md／RULES.md を確認。手動CIはPRヘッドの完全SHAを指定し、合格後に通常のマージコミット方式を用いる。統合と統合後確認の実績は別途DONE記録に残す。
