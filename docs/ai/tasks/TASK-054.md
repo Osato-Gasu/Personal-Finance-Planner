@@ -3,16 +3,16 @@ schema: 1
 id: TASK-054
 title: 数値入力の共通部品と手取り・給与への導入
 kind: feature
-status: READY
+status: REVIEW
 mode: strict
 risk: high
 owner:
 branch: work/TASK-054
 touches_paths: ["src/app/**","src/modules/take-home/**","src/modules/payroll/**","src/**","tests/**","tools/test-portable-build.mjs","Personal-Finance-Planner.html","docs/ai/tasks/TASK-054.md"]
-verification: NOT_RUN
-runtime: PENDING
-ci: NOT_REQUESTED
-next_action: "本人の明示GO後に運航側が054の担当を手配。055/056は順番待ち"
+verification: PASS
+runtime: PASS
+ci: FAIL
+next_action: "統合後の本人試用で手取りの給与連携保存を確認し、別セッションの Main 配置・起動確認と照合して完了を記録する"
 shared:
 ---
 
@@ -59,3 +59,12 @@ shared:
 - [Governance CI run 47550425606](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/47550425606/job/145768615935) は、手順27「Test standalone file build」の `testFileHandoff` で失敗。二タブ同時引き継ぎの敗者側に「別のタブ」を含む拒否アラートが出るまでの待機が30秒でタイムアウトした。
 - 隔離 Edge では候補 `137852695f6bf1509a3919337c7d91c3e6fa648f` で4回中2回、変更前の Main `b078f61521e60dde09b6ec9f3b613f7b7a200215` の HTML でも4回中1回、同じ挙動を再現。TASK-054 固有の回帰ではない。
 - 2026-12-06 の本人決定により既存問題として記録し、引き継ぎ競合の修正は Dots 側で設計・TASK 化する別 TASK で扱う。CI の当該失敗は TASK-054 の合格判定から切り分け、失敗の記録は残したまま正式な実機確認へ進む。他の合格条件は変更しない。
+
+## Main 統合と確認の引継ぎ（2026-12-06）
+
+- 03:39 の本人決定をむぎ経由で受領。候補 `b25275235fe578a3190a8a3d18d526f3abfe27b2` の正式な実機確認は run 3 の証拠により合格扱い。隔離した可視 Edge の `file://` で給与の単位、1分刻み、0.51時間の保存拒否、31分・61分の保存と再読込後の保持を確認。候補の portable は二タブ試験を含め PASS、数値入力の単体試験17件 PASS。保存失敗、書込ロック、詳細設定の開状態は自動試験で確認。手取り画面の給与連携の保存ダイアログと保存結果は可視操作で未確認のため、本人決定により統合後の本人試用で確認する。
+- 指定 head に対する統合 GO を受領し、[実装 PR #55](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/55) を通常のマージコミットで統合。統合 SHA `81020b5bcb93b6464d667dc0b13142edb8108dd2`、tree `00379c3e4af236bc787e47b907aecc343e1b4a68`。マージ親と候補との tree 完全一致を確認。
+- 自動試験648件・型・lint・整形・ビルド・鮮度・差分、ならびに DEV-04 APPROVED の証拠は、試験済み候補 `84f8338d7f92e0794c7b9ef9fda661b33dfeef83` から記録のみが変わり製品差分がないため引き継いだ。単一 HTML の SHA-256 は `33fbae11fcf442b04df7d018159378d3ca31e2d0e31ff73ec02808b2b15853c1`。
+- `ci: FAIL` は記録修正候補 `137852695f6bf1509a3919337c7d91c3e6fa648f` の [Governance CI run 47550425606](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/47550425606) の結果。本人決定により既存の二タブ引き継ぎ競合だけを TASK-054 の合格判定から切り分けた。CI 全体を PASS にはしない。
+- 統合前に、固定適用版 `0b6670756bfbd4c912e4430efc0592bb45a0dca1` と最新読取版 `23e4fbfee388b6bc81ba3e2a8f48cf010f65a5db` の `AGENTS.md`・`RULES.md` を照合。固定の仕様・受入条件・レビュー条件は変更していない。
+- GitHub の Main 統合は済み。デスクトップ2台の Main 配置・起動確認は別セッション、残る手取りの確認は統合後の本人試用が担当。本番確認済み・DONE にはせず REVIEW とする。
