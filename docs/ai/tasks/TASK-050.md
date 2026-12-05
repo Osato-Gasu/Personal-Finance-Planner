@@ -3,16 +3,16 @@ schema: 1
 id: TASK-050
 title: 全6タブの画面刷新
 kind: feature
-status: BLOCKED
+status: DONE
 mode: strict
 risk: high
-owner: 現セッション（初回実装・自動試験）
+owner:
 branch: work/TASK-050
 touches_paths: ["src/**", "tests/**", "docs/ai/tasks/TASK-050.md"]
-verification: INCONCLUSIVE
-runtime: PENDING
-ci: NOT_REQUESTED
-next_action: R4の残る合成比較・独立レビュー・ノートPC正式確認を同一候補で行う
+verification: PASS
+runtime: PASS
+ci: PASS
+next_action: なし
 shared:
 ---
 
@@ -36,3 +36,13 @@ shared:
 - 通常画面に左ナビと狭幅折り返しを適用し、給与・手取りは主要結果をフォームより先に配置。ルート、計算、保存処理、既存ダイアログ・折りたたみの実装は変更なし。設定rendererには独立した削除操作がなく新設していない。
 - Edge隔離の初期状態12画面で操作要素・値テキストの一致と6ナビ表示を確認。既存のfile://回帰ハーネスを別々の合成用HTMLで直接実行し双方終了コード0。型・lint・整形・610件の既存試験は合格。通常ランチャーは未変更。
 - 初期状態の棚卸しと既存ハーネスはR4の全条件を満たす証拠ではない。3組の固定入力・全行の操作とフォーカス・モック比較・R4の子ターゲット込みCDP・正式portable・独立レビューは未判定。
+
+## 完了・統合後確認（2026-12-05）
+
+- 本人試用なし・Main 統合許可（2026-12-05、候補 b5b2ddcd）。本人試用は実施・合格扱いにしない。上の未判定事項は各記録時点の状態。
+- 旧候補 57cd2cf74910b55c57ced2029c491aea33acb704 の R4 は本人承認済みの固定32シナリオ・18行で完了し、外部通信・観測欠落は各0件。正式Windows Edge file:// と Astra／Medium の独立実装レビューも合格。
+- 製品統合候補 b5b2ddcd408b64e0b2e1b8503645737f7a72e092 は旧候補と TASK-052 反映後の Main を統合した系譜を維持。総合サマリの新レイアウトと月末実績が共存し、旧版変更警告は広幅で全列に配置。全自動試験621件・型チェック・正式Edge portableは合格。Astra／Medium の差分再レビューは PASS、必須指摘0件。正式試験の追加確認では全6画面の360px・375pxで横スクロールなし、外部リクエスト0件。
+- [実装PR #47](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/47) の最終ヘッド 33773359273fa8138ab88cf58ec7a2d60b36e730 は、製品候補に本記録の mode を一行追加しただけ。ヘッド固定の [Governance CI 第2試行](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/47512564946/attempts/2) が PASS。前試行では旧データの同時引継ぎ時に警告待ちがタイムアウトしたが、同じヘッドでの一度の再実行で通過した。原因は未確定。
+- PR #47 を通常のマージコミット方式で Main に統合。統合SHA 46ce84a377ddca37cd7cf4a1e078b5840b2d3371、tree 26f47fedaf6a55fd1cc3e50209606b570dc68061。第一親は統合前 Main 35013e60f16fd64ef07f55b9ffaeec6be12b3e27、第二親は PR ヘッド。統合treeは PR ヘッドと一致。
+- 統合後の Main を隔離取得。単一HTML SHA-256 EFB64A2FFA9549578CFBC5CE146946EA5BB08966E3BF4213A8F57BDA2D3BE9ED は候補・取得時・再ビルド後で一致。Main の npm test は29ファイル621件合格、npm run test:portable は Windows 標準Edge 158.0.4370.45 の file:// で合格（各終了コード0）。ポータブル試験の外部リクエスト・コンソールエラー・ページエラーは各0件。
+- 適用固定版 f026f522d50104b88d17db1d1970602cf13affe4、統合前の最新読取版 6e3a274bee69e88541f475778e0b20fd2ec87c89（AGENTS.md／RULES.md）。適用固定版は変更せず、最新の返却書式のみ採用。完了記録は文書のみの別PRとし、その統合は進行管理側が行う。
