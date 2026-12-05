@@ -3,7 +3,7 @@ schema: 1
 id: TASK-051
 title: 月別の積立・返済シミュレーション
 kind: feature
-status: REVIEW
+status: DONE
 mode: strict
 risk: high
 owner:
@@ -11,8 +11,8 @@ branch: work/TASK-051
 touches_paths: ["src/**","tests/**","Personal-Finance-Planner.html","tools/test-portable-build.mjs","docs/ai/tasks/TASK-051.md"]
 verification: PASS
 runtime: PASS
-ci: NOT_REQUESTED
-next_action: "許可済み統合候補を手動CIで確認し、合格後にマージコミット方式でMainに統合する"
+ci: PASS
+next_action: なし
 shared:
 ---
 
@@ -82,3 +82,10 @@ shared:
 - 進行管理を通じて本人のMain統合許可を受領。承認対象の製品候補は `e6de335112209bb73ce701b000fb077ea979117c`、tree `81fcfc585b53a2eb39e250758a7dad175b42d5a0`。本記録のみをその後に追加し、製品差分と単一HTMLは変更しない。基準Mainは `1a9aed3940a0dc27f3b5e461023ff81aed798e4a`。
 - 同候補の読み取り専用 Codex CLI GPT-6.2 Astra／Medium 独立差分レビューはPASS、必須指摘0件。自動試験30ファイル631件・型検査・lint・整形・差分検査に合格。正式Edge 158.0.4370.45の `file://` は初回の旧データ引継ぎ警告待ちタイムアウト後、同一候補で再実行し終了0。320px／375pxの入口、保存／復元、実行時通信・コンソール／ページエラー各0を確認。単一HTMLは358,307 bytes、SHA-256 `B87A73DCE7B7F3521B67C3022315CD5004AD7521FC7D8967E894BEE28C5BC00B` で候補blobと再ビルド結果が一致。
 - 共通適用固定版 `c321d41439b23ddb12c9bbb5a13955f08fc2dc69` は変更せず、統合着手前の最新読取版 `923226e064a89f707b53defca977820683b32d93` の AGENTS.md／RULES.md を確認。手動CIはPRヘッドの完全SHAを指定し、合格後に通常のマージコミット方式を用いる。統合と統合後確認の実績は別途DONE記録に残す。
+
+## 完了・統合後確認（2026-12-05）
+
+- [実装PR #51](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/51) のヘッド `b724e4957bd02ebbf39886a8a6c7345bf42ed796` を固定した [Governance CI 第2試行](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/47517966918/attempts/2) は合格。第1試行は既存のportable引継ぎ2タブ試験で「別のタブ」警告待ちのみがタイムアウトし、候補を変更せず一度再実行した。
+- 進行管理が通常のマージコミット方式で Main に統合。統合SHA `45c4a32c47f37cc3366d1ee2616317c2e8204f03`、tree `132e992352c6b308f1c36c5b067cc68baa644e29`。第1親は `1a9aed3940a0dc27f3b5e461023ff81aed798e4a`、第2親はPRヘッド。統合treeはPRヘッドと一致。
+- 統合後の Main の `npm test` は30ファイル631件合格、`npm run verify:launcher` も合格（各終了コード0）。単一HTMLは358,307 bytes、SHA-256は `B87A73DCE7B7F3521B67C3022315CD5004AD7521FC7D8967E894BEE28C5BC00B`。候補・Main取得時のGit blob・Main再ビルド後のバイトが一致した。本人スマホ表示確認と正式Edge portableの先行判定は上記の記録どおり。
+- 完了記録は文書のみの別PRとし、記録PRの統合は進行管理が行う。共通規定の適用固定版は変更せず、統合後確認時にも上記の最新読取版の AGENTS.md／RULES.md を照合した。
