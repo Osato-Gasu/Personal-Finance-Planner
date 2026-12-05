@@ -454,6 +454,7 @@ function mountApplication(
       }
     }
     currentRoute = route;
+    numericStatus.textContent = "";
     root.replaceChildren();
     const shell = element(document, "div");
     shell.className = "app-shell planner-workspace";

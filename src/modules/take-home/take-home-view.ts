@@ -1,4 +1,8 @@
-import { numericControl, type NumericKey } from "../../app/numeric-input";
+import {
+  numericControl,
+  numericFields,
+  type NumericKey,
+} from "../../app/numeric-input";
 import type { Store } from "../../app/store";
 import {
   createTakeHomePreviewPersistenceAction,
@@ -277,22 +281,22 @@ export function createTakeHomeRenderer(
   let lastError: string | null = null;
   let transientEmployerPrefecture: PrefectureCode | null = null;
   let transientPrefectureContextKey: string | null = null;
-  let saving = false;
+  let pendingWrites = 0;
   const dispatchQuantity = (
     action: Parameters<Store["dispatch"]>[0],
     immediate = false,
   ): Promise<boolean> => {
-    if (saving) return Promise.resolve(false);
-    saving = true;
+    if (immediate && pendingWrites > 0) return Promise.resolve(false);
+    pendingWrites += 1;
     return store.dispatchFromUi(action, undefined, immediate).then(
       () => {
-        saving = false;
+        pendingWrites -= 1;
         lastError = null;
         options.requestRender();
         return true;
       },
       (error: unknown) => {
-        saving = false;
+        pendingWrites -= 1;
         lastError =
           error instanceof Error ? error.message : "保存できませんでした";
         options.requestRender();
@@ -723,9 +727,9 @@ export function createTakeHomeRenderer(
         value: T,
         commit: (value: T, immediate?: boolean) => Promise<boolean>,
         rowId = "",
-        nullable = false,
         inherited = false,
       ): HTMLElement {
+        const definition = numericFields[key];
         const field = node(document, "div");
         field.className = "take-home-quantity";
         const label = node(document, "label", labelText);
@@ -741,15 +745,17 @@ export function createTakeHomeRenderer(
           key,
           instance,
           label: labelText,
-          inherited,
-          isLocked: () => saving,
+          inherited: definition.storedNull === "inherit" && inherited,
+          isLocked: () => pendingWrites > 0,
           onStep: (next) => commit(next as T, true),
           announce: options.announceNumeric,
         });
         input.addEventListener("change", () => {
           if (stepper.isComposing()) return;
           void commit(
-            (nullable && input.value === "" ? null : Number(input.value)) as T,
+            (definition.empty === "null" && input.value === ""
+              ? null
+              : Number(input.value)) as T,
           );
         });
         field.append(label, stepper.group);
@@ -923,7 +929,6 @@ export function createTakeHomeRenderer(
                   immediate,
                 ),
               String(month),
-              true,
             ),
           );
         }
@@ -1027,7 +1032,6 @@ export function createTakeHomeRenderer(
               immediate,
             ),
           "",
-          false,
           (plan.socialInsurance.standardRemunerationMode ===
           "exact-standard-remuneration"
             ? plan.socialInsurance.standardMonthlyRemunerationYen
@@ -1056,7 +1060,6 @@ export function createTakeHomeRenderer(
                   immediate,
                 ),
               "",
-              false,
               plan.socialInsurance.manual[field] === null,
             ),
           );
@@ -1120,7 +1123,6 @@ export function createTakeHomeRenderer(
                 immediate,
               ),
             "",
-            false,
             plan.residentTax.annualResidentTaxYen === null,
           ),
         );

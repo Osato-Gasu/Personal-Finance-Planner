@@ -1038,6 +1038,28 @@ try {
   );
   await updatePayroll.click();
   assert.deepEqual(await paid(), [30, 61]);
+  const baseInput = page.locator("#payroll-base");
+  const baseGroup = payrollInputs.filter({ has: baseInput });
+  await baseInput.fill("1e2");
+  await baseInput.press("Tab");
+  await baseGroup.locator('[data-numeric-direction="1"]').click();
+  assert.equal(await baseInput.inputValue(), "1e2");
+  await assertContains(baseGroup, "送信時に使える数値形式");
+  await updatePayroll.click();
+  await assertContains(
+    page.locator(".payroll-form + .operation-status"),
+    "0以上の整数",
+  );
+  await baseInput.fill("320001");
+  await page.locator("details.payroll-details summary").click();
+  const scheduledPlus = payrollInputs
+    .filter({ has: page.locator("#payroll-scheduled") })
+    .locator('[data-numeric-direction="-1"]');
+  await scheduledPlus.press("Space");
+  assert.deepEqual(await paid(), [30, 61]);
+  await updatePayroll.click();
+  assert.deepEqual(await paid(), [30, 60]);
+
   for (const width of [320, 360, 375, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     const area = await overtimePlus.boundingBox();
@@ -2317,6 +2339,55 @@ try {
   assert.equal(await savedSalary(), editedSalary);
   await assertContains(page.locator(".form-error"), "Synthetic save failure");
   assert.equal(await numericAnnouncement.textContent(), "");
+  const holdNumericWriteLock = () =>
+    page.evaluate(
+      () =>
+        new Promise((ready) => {
+          void globalThis.navigator.locks.request(
+            "personal-finance-planner:file-write:v1",
+            () =>
+              new Promise((release) => {
+                globalThis.releaseNumericTestLock = release;
+                ready();
+              }),
+          );
+        }),
+    );
+  const releaseNumericWriteLock = () =>
+    page.evaluate(() => globalThis.releaseNumericTestLock());
+  await holdNumericWriteLock();
+  try {
+    await salaryPlus.click();
+    await page
+      .locator(".form-error")
+      .filter({ hasText: "別の操作で保存中" })
+      .waitFor({ timeout: 5000 });
+    assert.equal(await numericAnnouncement.textContent(), "");
+  } finally {
+    await releaseNumericWriteLock();
+  }
+  assert.equal(await savedSalary(), editedSalary);
+
+  await holdNumericWriteLock();
+  const commuteInput = advanced.getByLabel("月額非課税通勤手当", {
+    exact: true,
+  });
+  const originalCommute = await commuteInput.inputValue();
+  try {
+    await monthlySalary.fill(String(editedSalary + 1));
+    await monthlySalary.press("Tab");
+    await commuteInput.fill(String(Number(originalCommute) + 1));
+    await commuteInput.press("Tab");
+  } finally {
+    await releaseNumericWriteLock();
+  }
+  assert.equal(await savedSalary(), editedSalary + 1);
+  await assertContains(page.locator(".form-error"), "保存内容が変更されました");
+  assert.equal(await commuteInput.inputValue(), originalCommute);
+  await monthlySalary.fill(String(editedSalary));
+  await monthlySalary.press("Tab");
+  assert.equal(await savedSalary(), editedSalary);
+
   // TASK-054: enumerate each visible form branch and compare DOM keys and units
   // against the code ledger, including the repeated month and bonus instances.
   const beforeLedgerProbe = await evaluateAfterWrites(
@@ -2409,6 +2480,32 @@ try {
     "take-home-bonus",
     "take-home-bonus",
   ]);
+
+  const health = advanced.locator(
+    '[data-numeric-key="take-home-annualHealthInsuranceYen"]',
+  );
+  const healthInput = health.locator("input");
+  const healthPlus = health.locator('[data-numeric-direction="1"]');
+  const storedHealth = () =>
+    evaluateAfterWrites(
+      page,
+      (key) =>
+        JSON.parse(globalThis.portableStateBytes(key)).takeHomePlans[0]
+          .socialInsurance.manual.annualHealthInsuranceYen,
+      storageKey,
+    );
+  assert.equal(await storedHealth(), null);
+  await healthPlus.click();
+  await assertContains(health, "継承値は増減できません");
+  assert.equal(await storedHealth(), null);
+  await healthInput.fill("100");
+  await healthInput.press("Tab");
+  assert.equal(await storedHealth(), 100);
+  await healthInput.fill("");
+  await healthInput.press("Tab");
+  assert.equal(await storedHealth(), 0);
+  await healthPlus.press("Enter");
+  assert.equal(await storedHealth(), 1);
   const bonusGroups = advanced.locator('[data-numeric-key="take-home-bonus"]');
   const retainedBonusInstance = await bonusGroups
     .nth(1)

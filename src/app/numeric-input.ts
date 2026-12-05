@@ -9,7 +9,9 @@ export interface NumericDefinition {
   min: number;
   max: number;
   step: number;
-  empty: "zero" | "null" | "reject" | "inherit";
+  empty: "zero" | "null" | "reject";
+  storedNull: "blank" | "inherit" | "unused";
+  format: "number" | "digits" | "tenths" | "basis-points";
 }
 
 function definition(
@@ -20,6 +22,9 @@ function definition(
   min = 0,
   step = 1,
   empty: NumericDefinition["empty"] = "reject",
+  storedNull: NumericDefinition["storedNull"] = empty === "null"
+    ? "blank"
+    : "unused",
 ): NumericDefinition {
   return {
     unit,
@@ -30,6 +35,15 @@ function definition(
     max: Number.MAX_SAFE_INTEGER,
     step,
     empty,
+    storedNull,
+    format:
+      save !== "submit" || scale === 60
+        ? "number"
+        : scale === 10
+          ? "tenths"
+          : scale === 10_000
+            ? "basis-points"
+            : "digits",
   };
 }
 
@@ -37,8 +51,9 @@ function takeHome(
   unit: string,
   condition: string,
   empty: NumericDefinition["empty"] = "zero",
+  storedNull?: NumericDefinition["storedNull"],
 ) {
-  return definition(unit, condition, "immediate", 1, 0, 1, empty);
+  return definition(unit, condition, "immediate", 1, 0, 1, empty, storedNull);
 }
 
 function payroll(
@@ -80,37 +95,53 @@ export const numericFields = {
   "take-home-standard-remuneration": takeHome(
     "円／月",
     "標準報酬直接入力",
+    "zero",
     "inherit",
   ),
   "take-home-monthly-remuneration": takeHome(
     "円／月",
     "標準報酬直接入力以外",
+    "zero",
     "inherit",
   ),
   "take-home-annualHealthInsuranceYen": takeHome(
     "円／年",
     "社会保険手入力",
+    "zero",
     "inherit",
   ),
   "take-home-annualCareInsuranceYen": takeHome(
     "円／年",
     "社会保険手入力",
+    "zero",
     "inherit",
   ),
   "take-home-annualAdditionalInsuranceYen": takeHome(
     "円／年",
     "社会保険手入力",
+    "zero",
     "inherit",
   ),
-  "take-home-annualPensionYen": takeHome("円／年", "社会保険手入力", "inherit"),
+  "take-home-annualPensionYen": takeHome(
+    "円／年",
+    "社会保険手入力",
+    "zero",
+    "inherit",
+  ),
   "take-home-annualEmploymentInsuranceYen": takeHome(
     "円／年",
     "社会保険手入力",
+    "zero",
     "inherit",
   ),
   "take-home-other-statutory": takeHome("円／年", "詳細計算設定"),
   "take-home-assessment-year": takeHome("年度", "住民税年額手入力"),
-  "take-home-resident-tax": takeHome("円／年", "住民税年額手入力", "inherit"),
+  "take-home-resident-tax": takeHome(
+    "円／年",
+    "住民税年額手入力",
+    "zero",
+    "inherit",
+  ),
   "take-home-ideco": takeHome("円／年", "iDeCo手入力"),
   "take-home-other-income": takeHome("円／年", "詳細計算設定"),
   "take-home-bonus": takeHome("円／回", "賞与明細、行ID別"),
@@ -160,6 +191,15 @@ export function readNumericStep(
   direction: number,
 ): number | string {
   if (text === "") return "空欄または継承値は増減できません。";
+  if (retained === undefined) {
+    const format = model.format;
+    const valid =
+      format === "number" ||
+      (format === "digits" && /^\d+$/u.test(text)) ||
+      (format === "tenths" && /^\d+(?:\.\d)?$/u.test(text)) ||
+      (format === "basis-points" && /^\d+(?:\.\d{1,4})?$/u.test(text));
+    if (!valid) return "送信時に使える数値形式で入力してください。";
+  }
   const value = retained ?? exactStorageInteger(text, model.scale);
   if (value === null)
     return model.scale === 60

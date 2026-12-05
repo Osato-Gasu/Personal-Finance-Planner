@@ -58,4 +58,30 @@ describe("TASK-054 numeric storage units", () => {
       expect(Number.isSafeInteger(spec.step)).toBe(true);
     }
   });
+
+  it("does not let payroll steppers repair inputs the submit parser rejects", () => {
+    expect(
+      readNumericStep(numericFields["payroll-base"], "1e2", undefined, 1),
+    ).toMatch(/数値形式/u);
+    expect(
+      readNumericStep(numericFields["payroll-workdays"], "1.00", undefined, 1),
+    ).toMatch(/数値形式/u);
+    expect(
+      readNumericStep(numericFields["payroll-rate"], ".5", undefined, 1),
+    ).toMatch(/数値形式/u);
+    expect(
+      readNumericStep(numericFields["payroll-rate"], "0.5", undefined, 1),
+    ).toBe(5001);
+  });
+
+  it("distinguishes submitted blanks from already stored nulls", () => {
+    expect(numericFields["take-home-annualHealthInsuranceYen"]).toMatchObject({
+      empty: "zero",
+      storedNull: "inherit",
+    });
+    expect(numericFields["take-home-employment-wage"]).toMatchObject({
+      empty: "null",
+      storedNull: "blank",
+    });
+  });
 });
