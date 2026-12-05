@@ -434,6 +434,15 @@ function mountApplication(
     const restoreNavigation =
       focusedNavigation?.getAttribute("href") === hashForRoute(route);
     let activeLink: HTMLAnchorElement | undefined;
+    const openTakeHomePlanIds = new Set<string>();
+    if (currentRoute === "take-home" && route === "take-home") {
+      for (const details of root.querySelectorAll<HTMLElement>(
+        "details[open][data-take-home-advanced-plan-id]",
+      )) {
+        const planId = details.dataset.takeHomeAdvancedPlanId;
+        if (planId !== undefined) openTakeHomePlanIds.add(planId);
+      }
+    }
     currentRoute = route;
     root.replaceChildren();
     const shell = element(document, "div");
@@ -483,7 +492,7 @@ function mountApplication(
     } else if (route === "budget") {
       budgetRenderer(main);
     } else if (route === "take-home") {
-      takeHomeRenderer(main);
+      takeHomeRenderer(main, openTakeHomePlanIds);
     } else if (route === "investments") {
       investmentsRenderer(main);
     } else settingsRenderer(main);

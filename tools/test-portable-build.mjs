@@ -907,6 +907,12 @@ try {
     page.locator("#payroll-commuting-mode-status"),
     "通勤手当とガソリン代試算は0円",
   );
+  const payrollDetails = page.locator("details.payroll-details");
+  assert.equal(await payrollDetails.getAttribute("open"), null);
+  await payrollDetails.locator("summary").click();
+  assert.equal(await payrollDetails.getAttribute("open"), "");
+  await payrollDetails.locator("summary").click();
+  assert.equal(await payrollDetails.getAttribute("open"), null);
   await carCommute.focus();
   await carCommute.press("Space");
   assert.equal(await carCommute.isChecked(), true);
@@ -2138,6 +2144,24 @@ try {
   await waitForWrites(page);
   const payrollBinding = page.getByLabel("給与情報の入力元");
   assert.equal(await payrollBinding.inputValue(), savedPayroll.id);
+  const monthlySalary = advanced.getByLabel("月額課税給与", { exact: true });
+  const editedSalary = Number(await monthlySalary.inputValue()) + 1;
+  await monthlySalary.fill(String(editedSalary));
+  await monthlySalary.press("Tab");
+  const savedAdvancedSalary = await evaluateAfterWrites(
+    page,
+    (key) =>
+      JSON.parse(globalThis.portableStateBytes(key)).takeHomePlans[0]
+        .compensation.monthlyTaxableSalaryYen,
+    storageKey,
+  );
+  assert.equal(savedAdvancedSalary, editedSalary);
+  assert.equal(await advanced.getAttribute("open"), "");
+  assert.equal(await monthlySalary.inputValue(), String(editedSalary));
+  await advanced.locator("summary").click();
+  assert.equal(await advanced.getAttribute("open"), null);
+  await advanced.locator("summary").click();
+  assert.equal(await advanced.getAttribute("open"), "");
   const persistedAverageMonthly = await page
     .getByTestId("take-home-result-average-monthly")
     .locator("strong")
@@ -2145,6 +2169,7 @@ try {
   assert.match(persistedAverageMonthly ?? "", /^[\d,]+円$/u);
   await page.reload({ waitUntil: "load" });
   await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
+  assert.equal(await advanced.getAttribute("open"), null);
   const stateAfterPersistenceReload = await evaluateAfterWrites(
     page,
     (key) => {
@@ -2204,25 +2229,21 @@ try {
   );
   assert.equal(explicitLinkState.sourceId, explicitLinkState.planId);
 
-  await page.locator("details.take-home-details summary").click();
-  await waitForWrites(page);
+  assert.equal(await advanced.getAttribute("open"), "");
   await page.getByLabel("住民税年額を入力する").check();
   await waitForWrites(page);
-  await page.locator("details.take-home-details summary").click();
-  await waitForWrites(page);
+  assert.equal(await advanced.getAttribute("open"), "");
   assert.equal(await page.getByLabel("住民税の年度").inputValue(), "2026");
   await page.getByLabel("住民税年額", { exact: true }).fill("1");
   await page.getByLabel("住民税年額", { exact: true }).press("Tab");
   await waitForWrites(page);
   await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
-  await page.locator("details.take-home-details summary").click();
-  await waitForWrites(page);
+  assert.equal(await advanced.getAttribute("open"), "");
   await page.getByLabel("住民税年額を入力する").uncheck();
   await waitForWrites(page);
   await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
   await assertContains(page.locator("main"), "住民税: 2026年支払額を自動概算");
-  await page.locator("details.take-home-details summary").click();
-  await waitForWrites(page);
+  assert.equal(await advanced.getAttribute("open"), "");
   await page.getByRole("button", { name: "家計連携を解除" }).click();
   await waitForWrites(page);
   const explicitUnlinkState = await evaluateAfterWrites(
@@ -3275,7 +3296,7 @@ try {
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(unexpectedRequests, []);
   console.log(
-    `Portable file:// browser test passed: channel=${launched.channel}, checks=TASK019-transient-no-write-confirm-cancel-atomic-persist-reload-explicit-link-manual-off-safe-unlink-plus-TASK018-TASK017-TASK016-regressions, routes=${routes.length}, payrollContext=self-current-year, payrollPrimaryResults=3, task019CurrentContext=passed, task019AutomaticPayrollBinding=passed, task019ExplicitLink=passed, task019BudgetAndOverviewDownstream=passed, task019Viewport=360px, unsupportedYear2027=zero-write, unsupportedBindingImport=blocked, userOverride=passed, compactChoices=${String(compactChoiceCount)}, legacyNames=lossless-explicit-edit, localStorage=preserved, runtimeRequests=0, consoleErrors=0, pageErrors=0.`,
+    `Portable file:// browser test passed: channel=${launched.channel}, checks=TASK053-advanced-details-and-TASK019-transient-no-write-confirm-cancel-atomic-persist-reload-explicit-link-manual-off-safe-unlink-plus-TASK018-TASK017-TASK016-regressions, routes=${routes.length}, payrollContext=self-current-year, payrollPrimaryResults=3, task019CurrentContext=passed, task019AutomaticPayrollBinding=passed, task019ExplicitLink=passed, task019BudgetAndOverviewDownstream=passed, task019Viewport=360px, unsupportedYear2027=zero-write, unsupportedBindingImport=blocked, userOverride=passed, compactChoices=${String(compactChoiceCount)}, legacyNames=lossless-explicit-edit, localStorage=preserved, runtimeRequests=0, consoleErrors=0, pageErrors=0.`,
   );
 } finally {
   await browser?.close();
