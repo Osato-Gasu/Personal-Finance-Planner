@@ -39,11 +39,13 @@ export function createMonthEndRenderer({
 
   return (main: HTMLElement): void => {
     const section = make("section");
+    section.className = "month-end-editor";
     main.append(section);
     const refresh = (): void => {
       section.replaceChildren();
       const state = store.getState();
       const editGeneration = store.getSaveGeneration();
+      const editMonth = month;
       const owner = state.members.find((member) => member.role === "self");
       if (!owner) return;
       const entries = state.monthEnds ?? [];
@@ -277,27 +279,33 @@ export function createMonthEndRenderer({
       status.id = "month-end-save-status";
       status.setAttribute("role", "status");
       const save = (finalize: boolean): void => {
+        const requestedFromEditor = editing.isConnected && month === editMonth;
         editing.disabled = true;
+        const change = {
+          memberId: owner.id,
+          month: editMonth,
+          expectedActiveId: active?.id ?? null,
+          values: structuredClone(values),
+          ...(finalize
+            ? {
+                finalization: {
+                  id: createId(),
+                  reason: reason.value,
+                  at: now(),
+                },
+              }
+            : {}),
+        };
         void store
-          .dispatchFromUi(
-            {
-              type: "change-month-end",
-              change: {
-                memberId: owner.id,
-                month,
-                expectedActiveId: active?.id ?? null,
-                values: structuredClone(values),
-                ...(finalize
-                  ? {
-                      finalization: {
-                        id: createId(),
-                        reason: reason.value,
-                        at: now(),
-                      },
-                    }
-                  : {}),
-              },
+          .write(
+            () => {
+              if (!requestedFromEditor || month !== editMonth)
+                throw new Error(
+                  "対象年月が変わりました。表示を確認して再操作してください。",
+                );
+              store.dispatch({ type: "change-month-end", change });
             },
+            false,
             editGeneration,
           )
           .catch((error: unknown) => {

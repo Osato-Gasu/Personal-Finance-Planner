@@ -10,7 +10,7 @@ const origin = "https://task-052.invalid/";
 const portable = new URL("../Personal-Finance-Planner.html", import.meta.url)
   .href;
 const browser = await chromium.launch({ channel: "msedge", headless: true });
-function check(condition: unknown, message: string): asserts condition {
+function check(condition: unknown, message: string): void {
   if (!condition) throw new Error(message);
 }
 try {
@@ -256,14 +256,100 @@ async function run(file: boolean): Promise<void> {
   await same
     .getByText("保存内容が変更されました。表示を確認して再操作してください。")
     .waitFor();
+  const originalMonthEditor = await draft.elementHandle();
+  await same.getByLabel("対象年月", { exact: true }).fill("2024-03");
+  const changedMonth = await originalMonthEditor.evaluate(
+    async (button, key) => {
+      const before = localStorage.getItem(key);
+      if (!(button instanceof HTMLButtonElement))
+        throw new Error("missing draft button");
+      button.click();
+      await navigator.locks.request(
+        "personal-finance-planner:file-write:v1",
+        () => undefined,
+      );
+      const after = localStorage.getItem(key);
+      if (after === before) return null;
+      if (!after) throw new Error("missing saved record");
+      const envelope = JSON.parse(after) as { state: string };
+      const state = JSON.parse(envelope.state) as {
+        monthEnds: { month: string }[];
+      };
+      return state.monthEnds.at(-1)?.month ?? "unexpected empty history";
+    },
+    newKey,
+  );
+  if (changedMonth)
+    failures.push(`stale February editor wrote to ${changedMonth}`);
+  else
+    await same
+      .getByText("対象年月が変わりました。表示を確認して再操作してください。")
+      .waitFor();
+  await originalMonthEditor.dispose();
+
+  const recoveryContext = await browser.newContext({ serviceWorkers: "block" });
+  await guardNetwork(recoveryContext);
+  const latest = await recoveryContext.newPage();
+  const stale = await recoveryContext.newPage();
+  await open(latest);
+  await selectMonth(latest);
+  await setCash(latest, "1300");
+  await latest.getByRole("button", { name: "初版を確定" }).click();
+  await latest.getByText("有効版 Rev1", { exact: true }).waitFor();
+  await latest.evaluate((key) => {
+    localStorage.setItem(key, JSON.stringify({ syntheticOldWriter: true }));
+  }, oldKey);
+  await open(stale);
+  await selectMonth(stale);
+  await stale.getByText("有効版 Rev1", { exact: true }).waitFor();
+  await stale
+    .getByRole("heading", { name: "旧版で変更がありました" })
+    .waitFor();
+  await latest.reload();
+  await latest.getByLabel("旧版を閉じ、退避と差分確認を済ませました").check();
+  await latest
+    .getByRole("button", { name: "新版の履歴を保持して再開" })
+    .click();
+  await latest
+    .getByRole("heading", { name: "旧版で変更がありました" })
+    .waitFor({ state: "hidden" });
+  await selectMonth(latest);
+  await setCash(latest, "1400");
+  await latest.getByLabel("訂正理由").fill("合成更新");
+  await latest.getByRole("button", { name: "訂正版を確定" }).click();
+  await latest.getByText("有効版 Rev2", { exact: true }).waitFor();
+  const outcome = Promise.any([
+    stale.waitForEvent("download", { timeout: 5000 }),
+    stale
+      .getByText("別のタブでデータが更新されました。再読込してください。", {
+        exact: true,
+      })
+      .waitFor({ timeout: 5000 })
+      .then(() => null),
+  ]);
+  await stale.getByRole("button", { name: "新版を別ファイルに退避" }).click();
+  const backup = await outcome;
+  if (backup) {
+    const location = await backup.path();
+    const backupUrl = new URL("file:///");
+    backupUrl.pathname = location.replaceAll("\\", "/");
+    const contents = JSON.parse(readFileSync(backupUrl, "utf8")) as {
+      monthEnds: { revisions: unknown[] }[];
+    };
+    failures.push(
+      `stale backup downloaded with ${String(contents.monthEnds[0]?.revisions.length)} revision(s)`,
+    );
+  }
+  check(failures.length === 0, failures.join("; "));
   check(
     unexpected.length === 0,
     `Unexpected external requests: ${unexpected.join(", ")}`,
   );
   check(errors.length === 0, `Browser errors: ${errors.join(", ")}`);
   console.log(
-    `PASS: synthetic Edge ${file ? "file://" : "intercepted HTTPS"}, two-tab race, legacy block/recovery, same-tab stale B rejected, zero external requests`,
+    `PASS: synthetic Edge ${file ? "file://" : "intercepted HTTPS"}, legacy block/recovery, stale draft/month/backup guarded, zero external requests`,
   );
   await draftContext.close();
+  await recoveryContext.close();
   await context.close();
 }

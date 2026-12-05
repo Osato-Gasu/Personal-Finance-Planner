@@ -1299,3 +1299,11 @@ select {
     flex-direction: column;
   }
 }
+.month-end-editor fieldset {
+  min-inline-size: 0;
+}
+
+.month-end-editor input,
+.month-end-editor select {
+  max-inline-size: 100%;
+}

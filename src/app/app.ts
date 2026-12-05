@@ -267,11 +267,23 @@ function mountApplication(
       ),
     );
     const backup = element(document, "button", "新版を別ファイルに退避");
+    const backupReport = element(document, "p");
+    backupReport.setAttribute("role", "status");
     backup.addEventListener("click", () => {
-      void download(
-        repository.export(structuredClone(store.getState())),
-        "newer-backup.json",
-      );
+      backup.disabled = true;
+      backupReport.textContent = "";
+      void persistence
+        .readCurrentBackup()
+        .then((bytes) => download(bytes, "newer-backup.json"))
+        .catch((error: unknown) => {
+          backupReport.textContent =
+            error instanceof Error
+              ? error.message
+              : "新版を退避できませんでした。";
+        })
+        .finally(() => {
+          backup.disabled = false;
+        });
     });
     const records = element(document, "ul");
     for (const [i, record] of change.records.entries()) {
@@ -327,7 +339,7 @@ function mountApplication(
         },
       );
     });
-    legacyWarning.append(backup, records, label, resume, report);
+    legacyWarning.append(backup, backupReport, records, label, resume, report);
   };
   persistence.onLegacyChange = renderLegacyWarning;
   const monthEndRenderer = createMonthEndRenderer({

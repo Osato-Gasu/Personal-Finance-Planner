@@ -139,6 +139,15 @@ export class MonthEndStorage implements StorageLike {
     });
   }
 
+  async readCurrentBackup(): Promise<string> {
+    return this.#gate(() => {
+      this.#checkCurrent();
+      const saved = this.#envelope();
+      if (!saved) throw new Error("退避する新版の保存がありません。");
+      return saved.state;
+    });
+  }
+
   #source(): string | null {
     for (const key of previousKeys) {
       const value = this.previous.getItem(key);

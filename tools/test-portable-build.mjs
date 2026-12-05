@@ -90,6 +90,37 @@ function fileKey(url) {
   return `personal-finance-planner:file-state:v1:${file.href}`;
 }
 
+function currentStateKey(url) {
+  return `personal-finance-planner:monthly:v1:${fileKey(url)}`;
+}
+
+// Test-side adapter for the current record. Do not intercept Storage: the
+// application must use native reads, writes and Web Locks throughout.
+function installStateReader() {
+  const prefix = "personal-finance-planner:monthly:v1:";
+  globalThis.portableStateBytes = (key) => {
+    const raw = globalThis.localStorage.getItem(key);
+    if (raw === null || !key.startsWith(prefix)) return raw;
+    const record = JSON.parse(raw);
+    if (
+      !Number.isSafeInteger(record.generation) ||
+      record.generation < 1 ||
+      typeof record.state !== "string" ||
+      !Array.isArray(record.legacy)
+    )
+      throw new Error("invalid current save record");
+    return record.state;
+  };
+  globalThis.seedPortableState = (key, state) => {
+    if (!key.startsWith(prefix))
+      throw new Error("fixture needs a current save key");
+    const raw = globalThis.localStorage.getItem(key);
+    if (raw === null) throw new Error("fixture needs an existing save record");
+    const record = JSON.parse(raw);
+    globalThis.localStorage.setItem(key, JSON.stringify({ ...record, state }));
+  };
+}
+
 async function readRaw(page, key) {
   return page.evaluate((name) => globalThis.localStorage.getItem(name), key);
 }
@@ -110,10 +141,16 @@ async function confirmHandoff(page) {
 }
 
 async function readEffective(page, destination) {
-  const bytes = await readRaw(page, destination);
+  const bytes = await page.evaluate(
+    (key) => globalThis.portableStateBytes(key),
+    destination,
+  );
   if (bytes !== null) return bytes;
   const receipt = JSON.parse(await readRaw(page, handoffKey));
-  assert.equal(receipt.destination, destination);
+  assert.equal(
+    `personal-finance-planner:monthly:v1:${receipt.destination}`,
+    destination,
+  );
   return receipt.backupJson;
 }
 
@@ -145,8 +182,10 @@ async function testFileHandoff(browser, directory, observe) {
     locations.push(pathToFileURL(filename).href);
   }
   const [aUrl, bUrl] = locations;
-  const aKey = fileKey(aUrl);
-  const bKey = fileKey(bUrl);
+  const aKey = currentStateKey(aUrl);
+  const bKey = currentStateKey(bUrl);
+  const aDestination = fileKey(aUrl);
+  const bDestination = fileKey(bUrl);
   assert.notEqual(aKey, bKey);
   const withContext = async (action) => {
     const context = await browser.newContext({
@@ -157,7 +196,7 @@ async function testFileHandoff(browser, directory, observe) {
       const newPage = async (url) => {
         const page = await context.newPage();
         page.setDefaultNavigationTimeout(90_000);
-        observe(page, url);
+        await observe(page, url);
         return page;
       };
       await action(newPage);
@@ -218,7 +257,7 @@ async function testFileHandoff(browser, directory, observe) {
     assert.equal(await heading(b, "合成費目A").count(), 0);
     await saveFixture(b, bUrl, "B", 5678);
 
-    const beforeExport = JSON.parse(await readRaw(a, aKey));
+    const beforeExport = JSON.parse(await readEffective(a, aKey));
     const [download] = await Promise.all([
       a.waitForEvent("download"),
       a
@@ -254,7 +293,7 @@ async function testFileHandoff(browser, directory, observe) {
       .getByText("バックアップを復元しました。", { exact: true })
       .waitFor();
     await b.reload();
-    assert.deepEqual(JSON.parse(await readRaw(b, bKey)), beforeExport);
+    assert.deepEqual(JSON.parse(await readEffective(b, bKey)), beforeExport);
     await expectRoute(b, bUrl, "budget", "家計簿");
     await assertContains(
       heading(b, "合成費目A").locator(".."),
@@ -304,7 +343,7 @@ async function testFileHandoff(browser, directory, observe) {
     assert.equal(after[0], legacyBytes);
     assert.equal(after[2], null);
     const receipt = JSON.parse(after[3]);
-    assert.equal(receipt.destination, aKey);
+    assert.equal(receipt.destination, aDestination);
     assert.deepEqual(JSON.parse(receipt.backupJson), JSON.parse(legacyBytes));
 
     await confirm(b).click();
@@ -348,7 +387,7 @@ async function testFileHandoff(browser, directory, observe) {
       .waitFor();
     await b.reload();
     assert.deepEqual(
-      JSON.parse(await readRaw(b, bKey)),
+      JSON.parse(await readEffective(b, bKey)),
       JSON.parse(receipt.backupJson),
     );
     const aAfterRestore = await snapshot(a);
@@ -374,9 +413,9 @@ async function testFileHandoff(browser, directory, observe) {
     const after = await snapshot(a);
     assert.equal(after[0], legacyBytes);
     const destination = JSON.parse(after[3]).destination;
-    assert.ok(destination === aKey || destination === bKey);
+    assert.ok(destination === aDestination || destination === bDestination);
     const [winner, loser, loserKey] =
-      destination === aKey ? [a, b, bKey] : [b, a, aKey];
+      destination === aDestination ? [a, b, bKey] : [b, a, aKey];
     await heading(winner, "合成費目A").waitFor();
     await assertContains(loser.getByRole("alert"), "別のタブ");
     assert.equal(await readRaw(loser, loserKey), null);
@@ -530,7 +569,7 @@ try {
   await copyFile(builtHtml, standaloneHtml);
   assert.deepEqual(await readdir(temporaryDirectory), ["index.html"]);
   const standaloneUrl = pathToFileURL(standaloneHtml).href;
-  storageKey = fileKey(standaloneUrl);
+  storageKey = currentStateKey(standaloneUrl);
 
   const launched = await launchSystemChromium();
   browser = launched.browser;
@@ -543,7 +582,8 @@ try {
   const consoleErrors = [];
   const pageErrors = [];
   const unexpectedRequests = [];
-  const observeRuntimePage = (runtimePage, url = standaloneUrl) => {
+  const observeRuntimePage = async (runtimePage, url = standaloneUrl) => {
+    await runtimePage.addInitScript(installStateReader);
     runtimePage.on("console", (message) => {
       if (message.type() === "error") consoleErrors.push(message.text());
     });
@@ -560,7 +600,7 @@ try {
       unexpectedRequests.push(`${request.resourceType()} ${request.url()}`);
     });
   };
-  observeRuntimePage(page);
+  await observeRuntimePage(page);
 
   await page.addInitScript(() => {
     const NativeDate = Date;
@@ -635,7 +675,7 @@ try {
     });
     const page2027 = await reference2027Context.newPage();
     page2027.setDefaultNavigationTimeout(90_000);
-    observeRuntimePage(page2027);
+    await observeRuntimePage(page2027);
     await expectRoute(page2027, standaloneUrl, "payroll", "給与計算");
     await assertContains(
       page2027.getByTestId("payroll-context"),
@@ -672,11 +712,17 @@ try {
       "3,600,000円",
     );
     const payroll2027 = await page2027.evaluate((key) => {
-      const bytes = globalThis.localStorage.getItem(key);
+      const bytes = globalThis.portableStateBytes(key);
       if (!bytes) throw new Error("2027 state is missing");
       return JSON.parse(bytes).payrollPlans[0];
     }, storageKey);
     assert.equal(payroll2027.targetYear, 2027);
+    await page2027.reload({ waitUntil: "load" });
+    await page2027.getByRole("button", { name: "給与計画を更新" }).waitFor();
+    await assertContains(
+      page2027.locator("[data-result-kind='practical-annual-income']"),
+      "3,600,000円",
+    );
 
     await page2027.getByRole("link", { name: "手取り計算" }).click();
     await assertContains(
@@ -690,7 +736,7 @@ try {
       0,
     );
     const supportedYearState = await page2027.evaluate((key) => {
-      const bytes = globalThis.localStorage.getItem(key);
+      const bytes = globalThis.portableStateBytes(key);
       if (!bytes) throw new Error("2027 state is missing");
       const state = JSON.parse(bytes);
       return {
@@ -709,14 +755,15 @@ try {
 
     await page2027.getByRole("link", { name: "設定" }).click();
     await page2027.waitForFunction((key) => {
-      const bytes = globalThis.localStorage.getItem(key);
+      const bytes = globalThis.portableStateBytes(key);
       if (!bytes) return false;
       return JSON.parse(bytes).activeRoute === "settings";
     }, storageKey);
     const beforeInvalidUnsupportedImport = await page2027.evaluate(
-      (key) => globalThis.localStorage.getItem(key),
+      (key) => globalThis.portableStateBytes(key),
       storageKey,
     );
+    const beforeInvalidRecord = await readRaw(page2027, storageKey);
     assert.ok(beforeInvalidUnsupportedImport);
     const invalidUnsupportedState = JSON.parse(beforeInvalidUnsupportedImport);
     invalidUnsupportedState.takeHomePlans = [
@@ -793,11 +840,12 @@ try {
     await assertContains(page2027.getByRole("alert"), "year is not supported");
     assert.equal(
       await page2027.evaluate(
-        (key) => globalThis.localStorage.getItem(key),
+        (key) => globalThis.portableStateBytes(key),
         storageKey,
       ),
       beforeInvalidUnsupportedImport,
     );
+    assert.equal(await readRaw(page2027, storageKey), beforeInvalidRecord);
   } finally {
     await reference2027Context.close();
   }
@@ -880,7 +928,7 @@ try {
   const createdPayroll = await evaluateAfterWrites(
     page,
     (key) => {
-      const state = JSON.parse(globalThis.localStorage.getItem(key));
+      const state = JSON.parse(globalThis.portableStateBytes(key));
       return state.payrollPlans[0];
     },
     storageKey,
@@ -1049,7 +1097,7 @@ try {
 
   const touchState = await evaluateAfterWrites(
     page,
-    (key) => globalThis.localStorage.getItem(key),
+    (key) => globalThis.portableStateBytes(key),
     storageKey,
   );
   assert.ok(touchState);
@@ -1074,11 +1122,11 @@ try {
     });
     const touchPage = await touchContext.newPage();
     touchPage.setDefaultNavigationTimeout(90_000);
-    observeRuntimePage(touchPage);
+    await observeRuntimePage(touchPage);
     await touchPage.goto(`${standaloneUrl}#/payroll`, { waitUntil: "load" });
     await evaluateAfterWrites(
       touchPage,
-      ({ key, value }) => globalThis.localStorage.setItem(key, value),
+      ({ key, value }) => globalThis.seedPortableState(key, value),
       { key: storageKey, value: touchState },
     );
     await touchPage.reload({ waitUntil: "load" });
@@ -1124,7 +1172,7 @@ try {
   const carValuesBeforeOff = await evaluateAfterWrites(
     page,
     (key) => {
-      const state = JSON.parse(globalThis.localStorage.getItem(key));
+      const state = JSON.parse(globalThis.portableStateBytes(key));
       const plan = state.payrollPlans[0];
       return {
         commutingFuelEstimate: plan.commutingFuelEstimate,
@@ -1148,7 +1196,7 @@ try {
   const offPayroll = await evaluateAfterWrites(
     page,
     (key) => {
-      const state = JSON.parse(globalThis.localStorage.getItem(key));
+      const state = JSON.parse(globalThis.portableStateBytes(key));
       return state.payrollPlans[0];
     },
     storageKey,
@@ -1197,7 +1245,7 @@ try {
   const restoredPayroll = await evaluateAfterWrites(
     page,
     (key) => {
-      const state = JSON.parse(globalThis.localStorage.getItem(key));
+      const state = JSON.parse(globalThis.portableStateBytes(key));
       return state.payrollPlans[0];
     },
     storageKey,
@@ -1217,7 +1265,7 @@ try {
   const legacyV9Bytes = await evaluateAfterWrites(
     page,
     (key) => {
-      const state = JSON.parse(globalThis.localStorage.getItem(key));
+      const state = JSON.parse(globalThis.portableStateBytes(key));
       state.schemaVersion = 9;
       for (const plan of state.payrollPlans) {
         plan.monthlyNonTaxableCommutingYen = 5_000;
@@ -1234,7 +1282,7 @@ try {
   try {
     const legacyPage = await legacyContext.newPage();
     legacyPage.setDefaultNavigationTimeout(90_000);
-    observeRuntimePage(legacyPage);
+    await observeRuntimePage(legacyPage);
     await legacyPage.goto(`${standaloneUrl}#/payroll`, { waitUntil: "load" });
     await evaluateAfterWrites(
       legacyPage,
@@ -1255,7 +1303,7 @@ try {
     assert.equal(
       await evaluateAfterWrites(
         legacyPage,
-        (key) => globalThis.localStorage.getItem(key),
+        (key) => globalThis.portableStateBytes(key),
         schemaVersion9StorageKey,
       ),
       legacyV9Bytes,
@@ -1302,7 +1350,7 @@ try {
       await evaluateAfterWrites(
         legacyPage,
         (key) => {
-          const state = JSON.parse(globalThis.localStorage.getItem(key));
+          const state = JSON.parse(globalThis.portableStateBytes(key));
           return state.payrollPlans[0].commutingAllowanceMode;
         },
         storageKey,
@@ -1315,7 +1363,7 @@ try {
       await evaluateAfterWrites(
         legacyPage,
         (key) => {
-          const state = JSON.parse(globalThis.localStorage.getItem(key));
+          const state = JSON.parse(globalThis.portableStateBytes(key));
           return state.payrollPlans[0].commutingAllowanceMode;
         },
         storageKey,
@@ -1357,7 +1405,7 @@ try {
     const adoptedOff = await evaluateAfterWrites(
       legacyPage,
       (key) => {
-        const state = JSON.parse(globalThis.localStorage.getItem(key));
+        const state = JSON.parse(globalThis.portableStateBytes(key));
         return state.payrollPlans[0];
       },
       storageKey,
@@ -1375,12 +1423,12 @@ try {
   await evaluateAfterWrites(
     page,
     ({ key, bonuses }) => {
-      const state = JSON.parse(globalThis.localStorage.getItem(key));
+      const state = JSON.parse(globalThis.portableStateBytes(key));
       state.payrollPlans[0].bonuses = bonuses.map((bonus, index) => ({
         id: `legacy-bonus-${String(index + 1)}`,
         ...bonus,
       }));
-      globalThis.localStorage.setItem(key, JSON.stringify(state));
+      globalThis.seedPortableState(key, JSON.stringify(state));
     },
     { key: storageKey, bonuses: portableBonusObservations },
   );
@@ -1389,7 +1437,7 @@ try {
   const beforeUnrelatedBonusEdit = await evaluateAfterWrites(
     page,
     (key) => {
-      const state = JSON.parse(globalThis.localStorage.getItem(key));
+      const state = JSON.parse(globalThis.portableStateBytes(key));
       return state.payrollPlans[0].bonuses;
     },
     storageKey,
@@ -1399,7 +1447,7 @@ try {
   const savedPayroll = await evaluateAfterWrites(
     page,
     (key) => {
-      const state = JSON.parse(globalThis.localStorage.getItem(key));
+      const state = JSON.parse(globalThis.portableStateBytes(key));
       return state.payrollPlans[0];
     },
     storageKey,
@@ -1448,7 +1496,7 @@ try {
   await page.getByLabel("賞与（年）", { exact: true }).fill("950000");
   const beforeCancelledFlatten = await evaluateAfterWrites(
     page,
-    (key) => globalThis.localStorage.getItem(key),
+    (key) => globalThis.portableStateBytes(key),
     storageKey,
   );
   page.once("dialog", async (dialog) => dialog.dismiss());
@@ -1457,7 +1505,7 @@ try {
   assert.equal(
     await evaluateAfterWrites(
       page,
-      (key) => globalThis.localStorage.getItem(key),
+      (key) => globalThis.portableStateBytes(key),
       storageKey,
     ),
     beforeCancelledFlatten,
@@ -1468,7 +1516,7 @@ try {
   const flattenedPayroll = await evaluateAfterWrites(
     page,
     (key) => {
-      const state = JSON.parse(globalThis.localStorage.getItem(key));
+      const state = JSON.parse(globalThis.portableStateBytes(key));
       return state.payrollPlans[0];
     },
     storageKey,
@@ -1513,7 +1561,7 @@ try {
   await page.getByText("JSONバックアップを保存しました。").waitFor();
   const exportedBytes = await evaluateAfterWrites(
     page,
-    (key) => globalThis.localStorage.getItem(key),
+    (key) => globalThis.portableStateBytes(key),
     storageKey,
   );
   assert.equal(
@@ -1530,7 +1578,7 @@ try {
 
   const beforeInvalidImport = await evaluateAfterWrites(
     page,
-    (key) => globalThis.localStorage.getItem(key),
+    (key) => globalThis.portableStateBytes(key),
     storageKey,
   );
   await page.locator('input[name="backup-import"]').setInputFiles({
@@ -1542,7 +1590,7 @@ try {
   assert.equal(
     await evaluateAfterWrites(
       page,
-      (key) => globalThis.localStorage.getItem(key),
+      (key) => globalThis.portableStateBytes(key),
       storageKey,
     ),
     beforeInvalidImport,
@@ -1562,7 +1610,7 @@ try {
   assert.equal(
     await evaluateAfterWrites(
       page,
-      (key) => globalThis.localStorage.getItem(key),
+      (key) => globalThis.portableStateBytes(key),
       storageKey,
     ),
     beforeInvalidImport,
@@ -1578,7 +1626,7 @@ try {
     JSON.parse(
       await evaluateAfterWrites(
         page,
-        (key) => globalThis.localStorage.getItem(key),
+        (key) => globalThis.portableStateBytes(key),
         storageKey,
       ),
     ).members.find((member) => member.role === "self").displayName,
@@ -1643,7 +1691,7 @@ try {
   }
   const blankPlanBytes = await evaluateAfterWrites(
     page,
-    (key) => globalThis.localStorage.getItem(key),
+    (key) => globalThis.portableStateBytes(key),
     storageKey,
   );
   assert.equal(JSON.parse(blankPlanBytes).nisaPlans[0].currentBalanceYen, null);
@@ -1702,7 +1750,7 @@ try {
   await page.getByRole("heading", { name: "試算状態: incomplete" }).waitFor();
   const clearBytes = await evaluateAfterWrites(
     page,
-    (key) => globalThis.localStorage.getItem(key),
+    (key) => globalThis.portableStateBytes(key),
     storageKey,
   );
   assert.equal(JSON.parse(clearBytes).nisaPlans[0].currentBalanceYen, null);
@@ -1726,7 +1774,7 @@ try {
   await assertContains(page.getByTestId("nisa-issues"), "1円超過");
   const nisaBytesBeforeReload = await evaluateAfterWrites(
     page,
-    (key) => globalThis.localStorage.getItem(key),
+    (key) => globalThis.portableStateBytes(key),
     storageKey,
   );
   assert.ok(nisaBytesBeforeReload, "NISA state was not saved");
@@ -1958,7 +2006,7 @@ try {
   await assertContains(page.locator("main"), "通勤手当（月）");
   const stateBeforeTransientPreview = await evaluateAfterWrites(
     page,
-    (key) => globalThis.localStorage.getItem(key),
+    (key) => globalThis.portableStateBytes(key),
     storageKey,
   );
   const transientState = JSON.parse(stateBeforeTransientPreview);
@@ -1968,7 +2016,7 @@ try {
   assert.equal(
     await evaluateAfterWrites(
       page,
-      (key) => globalThis.localStorage.getItem(key),
+      (key) => globalThis.portableStateBytes(key),
       storageKey,
     ),
     stateBeforeTransientPreview,
@@ -2028,7 +2076,7 @@ try {
   const stateAfterDismissal = await evaluateAfterWrites(
     page,
     (key) => {
-      const state = JSON.parse(globalThis.localStorage.getItem(key));
+      const state = JSON.parse(globalThis.portableStateBytes(key));
       return {
         plans: state.takeHomePlans,
         bindings: state.takeHomeCompensationBindings,
@@ -2053,7 +2101,7 @@ try {
   const persistedTakeHomeState = await evaluateAfterWrites(
     page,
     (key) => {
-      const state = JSON.parse(globalThis.localStorage.getItem(key));
+      const state = JSON.parse(globalThis.portableStateBytes(key));
       return {
         plans: state.takeHomePlans,
         bindings: state.takeHomeCompensationBindings,
@@ -2100,7 +2148,7 @@ try {
   const stateAfterPersistenceReload = await evaluateAfterWrites(
     page,
     (key) => {
-      const state = JSON.parse(globalThis.localStorage.getItem(key));
+      const state = JSON.parse(globalThis.portableStateBytes(key));
       return {
         planCount: state.takeHomePlans.length,
         bindingCount: state.takeHomeCompensationBindings.length,
@@ -2143,7 +2191,7 @@ try {
   const explicitLinkState = await evaluateAfterWrites(
     page,
     (key) => {
-      const state = JSON.parse(globalThis.localStorage.getItem(key));
+      const state = JSON.parse(globalThis.portableStateBytes(key));
       return {
         sourceId: state.links.find(
           (candidate) =>
@@ -2180,7 +2228,7 @@ try {
   const explicitUnlinkState = await evaluateAfterWrites(
     page,
     (key) => {
-      const state = JSON.parse(globalThis.localStorage.getItem(key));
+      const state = JSON.parse(globalThis.portableStateBytes(key));
       return {
         activeLinkCount: state.links.filter(
           (candidate) =>
@@ -2336,7 +2384,7 @@ try {
 
   const savedBeforeReload = await evaluateAfterWrites(
     page,
-    (key) => globalThis.localStorage.getItem(key),
+    (key) => globalThis.portableStateBytes(key),
     storageKey,
   );
   assert.ok(
@@ -2349,7 +2397,7 @@ try {
   await assertContains(page.getByTestId("household-expense"), "108,772円");
   const savedAfterReload = await evaluateAfterWrites(
     page,
-    (key) => globalThis.localStorage.getItem(key),
+    (key) => globalThis.portableStateBytes(key),
     storageKey,
   );
   assert.equal(savedAfterReload, savedBeforeReload);
@@ -2357,7 +2405,7 @@ try {
   const portableV8Bytes = await evaluateAfterWrites(
     page,
     ({ currentKey, previousKey }) => {
-      const current = JSON.parse(globalThis.localStorage.getItem(currentKey));
+      const current = JSON.parse(globalThis.portableStateBytes(currentKey));
       current.schemaVersion = 8;
       for (const payrollPlan of current.payrollPlans) {
         delete payrollPlan.commutingFuelEstimate;
@@ -2375,7 +2423,7 @@ try {
   assert.equal(
     await evaluateAfterWrites(
       page,
-      (key) => globalThis.localStorage.getItem(key),
+      (key) => globalThis.portableStateBytes(key),
       schemaVersion8StorageKey,
     ),
     portableV8Bytes,
@@ -2435,7 +2483,7 @@ try {
     .innerText();
   const overviewBytesBeforeReload = await evaluateAfterWrites(
     page,
-    (key) => globalThis.localStorage.getItem(key),
+    (key) => globalThis.portableStateBytes(key),
     storageKey,
   );
   await page.reload({ waitUntil: "load" });
@@ -2447,7 +2495,7 @@ try {
   assert.equal(
     await evaluateAfterWrites(
       page,
-      (key) => globalThis.localStorage.getItem(key),
+      (key) => globalThis.portableStateBytes(key),
       storageKey,
     ),
     overviewBytesBeforeReload,
@@ -2487,7 +2535,7 @@ try {
     const periodBytes = await evaluateAfterWrites(
       page,
       ({ key, startMonth, targetMonth }) => {
-        const bytes = globalThis.localStorage.getItem(key);
+        const bytes = globalThis.portableStateBytes(key);
         if (bytes === null) throw new Error("overview state is missing");
         const state = JSON.parse(bytes);
         const plan = state.idecoPlans.find(
@@ -2499,7 +2547,7 @@ try {
         plan.projectionTarget = { type: "month", month: targetMonth };
         plan.taxContributionSnapshots = [];
         const updated = JSON.stringify(state);
-        globalThis.localStorage.setItem(key, updated);
+        globalThis.seedPortableState(key, updated);
         return updated;
       },
       {
@@ -2532,7 +2580,7 @@ try {
     assert.equal(
       await evaluateAfterWrites(
         page,
-        (key) => globalThis.localStorage.getItem(key),
+        (key) => globalThis.portableStateBytes(key),
         storageKey,
       ),
       periodBytes,
@@ -2544,7 +2592,7 @@ try {
   const maliciousBytes = await evaluateAfterWrites(
     page,
     ({ key, displayName }) => {
-      const bytes = globalThis.localStorage.getItem(key);
+      const bytes = globalThis.portableStateBytes(key);
       if (bytes === null) throw new Error("overview state is missing");
       const state = JSON.parse(bytes);
       const self = state.members.find((member) => member.role === "self");
@@ -2553,7 +2601,7 @@ try {
       state.budget.mode = "simple";
       state.budget.simpleMonthlyExpenseYen = 9_000_000;
       const updated = JSON.stringify(state);
-      globalThis.localStorage.setItem(key, updated);
+      globalThis.seedPortableState(key, updated);
       return updated;
     },
     { key: storageKey, displayName: maliciousName },
@@ -2579,7 +2627,7 @@ try {
   assert.equal(
     await evaluateAfterWrites(
       page,
-      (key) => globalThis.localStorage.getItem(key),
+      (key) => globalThis.portableStateBytes(key),
       storageKey,
     ),
     maliciousBytes,
@@ -2587,20 +2635,30 @@ try {
 
   await evaluateAfterWrites(
     page,
-    ({ key, bytes }) => globalThis.localStorage.setItem(key, bytes),
+    ({ key, bytes }) => globalThis.seedPortableState(key, bytes),
     { key: storageKey, bytes: overviewBytesBeforeReload },
   );
   await page.reload({ waitUntil: "load" });
   await page.getByRole("heading", { name: "世帯サマリー" }).waitFor();
   await page.setViewportSize({ width: 360, height: 800 });
-  assert.equal(
-    await evaluateAfterWrites(
-      page,
-      () =>
-        globalThis.document.documentElement.scrollWidth <=
-        globalThis.document.documentElement.clientWidth,
-    ),
-    true,
+  const overviewViewport = await evaluateAfterWrites(page, () => {
+    const { documentElement } = globalThis.document;
+    const overflow = [...globalThis.document.querySelectorAll("main *")]
+      .filter(
+        (node) =>
+          node.getBoundingClientRect().right > documentElement.clientWidth,
+      )
+      .slice(0, 12)
+      .map((node) => node.tagName + "." + node.className);
+    return {
+      scroll: documentElement.scrollWidth,
+      client: documentElement.clientWidth,
+      overflow,
+    };
+  });
+  assert.ok(
+    overviewViewport.scroll <= overviewViewport.client,
+    JSON.stringify(overviewViewport),
   );
   await page.getByRole("link", { name: "家計簿", exact: true }).focus();
   assert.equal(
@@ -2696,7 +2754,7 @@ try {
   assert.equal(
     await evaluateAfterWrites(
       page,
-      (key) => globalThis.localStorage.getItem(key),
+      (key) => globalThis.portableStateBytes(key),
       legacyStorageKey,
     ),
     JSON.stringify(legacyState),
@@ -2716,7 +2774,7 @@ try {
   const legacyNamesAfterSave = await evaluateAfterWrites(
     page,
     (key) => {
-      const bytes = globalThis.localStorage.getItem(key);
+      const bytes = globalThis.portableStateBytes(key);
       if (!bytes) throw new Error("migrated v4 state is missing");
       return JSON.parse(bytes).members.map((member) => member.displayName);
     },
@@ -2737,7 +2795,7 @@ try {
   );
   const beforeInvalidBudgetNameEdit = await evaluateAfterWrites(
     page,
-    (key) => globalThis.localStorage.getItem(key),
+    (key) => globalThis.portableStateBytes(key),
     storageKey,
   );
   await page.getByLabel("本人表示名").fill(" \n ");
@@ -2747,7 +2805,7 @@ try {
   assert.equal(
     await evaluateAfterWrites(
       page,
-      (key) => globalThis.localStorage.getItem(key),
+      (key) => globalThis.portableStateBytes(key),
       storageKey,
     ),
     beforeInvalidBudgetNameEdit,
@@ -2776,7 +2834,7 @@ try {
   const explicitLegacyNames = await evaluateAfterWrites(
     page,
     (key) => {
-      const bytes = globalThis.localStorage.getItem(key);
+      const bytes = globalThis.portableStateBytes(key);
       if (!bytes) throw new Error("edited v6 state is missing");
       return JSON.parse(bytes).members.map((member) => member.displayName);
     },
@@ -2797,7 +2855,7 @@ try {
   );
   const beforeInvalidDisplayNameEdit = await evaluateAfterWrites(
     page,
-    (key) => globalThis.localStorage.getItem(key),
+    (key) => globalThis.portableStateBytes(key),
     storageKey,
   );
   await page.getByLabel("本人の表示名").fill(" \n ");
@@ -2811,7 +2869,7 @@ try {
   assert.equal(
     await evaluateAfterWrites(
       page,
-      (key) => globalThis.localStorage.getItem(key),
+      (key) => globalThis.portableStateBytes(key),
       storageKey,
     ),
     beforeInvalidDisplayNameEdit,
@@ -2857,7 +2915,7 @@ try {
   assert.equal(
     await evaluateAfterWrites(
       page,
-      (key) => globalThis.localStorage.getItem(key),
+      (key) => globalThis.portableStateBytes(key),
       schemaVersion6StorageKey,
     ),
     migratedV6Bytes,
@@ -2891,7 +2949,7 @@ try {
     await evaluateAfterWrites(
       page,
       (key) =>
-        JSON.parse(globalThis.localStorage.getItem(key)).lifePlan
+        JSON.parse(globalThis.portableStateBytes(key)).lifePlan
           .baseReferenceDate,
       storageKey,
     ),
@@ -2950,7 +3008,7 @@ try {
   const housingEventBeforeEdit = await evaluateAfterWrites(
     page,
     ({ key, eventId }) => {
-      const bytes = globalThis.localStorage.getItem(key);
+      const bytes = globalThis.portableStateBytes(key);
       if (!bytes) return null;
       return (
         JSON.parse(bytes).lifePlan.events.find((item) => item.id === eventId) ??
@@ -2994,14 +3052,14 @@ try {
   );
   const lifePlanBytesBeforeReload = await evaluateAfterWrites(
     page,
-    (key) => globalThis.localStorage.getItem(key),
+    (key) => globalThis.portableStateBytes(key),
     storageKey,
   );
   await page.reload({ waitUntil: "load" });
   assert.equal(
     await evaluateAfterWrites(
       page,
-      (key) => globalThis.localStorage.getItem(key),
+      (key) => globalThis.portableStateBytes(key),
       storageKey,
     ),
     lifePlanBytesBeforeReload,
@@ -3010,7 +3068,7 @@ try {
     await evaluateAfterWrites(
       page,
       ({ key, eventId }) => {
-        const bytes = globalThis.localStorage.getItem(key);
+        const bytes = globalThis.portableStateBytes(key);
         if (!bytes) return null;
         return (
           JSON.parse(bytes).lifePlan.events.find(
@@ -3053,7 +3111,7 @@ try {
   await waitForWrites(page);
   await page.waitForURL(`${standaloneUrl}#/budget`);
   await page.waitForFunction((key) => {
-    const bytes = globalThis.localStorage.getItem(key);
+    const bytes = globalThis.portableStateBytes(key);
     if (!bytes) return false;
     try {
       return JSON.parse(bytes).activeRoute === "budget";
@@ -3065,7 +3123,7 @@ try {
   const overflowBytes = await evaluateAfterWrites(
     page,
     (key) => {
-      const bytes = globalThis.localStorage.getItem(key);
+      const bytes = globalThis.portableStateBytes(key);
       if (!bytes) throw new Error("v4 state is missing");
       const state = JSON.parse(bytes);
       state.activeRoute = "budget";
@@ -3098,7 +3156,7 @@ try {
         { ...source, id: "overflow-second", amountYen: 1 },
       ];
       const overflow = JSON.stringify(state);
-      globalThis.localStorage.setItem(key, overflow);
+      globalThis.seedPortableState(key, overflow);
       return overflow;
     },
     storageKey,
@@ -3106,7 +3164,7 @@ try {
   assert.equal(
     await evaluateAfterWrites(
       page,
-      (key) => globalThis.localStorage.getItem(key),
+      (key) => globalThis.portableStateBytes(key),
       storageKey,
     ),
     overflowBytes,
@@ -3125,7 +3183,7 @@ try {
   assert.equal(
     await evaluateAfterWrites(
       page,
-      (key) => globalThis.localStorage.getItem(key),
+      (key) => globalThis.portableStateBytes(key),
       storageKey,
     ),
     overflowBytes,
