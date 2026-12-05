@@ -3,16 +3,16 @@ schema: 1
 id: TASK-052
 title: 月末実績のスナップショット
 kind: feature
-status: IN_PROGRESS
+status: REVIEW
 mode: strict
 risk: high
 owner:
 branch: work/TASK-052
-touches_paths: ["src/**","tests/**","Personal-Finance-Planner.html","docs/ai/tasks/TASK-052.md"]
+touches_paths: ["src/**","tests/**","Personal-Finance-Planner.html","tools/test-portable-build.mjs","docs/ai/tasks/TASK-052.md"]
 verification: PASS
-runtime: NOT_RUN
-ci: NOT_REQUESTED
-next_action: "後継候補を運航側へ返し、独立再レビューと標準Edge/file://の正式確認を受ける"
+runtime: PASS
+ci: PENDING_REMOTE_CI
+next_action: "Main向けPRで手動CIを確認し、別途の統合指示を待つ。統合・統合後確認を終えてからDONEにする"
 shared:
 ---
 
@@ -79,3 +79,10 @@ shared:
 - 親候補のEdge回帰で、追加前360pxだった文書幅が借入追加後397pxになり、ID付き見出し・借入先名・金額欄を含む要素が右にはみ出すことを再現した。借入欄のみ、外枠を収め、長いIDを折り返し、入力欄の最小幅を解除する。保存・計算・履歴や他画面の動作は変更しない。
 - ポータブル回帰は従来どおり追加前の360pxを確認し、借入追加後の360px・375pxで文書突き抜けと見出し・入力欄のはみ出しがないことも検査する。後継候補の正式確認・独立再レビューは別判定。
 - 修正後の実装側試験はVitest 29ファイル621件が合格。標準Edgeの `npm run test:portable` は終了コード0で完走し、借入追加後の文書幅は360px表示で360px、375px表示で375px。型検査、lint、整形、単一HTML一致も合格した。
+
+## 統合前記録
+
+- 試験・正式確認・独立レビューを完了した製品候補は `ba20e03bd3da261eb812915378d21ebc284b95a7`、tree `ab3d34e6bafd0a1210aac26ca3f58faa06d33647`。単一HTML SHA-256は `6a7f5af00f6b3b521493aeba55ce96930165c8b792a2db865b7b121bc93f5876`。上の各節にある未判定は当時の記録で、最終候補については運航側から標準Windows Edge/file://での正式確認と独立実装レビューがともにPASSと報告された。
+- (最終候補の製品差分) 必須の保存競合、旧版共存、復元・移行の保全、不変IDと対象月の境界、古い編集・退避の拒否、360px・375pxの借入追加後の表示を確認済み。TASK-051との試算取込はこの候補に含めない。
+- Main `bbfe9b0295dfcc5534327406dde9092f58fb3ffa` と登録枝の基点 `ad3f7eeb39d9d81420403b0aebd89f87ea2d8133` を照合。Mainと製品候補の `git merge-tree` は競合なしで候補と同じtree。隔離した統合結果で merge_check 6項目がPASS（型検査、lint、整形、全621件、単一HTML一致、差分チェック）。
+- PRにはこの記録だけを製品候補に追記する。CIは `workflow_dispatch` で本記録込みのPRヘッド完全SHAを対象とし、結果未確定の間は合格としない。今回はpush・PR・CI開始まで。Main統合と統合後確認の結果は実施後に記録し、その後にDONEへ進める。
