@@ -48,6 +48,7 @@ export class Store {
     operation: () => T,
     useLatest = false,
     expectedGeneration = this.#generation,
+    immediate = false,
   ): Promise<T> {
     const guarded = () => {
       if (!useLatest && this.#generation !== expectedGeneration)
@@ -56,14 +57,20 @@ export class Store {
         );
       return operation();
     };
-    return this.writeGate ? this.writeGate(guarded) : guarded();
+    return this.writeGate ? this.writeGate(guarded, immediate) : guarded();
   }
 
   dispatchFromUi(
     action: AppAction,
     editGeneration = this.#generation,
+    immediate = false,
   ): Promise<void> {
-    return this.write(() => this.dispatch(action), false, editGeneration);
+    return this.write(
+      () => this.dispatch(action),
+      false,
+      editGeneration,
+      immediate,
+    );
   }
 
   dispatch(action: AppAction): void {

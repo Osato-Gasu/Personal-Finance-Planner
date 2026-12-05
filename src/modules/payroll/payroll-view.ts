@@ -1,3 +1,8 @@
+import {
+  exactStorageInteger,
+  numericControl,
+  type NumericKey,
+} from "../../app/numeric-input";
 import type { Store } from "../../app/store";
 import {
   adaptAnnualBonuses,
@@ -152,6 +157,11 @@ function field(
   labelText: string,
   description: string,
   control: HTMLInputElement,
+  decorate: (
+    control: HTMLInputElement,
+    label: string,
+    id: string,
+  ) => HTMLElement,
 ): HTMLDivElement {
   const result = node(document, "div");
   result.className = "payroll-field";
@@ -161,7 +171,7 @@ function field(
   label.htmlFor = id;
   control.id = id;
   heading.append(label, help(document, `${id}-help`, labelText, description));
-  result.append(heading, control);
+  result.append(heading, decorate(control, labelText, id));
   return result;
 }
 
@@ -199,9 +209,8 @@ function tenthsInput(value: number | null): string {
 }
 
 function hoursToMinutes(value: string, label: string): number {
-  const hours = Number(value);
-  const minutes = hours * 60;
-  if (!Number.isFinite(hours) || hours < 0 || !Number.isSafeInteger(minutes))
+  const minutes = value === "" ? 0 : exactStorageInteger(value, 60);
+  if (minutes === null || minutes < 0)
     throw new Error(`${label}は分に換算できる0以上の時間で入力してください。`);
   return minutes;
 }
@@ -322,28 +331,50 @@ export function createPayrollRenderer(
     const form = node(document, "form");
     form.className = "form-grid payroll-form";
     let commutingModeTouched = false;
+    let saving = false;
+    const storedFields = new Map<string, () => number | undefined>();
+    const decorate = (control: HTMLInputElement, label: string, id: string) => {
+      const minutes =
+        id === "payroll-overtime"
+          ? (selected?.averageMonthlyOvertimeMinutes ?? 0)
+          : id === "payroll-scheduled"
+            ? (selected?.scheduledMonthlyMinutes ?? 9600)
+            : undefined;
+      const quantity = numericControl({
+        document,
+        input: control,
+        key: id as NumericKey,
+        label,
+        instance: JSON.stringify([self.id, currentYear, selected?.id ?? null]),
+        initialStored: minutes,
+        displayPrecision:
+          minutes === undefined
+            ? undefined
+            : (stored) =>
+                exactStorageInteger(String(stored / 60), 60) === stored
+                  ? ""
+                  : String(stored) + "分（正確な値）",
+        isLocked: () => saving,
+      });
+      storedFields.set(id, quantity.currentStored);
+      return quantity.group;
+    };
     const initialCommutingMode = selected?.commutingAllowanceMode ?? "none";
     const base = input(
       document,
       "number",
       String(selected?.baseMonthlyYen ?? 0),
     );
-    base.min = "0";
-    base.step = "1";
     const allowance = input(
       document,
       "number",
       String(selected?.taxableAllowanceMonthlyYen ?? 0),
     );
-    allowance.min = "0";
-    allowance.step = "1";
     const overtime = input(
       document,
       "number",
       String((selected?.averageMonthlyOvertimeMinutes ?? 0) / 60),
     );
-    overtime.min = "0";
-    overtime.step = "0.016666666666666666";
     const carCommute = input(document, "checkbox", "car-daily");
     carCommute.id = "payroll-car-commute";
     carCommute.checked = initialCommutingMode === "car-daily";
@@ -356,15 +387,11 @@ export function createPayrollRenderer(
       "number",
       tenthsInput(fuelInput(selected).averageWorkdaysPerMonthTenths),
     );
-    workdays.min = "0";
-    workdays.step = "0.1";
     const annualBonus = input(
       document,
       "number",
       String(selected ? annualBonusYen(selected.bonuses) : 0),
     );
-    annualBonus.min = "0";
-    annualBonus.step = "1";
     const commutingToggle = node(document, "div");
     commutingToggle.className = "payroll-field payroll-commuting-toggle";
     const commutingToggleHeading = node(document, "div");
@@ -395,6 +422,7 @@ export function createPayrollRenderer(
         "基本給（月）",
         "1か月の基本給。残業単価の基礎です。",
         base,
+        decorate,
       ),
       field(
         document,
@@ -402,6 +430,7 @@ export function createPayrollRenderer(
         "手当（月）",
         "毎月の課税固定手当。残業単価の基礎には含めません。",
         allowance,
+        decorate,
       ),
       field(
         document,
@@ -409,6 +438,7 @@ export function createPayrollRenderer(
         "残業（月平均）",
         "1か月あたりの平均残業時間。",
         overtime,
+        decorate,
       ),
       commutingToggle,
       field(
@@ -417,6 +447,7 @@ export function createPayrollRenderer(
         "出勤日数（月平均）",
         "月間通勤距離を見積もるための平均出勤日数。",
         workdays,
+        decorate,
       ),
       field(
         document,
@@ -424,6 +455,7 @@ export function createPayrollRenderer(
         "賞与（年）",
         "既存賞与明細の合計。新規1件は現在日付支給として概算し、既存明細の支給日・対象区分は無断変更しません。",
         annualBonus,
+        decorate,
       ),
     );
 
@@ -437,43 +469,31 @@ export function createPayrollRenderer(
       "number",
       String((selected?.scheduledMonthlyMinutes ?? 9_600) / 60),
     );
-    scheduled.min = "0.016666666666666666";
-    scheduled.step = "0.016666666666666666";
     const rate = input(
       document,
       "number",
       String((selected?.overtimeRateBasisPoints ?? 12_500) / 10_000),
     );
-    rate.min = "0";
-    rate.step = "0.0001";
     const dailyCommutingAllowance = input(
       document,
       "number",
       String(selected?.nonTaxableCommutingAllowanceYenPerWorkday ?? 800),
     );
-    dailyCommutingAllowance.min = "0";
-    dailyCommutingAllowance.step = "1";
     const price = input(
       document,
       "number",
       fuelInput(selected).gasolinePriceYenPerLiter?.toString() ?? "",
     );
-    price.min = "0";
-    price.step = "1";
     const distance = input(
       document,
       "number",
       tenthsInput(fuelInput(selected).roundTripDistanceKmTenths),
     );
-    distance.min = "0";
-    distance.step = "0.1";
     const efficiency = input(
       document,
       "number",
       tenthsInput(fuelInput(selected).fuelEfficiencyKmPerLiterTenths),
     );
-    efficiency.min = "0.1";
-    efficiency.step = "0.1";
     advancedGrid.append(
       field(
         document,
@@ -481,6 +501,7 @@ export function createPayrollRenderer(
         "所定労働時間（月）",
         "残業単価の算定に使う月平均所定労働時間。",
         scheduled,
+        decorate,
       ),
       field(
         document,
@@ -488,6 +509,7 @@ export function createPayrollRenderer(
         "時間外倍率",
         "残業代へ掛ける倍率。",
         rate,
+        decorate,
       ),
       field(
         document,
@@ -495,6 +517,7 @@ export function createPayrollRenderer(
         "通勤手当（日）",
         "入力した日額を現行モデルでは非課税通勤手当として計算します。法定の距離別非課税限度額や課税超過分は自動判定しません。",
         dailyCommutingAllowance,
+        decorate,
       ),
       field(
         document,
@@ -502,6 +525,7 @@ export function createPayrollRenderer(
         "ガソリン単価（1L）",
         "1リットルあたりの想定価格。",
         price,
+        decorate,
       ),
       field(
         document,
@@ -509,6 +533,7 @@ export function createPayrollRenderer(
         "往復距離（日）",
         "1出勤日の往復通勤距離。",
         distance,
+        decorate,
       ),
       field(
         document,
@@ -516,6 +541,7 @@ export function createPayrollRenderer(
         "燃費",
         "1リットルで走行できる距離。",
         efficiency,
+        decorate,
       ),
     );
     const carOnlyInputs = [
@@ -627,6 +653,8 @@ export function createPayrollRenderer(
     form.addEventListener("submit", (event) => {
       void (async () => {
         event.preventDefault();
+        if (saving) return;
+        saving = true;
         try {
           const nextAnnualBonus = nonNegativeInteger(
             annualBonus.value,
@@ -662,18 +690,15 @@ export function createPayrollRenderer(
             allowMultipleReplacement,
           });
           const commutingFuelEstimate: CommutingFuelEstimateInput = {
-            averageWorkdaysPerMonthTenths: decimalTenths(
-              workdays.value,
-              "出勤日数（月平均）",
-            ),
-            roundTripDistanceKmTenths: decimalTenths(
-              distance.value,
-              "往復距離（日）",
-            ),
-            fuelEfficiencyKmPerLiterTenths: decimalTenths(
-              efficiency.value,
-              "燃費",
-            ),
+            averageWorkdaysPerMonthTenths:
+              storedFields.get("payroll-workdays")?.() ??
+              decimalTenths(workdays.value, "出勤日数（月平均）"),
+            roundTripDistanceKmTenths:
+              storedFields.get("payroll-distance")?.() ??
+              decimalTenths(distance.value, "往復距離（日）"),
+            fuelEfficiencyKmPerLiterTenths:
+              storedFields.get("payroll-efficiency")?.() ??
+              decimalTenths(efficiency.value, "燃費"),
             gasolinePriceYenPerLiter: nullableNonNegativeInteger(
               price.value,
               "ガソリン単価（1L）",
@@ -689,15 +714,15 @@ export function createPayrollRenderer(
               allowance.value,
               "手当（月）",
             ),
-            averageMonthlyOvertimeMinutes: hoursToMinutes(
-              overtime.value,
-              "残業（月平均）",
-            ),
-            scheduledMonthlyMinutes: hoursToMinutes(
-              scheduled.value,
-              "所定労働時間（月）",
-            ),
-            overtimeRateBasisPoints: basisPoints(rate.value, "時間外倍率"),
+            averageMonthlyOvertimeMinutes:
+              storedFields.get("payroll-overtime")?.() ??
+              hoursToMinutes(overtime.value, "残業（月平均）"),
+            scheduledMonthlyMinutes:
+              storedFields.get("payroll-scheduled")?.() ??
+              hoursToMinutes(scheduled.value, "所定労働時間（月）"),
+            overtimeRateBasisPoints:
+              storedFields.get("payroll-rate")?.() ??
+              basisPoints(rate.value, "時間外倍率"),
             monthlyNonTaxableCommutingYen:
               selected?.monthlyNonTaxableCommutingYen ?? 0,
             commutingFuelEstimate,
@@ -724,6 +749,8 @@ export function createPayrollRenderer(
               ? error.message
               : "給与計画を保存できません。";
           status.setAttribute("role", "alert");
+        } finally {
+          saving = false;
         }
       })();
     });

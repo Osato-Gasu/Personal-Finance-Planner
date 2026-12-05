@@ -41,12 +41,21 @@ export function fileStateKey(href: string): string {
   return `personal-finance-planner:file-state:v1:${fileLocation(href).href}`;
 }
 
-export type WriteGate = <T>(write: () => T) => Promise<T>;
+export type WriteGate = <T>(write: () => T, immediate?: boolean) => Promise<T>;
 
 export function fileWriteGate(locks: LockManager | undefined): WriteGate {
-  return async (write) => {
+  return async (write, immediate) => {
     if (!locks) throw new Error("この環境では安全に保存できません。");
-    return locks.request(WRITE_LOCK, { mode: "exclusive" }, () => write());
+    if (!immediate)
+      return locks.request(WRITE_LOCK, { mode: "exclusive" }, () => write());
+    return locks.request(
+      WRITE_LOCK,
+      { mode: "exclusive", ifAvailable: true },
+      (lock) => {
+        if (!lock) throw new Error("別の操作で保存中のため、増減できません。");
+        return write();
+      },
+    );
   };
 }
 

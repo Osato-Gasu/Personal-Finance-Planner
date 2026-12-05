@@ -78,7 +78,7 @@ export class MonthEndStorage implements StorageLike {
     this.#initialLegacy = this.#observeLegacy();
     this.#legacy = this.#expected === null ? this.#source() : null;
     this.#gate = fileWriteGate(locks);
-    this.write = (operation) =>
+    this.write = (operation, immediate) =>
       this.#gate(() => {
         this.#checkGeneration();
         this.#writing = true;
@@ -87,7 +87,7 @@ export class MonthEndStorage implements StorageLike {
         } finally {
           this.#writing = false;
         }
-      });
+      }, immediate);
   }
 
   #legacyLabels(): string[] {

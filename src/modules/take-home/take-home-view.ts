@@ -1,3 +1,8 @@
+import {
+  numericControl,
+  numericFields,
+  type NumericKey,
+} from "../../app/numeric-input";
 import type { Store } from "../../app/store";
 import {
   createTakeHomePreviewPersistenceAction,
@@ -21,6 +26,7 @@ interface Options {
   store: Store;
   createId: () => string;
   requestRender: () => void;
+  announceNumeric: (message: string) => void;
   getReferenceDate: () => string;
 }
 
@@ -40,42 +46,6 @@ function yen(value: number | null): string {
 
 function percent(value: number | null): string {
   return value === null ? "未計算" : `${value.toLocaleString("ja-JP")}%`;
-}
-
-function numberInput(
-  document: Document,
-  labelText: string,
-  value: number,
-  onChange: (value: number) => void,
-): HTMLLabelElement {
-  const label = node(document, "label", labelText);
-  const input = node(document, "input");
-  input.type = "number";
-  input.min = "0";
-  input.step = "1";
-  input.value = String(value);
-  input.addEventListener("change", () => onChange(Number(input.value)));
-  label.append(input);
-  return label;
-}
-
-function nullableNumberInput(
-  document: Document,
-  labelText: string,
-  value: number | null,
-  onChange: (value: number | null) => void,
-): HTMLLabelElement {
-  const label = node(document, "label", labelText);
-  const input = node(document, "input");
-  input.type = "number";
-  input.min = "0";
-  input.step = "1";
-  input.value = value === null ? "" : String(value);
-  input.addEventListener("change", () =>
-    onChange(input.value === "" ? null : Number(input.value)),
-  );
-  label.append(input);
-  return label;
 }
 
 function checkInput(
@@ -311,27 +281,56 @@ export function createTakeHomeRenderer(
   let lastError: string | null = null;
   let transientEmployerPrefecture: PrefectureCode | null = null;
   let transientPrefectureContextKey: string | null = null;
-  const dispatch = (action: Parameters<Store["dispatch"]>[0]): void => {
-    void store.dispatchFromUi(action).then(
+  let pendingWrites = 0;
+  const dispatchQuantity = (
+    action: Parameters<Store["dispatch"]>[0],
+    immediate = false,
+  ): Promise<boolean> => {
+    if (immediate && pendingWrites > 0) return Promise.resolve(false);
+    pendingWrites += 1;
+    return store.dispatchFromUi(action, undefined, immediate).then(
       () => {
+        pendingWrites -= 1;
         lastError = null;
         options.requestRender();
+        return true;
       },
       (error: unknown) => {
+        pendingWrites -= 1;
         lastError =
           error instanceof Error ? error.message : "保存できませんでした";
         options.requestRender();
+        return false;
       },
     );
   };
+
+  function dispatch(action: Parameters<Store["dispatch"]>[0]): void {
+    void dispatchQuantity(action);
+  }
 
   function update(
     plan: CalculatedTakeHomePlan,
     mutate: (draft: CalculatedTakeHomePlan) => void,
   ): void {
+    void updateQuantity(plan, mutate);
+  }
+
+  function updateQuantity(
+    plan: CalculatedTakeHomePlan,
+    mutate: (draft: CalculatedTakeHomePlan) => void,
+    immediate = false,
+  ): Promise<boolean> {
     const draft = structuredClone(plan);
     mutate(draft);
-    dispatch({ type: "update-take-home-plan", planId: plan.id, plan: draft });
+    return dispatchQuantity(
+      {
+        type: "update-take-home-plan",
+        planId: plan.id,
+        plan: draft,
+      },
+      immediate,
+    );
   }
 
   return (main, openAdvancedPlanIds): void => {
@@ -722,6 +721,46 @@ export function createTakeHomeRenderer(
       const form = node(document, "div");
       form.className = "form-grid take-home-form";
       form.dataset.area = "input";
+      function quantity<T extends number | null>(
+        key: NumericKey,
+        labelText: string,
+        value: T,
+        commit: (value: T, immediate?: boolean) => Promise<boolean>,
+        rowId = "",
+        inherited = false,
+      ): HTMLElement {
+        const definition = numericFields[key];
+        const field = node(document, "div");
+        field.className = "take-home-quantity";
+        const label = node(document, "label", labelText);
+        const input = node(document, "input");
+        const instance = JSON.stringify([plan.id, plan.targetYear, rowId]);
+        input.id = key + "-" + encodeURIComponent(instance);
+        label.htmlFor = input.id;
+        input.type = "number";
+        input.value = value === null ? "" : String(value);
+        const stepper = numericControl({
+          document,
+          input,
+          key,
+          instance,
+          label: labelText,
+          inherited: definition.storedNull === "inherit" && inherited,
+          isLocked: () => pendingWrites > 0,
+          onStep: (next) => commit(next as T, true),
+          announce: options.announceNumeric,
+        });
+        input.addEventListener("change", () => {
+          if (stepper.isComposing()) return;
+          void commit(
+            (definition.empty === "null" && input.value === ""
+              ? null
+              : Number(input.value)) as T,
+          );
+        });
+        field.append(label, stepper.group);
+        return field;
+      }
       const planBirth = node(document, "label", "計算プランの生年月日");
       const planBirthInput = node(document, "input");
       planBirthInput.type = "date";
@@ -766,48 +805,64 @@ export function createTakeHomeRenderer(
       form.append(annualMode);
       if (plan.inputMode === "annual") {
         form.append(
-          numberInput(
-            document,
+          quantity(
+            "take-home-annual-salary",
             "年間課税給与（賞与を含む）",
             plan.compensation.annualTaxableSalaryYen,
-            (value) =>
-              update(plan, (draft) => {
-                draft.compensation.annualTaxableSalaryYen = value;
-              }),
+            (value, immediate) =>
+              updateQuantity(
+                plan,
+                (draft) => {
+                  draft.compensation.annualTaxableSalaryYen = value;
+                },
+                immediate,
+              ),
           ),
         );
         form.append(
-          numberInput(
-            document,
+          quantity(
+            "take-home-annual-commute",
             "年間非課税通勤手当",
             plan.compensation.annualNonTaxableCommutingYen,
-            (value) =>
-              update(plan, (draft) => {
-                draft.compensation.annualNonTaxableCommutingYen = value;
-              }),
+            (value, immediate) =>
+              updateQuantity(
+                plan,
+                (draft) => {
+                  draft.compensation.annualNonTaxableCommutingYen = value;
+                },
+                immediate,
+              ),
           ),
         );
       } else {
         form.append(
-          numberInput(
-            document,
+          quantity(
+            "take-home-monthly-salary",
             "月額課税給与",
             plan.compensation.monthlyTaxableSalaryYen,
-            (value) =>
-              update(plan, (draft) => {
-                draft.compensation.monthlyTaxableSalaryYen = value;
-              }),
+            (value, immediate) =>
+              updateQuantity(
+                plan,
+                (draft) => {
+                  draft.compensation.monthlyTaxableSalaryYen = value;
+                },
+                immediate,
+              ),
           ),
         );
         form.append(
-          numberInput(
-            document,
+          quantity(
+            "take-home-monthly-commute",
             "月額非課税通勤手当",
             plan.compensation.monthlyNonTaxableCommutingYen,
-            (value) =>
-              update(plan, (draft) => {
-                draft.compensation.monthlyNonTaxableCommutingYen = value;
-              }),
+            (value, immediate) =>
+              updateQuantity(
+                plan,
+                (draft) => {
+                  draft.compensation.monthlyNonTaxableCommutingYen = value;
+                },
+                immediate,
+              ),
           ),
         );
       }
@@ -854,20 +909,26 @@ export function createTakeHomeRenderer(
       ) {
         for (let month = 1; month <= 12; month += 1) {
           form.append(
-            nullableNumberInput(
-              document,
+            quantity(
+              "take-home-employment-wage",
               `${String(month)}月の雇用保険対象賃金（賞与除く）`,
               plan.compensation.monthlyEmploymentInsuranceWagesYen?.[
                 month - 1
               ] ?? null,
-              (value) =>
-                update(plan, (draft) => {
-                  const wages =
-                    draft.compensation.monthlyEmploymentInsuranceWagesYen ??
-                    Array.from({ length: 12 }, () => null as number | null);
-                  wages[month - 1] = value;
-                  draft.compensation.monthlyEmploymentInsuranceWagesYen = wages;
-                }),
+              (value, immediate) =>
+                updateQuantity(
+                  plan,
+                  (draft) => {
+                    const wages =
+                      draft.compensation.monthlyEmploymentInsuranceWagesYen ??
+                      Array.from({ length: 12 }, () => null as number | null);
+                    wages[month - 1] = value;
+                    draft.compensation.monthlyEmploymentInsuranceWagesYen =
+                      wages;
+                  },
+                  immediate,
+                ),
+              String(month),
             ),
           );
         }
@@ -912,15 +973,19 @@ export function createTakeHomeRenderer(
         standardMode.append(standardModeSelect);
         form.append(
           standardMode,
-          numberInput(
-            document,
+          quantity(
+            "take-home-prior-health-bonus",
             "前年4〜12月の健康保険標準賞与累計",
             plan.socialInsurance.healthBonusPriorFiscalYearCumulativeYen,
-            (value) =>
-              update(plan, (draft) => {
-                draft.socialInsurance.healthBonusPriorFiscalYearCumulativeYen =
-                  value;
-              }),
+            (value, immediate) =>
+              updateQuantity(
+                plan,
+                (draft) => {
+                  draft.socialInsurance.healthBonusPriorFiscalYearCumulativeYen =
+                    value;
+                },
+                immediate,
+              ),
           ),
         );
       }
@@ -940,8 +1005,11 @@ export function createTakeHomeRenderer(
       prefecture.append(select);
       form.append(prefecture);
       form.append(
-        numberInput(
-          document,
+        quantity(
+          plan.socialInsurance.standardRemunerationMode ===
+            "exact-standard-remuneration"
+            ? "take-home-standard-remuneration"
+            : "take-home-monthly-remuneration",
           plan.socialInsurance.standardRemunerationMode ===
             "exact-standard-remuneration"
             ? "標準報酬月額"
@@ -950,15 +1018,24 @@ export function createTakeHomeRenderer(
             "exact-standard-remuneration"
             ? (plan.socialInsurance.standardMonthlyRemunerationYen ?? 0)
             : (plan.socialInsurance.monthlyRemunerationYen ?? 0),
-          (value) =>
-            update(plan, (draft) => {
-              if (
-                draft.socialInsurance.standardRemunerationMode ===
-                "exact-standard-remuneration"
-              )
-                draft.socialInsurance.standardMonthlyRemunerationYen = value;
-              else draft.socialInsurance.monthlyRemunerationYen = value;
-            }),
+          (value, immediate) =>
+            updateQuantity(
+              plan,
+              (draft) => {
+                if (
+                  draft.socialInsurance.standardRemunerationMode ===
+                  "exact-standard-remuneration"
+                )
+                  draft.socialInsurance.standardMonthlyRemunerationYen = value;
+                else draft.socialInsurance.monthlyRemunerationYen = value;
+              },
+              immediate,
+            ),
+          "",
+          (plan.socialInsurance.standardRemunerationMode ===
+          "exact-standard-remuneration"
+            ? plan.socialInsurance.standardMonthlyRemunerationYen
+            : plan.socialInsurance.monthlyRemunerationYen) === null,
         ),
       );
       if (plan.socialInsurance.mode === "manual") {
@@ -970,28 +1047,38 @@ export function createTakeHomeRenderer(
           ["雇用保険年額", "annualEmploymentInsuranceYen"],
         ] as const) {
           form.append(
-            numberInput(
-              document,
+            quantity(
+              ("take-home-" + field) as NumericKey,
               label,
               plan.socialInsurance.manual[field] ?? 0,
-              (value) =>
-                update(plan, (draft) => {
-                  draft.socialInsurance.manual[field] = value;
-                }),
+              (value, immediate) =>
+                updateQuantity(
+                  plan,
+                  (draft) => {
+                    draft.socialInsurance.manual[field] = value;
+                  },
+                  immediate,
+                ),
+              "",
+              plan.socialInsurance.manual[field] === null,
             ),
           );
         }
       }
       form.append(
-        numberInput(
-          document,
+        quantity(
+          "take-home-other-statutory",
           "その他法定控除年額",
           plan.socialInsurance.manual.annualOtherStatutoryDeductionYen,
-          (value) =>
-            update(plan, (draft) => {
-              draft.socialInsurance.manual.annualOtherStatutoryDeductionYen =
-                value;
-            }),
+          (value, immediate) =>
+            updateQuantity(
+              plan,
+              (draft) => {
+                draft.socialInsurance.manual.annualOtherStatutoryDeductionYen =
+                  value;
+              },
+              immediate,
+            ),
         ),
       );
       const residentMode = checkInput(
@@ -1008,25 +1095,35 @@ export function createTakeHomeRenderer(
       form.append(residentMode);
       if (plan.residentTax.mode === "manual-annual") {
         form.append(
-          numberInput(
-            document,
+          quantity(
+            "take-home-assessment-year",
             "住民税の年度",
             plan.residentTax.assessmentYear,
-            (value) =>
-              update(plan, (draft) => {
-                draft.residentTax.assessmentYear = value;
-              }),
+            (value, immediate) =>
+              updateQuantity(
+                plan,
+                (draft) => {
+                  draft.residentTax.assessmentYear = value;
+                },
+                immediate,
+              ),
           ),
         );
         form.append(
-          numberInput(
-            document,
+          quantity(
+            "take-home-resident-tax",
             "住民税年額",
             plan.residentTax.annualResidentTaxYen ?? 0,
-            (value) =>
-              update(plan, (draft) => {
-                draft.residentTax.annualResidentTaxYen = value;
-              }),
+            (value, immediate) =>
+              updateQuantity(
+                plan,
+                (draft) => {
+                  draft.residentTax.annualResidentTaxYen = value;
+                },
+                immediate,
+              ),
+            "",
+            plan.residentTax.annualResidentTaxYen === null,
           ),
         );
         form.append(
@@ -1066,14 +1163,18 @@ export function createTakeHomeRenderer(
       form.append(idecoMode);
       if (plan.deductions.idecoContributionMode === "manual") {
         form.append(
-          numberInput(
-            document,
+          quantity(
+            "take-home-ideco",
             "年間iDeCo掛金（手入力）",
             plan.deductions.annualIdecoContributionYen,
-            (value) =>
-              update(plan, (draft) => {
-                draft.deductions.annualIdecoContributionYen = value;
-              }),
+            (value, immediate) =>
+              updateQuantity(
+                plan,
+                (draft) => {
+                  draft.deductions.annualIdecoContributionYen = value;
+                },
+                immediate,
+              ),
           ),
         );
       } else {
@@ -1095,14 +1196,18 @@ export function createTakeHomeRenderer(
         form.append(linkedPlan);
       }
       form.append(
-        numberInput(
-          document,
+        quantity(
+          "take-home-other-income",
           "その他所得控除年額",
           plan.deductions.annualOtherIncomeDeductionsYen,
-          (value) =>
-            update(plan, (draft) => {
-              draft.deductions.annualOtherIncomeDeductionsYen = value;
-            }),
+          (value, immediate) =>
+            updateQuantity(
+              plan,
+              (draft) => {
+                draft.deductions.annualOtherIncomeDeductionsYen = value;
+              },
+              immediate,
+            ),
         ),
       );
       advanced.append(form);
@@ -1126,13 +1231,21 @@ export function createTakeHomeRenderer(
         dateLabel.append(dateInput);
         row.append(
           dateLabel,
-          numberInput(document, "賞与額", bonus.grossYen, (value) =>
-            dispatch({
-              type: "update-bonus",
-              planId: plan.id,
-              bonusId: bonus.id,
-              bonus: { ...bonus, grossYen: value },
-            }),
+          quantity(
+            "take-home-bonus",
+            "賞与額",
+            bonus.grossYen,
+            (value, immediate) =>
+              dispatchQuantity(
+                {
+                  type: "update-bonus",
+                  planId: plan.id,
+                  bonusId: bonus.id,
+                  bonus: { ...bonus, grossYen: value },
+                },
+                immediate,
+              ),
+            bonus.id,
           ),
         );
         const remove = node(document, "button", "削除");

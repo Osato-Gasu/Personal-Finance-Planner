@@ -1544,3 +1544,47 @@ select {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.numeric-control {
+  min-width: 0;
+}
+.numeric-control-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+.numeric-control-row > input {
+  flex: 1 1 7rem;
+  min-width: 0;
+  max-width: 100%;
+  width: auto;
+  appearance: textfield;
+}
+.numeric-control-row > input::-webkit-inner-spin-button,
+.numeric-control-row > input::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+.numeric-control-row > button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0.25rem;
+}
+.numeric-control small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.numeric-control small:empty {
+  display: none;
+}
+.numeric-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
