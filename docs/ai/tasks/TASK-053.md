@@ -3,7 +3,7 @@ schema: 1
 id: TASK-053
 title: 手取り詳細計算設定の入力時に折りたたみを維持
 kind: fix
-status: REVIEW
+status: DONE
 mode: direct
 risk: normal
 owner:
@@ -12,7 +12,7 @@ touches_paths: ["src/app/app.ts","src/modules/take-home/take-home-view.ts","tool
 verification: PASS
 runtime: PASS
 ci: NOT_REQUESTED
-next_action: "許可済み候補を Main に統合し、統合後の実体を照合する"
+next_action: なし
 shared:
 ---
 
@@ -38,3 +38,9 @@ shared:
 - Windows Edge 158.0.4370.45 の隔離 file:// 試験は終了 0。月額課税給与の変更後に保存値と開状態を確認、住民税の手入力切替と金額更新でも開状態を維持。手動開閉、再読込後の初期閉、給与計算の別の折りたたみ、給与・家計連携、バックアップ・復元も合格。実行時通信・console error・page error は各 0。
 - 第1回の Edge 試験は、給与連携から作る合成プランが月額入力なのにテストが年額欄を探したため未判定。試験対象を月額欄に合わせ、製品コードを変えずに再実行して合格。
 - 生成 HTML は 358,573 bytes、SHA-256 `06384f22d1fc04e487ef42421feafc11fdfe7d4b0dd826dd5811f378fe0f76a9`。GitHub 手動 CI は未実施。
+
+
+## 統合と統合後確認
+
+- [実装 PR #53](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/53) を通常のマージコミットで Main に統合。統合 SHA `b51c4e9ff9e75903bc25faa05581344aa004961f`、試験済みヘッド `0d6c30712ca1e4cc93b52148be51cd351752406f`。統合 tree `e7416c41a336e29325d9caeff0c4212f180bf6e3` は候補と完全一致。
+- 専用 checkout で統合 SHA を取得し直し、全体試験 30 ファイル 631 件、再ビルド、launcher 鮮度確認に合格。単一 HTML は候補と同じ SHA-256。Edge の試験証拠は tree が一致する候補のものを使用。自宅 PC への配置・起動は別セッションの担当範囲で、この試験には含まない。
