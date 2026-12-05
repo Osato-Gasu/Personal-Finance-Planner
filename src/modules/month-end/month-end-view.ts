@@ -43,6 +43,7 @@ export function createMonthEndRenderer({
     const refresh = (): void => {
       section.replaceChildren();
       const state = store.getState();
+      const editGeneration = store.getSaveGeneration();
       const owner = state.members.find((member) => member.role === "self");
       if (!owner) return;
       const entries = state.monthEnds ?? [];
@@ -273,31 +274,41 @@ export function createMonthEndRenderer({
       const reason = make("input");
       reasonLabel.append(reason);
       const status = make("p");
+      status.id = "month-end-save-status";
       status.setAttribute("role", "status");
       const save = (finalize: boolean): void => {
         editing.disabled = true;
         void store
-          .dispatchFromUi({
-            type: "change-month-end",
-            change: {
-              memberId: owner.id,
-              month,
-              expectedActiveId: active?.id ?? null,
-              values: structuredClone(values),
-              ...(finalize
-                ? {
-                    finalization: {
-                      id: createId(),
-                      reason: reason.value,
-                      at: now(),
-                    },
-                  }
-                : {}),
+          .dispatchFromUi(
+            {
+              type: "change-month-end",
+              change: {
+                memberId: owner.id,
+                month,
+                expectedActiveId: active?.id ?? null,
+                values: structuredClone(values),
+                ...(finalize
+                  ? {
+                      finalization: {
+                        id: createId(),
+                        reason: reason.value,
+                        at: now(),
+                      },
+                    }
+                  : {}),
+              },
             },
-          })
+            editGeneration,
+          )
           .catch((error: unknown) => {
-            status.textContent =
-              error instanceof Error ? error.message : "保存できませんでした。";
+            const notice = status.isConnected
+              ? status
+              : document.getElementById("month-end-save-status");
+            if (notice)
+              notice.textContent =
+                error instanceof Error
+                  ? error.message
+                  : "保存できませんでした。";
             editing.disabled = false;
           });
       };

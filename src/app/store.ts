@@ -20,6 +20,7 @@ export class Store {
   readonly #writer: StateWriter | undefined;
   readonly #listeners = new Set<StoreListener>();
   #state: Readonly<AppState>;
+  #generation = 0;
 
   readonly #now: () => string;
 
@@ -39,20 +40,30 @@ export class Store {
     return this.#state;
   }
 
-  async write<T>(operation: () => T, useLatest = false): Promise<T> {
-    if (!this.writeGate) return operation();
-    const before = this.#state;
-    return this.writeGate(() => {
-      if (!useLatest && this.#state !== before)
+  getSaveGeneration(): number {
+    return this.#generation;
+  }
+
+  async write<T>(
+    operation: () => T,
+    useLatest = false,
+    expectedGeneration = this.#generation,
+  ): Promise<T> {
+    const guarded = () => {
+      if (!useLatest && this.#generation !== expectedGeneration)
         throw new Error(
           "保存内容が変更されました。表示を確認して再操作してください。",
         );
       return operation();
-    });
+    };
+    return this.writeGate ? this.writeGate(guarded) : guarded();
   }
 
-  dispatchFromUi(action: AppAction): Promise<void> {
-    return this.write(() => this.dispatch(action));
+  dispatchFromUi(
+    action: AppAction,
+    editGeneration = this.#generation,
+  ): Promise<void> {
+    return this.write(() => this.dispatch(action), false, editGeneration);
   }
 
   dispatch(action: AppAction): void {
@@ -85,6 +96,7 @@ export class Store {
   }
 
   #publish(state: AppState): void {
+    this.#generation += 1;
     this.#state = deepFreeze(cloneState(state));
     for (const listener of this.#listeners) listener(this.#state);
   }

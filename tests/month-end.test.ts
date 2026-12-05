@@ -198,7 +198,9 @@ describe("month-end commit and backup", () => {
       expect(stale.store.getState().monthEnds).toEqual([]);
       old.activeRoute = "budget";
       raw.setItem(oldKey, JSON.stringify(old));
-      await expect(stale.confirm("rev1", null)).rejects.toThrow("再読込");
+      await expect(stale.confirm("rev1", null)).rejects.toThrow(
+        "旧版で変更がありました",
+      );
       expect(raw.getItem(stale.storage.key)).toBeNull();
       const current = tab();
       await current.confirm("rev1", null);
@@ -207,9 +209,91 @@ describe("month-end commit and backup", () => {
       old.activeRoute = "investments";
       raw.setItem(oldKey, JSON.stringify(old));
       expect(raw.getItem(current.storage.key)).toBe(saved);
-      expect(tab().store.getState().activeRoute).toBe("budget");
+      for (const a of [current, tab()]) {
+        const oldBytes = raw.getItem(oldKey);
+        const reject = async (operation: Promise<unknown>) => {
+          await expect(operation).rejects.toThrow("旧版で変更がありました");
+          expect(raw.getItem(current.storage.key)).toBe(saved);
+          expect(raw.getItem(oldKey)).toBe(oldBytes);
+        };
+        await reject(a.confirm("rev2", "rev1"));
+        await reject(
+          a.store.dispatchFromUi({
+            type: "rename-member",
+            memberId: self,
+            displayName: "合成名",
+          }),
+        );
+        await reject(a.restore(JSON.stringify(createInitialState())));
+      }
+      const recovery = tab();
+      const view = recovery.storage.legacyChange();
+      expect(view?.records.length).toBeGreaterThan(0);
+      old.activeRoute = "overview";
+      raw.setItem(oldKey, JSON.stringify(old));
+      await expect(
+        recovery.storage.acknowledgeLegacy(required(view ?? undefined)),
+      ).rejects.toThrow("確認中");
+      expect(raw.getItem(current.storage.key)).toBe(saved);
+      const latest = required(recovery.storage.legacyChange() ?? undefined);
+      const state = structuredClone(recovery.store.getState());
+      await recovery.storage.acknowledgeLegacy(latest);
+      expect(raw.getItem(oldKey)).toBe(JSON.stringify(old));
+      expect(tab().storage.legacyChange()).toBeNull();
+      expect(tab().store.getState()).toEqual(state);
     },
   );
+
+  it("detects an old write immediately after the last comparison, also after reload", async () => {
+    const { raw, tab } = rig();
+    const a = tab();
+    const setItem = raw.setItem.bind(raw);
+    raw.setItem = (key, value) => {
+      if (key === a.storage.key)
+        setItem(STORAGE_KEY, JSON.stringify(createInitialState()));
+      setItem(key, value);
+    };
+    await a.confirm("rev1", null);
+    const afterRace = raw.getItem(a.storage.key);
+    for (const page of [a, tab()]) {
+      expect(page.storage.legacyChange()).not.toBeNull();
+      await expect(page.confirm("rev2", "rev1")).rejects.toThrow(
+        "旧版で変更がありました",
+      );
+      expect(raw.getItem(a.storage.key)).toBe(afterRace);
+    }
+  });
+
+  it("guards a first finalization after draft creation and an unwitnessed old candidate", async () => {
+    const { raw, tab } = rig();
+    const a = tab();
+    const { memberId, month, expectedActiveId, values } = revision(
+      "unused",
+      null,
+    );
+    await a.store.dispatchFromUi({
+      type: "change-month-end",
+      change: { memberId, month, expectedActiveId, values },
+    });
+    raw.setItem(STORAGE_KEY, JSON.stringify(createInitialState()));
+    const bytes = raw.getItem(a.storage.key);
+    await expect(a.confirm("rev1", null)).rejects.toThrow(
+      "旧版で変更がありました",
+    );
+    expect(raw.getItem(a.storage.key)).toBe(bytes);
+    const prior = JSON.parse(required(bytes ?? undefined)) as {
+      generation: number;
+      state: string;
+      legacy?: unknown;
+    };
+    delete prior.legacy;
+    raw.setItem(a.storage.key, JSON.stringify(prior));
+    const reloaded = tab();
+    expect(reloaded.storage.legacyChange()).not.toBeNull();
+    await expect(reloaded.confirm("rev1", null)).rejects.toThrow(
+      "旧版で変更がありました",
+    );
+  });
 
   it("does not persist without a lock or outside the write gate", async () => {
     const { bytes, tab } = rig();
