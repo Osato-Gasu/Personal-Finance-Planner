@@ -837,7 +837,7 @@ export function createPayrollRenderer(
     ].forEach((text) => list.append(node(document, "li", text)));
     disclosure.append(list);
     output.append(disclosure);
-    layout.append(inputCard, output);
+    layout.append(output, inputCard);
     container.append(layout);
   };
 }

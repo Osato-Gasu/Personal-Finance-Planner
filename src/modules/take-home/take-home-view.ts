@@ -370,6 +370,7 @@ export function createTakeHomeRenderer(
     layout.className = "work-tab-layout take-home-layout";
     const card = node(document, "section");
     card.className = "dashboard-card input-card take-home-card";
+    card.dataset.wideFirst = "";
     const output = node(document, "section");
     output.className = "dashboard-card output-card take-home-output";
     output.dataset.area = "result";
@@ -1276,7 +1277,7 @@ export function createTakeHomeRenderer(
       );
       card.append(existing);
     }
-    layout.append(card, output);
+    layout.append(output, card);
     main.append(layout);
   };
 }

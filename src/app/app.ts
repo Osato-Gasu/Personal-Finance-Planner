@@ -351,6 +351,24 @@ function mountApplication(
   });
   const router = new HashRouter(createBrowserHashEnvironment(browserWindow));
   const getReferenceDate = options.getReferenceDate ?? localIsoDate;
+  const wideLayout = browserWindow.matchMedia("screen and (min-width: 74rem)");
+  const syncPanelOrder = (): void => {
+    for (const layout of root.querySelectorAll(
+      ".take-home-layout, .overview-start, .life-plan-comparison",
+    )) {
+      const [first, second] = layout.children;
+      if (
+        !first ||
+        !second ||
+        first.hasAttribute("data-wide-first") === wideLayout.matches
+      ) {
+        continue;
+      }
+      // Move the other panel when focus is inside the panel about to become first.
+      if (second.contains(document.activeElement)) layout.append(first);
+      else layout.prepend(second);
+    }
+  };
   let currentRoute = initialState.activeRoute;
   let render: (route: RouteId) => void = () => undefined;
   const budgetRenderer = createBudgetRenderer({
@@ -408,10 +426,14 @@ function mountApplication(
   });
 
   render = (route: RouteId): void => {
+    const focusedNavigation = root.querySelector("nav a:focus");
+    const restoreNavigation =
+      focusedNavigation?.getAttribute("href") === hashForRoute(route);
+    let activeLink: HTMLAnchorElement | undefined;
     currentRoute = route;
     root.replaceChildren();
     const shell = element(document, "div");
-    shell.className = "app-shell";
+    shell.className = "app-shell planner-workspace";
     shell.append(element(document, "h1", "暮らしと資産プランナー"));
     renderLegacyWarning();
     shell.append(legacyWarning);
@@ -422,7 +444,10 @@ function mountApplication(
       const item = element(document, "li");
       const link = element(document, "a", routeLabels[routeId]);
       link.href = hashForRoute(routeId);
-      if (routeId === route) link.setAttribute("aria-current", "page");
+      if (routeId === route) {
+        link.setAttribute("aria-current", "page");
+        activeLink = link;
+      }
       item.append(link);
       list.append(item);
     }
@@ -431,12 +456,11 @@ function mountApplication(
     const main = element(document, "main");
     main.append(element(document, "h2", routeLabels[route]));
     if (route === "overview") {
-      overviewRenderer(main);
       const lifePlan = element(document, "section");
-      lifePlan.className = "embedded-life-plan";
+      lifePlan.className = "dashboard-card embedded-life-plan";
       lifePlan.append(element(document, "h3", "将来資産シミュレーション"));
       lifePlanRenderer(lifePlan);
-      main.append(lifePlan);
+      overviewRenderer(main, lifePlan);
       const monthEnd = element(document, "section");
       monthEnd.append(element(document, "h3", "月末実績"));
       monthEndRenderer(monthEnd);
@@ -452,6 +476,8 @@ function mountApplication(
     } else settingsRenderer(main);
     shell.append(main);
     root.append(shell);
+    syncPanelOrder();
+    if (restoreNavigation) activeLink?.focus({ preventScroll: true });
   };
 
   const unsubscribe = store.subscribe((state) => render(state.activeRoute));
@@ -487,7 +513,9 @@ function mountApplication(
   const stopRouter = router.start(() => {
     void navigate();
   });
+  wideLayout.addEventListener("change", syncPanelOrder);
   return () => {
+    wideLayout.removeEventListener("change", syncPanelOrder);
     unsubscribe();
     stopRouter();
   };
