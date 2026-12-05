@@ -1366,6 +1366,13 @@ select {
   max-inline-size: 100%;
 }
 
+@media screen and (max-width: 22rem) {
+  .month-end-editor label:has(> input[type="number"]),
+  .month-end-editor label > input[type="number"] {
+    min-inline-size: 0;
+  }
+}
+
 .month-end-loans {
   flex: 0 1 100%;
   min-inline-size: 0;

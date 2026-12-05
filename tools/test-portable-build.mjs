@@ -2660,6 +2660,35 @@ try {
     overviewViewport.scroll <= overviewViewport.client,
     JSON.stringify(overviewViewport),
   );
+  for (const width of [320, 375]) {
+    await page.setViewportSize({ width, height: 800 });
+    const entry = page.getByRole("link", { name: "返済計画", exact: true });
+    await entry.waitFor();
+    const amount = page
+      .locator(".month-end-editor")
+      .getByRole("spinbutton", { name: "金額（円）", exact: true })
+      .first();
+    const viewport = await amount.evaluate((input) => {
+      const { clientWidth, scrollWidth } = input.ownerDocument.documentElement;
+      return {
+        clientWidth,
+        scrollWidth,
+        amountRight: input.getBoundingClientRect().right,
+      };
+    });
+    assert.equal(viewport.clientWidth, width);
+    assert.ok(
+      viewport.scrollWidth <= width && viewport.amountRight <= width,
+      `Repayment entry or month-end amount overflows: ${JSON.stringify(viewport)}`,
+    );
+    await entry.click();
+    await page.getByRole("button", { name: "総合サマリーへ戻る" }).click();
+    await entry.waitFor();
+    console.log(
+      `Repayment entry and month-end amount fit: viewport=${width}px, document=${viewport.scrollWidth}px`,
+    );
+  }
+  await page.setViewportSize({ width: 360, height: 800 });
   await page.getByRole("button", { name: "借入を追加", exact: true }).click();
   const addedLoan = page.getByRole("group", { name: /^借入 \[/u });
   for (const width of [360, 375]) {
