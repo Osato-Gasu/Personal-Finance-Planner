@@ -34,6 +34,12 @@ import {
   type SchemaVersion8PayrollPlan,
 } from "./payroll";
 import { isTakeHomeSupportedYear } from "./take-home-support";
+import {
+  changeMonthEnd,
+  validateMonthEnds,
+  type MonthEnd,
+  type MonthEndChange,
+} from "./month-end";
 
 export const SCHEMA_VERSION = 10 as const;
 export const PREVIOUS_SCHEMA_VERSION = 9 as const;
@@ -170,6 +176,7 @@ export interface BudgetIncomePolicy {
 
 export interface AppState {
   schemaVersion: 10;
+  monthEnds?: MonthEnd[];
   activeRoute: RouteId;
   members: HouseholdMember[];
   payrollPlans: PayrollPlan[];
@@ -302,6 +309,7 @@ export interface LegacyAppState {
 }
 
 export type AppAction =
+  | { type: "change-month-end"; change: MonthEndChange }
   | { type: "navigate"; route: RouteId }
   | { type: "record-export-success"; at: string }
   | { type: "set-backup-reminder-interval"; days: number }
@@ -935,6 +943,14 @@ export function validateAppState(state: AppState): void {
   validateLifePlanState(state.lifePlan);
   validateBackupMetadata(state.backup);
   validateCurrentMembersAndIncome(state);
+  if (state.monthEnds !== undefined)
+    validateMonthEnds(
+      state.monthEnds,
+      requirePresent(
+        state.members.find((member) => member.role === "self"),
+        "owner is missing",
+      ).id,
+    );
   validateCurrentRelationships(state);
   uniqueIds(state.nisaPlans, "NISA plan");
   uniqueIds(state.investmentScenarios, "investment scenario");
@@ -1348,9 +1364,17 @@ export function parseAppState(value: unknown): AppState {
   if (!isRecord(value) || value.schemaVersion !== SCHEMA_VERSION)
     throw new Error("unsupported schema version");
   const members = parseMembers(value, true);
+  const monthEnds: unknown = Object.hasOwn(value, "monthEnds")
+    ? value.monthEnds
+    : [];
+  validateMonthEnds(
+    monthEnds,
+    members.find((member) => member.role === "self")?.id ?? "",
+  );
   const memberProfiles = new Map(members.map((member) => [member.id, member]));
   const state: AppState = {
     schemaVersion: 10,
+    monthEnds,
     activeRoute: (() => {
       if (
         typeof value.activeRoute !== "string" ||
@@ -1770,6 +1794,16 @@ export function reduceState(state: AppState, action: AppAction): AppState {
   assertActionApplicable(state, action);
   const next = cloneState(state);
   switch (action.type) {
+    case "change-month-end":
+      next.monthEnds = changeMonthEnd(
+        next.monthEnds ?? [],
+        requirePresent(
+          next.members.find((member) => member.role === "self"),
+          "owner is missing",
+        ).id,
+        action.change,
+      );
+      break;
     case "navigate":
       next.activeRoute = action.route;
       break;
@@ -2830,6 +2864,7 @@ function assertExpenseDestination(state: AppState, item: ExpenseItem): void {
 export function createInitialState(): AppState {
   return {
     schemaVersion: 10,
+    monthEnds: [],
     activeRoute: "overview",
     members: [
       { id: "member-self", role: "self", displayName: "本人", active: true },

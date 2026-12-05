@@ -8,11 +8,11 @@ import { Store } from "./store";
 import { createInitialState, type RouteId } from "../domain/state";
 import { StorageRepository } from "../data/storage-repository";
 import {
-  FileStorage,
-  fileLocation,
-  fileWriteGate,
-  type WriteGate,
-} from "../data/file-storage";
+  MonthEndStorage,
+  legacyChangeMessage,
+} from "../data/month-end-storage";
+import { createMonthEndRenderer } from "../modules/month-end/month-end-view";
+import { FileStorage, fileLocation, fileWriteGate } from "../data/file-storage";
 import {
   createBudgetRenderer,
   type EntityIdFactory,
@@ -96,11 +96,19 @@ export function startApp(
         browserWindow.location.protocol === "file:"
           ? new FileStorage(storage, href)
           : null;
-      const repository = new StorageRepository(file ?? storage);
       const gate = file
         ? fileWriteGate(browserWindow.navigator.locks)
         : undefined;
-      const offers = skipLegacy ? [] : (file?.legacyOffers() ?? []);
+      const persistence = new MonthEndStorage(
+        storage,
+        file ?? storage,
+        browserWindow.navigator.locks,
+        file?.key,
+      );
+      const offers =
+        skipLegacy || persistence.revision() !== null
+          ? []
+          : (file?.legacyOffers() ?? []);
       if (file && gate && offers.length > 0) {
         const shell = element(document, "div");
         shell.className = "app-shell";
@@ -147,7 +155,11 @@ export function startApp(
             source.disabled =
               true;
           report("退避JSONを検証して引き継いでいます。");
-          void gate(() => file.inherit(offer, repository)).then(
+          void gate(() => {
+            if (storage.getItem(persistence.key) !== null)
+              throw new Error("別のタブで保存済みです。再読込してください。");
+            file.inherit(offer, new StorageRepository(file));
+          }).then(
             () => mount(),
             (error: unknown) => {
               report(
@@ -171,6 +183,8 @@ export function startApp(
         root.replaceChildren(shell);
         return;
       }
+      const monthEndWritable = !!browserWindow.navigator.locks;
+      const repository = new StorageRepository(persistence);
       const initialState = repository.load() ?? createInitialState();
       stop = mountApplication(
         browserWindow,
@@ -179,8 +193,9 @@ export function startApp(
         options,
         repository,
         initialState,
-        gate,
+        persistence,
         file,
+        monthEndWritable,
       );
     } catch (error) {
       const shell = element(document, "div");
@@ -209,11 +224,131 @@ function mountApplication(
   options: AppOptions,
   repository: StorageRepository,
   initialState: ReturnType<typeof createInitialState>,
-  gate: WriteGate | undefined,
+  persistence: MonthEndStorage,
   file: FileStorage | null,
+  monthEndWritable: boolean,
 ): () => void {
   const getNow = options.getNow ?? (() => new Date().toISOString());
-  const store = new Store(initialState, repository, getNow, gate);
+  const store = new Store(initialState, repository, getNow, persistence.write);
+  const download =
+    options.downloadBackup ?? browserDownload(browserWindow, document);
+  const legacyWarning = element(document, "section");
+  legacyWarning.hidden = true;
+  const renderLegacyWarning = (): void => {
+    const change = persistence.legacyChange();
+    legacyWarning.replaceChildren();
+    legacyWarning.hidden = !change;
+    if (!change) return;
+    const heading = element(document, "h2", legacyChangeMessage);
+    heading.setAttribute("aria-live", "assertive");
+    legacyWarning.append(
+      heading,
+      element(
+        document,
+        "p",
+        "新版の書き込みを停止しました。旧版と新版の保存は変更していません。旧版のタブを閉じてから、以下の手順で確認してください。",
+      ),
+    );
+    if (persistence.revision() === null) {
+      legacyWarning.append(
+        element(
+          document,
+          "p",
+          "新版にはまだ保存がありません。旧版で最後の保存を確認し、新版を再読込してから入力し直してください。",
+        ),
+      );
+      return;
+    }
+    legacyWarning.append(
+      element(
+        document,
+        "p",
+        "新版と変更された旧版の JSON を別々に保存し、端末内で内容を確認してください。旧版 JSON を新版に復元すると月末実績を失うため、ここでは復元しません。必要な変更は再開後に新版へ手入力してください。",
+      ),
+    );
+    const backup = element(document, "button", "新版を別ファイルに退避");
+    const backupReport = element(document, "p");
+    backupReport.setAttribute("role", "status");
+    backup.addEventListener("click", () => {
+      backup.disabled = true;
+      backupReport.textContent = "";
+      void persistence
+        .readCurrentBackup()
+        .then((bytes) => download(bytes, "newer-backup.json"))
+        .catch((error: unknown) => {
+          backupReport.textContent =
+            error instanceof Error
+              ? error.message
+              : "新版を退避できませんでした。";
+        })
+        .finally(() => {
+          backup.disabled = false;
+        });
+    });
+    const records = element(document, "ul");
+    for (const [i, record] of change.records.entries()) {
+      const row = element(document, "li", record.label);
+      for (const [label, bytes, suffix] of [
+        ["旧版の照合時点を退避", record.before, "before"],
+        ["旧版の変更後を退避", record.after, "after"],
+      ] as const) {
+        if (bytes === null) continue;
+        const button = element(document, "button", label);
+        button.addEventListener("click", () => {
+          void download(bytes, `older-${String(i + 1)}-${suffix}.json`);
+        });
+        row.append(button);
+      }
+      if (record.after === null) row.append("（変更後の保存なし）");
+      records.append(row);
+    }
+    if (!change.records.length)
+      records.append(
+        element(
+          document,
+          "li",
+          "比較元の記録がないため、旧保存なしを確認してください。",
+        ),
+      );
+    const confirmed = element(document, "input");
+    confirmed.type = "checkbox";
+    const label = element(
+      document,
+      "label",
+      "旧版を閉じ、退避と差分確認を済ませました",
+    );
+    label.prepend(confirmed);
+    const resume = element(document, "button", "新版の履歴を保持して再開");
+    resume.disabled = true;
+    confirmed.addEventListener("change", () => {
+      resume.disabled = !confirmed.checked;
+    });
+    const report = element(document, "p");
+    report.setAttribute("role", "status");
+    resume.addEventListener("click", () => {
+      if (!confirmed.checked) return;
+      resume.disabled = true;
+      confirmed.disabled = true;
+      void persistence.acknowledgeLegacy(change).then(
+        () => browserWindow.location.reload(),
+        (error: unknown) => {
+          report.textContent =
+            error instanceof Error
+              ? error.message
+              : "再開できません。再読込してください。";
+        },
+      );
+    });
+    legacyWarning.append(backup, backupReport, records, label, resume, report);
+  };
+  persistence.onLegacyChange = renderLegacyWarning;
+  const monthEndRenderer = createMonthEndRenderer({
+    document,
+    store,
+    now: getNow,
+    createId: options.createId ?? defaultIdFactory(browserWindow),
+    writable: monthEndWritable,
+  });
   const router = new HashRouter(createBrowserHashEnvironment(browserWindow));
   const getReferenceDate = options.getReferenceDate ?? localIsoDate;
   let currentRoute = initialState.activeRoute;
@@ -266,8 +401,7 @@ function mountApplication(
     store,
     repository,
     handoffBackup: file?.backup() ?? undefined,
-    download:
-      options.downloadBackup ?? browserDownload(browserWindow, document),
+    download,
     now: getNow,
     getReferenceDate,
     requestRender: () => render(currentRoute),
@@ -279,6 +413,8 @@ function mountApplication(
     const shell = element(document, "div");
     shell.className = "app-shell";
     shell.append(element(document, "h1", "暮らしと資産プランナー"));
+    renderLegacyWarning();
+    shell.append(legacyWarning);
     const navigation = element(document, "nav");
     navigation.setAttribute("aria-label", "主要画面");
     const list = element(document, "ul");
@@ -301,6 +437,10 @@ function mountApplication(
       lifePlan.append(element(document, "h3", "将来資産シミュレーション"));
       lifePlanRenderer(lifePlan);
       main.append(lifePlan);
+      const monthEnd = element(document, "section");
+      monthEnd.append(element(document, "h3", "月末実績"));
+      monthEndRenderer(monthEnd);
+      main.append(monthEnd);
     } else if (route === "payroll") {
       payrollRenderer(main);
     } else if (route === "budget") {
@@ -332,6 +472,7 @@ function mountApplication(
         }
       }, true);
     } catch (error) {
+      render(router.current());
       const alert = element(
         document,
         "p",

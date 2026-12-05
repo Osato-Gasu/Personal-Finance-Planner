@@ -107,7 +107,11 @@ describe("schema v7 life plan migration", () => {
     Reflect.deleteProperty(domain, "payrollPlans");
     Reflect.deleteProperty(domain, "takeHomeCompensationBindings");
     Reflect.deleteProperty(domain, "budgetIncomePolicies");
-    expect(domain).toEqual({ ...previous, schemaVersion: 10 });
+    Reflect.deleteProperty(domain, "monthEnds");
+    const legacyDomain = { ...previous, schemaVersion: 10 };
+    Reflect.deleteProperty(legacyDomain, "monthEnds");
+    expect(domain).toEqual(legacyDomain);
+    expect(migrated.monthEnds).toEqual([]);
     expect(migrated.payrollPlans).toEqual([]);
     expect(migrated.takeHomeCompensationBindings).toEqual([]);
     expect(migrated.budgetIncomePolicies).toEqual([]);

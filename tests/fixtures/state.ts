@@ -53,6 +53,7 @@ export function createLegacyFixtureState(): LegacyAppState {
 export function createFixtureState(): AppState {
   return {
     schemaVersion: SCHEMA_VERSION,
+    monthEnds: [],
     activeRoute: "overview",
     members: [
       { id: "self", role: "self", displayName: "本人", active: true },
