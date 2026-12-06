@@ -69,7 +69,7 @@ interface Handoff {
   backupJson: string;
 }
 
-function comparableJson(bytes: string): string {
+export function comparableJson(bytes: string): string {
   // Migration may append properties in a different order than a v10 reload.
   const value: unknown = JSON.parse(bytes);
   return JSON.stringify(value, (_key, entry: unknown) => {

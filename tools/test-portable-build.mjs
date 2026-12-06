@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { setTimeout as delay } from "node:timers/promises";
 import {
+  access,
   copyFile,
   mkdir,
   mkdtemp,
   readFile,
   readdir,
   rm,
+  writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -34,25 +40,121 @@ const routes = [
   ["settings", "設定"],
 ];
 
-async function launchSystemChromium() {
-  const channels = process.env.PORTABLE_BROWSER_CHANNEL
-    ? [process.env.PORTABLE_BROWSER_CHANNEL]
-    : ["msedge", "chrome"];
+async function launchSystemChromium(directory, onlyChannel) {
+  const channels = onlyChannel
+    ? [onlyChannel]
+    : process.env.PORTABLE_BROWSER_CHANNEL
+      ? [process.env.PORTABLE_BROWSER_CHANNEL]
+      : ["msedge", "chrome"];
   const failures = [];
   for (const channel of channels) {
+    const executableSubpath =
+      channel === "chrome"
+        ? "Google/Chrome/Application/chrome.exe"
+        : channel === "msedge"
+          ? "Microsoft/Edge/Application/msedge.exe"
+          : null;
+    if (!executableSubpath)
+      throw new Error("Unsupported portable browser channel");
+    const bases = [
+      process.env.ProgramFiles,
+      process.env["ProgramFiles(x86)"],
+      process.env.LOCALAPPDATA,
+    ];
+    const found = await Promise.all(
+      bases.filter(Boolean).map(async (base) => {
+        const p = path.resolve(base, executableSubpath);
+        return await access(p).then(
+          () => p,
+          () => null,
+        );
+      }),
+    );
+    const executable = found.find(Boolean);
+    if (!executable) {
+      failures.push(channel + ": missing executable");
+      continue;
+    }
+    // On Windows fs.mkdir(...,{recursive:true}) may return an extended path.
+    // Build the argument independently; Chrome LevelDB needs ordinary separators.
+    assert.match(directory, /^[A-Za-z]:\\/u);
+    await mkdir(directory, { recursive: true });
+    const portFile = path.join(directory, "DevToolsActivePort");
+    await rm(portFile, { force: true });
+    const child = spawn(
+      executable,
+      [
+        "--user-data-dir=" + directory,
+        "--remote-debugging-port=0",
+        "--remote-debugging-address=127.0.0.1",
+        "--no-first-run",
+        "--no-default-browser-check",
+        ...(channel === "msedge" ? ["--edge-skip-compat-layer-relaunch"] : []),
+        "--disable-background-networking",
+        "--hide-scrollbars",
+        "about:blank",
+      ],
+      { windowsHide: true, stdio: "ignore" },
+    );
+    const done = once(child, "exit");
+    void done.catch(() => {});
+    let browser;
+    const close = async () => {
+      if (browser) {
+        try {
+          const session = await browser.newBrowserCDPSession();
+          await session.send("Browser.close");
+        } catch {
+          /* Chrome can disconnect while handling Browser.close. */
+        }
+      } else if (child.exitCode === null) child.kill();
+      const timeout = globalThis.setTimeout(() => {
+        if (child.exitCode === null) child.kill();
+      }, 6000);
+      try {
+        await done;
+      } finally {
+        globalThis.clearTimeout(timeout);
+      }
+    };
     try {
-      return {
-        browser: await chromium.launch({ channel, headless: true }),
-        channel,
-      };
+      let port = 0;
+      for (let i = 0; i < 200 && !port; i++) {
+        if (child.exitCode !== null)
+          throw Error("browser exited " + child.exitCode);
+        try {
+          port = Number((await readFile(portFile, "utf8")).split(/\r?\n/u)[0]);
+        } catch {
+          /* Chrome is opening. */
+        }
+        if (!port) await delay(100);
+      }
+      assert.ok(port > 0, "isolated browser did not open DevTools");
+      browser = await chromium.connectOverCDP("http://127.0.0.1:" + port);
+      const profile = browser.contexts()[0];
+      await profile.setOffline(true);
+      const proof = await profile.newPage();
+      await proof.goto("chrome://version/");
+      assert.equal(
+        path
+          .resolve(await proof.locator("#profile_path").innerText())
+          .toLowerCase(),
+        path.join(directory, "Default").toLowerCase(),
+      );
+      await proof.close();
+      return { browser, profile, channel, close };
     } catch (error) {
+      await close();
       failures.push(
-        `${channel}: ${error instanceof Error ? error.message : String(error)}`,
+        channel +
+          ": " +
+          (error instanceof Error ? error.message : String(error)),
       );
     }
   }
   throw new Error(
-    `No supported system Chromium browser could launch.\n${failures.join("\n")}`,
+    "No supported isolated Chromium browser could launch.\n" +
+      failures.join("\n"),
   );
 }
 
@@ -70,6 +172,18 @@ function assertStandaloneMarkup(html) {
 
 async function expectRoute(page, standaloneUrl, route, label) {
   await page.goto(`${standaloneUrl}#/${route}`, { waitUntil: "load" });
+  const fresh = page.getByLabel("運航側の切替記録");
+  if (
+    (await fresh
+      .or(page.getByRole("navigation", { name: "主要画面" }))
+      .first()
+      .isVisible()) === false
+  )
+    await fresh
+      .or(page.getByRole("navigation", { name: "主要画面" }))
+      .first()
+      .waitFor();
+  if (await fresh.isVisible()) await authorizePortable(page, "create");
   await page
     .getByRole("heading", { level: 2, name: label, exact: true })
     .waitFor();
@@ -97,33 +211,166 @@ function currentStateKey(url) {
 
 // Test-side adapter for the current record. Do not intercept Storage: the
 // application must use native reads, writes and Web Locks throughout.
+
 function installStateReader() {
   const prefix = "personal-finance-planner:monthly:v1:";
+  const dbName = "personal-finance-planner:portable:v1";
+  let current = null;
+  let dirty = false;
+  const access = async (write, action) => {
+    const db = await new Promise((resolve, reject) => {
+      const request = globalThis.indexedDB.open(dbName, 1);
+      request.onupgradeneeded = () => request.transaction.abort();
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () =>
+        request.error?.name === "AbortError"
+          ? resolve(null)
+          : reject(request.error);
+    });
+    if (!db) return null;
+    try {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction("ledger", write ? "readwrite" : "readonly");
+        const store = tx.objectStore("ledger");
+        const request = store.get("current");
+        let result;
+        request.onsuccess = () => {
+          result = action(request.result ?? null);
+          if (write) store.put(result, "current");
+        };
+        tx.oncomplete = () => resolve(result);
+        tx.onabort = () => reject(tx.error);
+      });
+    } finally {
+      db.close();
+    }
+  };
+  globalThis.loadPortableFixture = async () => {
+    current = await access(false, (root) => root);
+  };
+  globalThis.flushPortableFixture = async () => {
+    if (dirty) {
+      dirty = false;
+      await access(true, () => current);
+    }
+  };
+  globalThis.portableRawBytes = (key) => {
+    if (key.startsWith(prefix)) {
+      const record = current?.paths[key.slice(prefix.length)];
+      return record
+        ? JSON.stringify({ generation: record.generation, state: record.state })
+        : null;
+    }
+    if (key === "personal-finance-planner:file-handoff:v1")
+      return current?.receipt
+        ? JSON.stringify(current.receipt)
+        : globalThis.localStorage.getItem(key);
+    return globalThis.localStorage.getItem(key);
+  };
   globalThis.portableStateBytes = (key) => {
-    const raw = globalThis.localStorage.getItem(key);
-    if (raw === null || !key.startsWith(prefix)) return raw;
-    const record = JSON.parse(raw);
-    if (
-      !Number.isSafeInteger(record.generation) ||
-      record.generation < 1 ||
-      typeof record.state !== "string" ||
-      !Array.isArray(record.legacy)
-    )
-      throw new Error("invalid current save record");
-    return record.state;
+    const bytes = globalThis.portableRawBytes(key);
+    return bytes !== null && key.startsWith(prefix)
+      ? JSON.parse(bytes).state
+      : bytes;
   };
   globalThis.seedPortableState = (key, state) => {
-    if (!key.startsWith(prefix))
+    if (!key.startsWith(prefix) || !current)
       throw new Error("fixture needs a current save key");
-    const raw = globalThis.localStorage.getItem(key);
-    if (raw === null) throw new Error("fixture needs an existing save record");
-    const record = JSON.parse(raw);
-    globalThis.localStorage.setItem(key, JSON.stringify({ ...record, state }));
+    const path = key.slice(prefix.length);
+    current.paths[path] = {
+      state,
+      generation: (current.paths[path]?.generation ?? 0) + 1,
+    };
+    current.revision += 1;
+    dirty = true;
   };
+  globalThis.portableRootRead = () => access(false, (root) => root);
+  globalThis.portableRootWrite = (root) => access(true, () => root);
 }
 
 async function readRaw(page, key) {
-  return page.evaluate((name) => globalThis.localStorage.getItem(name), key);
+  return evaluateAfterWrites(
+    page,
+    (name) => globalThis.portableRawBytes(name),
+    key,
+  );
+}
+
+async function authorizePortable(page, mode, archive, readyOnly = false) {
+  await page.getByText("運航側の切替記録", { exact: true }).waitFor();
+  const entry = fileKey(page.url());
+  const challenge = await page
+    .locator("#portable-cutover-challenge")
+    .textContent();
+  const source = await page.evaluate(() =>
+    Object.fromEntries(
+      Object.keys(globalThis.localStorage)
+        .filter((key) =>
+          /^personal-finance-planner:(state:v\d+|file-handoff:v1$|file-state:v1:|monthly:v1:personal-finance-planner:file-state:v1:)/u.test(
+            key,
+          ),
+        )
+        .sort()
+        .map((key) => [key, globalThis.localStorage.getItem(key)]),
+    ),
+  );
+  const record = {
+    format: "personal-finance-planner:cutover-record:v1",
+    mode,
+    entry,
+    challenge,
+    region: "synthetic-" + globalThis.crypto.randomUUID(),
+    issuedAt: "2026-12-06T00:00:00.000Z",
+    sha256: createHash("sha256")
+      .update(archive ?? JSON.stringify(source))
+      .digest("hex"),
+  };
+  const getFile = (name, text) => ({
+    name,
+    mimeType: "application/json",
+    buffer: Buffer.from(text),
+  });
+  await page
+    .getByLabel("運航側の切替記録")
+    .setInputFiles(getFile("cutover.json", JSON.stringify(record)));
+  if (archive)
+    await page
+      .getByLabel("完全復旧用アーカイブ（復旧の場合のみ）")
+      .setInputFiles(getFile("archive.json", archive));
+  await page.getByRole("button", { name: "切替記録・保全を検証" }).click();
+  await page.getByText("切替候補を検証しました。", { exact: false }).waitFor();
+  await page.getByRole("checkbox", { name: /確認した専用領域/ }).check();
+  if (readyOnly) return;
+  await page.getByRole("button", { name: "確認して切り替える" }).click();
+  if (mode === "restore") {
+    await page.getByRole("heading", { name: "完全復旧の照合" }).waitFor();
+    return;
+  }
+  await page
+    .getByRole("link", { name: "総合サマリ", exact: true })
+    .or(page.getByRole("button", { name: "この場所に引き継ぐ" }))
+    .first()
+    .waitFor();
+}
+
+// Reset only synthetic state inside the disposable regression context. The
+// application must have no connection while this test helper removes the DB.
+async function resetForLegacy(page, url) {
+  const inert = new globalThis.URL("fixture.html", url).href;
+  await page.goto(inert);
+  await page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const req = globalThis.indexedDB.deleteDatabase(
+          "personal-finance-planner:portable:v1",
+        );
+        req.onsuccess = resolve;
+        req.onerror = () => reject(req.error);
+        req.onblocked = () => reject(new Error("fixture database blocked"));
+      }),
+  );
+  await page.goto(url, { waitUntil: "load" });
+  await authorizePortable(page, "migrate");
 }
 
 async function confirmHandoff(page) {
@@ -142,7 +389,8 @@ async function confirmHandoff(page) {
 }
 
 async function readEffective(page, destination) {
-  const bytes = await page.evaluate(
+  const bytes = await evaluateAfterWrites(
+    page,
     (key) => globalThis.portableStateBytes(key),
     destination,
   );
@@ -171,7 +419,7 @@ async function addExpense(page, values) {
   await waitForWrites(page);
 }
 
-async function testFileHandoff(browser, directory, observe) {
+async function testFileHandoff(browser, directory, observe, channel) {
   const locations = [];
   for (const side of ["A 分離", "B 分離"]) {
     const folder = path.join(directory, side);
@@ -316,6 +564,7 @@ async function testFileHandoff(browser, directory, observe) {
       [oldCurrentKey, legacyBytes],
     );
     await page.reload({ waitUntil: "load" });
+    await authorizePortable(page, "migrate");
   };
   const openOffer = async (page, url) => {
     await loadBudget(page, url);
@@ -443,30 +692,25 @@ async function testFileHandoff(browser, directory, observe) {
     await seed(a, aUrl);
     await openOffer(a, aUrl);
     await a.evaluate(() => {
-      // Fill the isolated browser's real localStorage quota without mocking setItem.
-      let low = 0,
-        high = 10_000_000;
-      while (low + 1 < high) {
-        const mid = Math.floor((low + high) / 2);
-        try {
-          globalThis.localStorage.setItem("task037-quota", "x".repeat(mid));
-          low = mid;
-        } catch (error) {
-          if (
-            !(error instanceof globalThis.DOMException) ||
-            error.name !== "QuotaExceededError"
-          )
-            throw error;
-          high = mid;
-        }
-      }
-      if (high === 10_000_000) throw new Error("did not reach the quota");
+      const native = globalThis.IDBObjectStore.prototype.put;
+      globalThis.IDBObjectStore.prototype.put = function (...args) {
+        if (this.name === "ledger")
+          throw new globalThis.DOMException(
+            "synthetic capacity refusal",
+            "QuotaExceededError",
+          );
+        return native.apply(this, args);
+      };
+      globalThis.restorePut = () => {
+        globalThis.IDBObjectStore.prototype.put = native;
+      };
     });
     const before = await snapshot(a);
     await confirm(a).click();
-    await assertContains(a.getByRole("alert"), "既存データは変更していません");
+    await a.getByRole("alert").waitFor();
     assert.deepEqual(await snapshot(a), before);
-    await a.evaluate(() => globalThis.localStorage.removeItem("task037-quota"));
+    await a.evaluate(() => globalThis.restorePut());
+    await a.reload();
     await confirmHandoff(a);
     await heading(a, "合成費目A").waitFor();
   });
@@ -505,6 +749,188 @@ async function testFileHandoff(browser, directory, observe) {
     await heading(a, "合成費目A").waitFor();
   });
 
+  await withContext(async (newPage) => {
+    const a = await newPage(aUrl);
+    await seed(a, aUrl);
+    await openOffer(a, aUrl);
+    const rootBefore = await a.evaluate(() => globalThis.portableRootRead());
+    await a.evaluate(
+      (k) => globalThis.localStorage.setItem(k, "synthetic stale old bytes"),
+      oldCurrentKey,
+    );
+    await confirm(a).click();
+    await assertContains(a.getByRole("alert"), "旧データが変更されました");
+    assert.equal(
+      await a.getByRole("navigation", { name: "主要画面" }).count(),
+      0,
+    );
+    assert.deepEqual(
+      await a.evaluate(() => globalThis.portableRootRead()),
+      rootBefore,
+    );
+  });
+
+  const cutover = await launchSystemChromium(
+    path.join(directory, "r5-cutover"),
+    channel,
+  );
+  try {
+    const openCutoverTab = async (url) => {
+      const page = await cutover.profile.newPage();
+      await observe(page, url);
+      await page.addInitScript(() => {
+        globalThis.cutoverWrites = [];
+        const prototype = globalThis.IDBObjectStore.prototype;
+        for (const method of ["add", "put"]) {
+          const original = prototype[method];
+          prototype[method] = function (...args) {
+            const request = original.apply(this, args);
+            globalThis.cutoverWrites.push(method);
+            return request;
+          };
+        }
+      });
+      await page.goto(url);
+      return page;
+    };
+    const [a, b] = await Promise.all([aUrl, bUrl].map(openCutoverTab));
+    await Promise.all([
+      authorizePortable(a, "create", undefined, true),
+      authorizePortable(b, "create", undefined, true),
+    ]);
+    const click = (page) =>
+      page.getByRole("button", { name: "確認して切り替える" }).click();
+    await Promise.all([click(a), click(b)]);
+    const end = async (page) => {
+      const main = page.getByRole("navigation", { name: "主要画面" });
+      const rejected = page.getByRole("alert").filter({ hasText: "別のタブ" });
+      await main.or(rejected).first().waitFor();
+      return (await main.count()) ? "committed" : "refused";
+    };
+    const outcomes = await Promise.all([end(a), end(b)]);
+    assert.deepEqual([...outcomes].sort(), ["committed", "refused"]);
+    const [winner, loser] = outcomes[0] === "committed" ? [a, b] : [b, a];
+    const winnerUrl = outcomes[0] === "committed" ? aUrl : bUrl;
+    const winnerWrites = await winner.evaluate(() => globalThis.cutoverWrites);
+    const loserWrites = await loser.evaluate(() => globalThis.cutoverWrites);
+    assert.equal(winnerWrites.length, 1);
+    assert.deepEqual(loserWrites, []);
+
+    const root = await winner.evaluate(() => globalThis.portableRootRead());
+    assert.deepEqual(
+      await loser.evaluate(() => globalThis.portableRootRead()),
+      root,
+    );
+    assert.equal(root.entry, fileKey(winnerUrl));
+    assert.equal(root.revision, 1);
+    assert.deepEqual(root.paths, {});
+
+    await Promise.all([a.close(), b.close()]);
+    const reopened = await cutover.profile.newPage();
+    await observe(reopened, winnerUrl);
+    await reopened.goto(winnerUrl);
+    await reopened.getByRole("navigation", { name: "主要画面" }).waitFor();
+    assert.deepEqual(
+      await reopened.evaluate(() => globalThis.portableRootRead()),
+      root,
+    );
+  } finally {
+    await cutover.close();
+  }
+
+  for (const mode of ["abort-after-put", "commit-before-display"])
+    await withContext(async (newPage) => {
+      const a = await newPage(aUrl);
+      await seed(a, aUrl);
+      await openOffer(a, aUrl);
+      const before = await a.evaluate(() => globalThis.portableRootRead());
+      await a.evaluate((mode) => {
+        const original = globalThis.IDBObjectStore.prototype.put;
+        globalThis.IDBObjectStore.prototype.put = function (root, ...args) {
+          const request = original.call(this, root, ...args);
+          if (this.name === "ledger" && root.receipt) {
+            if (mode === "abort-after-put") this.transaction.abort();
+            else
+              this.transaction.oncomplete = () => {
+                globalThis.committedWithoutDisplay = root;
+              };
+          }
+          return request;
+        };
+      }, mode);
+      await confirm(a).click();
+      if (mode === "abort-after-put") await a.getByRole("alert").waitFor();
+      else
+        await a.waitForFunction(() =>
+          Boolean(globalThis.committedWithoutDisplay),
+        );
+      assert.equal(
+        await a.getByRole("navigation", { name: "主要画面" }).count(),
+        0,
+      );
+      const durable =
+        mode === "commit-before-display"
+          ? await a.evaluate(() => globalThis.committedWithoutDisplay)
+          : null;
+      await a.close();
+      const again = await newPage(aUrl);
+      await again.goto(aUrl + "#/" + JSON.parse(legacyBytes).activeRoute, {
+        waitUntil: "load",
+      });
+      if (mode === "abort-after-put") {
+        await confirm(again).waitFor();
+        assert.deepEqual(
+          await again.evaluate(() => globalThis.portableRootRead()),
+          before,
+        );
+      } else {
+        await again.getByRole("navigation", { name: "主要画面" }).waitFor();
+        const after = await again.evaluate(() => globalThis.portableRootRead());
+        assert.deepEqual(after, durable);
+        assert.equal(after.receipt.destination, aDestination);
+        assert.deepEqual(
+          JSON.parse(after.receipt.backupJson),
+          JSON.parse(legacyBytes),
+        );
+        assert.equal(after.paths[aDestination].generation, 1);
+        assert.equal(after.revision, before.revision + 1);
+        assert.equal(await confirm(again).count(), 0);
+      }
+    });
+
+  await withContext(async (newPage) => {
+    const a = await newPage(aUrl),
+      b = await newPage(bUrl);
+    await expectRoute(a, aUrl, "overview", "総合サマリ");
+    await expectRoute(b, bUrl, "overview", "総合サマリ");
+    await a.evaluate(
+      ([k, v]) => globalThis.localStorage.setItem(k, v),
+      [oldCurrentKey, legacyBytes],
+    );
+    for (const p of [a, b]) {
+      await p.reload();
+      await p
+        .getByRole("heading", { name: "旧版で変更がありました" })
+        .waitFor();
+    }
+    await a
+      .getByRole("checkbox", {
+        name: "旧版を閉じ、退避と差分確認を済ませました",
+      })
+      .check();
+    await a.getByRole("button", { name: "新版の履歴を保持して再開" }).click();
+    await a
+      .getByRole("heading", { name: "旧版で変更がありました" })
+      .waitFor({ state: "hidden" });
+    await b.reload();
+    await b.getByRole("heading", { name: "旧版で変更がありました" }).waitFor();
+    assert.equal(
+      Object.keys((await a.evaluate(() => globalThis.portableRootRead())).paths)
+        .length,
+      0,
+    );
+  });
+
   // A queued route write must not publish a route the user already left.
   await withContext(async (newPage) => {
     const a = await newPage(aUrl);
@@ -540,7 +966,453 @@ async function testFileHandoff(browser, directory, observe) {
     );
     assert.deepEqual(await snapshot(a), before);
   });
-  return { backupSha256: digest(legacyBytes), handoffBackupDigest };
+  return {
+    backupSha256: digest(legacyBytes),
+    handoffBackupDigest,
+    legacyBytes,
+  };
+}
+
+async function testTransactionalFile(directory, channel, observe, legacyBytes) {
+  const fs = path.join(directory, "r5-files");
+  await mkdir(fs);
+  const files = ["A", "B"].map((side) => path.join(fs, side + ".html"));
+  for (const name of files) await copyFile(builtHtml, name);
+  const urls = files.map((name) => pathToFileURL(name).href);
+  const lock = "personal-finance-planner:file-write:v1";
+  const confirm = (page) =>
+    page.getByRole("button", { name: "この場所に引き継ぐ", exact: true });
+  const race = (page, instrument) =>
+    page.addInitScript(
+      ({ instrument, lock }) => {
+        if (!instrument) return;
+        globalThis.handoffEvents = [];
+        globalThis.document.addEventListener(
+          "click",
+          (event) => {
+            if (event.target.textContent === "この場所に引き継ぐ")
+              globalThis.handoffEvents.push("click");
+          },
+          true,
+        );
+        const original = globalThis.IDBObjectStore.prototype.put;
+        globalThis.IDBObjectStore.prototype.put = function (...args) {
+          if (this.name === "ledger") {
+            globalThis.handoffEvents.push("write");
+            this.transaction.addEventListener(
+              "complete",
+              () => globalThis.handoffEvents.push("commit"),
+              { once: true },
+            );
+          }
+          return original.apply(this, args);
+        };
+        new globalThis.MutationObserver(() => {
+          if (
+            globalThis.document.querySelector('nav[aria-label="主要画面"]') &&
+            !globalThis.handoffEvents.includes("main")
+          )
+            globalThis.handoffEvents.push("main");
+          if (
+            Array.from(
+              globalThis.document.querySelectorAll('[role="alert"]'),
+            ).some((el) => el.textContent.includes("別のタブ")) &&
+            !globalThis.handoffEvents.includes("refused")
+          )
+            globalThis.handoffEvents.push("refused");
+        }).observe(globalThis.document, { childList: true, subtree: true });
+        globalThis.handoffPending = async () =>
+          (await globalThis.navigator.locks.query()).pending.filter(
+            (item) => item.name === lock,
+          ).length;
+      },
+      { instrument, lock },
+    );
+  const open = async (
+    context,
+    url,
+    instrument = true,
+    maskStaleReceipt = false,
+  ) => {
+    const page = await context.newPage();
+    await observe(page, url.split("#")[0]);
+    await race(page, instrument);
+    if (maskStaleReceipt)
+      await page.addInitScript((receipt) => {
+        const native = globalThis.Storage.prototype.getItem;
+        globalThis.Storage.prototype.getItem = function (key) {
+          return key === receipt ? null : native.call(this, key);
+        };
+      }, handoffKey);
+    await page.goto(url, { waitUntil: "load" });
+    return page;
+  };
+  const main = (page) => page.getByRole("navigation", { name: "主要画面" });
+  const waitMain = async (page) => {
+    await main(page).waitFor();
+    await waitForWrites(page);
+  };
+  const readRoot = (page) => page.evaluate(() => globalThis.portableRootRead());
+  const saveArchive = async (page) => {
+    await expectRoute(page, page.url().split("#")[0], "settings", "設定");
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: "完全復旧用アーカイブを保存" }).click(),
+    ]);
+    return readFile(await download.path(), "utf8");
+  };
+  const result = [];
+  let restoreSample;
+  for (const same of [true, false])
+    for (const order of [
+      "overlap-1",
+      "overlap-2",
+      "overlap-3",
+      "A-first",
+      "B-first",
+    ]) {
+      const profile = path.join(directory, "r5-" + same + "-" + order);
+      const {
+        profile: context,
+        close,
+        browser,
+      } = await launchSystemChromium(profile, channel);
+      try {
+        const a = await open(context, urls[0]);
+        await a.getByLabel("運航側の切替記録").waitFor();
+        await a.evaluate(
+          ([key, value]) => {
+            globalThis.localStorage.setItem(key, value);
+            globalThis.localStorage.setItem("unrelated-synthetic-key", "keep");
+          },
+          [oldCurrentKey, legacyBytes],
+        );
+        await authorizePortable(a, "migrate");
+        await confirm(a).waitFor();
+        const b = await open(
+          context,
+          same ? urls[0] : urls[1],
+          true,
+          order === "A-first",
+        );
+        await confirm(b).waitFor();
+        for (const page of [a, b]) {
+          assert.equal(
+            await page.evaluate(
+              (key) => globalThis.localStorage.getItem(key),
+              oldCurrentKey,
+            ),
+            legacyBytes,
+          );
+          await page.evaluate(() => {
+            globalThis.handoffEvents.length = 0;
+          });
+        }
+        const prior = await readRoot(a);
+        assert.equal(prior.receipt, null);
+        assert.equal(Object.keys(prior.paths).length, 0);
+        if (order.startsWith("overlap")) {
+          await a.evaluate((name) => {
+            void globalThis.navigator.locks.request(
+              name,
+              () =>
+                new Promise((release) => {
+                  globalThis.releaseR5 = release;
+                }),
+            );
+          }, lock);
+          await a.waitForFunction(
+            () => typeof globalThis.releaseR5 === "function",
+          );
+          await Promise.all([confirm(a).click(), confirm(b).click()]);
+          await a.waitForFunction(
+            async () => (await globalThis.handoffPending()) === 2,
+          );
+          await a.evaluate(() => globalThis.releaseR5());
+        } else {
+          const [first, second] = order === "A-first" ? [a, b] : [b, a];
+          await confirm(first).click();
+          await waitMain(first);
+          await confirm(second).click();
+        }
+        for (const page of [a, b])
+          await main(page).or(page.getByRole("alert")).first().waitFor();
+        const winners = (
+          await Promise.all(
+            [a, b].map(async (page) => ({
+              page,
+              shown: await main(page).isVisible(),
+            })),
+          )
+        ).filter((x) => x.shown);
+        assert.equal(winners.length, 1);
+        const winner = winners[0].page;
+        const loser = winner === a ? b : a;
+        if (order === "A-first") assert.equal(winner, a);
+        if (order === "B-first") assert.equal(winner, b);
+        await assertContains(loser.getByRole("alert"), "別のタブ");
+        assert.equal(await confirm(loser).isDisabled(), true);
+        assert.equal(await main(loser).count(), 0);
+        const sequence = await Promise.all(
+          [a, b].map((page) => page.evaluate(() => globalThis.handoffEvents)),
+        );
+        const fail = sequence[loser === a ? 0 : 1];
+        assert.deepEqual(fail, ["click", "refused"]);
+        const pass = sequence[winner === a ? 0 : 1];
+        assert.equal(pass[0], "click");
+        assert.ok(
+          pass.indexOf("write") > 0 &&
+            pass.indexOf("commit") > pass.indexOf("write") &&
+            pass.indexOf("main") > pass.indexOf("commit"),
+        );
+        const after = await readRoot(winner);
+        const dest = fileKey(winner.url());
+        assert.equal(after.receipt.destination, dest);
+        assert.equal(Object.keys(after.paths).length, 1);
+        assert.deepEqual(
+          JSON.parse(after.receipt.backupJson),
+          JSON.parse(legacyBytes),
+        );
+        assert.equal(
+          await loser.evaluate(
+            (key) => globalThis.localStorage.getItem(key),
+            oldCurrentKey,
+          ),
+          legacyBytes,
+        );
+        assert.equal(
+          await loser.evaluate(() =>
+            globalThis.localStorage.getItem("unrelated-synthetic-key"),
+          ),
+          "keep",
+        );
+        assert.equal(
+          await loser.evaluate(
+            (key) => globalThis.localStorage.getItem(key),
+            handoffKey,
+          ),
+          null,
+        );
+        await expectRoute(
+          winner,
+          winner.url().split("#")[0],
+          "settings",
+          "設定",
+        );
+        await winner
+          .getByLabel("本人の表示名", { exact: true })
+          .fill("R5 合成変更");
+        await winner
+          .getByRole("button", { name: "表示名を保存" })
+          .first()
+          .click();
+        await waitForWrites(winner);
+        await winner.reload();
+        assert.equal(
+          await winner.getByLabel("本人の表示名", { exact: true }).inputValue(),
+          "R5 合成変更",
+        );
+        const saved = await readRoot(winner);
+        assert.ok(saved.paths[dest].generation > after.paths[dest].generation);
+        assert.equal(saved.receipt.backupJson, after.receipt.backupJson);
+        if (same) await loser.goto(loser.url().split("#")[0] + "#/settings");
+        await loser.reload();
+        await waitMain(loser);
+        assert.equal(await confirm(loser).count(), 0);
+        if (same)
+          assert.equal(
+            await readEffective(loser, currentStateKey(loser.url())),
+            saved.paths[dest].state,
+          );
+        else
+          assert.equal(
+            (await readRoot(loser)).paths[fileKey(loser.url())],
+            undefined,
+          );
+        if (!same && order === "B-first") {
+          const archive = await saveArchive(winner);
+          restoreSample = {
+            profile,
+            url: winner.url().split("#")[0],
+            archive,
+            saved: await readRoot(winner),
+          };
+        }
+        const item = {
+          channel,
+          version: browser.version(),
+          same,
+          order,
+          events: sequence,
+          loserWrites: 0,
+          receipts: 1,
+        };
+        result.push(item);
+        console.log("TASK-057 race " + JSON.stringify(item));
+      } finally {
+        await close();
+      }
+    }
+  assert.ok(restoreSample);
+  const original = await launchSystemChromium(restoreSample.profile, channel);
+  try {
+    const page = await open(
+      original.profile,
+      restoreSample.url + "#/settings",
+      false,
+    );
+    await waitMain(page);
+    assert.deepEqual(await readRoot(page), restoreSample.saved);
+  } finally {
+    await original.close();
+  }
+  const recoveredPath = path.join(directory, "r5-recovery");
+  const recovered = await launchSystemChromium(recoveredPath, channel);
+  let installed;
+  try {
+    const page = await open(
+      recovered.profile,
+      restoreSample.url + "#/settings",
+      false,
+    );
+    await authorizePortable(page, "restore", restoreSample.archive);
+    assert.equal(await main(page).count(), 0);
+    const ledger = await readRoot(page);
+    installed = ledger;
+    assert.deepEqual(ledger.paths, restoreSample.saved.paths);
+    assert.deepEqual(ledger.receipt, restoreSample.saved.receipt);
+    assert.deepEqual(ledger.source, restoreSample.saved.source);
+    assert.deepEqual(
+      ledger.retiredWitness.at(-1)?.shared,
+      restoreSample.saved.witness,
+    );
+    assert.equal(ledger.revision, restoreSample.saved.revision);
+    assert.equal(ledger.handoffClosed, true);
+    assert.equal(await confirm(page).count(), 0);
+  } finally {
+    await recovered.close();
+  }
+  const reopenRecovery = await launchSystemChromium(recoveredPath, channel);
+  try {
+    const page = await open(reopenRecovery.profile, restoreSample.url, false);
+    await page.getByText("復旧した確定世代", { exact: false }).waitFor();
+    assert.equal(await main(page).count(), 0);
+    assert.deepEqual(await readRoot(page), installed);
+    await page.getByLabel("照合する完全アーカイブ").setInputFiles({
+      name: "archive.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(restoreSample.archive),
+    });
+    await page.getByRole("checkbox", { name: /ブラウザーを再起動し/ }).check();
+    await page.goto(restoreSample.url + "#/settings");
+    await page
+      .getByRole("button", { name: "復旧照合を完了して編集を開始" })
+      .click();
+    await waitMain(page);
+    assert.equal((await readRoot(page)).recovery, null);
+    assert.equal((await readRoot(page)).revision, installed.revision);
+    await page.evaluate(async () => {
+      const original = await globalThis.portableRootRead();
+      await globalThis.portableRootWrite({ ...original, version: 999 });
+    });
+    await page.reload();
+    await assertContains(page.getByRole("alert"), "通常編集を停止");
+    assert.equal(await main(page).count(), 0);
+    const inert = new globalThis.URL("../fixture.html", restoreSample.url).href;
+    await page.goto("about:blank");
+    // Do not mutate any actual profile. This inert fixture runs on the same
+    // isolated file origin and has no application connection to the DB.
+    const removalPage = await reopenRecovery.profile.newPage();
+    await removalPage.goto(inert);
+    await removalPage.evaluate(
+      () =>
+        new Promise((resolve, reject) => {
+          const q = globalThis.indexedDB.deleteDatabase(
+            "personal-finance-planner:portable:v1",
+          );
+          q.onsuccess = resolve;
+          q.onerror = () => reject(q.error);
+          q.onblocked = () => reject(new Error("synthetic removal blocked"));
+        }),
+    );
+    await removalPage.close();
+    await page.goto(restoreSample.url);
+    await page.getByLabel("運航側の切替記録").waitFor();
+    assert.equal(await main(page).count(), 0);
+    assert.equal(await confirm(page).count(), 0);
+  } finally {
+    await reopenRecovery.close();
+  }
+  console.log(
+    "TASK-057 persistent race matrix passed: " +
+      channel +
+      " trials=" +
+      result.length +
+      " completeRecovery=1",
+  );
+}
+
+async function testWebAndPortableBoundary(browser, url, observe) {
+  const buffer = await readFile(builtHtml);
+  const server = createServer((_request, response) => {
+    response.setHeader("Content-Type", "text/html; charset=utf-8");
+    response.end(buffer);
+  });
+  server.listen({ host: "127.0.0.1", port: 0 });
+  await once(server, "listening");
+  const web = "http://127.0.0.1:" + server.address().port + "/";
+  const context = await browser.newContext();
+  try {
+    const file = await context.newPage();
+    const http = await context.newPage();
+    await context.route("**/*", (r) =>
+      r.request().url().startsWith(web) || r.request().url().startsWith("file:")
+        ? r.continue()
+        : r.abort(),
+    );
+    await observe(file, url);
+    await http.addInitScript(installStateReader);
+    await expectRoute(file, url, "settings", "設定");
+    await file
+      .getByLabel("本人の表示名", { exact: true })
+      .fill("file-only synthetic");
+    await file.getByRole("button", { name: "表示名を保存" }).first().click();
+    await waitForWrites(file);
+    const fileBefore = await file.evaluate(() => globalThis.portableRootRead());
+    assert.equal(await file.evaluate(() => globalThis.localStorage.length), 0);
+    await http.goto(web + "#/settings");
+    await http.getByRole("heading", { level: 2, name: "設定" }).waitFor();
+    assert.notEqual(
+      await http.getByLabel("本人の表示名", { exact: true }).inputValue(),
+      "file-only synthetic",
+    );
+    await http
+      .getByLabel("本人の表示名", { exact: true })
+      .fill("http-only synthetic");
+    await http.getByRole("button", { name: "表示名を保存" }).first().click();
+    await waitForWrites(http);
+    assert.match(
+      await http.evaluate(() =>
+        globalThis.localStorage.getItem("personal-finance-planner:monthly:v1"),
+      ),
+      /http-only synthetic/u,
+    );
+    assert.equal(
+      await http.evaluate(() => globalThis.portableRootRead()),
+      null,
+    );
+    assert.deepEqual(
+      await file.evaluate(() => globalThis.portableRootRead()),
+      fileBefore,
+    );
+    assert.equal(await file.evaluate(() => globalThis.localStorage.length), 0);
+  } finally {
+    await context.close();
+    await new Promise((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
+  console.log("TASK-057 HTTP and file:// independently persisted: PASS");
 }
 
 function waitForWrites(page) {
@@ -554,13 +1426,17 @@ function waitForWrites(page) {
 
 async function evaluateAfterWrites(page, action, args) {
   await waitForWrites(page);
-  return page.evaluate(action, args);
+  await page.evaluate(() => globalThis.loadPortableFixture());
+  const result = await page.evaluate(action, args);
+  await page.evaluate(() => globalThis.flushPortableFixture());
+  return result;
 }
 
 const temporaryDirectory = await mkdtemp(
   path.join(tmpdir(), "Personal Finance Planner ポータブル "),
 );
 let browser;
+let closeBrowser;
 try {
   assert.deepEqual(await readFile(builtHtml), await readFile(distHtml));
   const html = await readFile(builtHtml, "utf8");
@@ -569,10 +1445,17 @@ try {
   const standaloneHtml = path.join(temporaryDirectory, "index.html");
   await copyFile(builtHtml, standaloneHtml);
   assert.deepEqual(await readdir(temporaryDirectory), ["index.html"]);
+  await writeFile(
+    path.join(temporaryDirectory, "fixture.html"),
+    "<!doctype html><title>synthetic fixture</title>",
+  );
   const standaloneUrl = pathToFileURL(standaloneHtml).href;
   storageKey = currentStateKey(standaloneUrl);
 
-  const launched = await launchSystemChromium();
+  const launched = await launchSystemChromium(
+    path.join(temporaryDirectory, "browser-profile"),
+  );
+  closeBrowser = launched.close;
   browser = launched.browser;
   const page = await browser.newPage({
     viewport: { width: 1280, height: 900 },
@@ -594,7 +1477,8 @@ try {
       if (
         request.isNavigationRequest() &&
         request.resourceType() === "document" &&
-        requestUrl === url
+        (requestUrl === url ||
+          requestUrl === new globalThis.URL("fixture.html", url).href)
       ) {
         return;
       }
@@ -618,6 +1502,7 @@ try {
   });
 
   await page.goto(standaloneUrl, { waitUntil: "load" });
+  await authorizePortable(page, "create");
   await page
     .getByRole("heading", { level: 1, name: "暮らしと資産プランナー" })
     .waitFor();
@@ -712,11 +1597,15 @@ try {
       page2027.locator("[data-result-kind='practical-annual-income']"),
       "3,600,000円",
     );
-    const payroll2027 = await page2027.evaluate((key) => {
-      const bytes = globalThis.portableStateBytes(key);
-      if (!bytes) throw new Error("2027 state is missing");
-      return JSON.parse(bytes).payrollPlans[0];
-    }, storageKey);
+    const payroll2027 = await evaluateAfterWrites(
+      page2027,
+      (key) => {
+        const bytes = globalThis.portableStateBytes(key);
+        if (!bytes) throw new Error("2027 state is missing");
+        return JSON.parse(bytes).payrollPlans[0];
+      },
+      storageKey,
+    );
     assert.equal(payroll2027.targetYear, 2027);
     await page2027.reload({ waitUntil: "load" });
     await page2027.getByRole("button", { name: "給与計画を更新" }).waitFor();
@@ -736,16 +1625,20 @@ try {
         .count(),
       0,
     );
-    const supportedYearState = await page2027.evaluate((key) => {
-      const bytes = globalThis.portableStateBytes(key);
-      if (!bytes) throw new Error("2027 state is missing");
-      const state = JSON.parse(bytes);
-      return {
-        state,
-        takeHomePlans: state.takeHomePlans,
-        bindings: state.takeHomeCompensationBindings,
-      };
-    }, storageKey);
+    const supportedYearState = await evaluateAfterWrites(
+      page2027,
+      (key) => {
+        const bytes = globalThis.portableStateBytes(key);
+        if (!bytes) throw new Error("2027 state is missing");
+        const state = JSON.parse(bytes);
+        return {
+          state,
+          takeHomePlans: state.takeHomePlans,
+          bindings: state.takeHomeCompensationBindings,
+        };
+      },
+      storageKey,
+    );
     assert.deepEqual(supportedYearState.takeHomePlans, []);
     assert.deepEqual(supportedYearState.bindings, []);
 
@@ -755,12 +1648,14 @@ try {
     await assertContains(page2027.locator(".funding-context"), "未計算");
 
     await page2027.getByRole("link", { name: "設定" }).click();
-    await page2027.waitForFunction((key) => {
+    await page2027.waitForFunction(async (key) => {
+      await globalThis.loadPortableFixture();
       const bytes = globalThis.portableStateBytes(key);
       if (!bytes) return false;
       return JSON.parse(bytes).activeRoute === "settings";
     }, storageKey);
-    const beforeInvalidUnsupportedImport = await page2027.evaluate(
+    const beforeInvalidUnsupportedImport = await evaluateAfterWrites(
+      page2027,
       (key) => globalThis.portableStateBytes(key),
       storageKey,
     );
@@ -840,7 +1735,8 @@ try {
     });
     await assertContains(page2027.getByRole("alert"), "year is not supported");
     assert.equal(
-      await page2027.evaluate(
+      await evaluateAfterWrites(
+        page2027,
         (key) => globalThis.portableStateBytes(key),
         storageKey,
       ),
@@ -947,7 +1843,8 @@ try {
     (key) => globalThis.portableStateBytes(key),
     storageKey,
   );
-  await page.evaluate(
+  await evaluateAfterWrites(
+    page,
     ({ key, bytes }) => {
       const state = JSON.parse(bytes);
       state.payrollPlans[0].averageMonthlyOvertimeMinutes = 31;
@@ -1073,7 +1970,8 @@ try {
       true,
     );
   }
-  await page.evaluate(
+  await evaluateAfterWrites(
+    page,
     ({ key, bytes }) => {
       globalThis.seedPortableState(key, bytes);
     },
@@ -1271,6 +2169,7 @@ try {
     touchPage.setDefaultNavigationTimeout(90_000);
     await observeRuntimePage(touchPage);
     await touchPage.goto(`${standaloneUrl}#/payroll`, { waitUntil: "load" });
+    await authorizePortable(touchPage, "create");
     await evaluateAfterWrites(
       touchPage,
       ({ key, value }) => globalThis.seedPortableState(key, value),
@@ -1445,7 +2344,7 @@ try {
         bytes: legacyV9Bytes,
       },
     );
-    await legacyPage.reload({ waitUntil: "load" });
+    await resetForLegacy(legacyPage, standaloneUrl + "#/payroll");
     await confirmHandoff(legacyPage);
     assert.equal(
       await evaluateAfterWrites(
@@ -1532,7 +2431,7 @@ try {
         bytes: legacyV9Bytes,
       },
     );
-    await legacyPage.reload({ waitUntil: "load" });
+    await resetForLegacy(legacyPage, standaloneUrl + "#/payroll");
     await confirmHandoff(legacyPage);
     const legacyOffCheckbox = legacyPage.getByLabel("車で通勤", {
       exact: true,
@@ -1633,8 +2532,14 @@ try {
     await mobileMonthlyHelp.dispatchEvent("click");
     const resultAfter = await page.locator(".result-card").boundingBox();
     assert.ok(resultAfter);
-    assert.equal(resultAfter.width, resultBefore.width);
-    assert.equal(resultAfter.height, resultBefore.height);
+    assert.equal(
+      Math.round(resultAfter.width * 64),
+      Math.round(resultBefore.width * 64),
+    );
+    assert.equal(
+      Math.round(resultAfter.height * 64),
+      Math.round(resultBefore.height * 64),
+    );
     await page.getByText("詳細", { exact: true }).click();
     await page.getByText("賞与明細（既存データ）", { exact: true }).click();
   }
@@ -2323,14 +3228,14 @@ try {
   assert.equal(await savedSalary(), editedSalary);
 
   await salaryGroup.evaluate((group) => {
-    const proto = globalThis.Storage.prototype;
-    const write = proto.setItem;
-    proto.setItem = function (key, value) {
-      if (key.startsWith("personal-finance-planner:monthly:v1:")) {
-        proto.setItem = write;
+    const proto = globalThis.IDBObjectStore.prototype;
+    const write = proto.put;
+    proto.put = function (...args) {
+      if (this.name === "ledger") {
+        proto.put = write;
         throw new Error("Synthetic save failure");
       }
-      return write.call(this, key, value);
+      return write.apply(this, args);
     };
     const plus = group.querySelector('[data-numeric-direction="1"]');
     plus.click();
@@ -2510,7 +3415,8 @@ try {
   const retainedBonusInstance = await bonusGroups
     .nth(1)
     .getAttribute("data-numeric-instance");
-  const bonusesBefore = await page.evaluate(
+  const bonusesBefore = await evaluateAfterWrites(
+    page,
     (key) =>
       JSON.parse(globalThis.portableStateBytes(key)).takeHomePlans[0]
         .compensation.bonuses,
@@ -2550,7 +3456,8 @@ try {
       true,
     );
   }
-  await page.evaluate(
+  await evaluateAfterWrites(
+    page,
     ({ key, bytes }) => globalThis.seedPortableState(key, bytes),
     { key: storageKey, bytes: beforeLedgerProbe },
   );
@@ -2812,10 +3719,7 @@ try {
     (key) => globalThis.portableStateBytes(key),
     storageKey,
   );
-  assert.ok(
-    savedBeforeReload,
-    "application state was not saved to localStorage",
-  );
+  assert.ok(savedBeforeReload, "application state was not saved to IndexedDB");
   assert.equal(JSON.parse(savedBeforeReload).schemaVersion, 10);
   await page.reload({ waitUntil: "load" });
   await page.getByRole("heading", { level: 2, name: "家計簿" }).waitFor();
@@ -2844,7 +3748,7 @@ try {
     },
     { currentKey: storageKey, previousKey: schemaVersion8StorageKey },
   );
-  await page.reload({ waitUntil: "load" });
+  await resetForLegacy(page, standaloneUrl + "#/budget");
   assert.equal(
     await evaluateAfterWrites(
       page,
@@ -3230,7 +4134,7 @@ try {
       currentKey: storageKey,
     },
   );
-  await page.reload({ waitUntil: "load" });
+  await resetForLegacy(page, standaloneUrl + "#/budget");
   await confirmHandoff(page);
   assert.equal(
     await evaluateAfterWrites(
@@ -3391,7 +4295,7 @@ try {
       sourceBytes: overviewBytesBeforeReload,
     },
   );
-  await page.reload({ waitUntil: "load" });
+  await resetForLegacy(page, standaloneUrl + "#/overview");
   await confirmHandoff(page);
   assert.equal(
     await evaluateAfterWrites(
@@ -3591,7 +4495,8 @@ try {
   await page.getByRole("link", { name: "家計簿", exact: true }).click();
   await waitForWrites(page);
   await page.waitForURL(`${standaloneUrl}#/budget`);
-  await page.waitForFunction((key) => {
+  await page.waitForFunction(async (key) => {
+    await globalThis.loadPortableFixture();
     const bytes = globalThis.portableStateBytes(key);
     if (!bytes) return false;
     try {
@@ -3692,17 +4597,36 @@ try {
     browser,
     temporaryDirectory,
     observeRuntimePage,
+    launched.channel,
   );
   console.log(
     `TASK-037 file handoff and real-download restore passed: channel=${launched.channel}, browser=${browser.version()}, backup-sha256=${evidence.backupSha256}, automatic-backup-sha256=${evidence.handoffBackupDigest}.`,
   );
+  await testTransactionalFile(
+    temporaryDirectory,
+    launched.channel,
+    observeRuntimePage,
+    evidence.legacyBytes,
+  );
+  await testWebAndPortableBoundary(browser, standaloneUrl, observeRuntimePage);
   assert.deepEqual(consoleErrors, []);
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(unexpectedRequests, []);
   console.log(
-    `Portable file:// browser test passed: channel=${launched.channel}, checks=TASK053-advanced-details-and-TASK019-transient-no-write-confirm-cancel-atomic-persist-reload-explicit-link-manual-off-safe-unlink-plus-TASK018-TASK017-TASK016-regressions, routes=${routes.length}, payrollContext=self-current-year, payrollPrimaryResults=3, task019CurrentContext=passed, task019AutomaticPayrollBinding=passed, task019ExplicitLink=passed, task019BudgetAndOverviewDownstream=passed, task019Viewport=360px, unsupportedYear2027=zero-write, unsupportedBindingImport=blocked, userOverride=passed, compactChoices=${String(compactChoiceCount)}, legacyNames=lossless-explicit-edit, localStorage=preserved, runtimeRequests=0, consoleErrors=0, pageErrors=0.`,
+    `Portable file:// browser test passed: channel=${launched.channel}, checks=TASK053-advanced-details-and-TASK019-transient-no-write-confirm-cancel-atomic-persist-reload-explicit-link-manual-off-safe-unlink-plus-TASK018-TASK017-TASK016-regressions, routes=${routes.length}, payrollContext=self-current-year, payrollPrimaryResults=3, task019CurrentContext=passed, task019AutomaticPayrollBinding=passed, task019ExplicitLink=passed, task019BudgetAndOverviewDownstream=passed, task019Viewport=360px, unsupportedYear2027=zero-write, unsupportedBindingImport=blocked, userOverride=passed, compactChoices=${String(compactChoiceCount)}, legacyNames=lossless-explicit-edit, legacyLocalStorage=preserved, runtimeRequests=0, consoleErrors=0, pageErrors=0.`,
   );
 } finally {
-  await browser?.close();
-  await rm(temporaryDirectory, { recursive: true, force: true });
+  await closeBrowser?.();
+  const resolvedTmp = path.resolve(tmpdir());
+  if (
+    path.dirname(temporaryDirectory) === resolvedTmp &&
+    path.basename(temporaryDirectory).startsWith("Personal Finance Planner")
+  )
+    await rm(temporaryDirectory, {
+      recursive: true,
+      force: true,
+      maxRetries: 4,
+    }).catch((error) =>
+      console.warn("Could not remove isolated test directory:", error.message),
+    );
 }

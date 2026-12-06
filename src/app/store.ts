@@ -21,6 +21,7 @@ export class Store {
   readonly #listeners = new Set<StoreListener>();
   #state: Readonly<AppState>;
   #generation = 0;
+  #staging: { next?: AppState } | undefined;
 
   readonly #now: () => string;
 
@@ -29,6 +30,7 @@ export class Store {
     writer?: StateWriter,
     now = () => new Date().toISOString(),
     private readonly writeGate?: WriteGate,
+    private readonly deferPublish = false,
   ) {
     validateAppState(initialState);
     this.#state = deepFreeze(cloneState(initialState));
@@ -37,7 +39,7 @@ export class Store {
   }
 
   getState(): Readonly<AppState> {
-    return this.#state;
+    return this.#staging?.next ?? this.#state;
   }
 
   getSaveGeneration(): number {
@@ -57,7 +59,19 @@ export class Store {
         );
       return operation();
     };
-    return this.writeGate ? this.writeGate(guarded, immediate) : guarded();
+    if (!this.writeGate) return guarded();
+    if (!this.deferPublish) return this.writeGate(guarded, immediate);
+    const pending: { next?: AppState } = {};
+    const result = await this.writeGate(() => {
+      this.#staging = pending;
+      try {
+        return guarded();
+      } finally {
+        this.#staging = undefined;
+      }
+    }, immediate);
+    if (pending.next) this.#publish(pending.next);
+    return result;
   }
 
   dispatchFromUi(
@@ -74,7 +88,7 @@ export class Store {
   }
 
   dispatch(action: AppAction): void {
-    const next = reduceState(cloneState(this.#state), action);
+    const next = reduceState(cloneState(this.getState()), action);
     next.backup.lastSuccessfulSaveAt = this.#now();
     validateAppState(next);
     if (
@@ -103,6 +117,10 @@ export class Store {
   }
 
   #publish(state: AppState): void {
+    if (this.#staging) {
+      this.#staging.next = state;
+      return;
+    }
     this.#generation += 1;
     this.#state = deepFreeze(cloneState(state));
     for (const listener of this.#listeners) listener(this.#state);
