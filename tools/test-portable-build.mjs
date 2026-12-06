@@ -2189,9 +2189,10 @@ try {
     (key) => globalThis.portableStateBytes(key),
     storageKey,
   );
-  const idecoAgeSelect = idecoCard.getByLabel("目標の指定方法", {
-    exact: true,
-  });
+  const idecoAgeSelect = idecoCard
+    .locator("label")
+    .filter({ hasText: "目標の指定方法" })
+    .locator("select");
   await idecoAgeSelect.selectOption("receipt-age");
   await waitForWrites(page);
   await idecoCard
