@@ -1,10 +1,19 @@
 ---
+schema: 1
 id: TASK-058
 title: "資産管理｜公開アダプターの端末固有参照を整理"
+kind: chore
 status: READY
+mode: direct
+risk: normal
+owner:
 branch: work/TASK-058
-base: 04f96ac5e5325246077d6a66e1d8db8313ebdd84
-device: false
+touches_paths: ["docs/ai/PROJECT_ADAPTER.psd1", "docs/ai/tasks/TASK-058.md"]
+verification: NOT_RUN
+runtime: NOT_REQUIRED
+ci: NOT_NEEDED
+next_action: "対象項目の未使用確認と根拠記録を済ませ、候補を確定して運航側へ返す"
+shared:
 ---
 
 # TASK-058｜資産管理｜公開アダプターの端末固有参照を整理
@@ -24,3 +33,18 @@ T3外の読み取り専用 GPT-6.2 Astra／Medium と Claude Opus 5.5／Medium�
 先行TASKを妨げない保守。外部消費元を旧固定TASK、運航台帳、既存ツールで照合する。未証明なら無変更の結果を返す。
 
 実装依頼の送出・本人の明示GOの確認・進捗は運航側。製品の候補push、Main統合、実データ操作、公開を今回の設計記録は許可しない。
+
+## 着手記録（2026-12-06 JST）
+
+- 経路: ai-dev-workflow 直接適用。開始時に Project Main `04f96ac5e5325246077d6a66e1d8db8313ebdd84`（`git ls-remote origin refs/heads/main` で照合）と共通リポジトリ main `23e4fbfee388b6bc81ba3e2a8f48cf010f65a5db` の `AGENTS.md`・`RULES.md` を同一コミットで読取した。冒頭の記録と一致し、適用版と最新読取版の差異はない。既存TASKの固定適用版は触れていない。
+- 作業枝: `work/TASK-058`（基準 `04f96ac` の上に確定設計記録 `c112d24acf63621443df092d69b6da5cd56da306` を取り込み）。作業先はDEV-01標準の専用領域配下（実体パスは公開記録に書かない）。進行中の TASK-057 の作業枝・候補・専用領域は参照も変更もしていない。
+- 許可: 実装・ローカル試験・ローカルコミットのみ。push・PR作成・Main統合・公開は未許可。実データ操作は対象外（`runtime: NOT_REQUIRED`、設計記録の `device: false` をここへ移記）。
+- 独立実装レビュー（DEV-04）: 未確認。着手依頼に要否・理由の記載がなく、設計レビュー（R2両者PASS）は実装レビューを兼ねない。必要になった場合は候補SHAと証拠を渡せる。
+- 設計記録のフロントマターを現行TASK形式（`tools/validate-ai-governance.ps1` の契約）へ整えた。設計の範囲・合格条件・記載内容は変更しない。
+
+## 保守調査結果（2026-12-06 JST）
+
+- 記録のみの PR #58 で確定記録を統合。Main `ef5e4975e90c542f306587a6f557c4b9487d78db` で c112d24a と同一 blob を確認。既存のステージ差分は TASK 文書の書式と着手記録に限られ、設計本文を保持しているため引き継いだ。
+- 最新読取版: 共通 `a728f7a8d79e56b4da9ef2cab3ce517d083f43d4` の AGENTS.md・RULES.md。開始時の記録からの差分は DEV-05 の返却案内のみで、仕様・許可は変更なし。
+- 対象は Paths.CanonicalLocalMain。Main のキー名検索で TASK-021・022 と関連報告を確認。旧 Shared の固定 SHA は SHARED_RULES.lock.yml で確認したが、固定済みの外部利用者・運航台帳まで含めた未使用の証明は得られなかった。互換な明示入力への変更も行わず、アダプターを維持する。
+- 確認範囲は静的な差分・参照照合。Cloud 静的試験および checkout 互換試験は未実施で、合格とはしない。候補は記録のみで実装差分がなく、独立実装レビュー対象となる挙動変更なし。再開時は外部消費元の台帳と固定契約を取得して照合する。候補の push・統合は行わない。
