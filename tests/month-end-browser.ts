@@ -1,4 +1,4 @@
-// Optional synthetic smoke test. No real origin, browser profile, or personal data.
+// Optional synthetic HTTPS smoke test. File-ledger coverage lives in test-portable-build.mjs.
 import { readFileSync } from "node:fs";
 import { chromium, type BrowserContext, type Page } from "playwright-core";
 
@@ -7,33 +7,26 @@ const html = readFileSync(
   "utf8",
 );
 const origin = "https://task-052.invalid/";
-const portable = new URL("../Personal-Finance-Planner.html", import.meta.url)
-  .href;
 const browser = await chromium.launch({ channel: "msedge", headless: true });
 function check(condition: unknown, message: string): void {
   if (!condition) throw new Error(message);
 }
 try {
-  for (const file of [false, true]) await run(file);
+  await run();
 } finally {
   await browser.close();
 }
 
-async function run(file: boolean): Promise<void> {
-  const documentUrl = file ? portable : origin;
-  const oldKey = file
-    ? `personal-finance-planner:file-state:v1:${portable}`
-    : "personal-finance-planner:state:v10";
-  const newKey = file
-    ? `personal-finance-planner:monthly:v1:${oldKey}`
-    : "personal-finance-planner:monthly:v1";
+async function run(): Promise<void> {
+  const documentUrl = origin;
+  const oldKey = "personal-finance-planner:state:v10";
+  const newKey = "personal-finance-planner:monthly:v1";
   const context = await browser.newContext({ serviceWorkers: "block" });
   const unexpected: string[] = [];
   const errors: string[] = [];
   const guardNetwork = async (isolated: BrowserContext) => {
     await isolated.route(/^https?:\/\//, async (route) => {
       if (
-        !file &&
         route.request().isNavigationRequest() &&
         route.request().url() === origin
       )
@@ -381,7 +374,7 @@ async function run(file: boolean): Promise<void> {
   );
   check(errors.length === 0, `Browser errors: ${errors.join(", ")}`);
   console.log(
-    `PASS: synthetic Edge ${file ? "file://" : "intercepted HTTPS"}, legacy block/recovery, stale draft/month/backup guarded, zero external requests`,
+    `PASS: synthetic Edge intercepted HTTPS, legacy block/recovery, stale draft/month/backup guarded, zero external requests`,
   );
   await draftContext.close();
   await recoveryContext.close();

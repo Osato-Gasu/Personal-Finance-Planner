@@ -70,3 +70,9 @@ shared:
 - Vitest 全31ファイル662件・個別6ファイル251件、月末実績の隔離 Edge（`file://` を含む）とオフラインのタッチ・投資人物分離・保存排他は 候補 `6442cfafd4fdf63a299d0280c804d47916c273da` で PASS。後続差分は portable 試験内のブラウザー変数の修飾だけで製品・HTML・当該試験に差分がない。月末の連打・明示保存前に金融データ／履歴の書込みがないことと、古い編集・別月・他タブの保護を確認した。
 - 単一 HTML SHA-256 `e2cd573b9a4c1928e1de929d7e02ab3462eb696113593713a0b8e3efc7eeb48d`。証拠は専用非公開領域の `evidence/verification-status.txt`、`static.log`、`vitest.log`、`focused.log`、`portable.log`、`month-end.log`、`touch-investment.log`、`independent-review-2.txt`。試験・レビューの前に共通現行 `7bccc431df0691db31d8ccae06bbff612d8de99e` の `AGENTS.md`・`RULES.md` を再照合。
 - 本コミットは判定記録のみで、製品・試験・HTML はレビュー済み候補と同一。指定端末での可視 Edge の代表操作、本人試用と承認は未実施。push、CI、Main 統合、公開は行っていない。
+
+## TASK-057 統合後の候補
+
+- 進行役の許可で Main `f316642fa6233026741b635244744c9a0f889159` を `work/TASK-055` に取り込む。直前の PR #60 head は `e2dc7d9f7f84dc1f259ad8ec46678832a952eee5`。前回 CI run 47640233962 は手順27のみ失敗。共通現行 `7bccc431df0691db31d8ccae06bbff612d8de99e` の `AGENTS.md`・`RULES.md` を着手・試験前に再照合。
+- TASK-057 の保存・引き継ぎ処理とその試験を Main から保持。TASK-055 の数値入力・各画面の差分は維持し、Store の保存中カウンターだけを Main の確定処理の外側に重ねた。旧 File 保存を前提とした月末試験は HTTPS 用に残し、現行 File 台帳では増減の書込なし、明示保存、履歴保全、古いタブ・別月の拒否を確認した。
+- 全体 Vitest 669件、個別251件、型・lint・整形・ビルド・launcher 鮮度、PowerShell 7／5.1 のガバナンス検証と契約・補助試験、Edge／Chrome の隔離 `file://` 全回帰、Edge の隔離 HTTPS 月末試験が PASS。単一 HTML SHA-256 は `1168ca1756e34ca666a24a38f97aac15984d70b30996c78c1214f3fa07fa3eee`。CI 最終判定と本人試用は未確定。
