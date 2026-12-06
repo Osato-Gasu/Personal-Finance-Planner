@@ -36,3 +36,28 @@ shared:
 - 登録正本は今回の設計記録（3文書同一コミット）。実装枝は前段完了後のMainから運航側が正式手配時に用意し、未実装の設計枝を候補最新版として採用しない。
 
 分割設計の独立判定と054・055・056の共通方針は [TASK-054](TASK-054.md) を参照。
+
+## 実装着手（2026-12-06）
+
+- 本人の 13:13 JST の着手承認をむぎ経由で受領。Main `9ef41462ed7a1ff3c32628863e6caaa66aa1bd6c` の TASK-054 は DONE。設計正本 `4c08425758496259b58876a00e9d01f2f32c1db8` を専用の `work/TASK-055` へ先に取り込んだ。
+- 適用経路は ai-dev-workflow 直接。設計照合版 `0b6670756bfbd4c912e4430efc0592bb45a0dca1`、実装着手時の現行運用・読取版 `7bccc431df0691db31d8ccae06bbff612d8de99e`。両規定の対象ファイルは `AGENTS.md`・`RULES.md`。固定仕様・合格条件・許可は変更しない。
+- Windows の登録領域の専用 checkout・tmp・evidence を使用。正規 Main 作業木、他 TASK、通常データには手を加えない。統合後に DEV-05 の条件を満たした時点で専用領域を撤収する。許可は実装・合成自動試験・記録更新・ローカルコミット・読み取り専用の独立実装レビューまで。push・Main 統合・公開なし。
+- DEV-04 は必須。全画面の適用漏れ、保存先の分離、返済試算、月末履歴、不変条件と実測の対応を対象とする。本人試用は後段。
+
+## 展開前の棚卸し
+
+試験IDは `data-numeric-key` の定義キー。動的な編集対象は `data-numeric-instance` で区別する。単位・刻み・範囲の正本は `src/app/numeric-input.ts`。
+
+| 画面 | 定義キー / 試験ID | インスタンス | 保存 |
+| --- | --- | --- | --- |
+| 家計 | budget-self-income、budget-partner-income、budget-global-share、budget-simple-expense | 連携対象ID／世帯 | submit |
+| 家計 | budget-category-share、budget-expense-share、budget-expense-amount、budget-expense-cycle、budget-expense-occurrences | 新規用キーまたはカテゴリ／費目ID | submit |
+| NISA | nisa-current-balance、nisa-current-book-value、nisa-used-limit、nisa-used-growth-limit、nisa-monthly-tsumitate、nisa-monthly-growth、nisa-purchase-amount | 計画ID、臨時拠出ID | immediate |
+| iDeCo | ideco-employer-dc、ideco-other-pension、ideco-national-pension、ideco-additional-premium、ideco-monthly-contribution、ideco-current-balance、ideco-current-contribution、ideco-monthly-fee、ideco-receipt-age、ideco-tax-year、ideco-paid-contribution | 計画ID、スナップショット税年 | immediate |
+| 運用シナリオ | investment-return、investment-fee、investment-inflation | 投資画面とシナリオID | immediate |
+| ライフプラン | life-start-year、life-starting-assets、life-years、life-event-start、life-event-end、life-event-amount | 全体設定または新規用キー／イベントID | submit |
+| 月末実績 | month-end-{takeHome,livingCosts,repayments,cash,nisa,ideco,principal,unpaidInterest,accruedInterest} | 人物・年月・借入ID | draft |
+| 返済 | repayment-{cash,income,living,nisa,ideco,regularBudget,extraBudget,source-repayment,source-nisa,source-ideco,principal,rate,confirmed,accrued,monthly,day,regular-amount,bonus-amount,extra-amount} | 共通、基準・比較案と行キー、通常月・上書きの区別 | simulation |
+| 設定 | settings-backup-reminder | 全体設定 | submit |
+
+除外IDは `numericExclusions` に置く。専用日付・年月、選択肢の識別値、返済の借入先番号、読み取り専用の計算・履歴・比較結果、メモ・用途・出所・理由等の自由記述、真偽値とファイル選択は数量入力ではない。手取り・給与は TASK-054 の各定義を保持する。家計のシナリオ関連の数値は概要のライフプランおよび投資の運用シナリオにあり、家計に独立した数値フォームはない。

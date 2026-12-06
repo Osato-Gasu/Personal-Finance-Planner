@@ -1,3 +1,4 @@
+import { numericField } from "../../app/numeric-input";
 import type { Store } from "../../app/store";
 import { commitPreparedImport } from "../../data/import-coordinator";
 import {
@@ -232,10 +233,22 @@ export function createSettingsRenderer(
     interval.min = "1";
     interval.max = "365";
     interval.value = String(state.backup.reminderIntervalDays);
-    intervalLabel.append(interval);
+
     const intervalSave = node(options.document, "button", "通知間隔を保存");
     intervalSave.type = "submit";
-    reminderForm.append(intervalLabel, intervalSave);
+    reminderForm.append(
+      numericField(
+        {
+          document: options.document,
+          input: interval,
+          key: "settings-backup-reminder",
+          instance: "backup",
+          label: "通知間隔",
+        },
+        intervalLabel,
+      ),
+      intervalSave,
+    );
     reminderForm.addEventListener("submit", (event) => {
       void (async () => {
         event.preventDefault();

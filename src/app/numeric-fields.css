@@ -1,0 +1,16 @@
+.numeric-field {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.numeric-field > label {
+  display: block;
+}
+
+.numeric-field .numeric-control-row > button {
+  flex: 0 0 auto;
+}
+
+.repayment-view .numeric-control-row > input {
+  width: auto;
+}

@@ -61,7 +61,29 @@ async function run(file: boolean): Promise<void> {
   };
   await open(a);
   await selectMonth(a);
-  await setCash(a, "1000");
+  await setCash(a, "997");
+  const rawBefore = await a.evaluate(
+    (key) => localStorage.getItem(key),
+    newKey,
+  );
+  const amount = cash(a).getByLabel("金額（円）");
+  const step = cash(a).locator('[data-numeric-direction="1"]');
+  await amount.press("Tab");
+  await step.click({ clickCount: 3 });
+  check(
+    (await amount.inputValue()) === "1000",
+    "Repeated draft stepping must apply three local steps",
+  );
+  check(
+    !(await cash(a).getByLabel("確認済み").isChecked()),
+    "Draft amount change must clear confirmation",
+  );
+  check(
+    (await a.evaluate((key) => localStorage.getItem(key), newKey)) ===
+      rawBefore,
+    "Draft steps must not write or create history",
+  );
+  await cash(a).getByLabel("確認済み").check();
   await a.getByRole("button", { name: "初版を確定" }).click();
   await a.getByText("有効版 Rev1", { exact: true }).waitFor();
   await open(b);
@@ -102,6 +124,18 @@ async function run(file: boolean): Promise<void> {
   await winner
     .getByText(`現預金：${winnerYen} 円／合成明細／確認済み`)
     .waitFor();
+  const existingRecord = await winner.evaluate(
+    (key) => localStorage.getItem(key),
+    newKey,
+  );
+  await cash(winner).locator('[data-numeric-direction="1"]').click();
+  await cash(winner).locator('[data-numeric-direction="-1"]').click();
+  await winner.getByText("有効版 Rev2", { exact: true }).waitFor();
+  check(
+    (await winner.evaluate((key) => localStorage.getItem(key), newKey)) ===
+      existingRecord,
+    "Draft steps modified existing history or financial data",
+  );
   const failures: string[] = [];
   // Old HTML writes its original key after the new key already exists.
   const legacy = await winner.evaluate(

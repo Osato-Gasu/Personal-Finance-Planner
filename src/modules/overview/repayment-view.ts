@@ -1,3 +1,4 @@
+import { numericField, type NumericKey } from "../../app/numeric-input";
 import {
   normalizeLiving,
   simulateRepayment,
@@ -71,6 +72,12 @@ export function renderRepaymentView(
     key: string,
     label: string,
     type = "number",
+    quantity?: {
+      key: NumericKey;
+      instance: string;
+      step?: string;
+      inherited?: boolean;
+    },
   ) => {
     const wrapped = el("label", label);
     const field = el("input");
@@ -78,10 +85,25 @@ export function renderRepaymentView(
     field.name = key;
     if (type === "number") {
       field.min = "0";
-      field.step = "1";
+      field.step = quantity?.step ?? "1";
     }
-    wrapped.append(field);
-    parent.append(wrapped);
+    if (quantity)
+      parent.append(
+        numericField(
+          {
+            document: doc,
+            input: field,
+            label,
+            ...quantity,
+            onLocalStep: () => invalidate(),
+          },
+          wrapped,
+        ),
+      );
+    else {
+      wrapped.append(field);
+      parent.append(wrapped);
+    }
     return field;
   };
   const select = (parent: HTMLElement, label: string) => {
@@ -139,7 +161,10 @@ export function renderRepaymentView(
   for (const member of state.members.filter((item) => item.active))
     option(person, member.id, member.displayName);
   input(common, "cutoff", "前月末基準日（JST）", "date");
-  input(common, "cash", "前月末の現預金");
+  input(common, "cash", "前月末の現預金", "number", {
+    key: "repayment-cash",
+    instance: "common",
+  });
   section.append(common);
 
   const editors = el("div");
@@ -160,19 +185,36 @@ export function renderRepaymentView(
     parent: HTMLElement,
     label: string,
     specs: readonly (readonly [string, string, string?, string?])[],
+    identity: string,
+    kind: "loan" | "override" | "regular" | "bonus" | "extra",
     canRemove: () => boolean = () => true,
   ) {
     const group = el("fieldset");
     group.append(el("legend", label));
     const items: HTMLElement[] = [];
+    let nextRow = 0;
     const add = (initial?: HTMLElement) => {
       const row = el("fieldset");
       items.push(row);
       const legend = el("legend", String(items.length));
       row.append(legend);
+      const instance = JSON.stringify([identity, kind, nextRow++]);
       for (const [key, title, type, step] of specs) {
-        const f = input(row, key, title, type);
-        if (step) f.step = step;
+        const numericKey =
+          (type && type !== "number") || key === "loan"
+            ? undefined
+            : ((key === "amount"
+                ? `repayment-${kind}-amount`
+                : `repayment-${key}`) as NumericKey);
+        const f = input(
+          row,
+          key,
+          title,
+          type,
+          numericKey
+            ? { key: numericKey, instance, ...(step ? { step } : {}) }
+            : undefined,
+        );
         if (initial) f.value = value(initial, key);
       }
       row.append(
@@ -186,10 +228,10 @@ export function renderRepaymentView(
           items.pop();
           row.remove();
           invalidate();
-          items.at(-1)?.querySelector("button")?.removeAttribute("disabled");
+          items.at(-1)?.lastElementChild?.removeAttribute("disabled");
         }),
       );
-      items.at(-2)?.querySelector("button")?.setAttribute("disabled", "");
+      items.at(-2)?.lastElementChild?.setAttribute("disabled", "");
       group.insertBefore(row, addButton);
     };
     const addButton = button(label + "を追加", () => {
@@ -219,13 +261,26 @@ export function renderRepaymentView(
     panel.append(el("summary", title + "の入力"));
     const defaults = el("fieldset");
     defaults.append(el("legend", "通常月の既定値（円、なしは0）"));
-    for (const [key, title] of cashFields) input(defaults, key, title);
+    for (const [key, label] of cashFields)
+      input(defaults, key, label, "number", {
+        key: `repayment-${key}`,
+        instance: JSON.stringify([title, "defaults"]),
+      });
     const source = el("details");
     source.append(el("summary", "確定した家計の月を通常月に採用"));
     input(source, "month", "確認した家計の年月", "month");
-    input(source, "repayment", "生活費に含む対象返済（なしは0）");
-    input(source, "nisa", "生活費に含む対象NISA（なしは0）");
-    input(source, "ideco", "生活費に含む対象iDeCo（なしは0）");
+    input(source, "repayment", "生活費に含む対象返済（なしは0）", "number", {
+      key: "repayment-source-repayment",
+      instance: title,
+    });
+    input(source, "nisa", "生活費に含む対象NISA（なしは0）", "number", {
+      key: "repayment-source-nisa",
+      instance: title,
+    });
+    input(source, "ideco", "生活費に含む対象iDeCo（なしは0）", "number", {
+      key: "repayment-source-ideco",
+      instance: title,
+    });
     const confirmed = input(
       source,
       "confirmed",
@@ -301,29 +356,52 @@ export function renderRepaymentView(
         ["first", "初回返済日", "date"],
         ["day", "以降の毎月の返済日（1〜31）"],
       ],
+      title,
+      "loan",
       (): boolean =>
         ![...regular.items, ...extras.items].some(
           (row) => Number(value(row, "loan")) === loans.items.length,
         ),
     );
-    const overrides = rows(panel, "月別の収支・予算上書き", [
-      ["month", "年月", "month"],
-      ...cashFields,
-    ]);
-    const regular = rows(panel, "通常返済の月額上書き", [
-      ["month", "年月", "month"],
-      ["loan", "借入先番号"],
-      ["amount", "変更月額"],
-    ]);
-    const bonuses = rows(panel, "税引後賞与", [
-      ["date", "入金日", "date"],
-      ["amount", "入金額"],
-    ]);
-    const extras = rows(panel, "追加返済配分", [
-      ["date", "追加返済日", "date"],
-      ["loan", "借入先番号"],
-      ["amount", "配分額"],
-    ]);
+    const overrides = rows(
+      panel,
+      "月別の収支・予算上書き",
+      [["month", "年月", "month"], ...cashFields],
+      title,
+      "override",
+    );
+    const regular = rows(
+      panel,
+      "通常返済の月額上書き",
+      [
+        ["month", "年月", "month"],
+        ["loan", "借入先番号"],
+        ["amount", "変更月額"],
+      ],
+      title,
+      "regular",
+    );
+    const bonuses = rows(
+      panel,
+      "税引後賞与",
+      [
+        ["date", "入金日", "date"],
+        ["amount", "入金額"],
+      ],
+      title,
+      "bonus",
+    );
+    const extras = rows(
+      panel,
+      "追加返済配分",
+      [
+        ["date", "追加返済日", "date"],
+        ["loan", "借入先番号"],
+        ["amount", "配分額"],
+      ],
+      title,
+      "extra",
+    );
     editors.append(panel);
     return {
       panel,

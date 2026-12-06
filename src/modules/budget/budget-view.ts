@@ -1,3 +1,4 @@
+import { numericField, type NumericKey } from "../../app/numeric-input";
 import type { Store } from "../../app/store";
 import {
   formatFrequency,
@@ -56,8 +57,13 @@ function labeledInput(
     required?: boolean;
     readOnly?: boolean;
     name: string;
+    numeric?: {
+      key: NumericKey;
+      instance: string;
+      lockReason?: () => string | undefined;
+    };
   },
-): { wrapper: HTMLLabelElement; input: HTMLInputElement } {
+): { wrapper: HTMLElement; input: HTMLInputElement } {
   const wrapper = node(document, "label");
   wrapper.append(node(document, "span", labelText));
   const input = node(document, "input");
@@ -69,6 +75,14 @@ function labeledInput(
   if (options.step !== undefined) input.step = options.step;
   input.required = options.required ?? false;
   input.readOnly = options.readOnly ?? false;
+  if (options.numeric)
+    return {
+      wrapper: numericField(
+        { document, input, label: labelText, ...options.numeric },
+        wrapper,
+      ),
+      input,
+    };
   wrapper.append(input);
   return { wrapper, input };
 }
@@ -137,6 +151,9 @@ function shareFields(
   prefix: string,
   shareMode: ShareMode,
   selfShareBasisPoints: number | undefined,
+  key: "budget-category-share" | "budget-expense-share",
+  instance: string,
+  inScope: () => boolean = () => true,
 ): {
   fragment: DocumentFragment;
   mode: HTMLSelectElement;
@@ -155,6 +172,14 @@ function shareFields(
   );
   const percentage = labeledInput(document, `${prefix}本人割合（%）`, {
     name: `${prefix}-self-share`,
+    numeric: {
+      key,
+      instance,
+      lockReason: () =>
+        select.select.value !== "custom" || !inScope()
+          ? "個別負担が有効な場合だけ増減できます。"
+          : undefined,
+    },
     type: "number",
     value: String((selfShareBasisPoints ?? 5000) / 100),
     min: "0",
@@ -418,6 +443,7 @@ export function createBudgetRenderer(options: {
     );
     const selfIncome = labeledInput(options.document, "本人の月間手取り", {
       name: "self-income",
+      numeric: { key: "budget-self-income", instance: selfTarget.id },
       type: "number",
       value: String(
         selfResolved.status === "selected"
@@ -461,6 +487,7 @@ export function createBudgetRenderer(options: {
     );
     const partnerIncome = labeledInput(options.document, "相手の月間手取り", {
       name: "partner-income",
+      numeric: { key: "budget-partner-income", instance: partnerTarget.id },
       type: "number",
       value: String(
         partnerResolved.status === "selected"
@@ -477,6 +504,7 @@ export function createBudgetRenderer(options: {
       "本人の既定負担割合（%）",
       {
         name: "global-share",
+        numeric: { key: "budget-global-share", instance: "household" },
         type: "number",
         value: String(state.budget.globalSelfShareBasisPoints / 100),
         min: "0",
@@ -618,6 +646,7 @@ export function createBudgetRenderer(options: {
     simpleForm.className = "inline-form";
     const simple = labeledInput(options.document, "月間世帯生活費", {
       name: "simple-expense",
+      numeric: { key: "budget-simple-expense", instance: "household" },
       type: "number",
       value: String(state.budget.simpleMonthlyExpenseYen),
       min: "0",
@@ -660,6 +689,8 @@ export function createBudgetRenderer(options: {
       "カテゴリ",
       "inherit",
       undefined,
+      "budget-category-share",
+      "new-category",
     );
     form.append(name.wrapper, description.wrapper, share.fragment);
     const add = node(options.document, "button", "カテゴリを追加");
@@ -777,6 +808,8 @@ export function createBudgetRenderer(options: {
       `${category.name}カテゴリ`,
       category.shareMode,
       category.selfShareBasisPoints,
+      "budget-category-share",
+      category.id,
     );
     const save = node(options.document, "button", "カテゴリ編集を保存");
     save.type = "submit";
@@ -930,6 +963,7 @@ export function createBudgetRenderer(options: {
   function renderExpenseForm(
     activeCategories: readonly Readonly<BudgetCategory>[],
     performAction: (action: AppAction) => void,
+    existing?: Readonly<ExpenseItem>,
   ): HTMLFormElement {
     const form = node(options.document, "form");
     form.className = "form-grid expense-form";
@@ -946,6 +980,10 @@ export function createBudgetRenderer(options: {
     });
     const amount = labeledInput(options.document, "1回あたり出費", {
       name: "expense-amount",
+      numeric: {
+        key: "budget-expense-amount",
+        instance: existing?.id ?? "new-expense",
+      },
       type: "number",
       min: "1",
       step: "1",
@@ -973,6 +1011,10 @@ export function createBudgetRenderer(options: {
     );
     const occurrences = labeledInput(options.document, "周期内回数", {
       name: "expense-occurrences",
+      numeric: {
+        key: "budget-expense-occurrences",
+        instance: existing?.id ?? "new-expense",
+      },
       type: "number",
       value: "1",
       min: "1",
@@ -990,7 +1032,27 @@ export function createBudgetRenderer(options: {
         ["partner", "相手"],
       ],
     );
-    const share = shareFields(options.document, "費目", "inherit", undefined);
+    const share = shareFields(
+      options.document,
+      "費目",
+      "inherit",
+      undefined,
+      "budget-expense-share",
+      existing?.id ?? "new-expense",
+      () => scope.select.value === "shared",
+    );
+    const cycleControl = numericField(
+      {
+        document: options.document,
+        input: cycle.input,
+        key: "budget-expense-cycle",
+        instance: existing?.id ?? "new-expense",
+        label: "周期値",
+        unit: () => unit.select.selectedOptions[0]?.textContent ?? "周期単位",
+        unitSource: unit.select,
+      },
+      cycle.wrapper as HTMLLabelElement,
+    );
     const memo = labeledInput(options.document, "メモ", {
       name: "expense-memo",
     });
@@ -998,7 +1060,7 @@ export function createBudgetRenderer(options: {
       category.wrapper,
       purpose.wrapper,
       amount.wrapper,
-      cycle.wrapper,
+      cycleControl,
       unit.wrapper,
       occurrences.wrapper,
       scope.wrapper,
@@ -1008,6 +1070,7 @@ export function createBudgetRenderer(options: {
     const add = node(options.document, "button", "費目を追加");
     add.type = "submit";
     form.append(add);
+    if (existing) return form;
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       const selectedScope = scope.select.value as ExpenseScope;
@@ -1206,8 +1269,11 @@ export function createBudgetRenderer(options: {
     article.append(row);
     const details = node(options.document, "details");
     details.append(node(options.document, "summary", "編集"));
-    const edit = renderExpenseForm(activeCategories, () => undefined);
-    const replacement = edit.cloneNode(true) as HTMLFormElement;
+    const replacement = renderExpenseForm(
+      activeCategories,
+      performAction,
+      item,
+    );
     required(
       replacement.querySelector<HTMLSelectElement>('[name="expense-category"]'),
       "category control is missing",
@@ -1228,6 +1294,9 @@ export function createBudgetRenderer(options: {
       replacement.querySelector<HTMLSelectElement>('[name="expense-unit"]'),
       "unit control is missing",
     ).value = item.cycleUnit;
+    replacement
+      .querySelector('[name="expense-unit"]')
+      ?.dispatchEvent(new Event("change"));
     required(
       replacement.querySelector<HTMLInputElement>(
         '[name="expense-occurrences"]',
@@ -1251,7 +1320,7 @@ export function createBudgetRenderer(options: {
       "memo control is missing",
     ).value = item.memo;
     required(
-      replacement.querySelector("button"),
+      replacement.querySelector('button[type="submit"]'),
       "edit submit is missing",
     ).textContent = "費目編集を保存";
     replacement.addEventListener("submit", (event) => {
