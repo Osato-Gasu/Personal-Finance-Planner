@@ -1,3 +1,5 @@
+import type { NumericKey } from "../../app/numeric-input";
+import { investmentNumber } from "./investment-numeric";
 import type { Store } from "../../app/store";
 import {
   calculateIdecoPlan,
@@ -13,6 +15,7 @@ interface Options {
   store: Store;
   createId: () => string;
   requestRender: () => void;
+  announceNumeric: (message: string) => void;
   getReferenceDate: () => string;
 }
 
@@ -37,28 +40,6 @@ function lastCompletedPaymentMonth(referenceDate: string): string {
   return `${String(date.getUTCFullYear()).padStart(4, "0")}-${String(
     date.getUTCMonth() + 1,
   ).padStart(2, "0")}`;
-}
-
-function nullableNumber(
-  document: Document,
-  labelText: string,
-  value: number | null,
-  onChange: (value: number | null) => void,
-  testId?: string,
-): HTMLLabelElement {
-  const label = node(document, "label", labelText);
-  const input = node(document, "input");
-  input.type = "number";
-  input.min = "0";
-  input.step = "1";
-  input.value = value === null ? "" : String(value);
-  input.placeholder = "空欄と0円を区別します";
-  if (testId) input.dataset.testid = testId;
-  input.addEventListener("change", () =>
-    onChange(input.value === "" ? null : Number(input.value)),
-  );
-  label.append(input);
-  return label;
 }
 
 function nullableBoolean(
@@ -156,45 +137,86 @@ export function createIdecoRenderer(
   let selectedMemberId: string | null = null;
   let lastError: string | null = null;
 
-  const write = (operation: () => void): void => {
-    void store.write(operation).then(
-      () => {
-        lastError = null;
-        options.requestRender();
-      },
-      (error: unknown) => {
-        lastError =
-          error instanceof Error ? error.message : "保存できませんでした";
-        options.requestRender();
-      },
-    );
+  const write = (
+    operation: () => void,
+    immediate = false,
+  ): Promise<boolean> => {
+    if (immediate && store.isWritePending()) return Promise.resolve(false);
+    return store
+      .write(operation, false, store.getSaveGeneration(), immediate)
+      .then(
+        () => {
+          lastError = null;
+          options.requestRender();
+          return true;
+        },
+        (error: unknown) => {
+          lastError =
+            error instanceof Error ? error.message : "保存できませんでした";
+          options.requestRender();
+          return false;
+        },
+      );
   };
-  const dispatch = (action: Parameters<Store["dispatch"]>[0]): void =>
-    write(() => store.dispatch(action));
+  const dispatch = (
+    action: Parameters<Store["dispatch"]>[0],
+    immediate = false,
+  ): Promise<boolean> => write(() => store.dispatch(action), immediate);
 
   const updatePlan = (
     plan: IdecoPlan,
     mutate: (draft: IdecoPlan) => void,
-  ): void => {
+    immediate = false,
+  ): Promise<boolean> => {
     const draft = structuredClone(plan);
     mutate(draft);
-    dispatch({ type: "update-ideco-plan", planId: plan.id, plan: draft });
+    return dispatch(
+      { type: "update-ideco-plan", planId: plan.id, plan: draft },
+      immediate,
+    );
   };
 
   const updateScenario = (
     scenario: InvestmentScenario,
     mutate: (draft: InvestmentScenario) => void,
-  ): void => {
+    immediate = false,
+  ): Promise<boolean> => {
     const draft = structuredClone(scenario);
     mutate(draft);
-    dispatch({
-      type: "update-investment-scenario",
-      scenarioId: scenario.id,
-      scenario: draft,
-    });
+    return dispatch(
+      {
+        type: "update-investment-scenario",
+        scenarioId: scenario.id,
+        scenario: draft,
+      },
+      immediate,
+    );
   };
 
-  const createPlan = (memberId: string): void =>
+  const nullableNumber = (
+    key: NumericKey,
+    instance: string,
+    label: string,
+    value: number | null,
+    change: (value: number | null, immediate?: boolean) => Promise<boolean>,
+    testId?: string,
+    nonNegativeInput = true,
+  ) =>
+    investmentNumber(
+      document,
+      store,
+      options.announceNumeric,
+      key,
+      instance,
+      label,
+      value,
+      change,
+      testId,
+      nonNegativeInput,
+      "空欄と0円を区別します",
+    );
+
+  const createPlan = (memberId: string): Promise<boolean> =>
     write(() => {
       const existing = store
         .getState()
@@ -290,7 +312,7 @@ export function createIdecoRenderer(
       create.type = "button";
       create.disabled = !member.active;
       create.dataset.testid = `ideco-create-${member.id}`;
-      create.addEventListener("click", () => createPlan(member.id));
+      create.addEventListener("click", () => void createPlan(member.id));
       container.append(create);
     }
 
@@ -320,11 +342,14 @@ export function createIdecoRenderer(
           new Option(value.replace("category", "第") + "号", value),
         );
       categorySelect.value = plan.participantCategory ?? "";
-      categorySelect.addEventListener("change", () =>
-        updatePlan(plan, (draft) => {
-          draft.participantCategory =
-            (categorySelect.value as IdecoPlan["participantCategory"]) || null;
-        }),
+      categorySelect.addEventListener(
+        "change",
+        () =>
+          void updatePlan(plan, (draft) => {
+            draft.participantCategory =
+              (categorySelect.value as IdecoPlan["participantCategory"]) ||
+              null;
+          }),
       );
       category.append(categorySelect);
       const confirmed = node(document, "label");
@@ -332,10 +357,12 @@ export function createIdecoRenderer(
       confirmedInput.type = "checkbox";
       confirmedInput.checked = plan.participantCategoryConfirmed;
       confirmedInput.dataset.testid = "ideco-category-confirmed";
-      confirmedInput.addEventListener("change", () =>
-        updatePlan(plan, (draft) => {
-          draft.participantCategoryConfirmed = confirmedInput.checked;
-        }),
+      confirmedInput.addEventListener(
+        "change",
+        () =>
+          void updatePlan(plan, (draft) => {
+            draft.participantCategoryConfirmed = confirmedInput.checked;
+          }),
       );
       confirmed.append(
         confirmedInput,
@@ -351,11 +378,13 @@ export function createIdecoRenderer(
         new Option("企業型DCとDB等", "corporate-dc-and-db-or-other"),
       );
       pensionSelect.value = plan.employerPensionType ?? "";
-      pensionSelect.addEventListener("change", () =>
-        updatePlan(plan, (draft) => {
-          draft.employerPensionType =
-            (pensionSelect.value as IdecoPlan["employerPensionType"]) || null;
-        }),
+      pensionSelect.addEventListener(
+        "change",
+        () =>
+          void updatePlan(plan, (draft) => {
+            draft.employerPensionType =
+              (pensionSelect.value as IdecoPlan["employerPensionType"]) || null;
+          }),
       );
       pension.append(pensionSelect);
       form.append(
@@ -363,47 +392,67 @@ export function createIdecoRenderer(
         confirmed,
         pension,
         nullableNumber(
-          document,
+          "ideco-employer-dc",
+          plan.id,
           "企業型DC事業主掛金（月額）",
           plan.employerDcContributionYen,
-          (value) =>
-            updatePlan(plan, (draft) => {
-              draft.employerDcContributionYen = value;
-            }),
+          (value, immediate) =>
+            updatePlan(
+              plan,
+              (draft) => {
+                draft.employerDcContributionYen = value;
+              },
+              immediate,
+            ),
         ),
         nullableNumber(
-          document,
+          "ideco-other-pension",
+          plan.id,
           "他制度掛金相当額（月額）",
           plan.otherPensionEquivalentYen,
-          (value) =>
-            updatePlan(plan, (draft) => {
-              draft.otherPensionEquivalentYen = value;
-            }),
+          (value, immediate) =>
+            updatePlan(
+              plan,
+              (draft) => {
+                draft.otherPensionEquivalentYen = value;
+              },
+              immediate,
+            ),
         ),
         nullableNumber(
-          document,
+          "ideco-national-pension",
+          plan.id,
           "国民年金基金掛金（月額）",
           plan.nationalPensionFundContributionYen,
-          (value) =>
-            updatePlan(plan, (draft) => {
-              draft.nationalPensionFundContributionYen = value;
-            }),
+          (value, immediate) =>
+            updatePlan(
+              plan,
+              (draft) => {
+                draft.nationalPensionFundContributionYen = value;
+              },
+              immediate,
+            ),
         ),
         nullableNumber(
-          document,
+          "ideco-additional-premium",
+          plan.id,
           "国民年金付加保険料（月額）",
           plan.nationalPensionAdditionalPremiumYen,
-          (value) =>
-            updatePlan(plan, (draft) => {
-              draft.nationalPensionAdditionalPremiumYen = value;
-            }),
+          (value, immediate) =>
+            updatePlan(
+              plan,
+              (draft) => {
+                draft.nationalPensionAdditionalPremiumYen = value;
+              },
+              immediate,
+            ),
         ),
         nullableBoolean(
           document,
           "マッチング拠出",
           plan.matchingContributionActive,
           (value) =>
-            updatePlan(plan, (draft) => {
+            void updatePlan(plan, (draft) => {
               draft.matchingContributionActive = value;
             }),
         ),
@@ -412,7 +461,7 @@ export function createIdecoRenderer(
           "iDeCo+",
           plan.idecoPlusActive,
           (value) =>
-            updatePlan(plan, (draft) => {
+            void updatePlan(plan, (draft) => {
               draft.idecoPlusActive = value;
             }),
           "ideco-plus",
@@ -422,7 +471,7 @@ export function createIdecoRenderer(
           "月別指定（年単位）拠出を利用",
           plan.annualUnitContributionActive,
           (value) =>
-            updatePlan(plan, (draft) => {
+            void updatePlan(plan, (draft) => {
               draft.annualUnitContributionActive = value;
             }),
           "ideco-annual-unit",
@@ -433,51 +482,73 @@ export function createIdecoRenderer(
       startInput.type = "month";
       startInput.value = plan.startMonth;
       startInput.dataset.testid = "ideco-start-month";
-      startInput.addEventListener("change", () =>
-        updatePlan(plan, (draft) => {
-          draft.startMonth = startInput.value;
-        }),
+      startInput.addEventListener(
+        "change",
+        () =>
+          void updatePlan(plan, (draft) => {
+            draft.startMonth = startInput.value;
+          }),
       );
       start.append(startInput);
       form.append(
         start,
         nullableNumber(
-          document,
+          "ideco-monthly-contribution",
+          plan.id,
           "本人の月額掛金",
           plan.monthlyContributionYen,
-          (value) =>
-            updatePlan(plan, (draft) => {
-              draft.monthlyContributionYen = value;
-            }),
+          (value, immediate) =>
+            updatePlan(
+              plan,
+              (draft) => {
+                draft.monthlyContributionYen = value;
+              },
+              immediate,
+            ),
           "ideco-monthly-contribution",
         ),
         nullableNumber(
-          document,
+          "ideco-current-balance",
+          plan.id,
           "現在残高（時価）",
           plan.currentBalanceYen,
-          (value) =>
-            updatePlan(plan, (draft) => {
-              draft.currentBalanceYen = value;
-            }),
+          (value, immediate) =>
+            updatePlan(
+              plan,
+              (draft) => {
+                draft.currentBalanceYen = value;
+              },
+              immediate,
+            ),
           "ideco-current-balance",
         ),
         nullableNumber(
-          document,
+          "ideco-current-contribution",
+          plan.id,
           "開始月直前までの本人拠出元本累計",
           plan.currentContributionTotalYen,
-          (value) =>
-            updatePlan(plan, (draft) => {
-              draft.currentContributionTotalYen = value;
-            }),
+          (value, immediate) =>
+            updatePlan(
+              plan,
+              (draft) => {
+                draft.currentContributionTotalYen = value;
+              },
+              immediate,
+            ),
         ),
         nullableNumber(
-          document,
+          "ideco-monthly-fee",
+          plan.id,
           "固定月額費用",
           plan.monthlyFeeYen,
-          (value) =>
-            updatePlan(plan, (draft) => {
-              draft.monthlyFeeYen = value;
-            }),
+          (value, immediate) =>
+            updatePlan(
+              plan,
+              (draft) => {
+                draft.monthlyFeeYen = value;
+              },
+              immediate,
+            ),
           "ideco-monthly-fee",
         ),
       );
@@ -488,13 +559,15 @@ export function createIdecoRenderer(
         new Option("受取年齢（試算用）", "receipt-age"),
       );
       targetTypeSelect.value = plan.projectionTarget.type;
-      targetTypeSelect.addEventListener("change", () =>
-        updatePlan(plan, (draft) => {
-          draft.projectionTarget =
-            targetTypeSelect.value === "month"
-              ? { type: "month", month: plan.startMonth }
-              : { type: "receipt-age", age: 65 };
-        }),
+      targetTypeSelect.addEventListener(
+        "change",
+        () =>
+          void updatePlan(plan, (draft) => {
+            draft.projectionTarget =
+              targetTypeSelect.value === "month"
+                ? { type: "month", month: plan.startMonth }
+                : { type: "receipt-age", age: 65 };
+          }),
       );
       targetType.append(targetTypeSelect);
       form.append(targetType);
@@ -503,29 +576,36 @@ export function createIdecoRenderer(
         const targetInput = node(document, "input");
         targetInput.type = "month";
         targetInput.value = plan.projectionTarget.month;
-        targetInput.addEventListener("change", () =>
-          updatePlan(plan, (draft) => {
-            draft.projectionTarget = {
-              type: "month",
-              month: targetInput.value,
-            };
-          }),
+        targetInput.addEventListener(
+          "change",
+          () =>
+            void updatePlan(plan, (draft) => {
+              draft.projectionTarget = {
+                type: "month",
+                month: targetInput.value,
+              };
+            }),
         );
         target.append(targetInput);
         form.append(target);
       } else {
         form.append(
           nullableNumber(
-            document,
+            "ideco-receipt-age",
+            plan.id,
             "試算上の受取年齢",
             plan.projectionTarget.age,
-            (value) =>
-              updatePlan(plan, (draft) => {
-                draft.projectionTarget = {
-                  type: "receipt-age",
-                  age: value ?? 0,
-                };
-              }),
+            (value, immediate) =>
+              updatePlan(
+                plan,
+                (draft) => {
+                  draft.projectionTarget = {
+                    type: "receipt-age",
+                    age: value ?? 0,
+                  };
+                },
+                immediate,
+              ),
           ),
         );
       }
@@ -536,11 +616,13 @@ export function createIdecoRenderer(
         new Option("月末", "end"),
       );
       timingSelect.value = plan.contributionTiming;
-      timingSelect.addEventListener("change", () =>
-        updatePlan(plan, (draft) => {
-          draft.contributionTiming =
-            timingSelect.value as typeof draft.contributionTiming;
-        }),
+      timingSelect.addEventListener(
+        "change",
+        () =>
+          void updatePlan(plan, (draft) => {
+            draft.contributionTiming =
+              timingSelect.value as typeof draft.contributionTiming;
+          }),
       );
       timing.append(timingSelect);
       form.append(timing);
@@ -552,52 +634,70 @@ export function createIdecoRenderer(
         const row = node(document, "div");
         row.className = "inline-form";
         row.append(
-          nullableNumber(document, "税年", snapshot.taxYear, (value) =>
-            updatePlan(plan, (draft) => {
-              const target = draft.taxContributionSnapshots.find(
-                (item) => item.taxYear === snapshot.taxYear,
-              );
-              if (target) target.taxYear = value ?? 0;
-            }),
+          nullableNumber(
+            "ideco-tax-year",
+            JSON.stringify([plan.id, snapshot.taxYear]),
+            "税年",
+            snapshot.taxYear,
+            (value, immediate) =>
+              updatePlan(
+                plan,
+                (draft) => {
+                  const target = draft.taxContributionSnapshots.find(
+                    (item) => item.taxYear === snapshot.taxYear,
+                  );
+                  if (target) target.taxYear = value ?? 0;
+                },
+                immediate,
+              ),
           ),
         );
         const paidThrough = node(document, "label", "実際の払込済み月");
         const paidThroughInput = node(document, "input");
         paidThroughInput.type = "month";
         paidThroughInput.value = snapshot.paidThroughMonth;
-        paidThroughInput.addEventListener("change", () =>
-          updatePlan(plan, (draft) => {
-            const target = draft.taxContributionSnapshots.find(
-              (item) => item.taxYear === snapshot.taxYear,
-            );
-            if (target) target.paidThroughMonth = paidThroughInput.value;
-          }),
+        paidThroughInput.addEventListener(
+          "change",
+          () =>
+            void updatePlan(plan, (draft) => {
+              const target = draft.taxContributionSnapshots.find(
+                (item) => item.taxYear === snapshot.taxYear,
+              );
+              if (target) target.paidThroughMonth = paidThroughInput.value;
+            }),
         );
         paidThrough.append(paidThroughInput);
         row.append(
           paidThrough,
           nullableNumber(
-            document,
+            "ideco-paid-contribution",
+            JSON.stringify([plan.id, snapshot.taxYear]),
             "税年に実際に払込済みの本人掛金",
             snapshot.paidYen,
-            (value) =>
-              updatePlan(plan, (draft) => {
-                const target = draft.taxContributionSnapshots.find(
-                  (item) => item.taxYear === snapshot.taxYear,
-                );
-                if (target) target.paidYen = value ?? 0;
-              }),
+            (value, immediate) =>
+              updatePlan(
+                plan,
+                (draft) => {
+                  const target = draft.taxContributionSnapshots.find(
+                    (item) => item.taxYear === snapshot.taxYear,
+                  );
+                  if (target) target.paidYen = value ?? 0;
+                },
+                immediate,
+              ),
           ),
         );
         const remove = node(document, "button", "削除");
         remove.type = "button";
-        remove.addEventListener("click", () =>
-          updatePlan(plan, (draft) => {
-            draft.taxContributionSnapshots =
-              draft.taxContributionSnapshots.filter(
-                (item) => item.taxYear !== snapshot.taxYear,
-              );
-          }),
+        remove.addEventListener(
+          "click",
+          () =>
+            void updatePlan(plan, (draft) => {
+              draft.taxContributionSnapshots =
+                draft.taxContributionSnapshots.filter(
+                  (item) => item.taxYear !== snapshot.taxYear,
+                );
+            }),
         );
         row.append(remove);
         snapshots.append(row);
@@ -608,17 +708,19 @@ export function createIdecoRenderer(
         "基準年のスナップショットを追加",
       );
       addSnapshot.type = "button";
-      addSnapshot.addEventListener("click", () =>
-        updatePlan(plan, (draft) => {
-          const referenceDate = options.getReferenceDate();
-          const paidThroughMonth = lastCompletedPaymentMonth(referenceDate);
-          const taxYear = Number(paidThroughMonth.slice(0, 4));
-          draft.taxContributionSnapshots.push({
-            taxYear,
-            paidThroughMonth,
-            paidYen: 0,
-          });
-        }),
+      addSnapshot.addEventListener(
+        "click",
+        () =>
+          void updatePlan(plan, (draft) => {
+            const referenceDate = options.getReferenceDate();
+            const paidThroughMonth = lastCompletedPaymentMonth(referenceDate);
+            const taxYear = Number(paidThroughMonth.slice(0, 4));
+            draft.taxContributionSnapshots.push({
+              taxYear,
+              paidThroughMonth,
+              paidYen: 0,
+            });
+          }),
       );
       snapshots.append(addSnapshot);
       conditions.append(snapshots);
@@ -635,10 +737,12 @@ export function createIdecoRenderer(
       for (const scenario of memberScenarios)
         scenarioSelect.append(new Option(scenario.kind, scenario.id));
       scenarioSelect.value = plan.activeScenarioId;
-      scenarioSelect.addEventListener("change", () =>
-        updatePlan(plan, (draft) => {
-          draft.activeScenarioId = scenarioSelect.value;
-        }),
+      scenarioSelect.addEventListener(
+        "change",
+        () =>
+          void updatePlan(plan, (draft) => {
+            draft.activeScenarioId = scenarioSelect.value;
+          }),
       );
       scenarioSection.append(scenarioSelect);
       const selectedScenario = memberScenarios.find(
@@ -647,31 +751,46 @@ export function createIdecoRenderer(
       if (selectedScenario)
         scenarioSection.append(
           nullableNumber(
-            document,
+            "investment-return",
+            JSON.stringify(["ideco", plan.id, selectedScenario.id]),
             "年率（basis points）",
             selectedScenario.annualReturnBasisPoints,
-            (value) =>
-              updateScenario(selectedScenario, (draft) => {
-                draft.annualReturnBasisPoints = value;
-              }),
+            (value, immediate) =>
+              updateScenario(
+                selectedScenario,
+                (draft) => {
+                  draft.annualReturnBasisPoints = value;
+                },
+                immediate,
+              ),
           ),
           nullableNumber(
-            document,
+            "investment-fee",
+            JSON.stringify(["ideco", plan.id, selectedScenario.id]),
             "運用商品の年間比率費用（basis points）",
             selectedScenario.annualFeeBasisPoints,
-            (value) =>
-              updateScenario(selectedScenario, (draft) => {
-                draft.annualFeeBasisPoints = value;
-              }),
+            (value, immediate) =>
+              updateScenario(
+                selectedScenario,
+                (draft) => {
+                  draft.annualFeeBasisPoints = value;
+                },
+                immediate,
+              ),
           ),
           nullableNumber(
-            document,
+            "investment-inflation",
+            JSON.stringify(["ideco", plan.id, selectedScenario.id]),
             "年間インフレ率（basis points）",
             selectedScenario.annualInflationBasisPoints,
-            (value) =>
-              updateScenario(selectedScenario, (draft) => {
-                draft.annualInflationBasisPoints = value;
-              }),
+            (value, immediate) =>
+              updateScenario(
+                selectedScenario,
+                (draft) => {
+                  draft.annualInflationBasisPoints = value;
+                },
+                immediate,
+              ),
           ),
         );
       conditions.append(scenarioSection);
@@ -708,15 +827,18 @@ export function createIdecoRenderer(
         plan.active ? "iDeCo計画を無効化" : "iDeCo計画を有効化",
       );
       toggle.type = "button";
-      toggle.addEventListener("click", () =>
-        updatePlan(plan, (draft) => {
-          draft.active = !draft.active;
-        }),
+      toggle.addEventListener(
+        "click",
+        () =>
+          void updatePlan(plan, (draft) => {
+            draft.active = !draft.active;
+          }),
       );
       const remove = node(document, "button", "iDeCo計画を削除");
       remove.type = "button";
-      remove.addEventListener("click", () =>
-        dispatch({ type: "delete-ideco-plan", planId: plan.id }),
+      remove.addEventListener(
+        "click",
+        () => void dispatch({ type: "delete-ideco-plan", planId: plan.id }),
       );
       actions.append(toggle, remove);
       card.append(actions);

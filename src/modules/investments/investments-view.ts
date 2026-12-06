@@ -1,3 +1,5 @@
+import type { NumericKey } from "../../app/numeric-input";
+import { investmentNumber } from "./investment-numeric";
 import type { Store } from "../../app/store";
 import {
   calculateNisaPlan,
@@ -16,6 +18,7 @@ interface Options {
   store: Store;
   createId: () => string;
   requestRender: () => void;
+  announceNumeric: (message: string) => void;
   getReferenceDate: () => string;
 }
 
@@ -31,49 +34,6 @@ function node<K extends keyof HTMLElementTagNameMap>(
 
 function yen(value: number | null): string {
   return value === null ? "未計算" : `${value.toLocaleString("ja-JP")}円`;
-}
-
-function numberField(
-  document: Document,
-  text: string,
-  value: number | null,
-  onChange: (value: number | null) => void,
-  testId?: string,
-): HTMLLabelElement {
-  const label = node(document, "label", text);
-  const input = node(document, "input");
-  input.type = "number";
-  input.min = "0";
-  input.step = "1";
-  input.value = value === null ? "" : String(value);
-  input.placeholder = "明示入力が必要（0円も入力）";
-  if (testId) input.dataset.testid = testId;
-  input.addEventListener("change", () =>
-    onChange(input.value === "" ? null : Number(input.value)),
-  );
-  label.append(input);
-  return label;
-}
-
-function assumptionField(
-  document: Document,
-  text: string,
-  value: number | null,
-  onChange: (value: number | null) => void,
-  testId: string,
-): HTMLLabelElement {
-  const label = node(document, "label", text);
-  const input = node(document, "input");
-  input.type = "number";
-  input.step = "1";
-  input.value = value === null ? "" : String(value);
-  input.placeholder = "明示入力が必要";
-  input.dataset.testid = testId;
-  input.addEventListener("change", () =>
-    onChange(input.value === "" ? null : Number(input.value)),
-  );
-  label.append(input);
-  return label;
 }
 
 function resultView(
@@ -190,45 +150,86 @@ export function createInvestmentsRenderer(
   let selectedMemberId: string | null = null;
   const idecoRenderer = createIdecoRenderer(options);
 
-  const write = (operation: () => void): void => {
-    void store.write(operation).then(
-      () => {
-        lastError = null;
-        options.requestRender();
-      },
-      (error: unknown) => {
-        lastError =
-          error instanceof Error ? error.message : "保存できませんでした";
-        options.requestRender();
-      },
-    );
+  const write = (
+    operation: () => void,
+    immediate = false,
+  ): Promise<boolean> => {
+    if (immediate && store.isWritePending()) return Promise.resolve(false);
+    return store
+      .write(operation, false, store.getSaveGeneration(), immediate)
+      .then(
+        () => {
+          lastError = null;
+          options.requestRender();
+          return true;
+        },
+        (error: unknown) => {
+          lastError =
+            error instanceof Error ? error.message : "保存できませんでした";
+          options.requestRender();
+          return false;
+        },
+      );
   };
-  const dispatch = (action: Parameters<Store["dispatch"]>[0]): void =>
-    write(() => store.dispatch(action));
+  const dispatch = (
+    action: Parameters<Store["dispatch"]>[0],
+    immediate = false,
+  ): Promise<boolean> => write(() => store.dispatch(action), immediate);
 
   const updatePlan = (
     plan: NisaPlan,
     mutate: (draft: NisaPlan) => void,
-  ): void => {
+    immediate = false,
+  ): Promise<boolean> => {
     const draft = structuredClone(plan);
     mutate(draft);
-    dispatch({ type: "update-nisa-plan", planId: plan.id, plan: draft });
+    return dispatch(
+      { type: "update-nisa-plan", planId: plan.id, plan: draft },
+      immediate,
+    );
   };
 
   const updateScenario = (
     scenario: InvestmentScenario,
     mutate: (draft: InvestmentScenario) => void,
-  ): void => {
+    immediate = false,
+  ): Promise<boolean> => {
     const draft = structuredClone(scenario);
     mutate(draft);
-    dispatch({
-      type: "update-investment-scenario",
-      scenarioId: scenario.id,
-      scenario: draft,
-    });
+    return dispatch(
+      {
+        type: "update-investment-scenario",
+        scenarioId: scenario.id,
+        scenario: draft,
+      },
+      immediate,
+    );
   };
 
-  const createPlan = (memberId: string): void =>
+  const numberField = (
+    key: NumericKey,
+    instance: string,
+    label: string,
+    value: number | null,
+    change: (value: number | null, immediate?: boolean) => Promise<boolean>,
+    testId?: string,
+    nonNegativeInput = true,
+  ) =>
+    investmentNumber(
+      document,
+      store,
+      options.announceNumeric,
+      key,
+      instance,
+      label,
+      value,
+      change,
+      testId,
+      nonNegativeInput,
+      nonNegativeInput ? "明示入力が必要（0円も入力）" : "明示入力が必要",
+    );
+
+  const createPlan = (memberId: string): Promise<boolean> =>
     write(() => {
       const existing = store
         .getState()
@@ -409,13 +410,15 @@ export function createInvestmentsRenderer(
       birthInput.type = "date";
       birthInput.value = member.birthDate ?? "";
       birthInput.dataset.testid = `nisa-birth-${member.id}`;
-      birthInput.addEventListener("change", () =>
-        dispatch({
-          type: "update-member-profile",
-          memberId: member.id,
-          birthDate: birthInput.value || undefined,
-          residencePrefecture: member.residencePrefecture,
-        }),
+      birthInput.addEventListener(
+        "change",
+        () =>
+          void dispatch({
+            type: "update-member-profile",
+            memberId: member.id,
+            birthDate: birthInput.value || undefined,
+            residencePrefecture: member.residencePrefecture,
+          }),
       );
       birth.append(birthInput);
       card.append(birth);
@@ -431,7 +434,7 @@ export function createInvestmentsRenderer(
         create.type = "button";
         create.dataset.testid = `nisa-create-${member.id}`;
         create.disabled = !member.active;
-        create.addEventListener("click", () => createPlan(member.id));
+        create.addEventListener("click", () => void createPlan(member.id));
         card.append(create);
       }
 
@@ -444,10 +447,12 @@ export function createInvestmentsRenderer(
           plan.active ? "NISA計画を無効化" : "NISA計画を有効化",
         );
         toggle.type = "button";
-        toggle.addEventListener("click", () =>
-          updatePlan(plan, (draft) => {
-            draft.active = !draft.active;
-          }),
+        toggle.addEventListener(
+          "click",
+          () =>
+            void updatePlan(plan, (draft) => {
+              draft.active = !draft.active;
+            }),
         );
         planActions.append(toggle);
         card.append(planActions);
@@ -463,10 +468,12 @@ export function createInvestmentsRenderer(
         residentInput.type = "checkbox";
         residentInput.checked = plan.japanResidentConfirmed;
         residentInput.dataset.testid = "nisa-resident-confirmed";
-        residentInput.addEventListener("change", () =>
-          updatePlan(plan, (draft) => {
-            draft.japanResidentConfirmed = residentInput.checked;
-          }),
+        residentInput.addEventListener(
+          "change",
+          () =>
+            void updatePlan(plan, (draft) => {
+              draft.japanResidentConfirmed = residentInput.checked;
+            }),
         );
         resident.append(
           residentInput,
@@ -482,73 +489,105 @@ export function createInvestmentsRenderer(
           input.type = "month";
           input.value = plan[field];
           input.dataset.testid = `nisa-${field}`;
-          input.addEventListener("change", () =>
-            updatePlan(plan, (draft) => {
-              draft[field] = input.value;
-            }),
+          input.addEventListener(
+            "change",
+            () =>
+              void updatePlan(plan, (draft) => {
+                draft[field] = input.value;
+              }),
           );
           fieldLabel.append(input);
           form.append(fieldLabel);
         }
         form.append(
           numberField(
-            document,
+            "nisa-current-balance",
+            plan.id,
             "現在残高（時価）",
             plan.currentBalanceYen,
-            (value) =>
-              updatePlan(plan, (draft) => {
-                draft.currentBalanceYen = value;
-              }),
+            (value, immediate) =>
+              updatePlan(
+                plan,
+                (draft) => {
+                  draft.currentBalanceYen = value;
+                },
+                immediate,
+              ),
             "nisa-current-balance",
           ),
           numberField(
-            document,
+            "nisa-current-book-value",
+            plan.id,
             "現在簿価",
             plan.currentBookValueYen,
-            (value) =>
-              updatePlan(plan, (draft) => {
-                draft.currentBookValueYen = value;
-              }),
+            (value, immediate) =>
+              updatePlan(
+                plan,
+                (draft) => {
+                  draft.currentBookValueYen = value;
+                },
+                immediate,
+              ),
             "nisa-current-book-value",
           ),
           numberField(
-            document,
+            "nisa-used-limit",
+            plan.id,
             "2024年以降NISAの総枠使用額",
             plan.usedLimitYen,
-            (value) =>
-              updatePlan(plan, (draft) => {
-                draft.usedLimitYen = value;
-              }),
+            (value, immediate) =>
+              updatePlan(
+                plan,
+                (draft) => {
+                  draft.usedLimitYen = value;
+                },
+                immediate,
+              ),
             "nisa-used-limit",
           ),
           numberField(
-            document,
+            "nisa-used-growth-limit",
+            plan.id,
             "成長投資枠の使用額",
             plan.usedGrowthLimitYen,
-            (value) =>
-              updatePlan(plan, (draft) => {
-                draft.usedGrowthLimitYen = value;
-              }),
+            (value, immediate) =>
+              updatePlan(
+                plan,
+                (draft) => {
+                  draft.usedGrowthLimitYen = value;
+                },
+                immediate,
+              ),
             "nisa-used-growth-limit",
           ),
           numberField(
-            document,
+            "nisa-monthly-tsumitate",
+            plan.id,
             "毎月つみたて投資枠額",
             plan.monthlyTsumitateYen,
-            (value) =>
-              updatePlan(plan, (draft) => {
-                draft.monthlyTsumitateYen = value;
-              }),
+            (value, immediate) =>
+              updatePlan(
+                plan,
+                (draft) => {
+                  draft.monthlyTsumitateYen = value;
+                },
+                immediate,
+              ),
             "nisa-monthly-tsumitate",
           ),
           numberField(
-            document,
+            "nisa-monthly-growth",
+            plan.id,
             "毎月成長投資枠額",
             plan.monthlyGrowthYen,
-            (value) =>
-              updatePlan(plan, (draft) => {
-                draft.monthlyGrowthYen = value;
-              }),
+            (value, immediate) =>
+              updatePlan(
+                plan,
+                (draft) => {
+                  draft.monthlyGrowthYen = value;
+                },
+                immediate,
+              ),
             "nisa-monthly-growth",
           ),
         );
@@ -559,11 +598,13 @@ export function createInvestmentsRenderer(
           new Option("月末", "end"),
         );
         timingSelect.value = plan.contributionTiming;
-        timingSelect.addEventListener("change", () =>
-          updatePlan(plan, (draft) => {
-            draft.contributionTiming =
-              timingSelect.value as NisaPlan["contributionTiming"];
-          }),
+        timingSelect.addEventListener(
+          "change",
+          () =>
+            void updatePlan(plan, (draft) => {
+              draft.contributionTiming =
+                timingSelect.value as NisaPlan["contributionTiming"];
+            }),
         );
         timing.append(timingSelect);
         form.append(timing);
@@ -578,13 +619,15 @@ export function createInvestmentsRenderer(
           const monthInput = node(document, "input");
           monthInput.type = "month";
           monthInput.value = purchase.month;
-          monthInput.addEventListener("change", () =>
-            updatePlan(plan, (draft) => {
-              const target = draft.additionalPurchases.find(
-                (item) => item.id === purchase.id,
-              );
-              if (target) target.month = monthInput.value;
-            }),
+          monthInput.addEventListener(
+            "change",
+            () =>
+              void updatePlan(plan, (draft) => {
+                const target = draft.additionalPurchases.find(
+                  (item) => item.id === purchase.id,
+                );
+                if (target) target.month = monthInput.value;
+              }),
           );
           month.append(monthInput);
           const bucket = node(document, "label", "枠");
@@ -594,36 +637,45 @@ export function createInvestmentsRenderer(
             new Option("成長投資枠", "growth"),
           );
           bucketSelect.value = purchase.bucket;
-          bucketSelect.addEventListener("change", () =>
-            updatePlan(plan, (draft) => {
-              const target = draft.additionalPurchases.find(
-                (item) => item.id === purchase.id,
-              );
-              if (target)
-                target.bucket = bucketSelect.value as typeof target.bucket;
-            }),
-          );
-          bucket.append(bucketSelect);
-          const amount = numberField(
-            document,
-            "金額",
-            purchase.amountYen,
-            (value) =>
-              updatePlan(plan, (draft) => {
+          bucketSelect.addEventListener(
+            "change",
+            () =>
+              void updatePlan(plan, (draft) => {
                 const target = draft.additionalPurchases.find(
                   (item) => item.id === purchase.id,
                 );
-                if (target) target.amountYen = value;
+                if (target)
+                  target.bucket = bucketSelect.value as typeof target.bucket;
               }),
+          );
+          bucket.append(bucketSelect);
+          const amount = numberField(
+            "nisa-purchase-amount",
+            JSON.stringify([plan.id, purchase.id]),
+            "金額",
+            purchase.amountYen,
+            (value, immediate) =>
+              updatePlan(
+                plan,
+                (draft) => {
+                  const target = draft.additionalPurchases.find(
+                    (item) => item.id === purchase.id,
+                  );
+                  if (target) target.amountYen = value;
+                },
+                immediate,
+              ),
           );
           const remove = node(document, "button", "臨時拠出を削除");
           remove.type = "button";
-          remove.addEventListener("click", () =>
-            updatePlan(plan, (draft) => {
-              draft.additionalPurchases = draft.additionalPurchases.filter(
-                (item) => item.id !== purchase.id,
-              );
-            }),
+          remove.addEventListener(
+            "click",
+            () =>
+              void updatePlan(plan, (draft) => {
+                draft.additionalPurchases = draft.additionalPurchases.filter(
+                  (item) => item.id !== purchase.id,
+                );
+              }),
           );
           row.append(month, bucket, amount, remove);
           purchases.append(row);
@@ -631,15 +683,17 @@ export function createInvestmentsRenderer(
         const addPurchase = node(document, "button", "臨時拠出を追加");
         addPurchase.type = "button";
         addPurchase.dataset.testid = "nisa-add-purchase";
-        addPurchase.addEventListener("click", () =>
-          updatePlan(plan, (draft) => {
-            draft.additionalPurchases.push({
-              id: options.createId(),
-              month: draft.startMonth,
-              bucket: "tsumitate",
-              amountYen: null,
-            });
-          }),
+        addPurchase.addEventListener(
+          "click",
+          () =>
+            void updatePlan(plan, (draft) => {
+              draft.additionalPurchases.push({
+                id: options.createId(),
+                month: draft.startMonth,
+                bucket: "tsumitate",
+                amountYen: null,
+              });
+            }),
         );
         purchases.append(addPurchase);
         conditions.append(purchases);
@@ -662,10 +716,12 @@ export function createInvestmentsRenderer(
         for (const item of memberScenarios)
           select.append(new Option(scenarioLabels[item.kind], item.id));
         select.value = plan.activeScenarioId;
-        select.addEventListener("change", () =>
-          updatePlan(plan, (draft) => {
-            draft.activeScenarioId = select.value;
-          }),
+        select.addEventListener(
+          "change",
+          () =>
+            void updatePlan(plan, (draft) => {
+              draft.activeScenarioId = select.value;
+            }),
         );
         selectLabel.append(select);
         scenarioSection.append(selectLabel);
@@ -676,35 +732,53 @@ export function createInvestmentsRenderer(
           const scenarioForm = node(document, "div");
           scenarioForm.className = "form-grid";
           scenarioForm.append(
-            assumptionField(
-              document,
+            numberField(
+              "investment-return",
+              JSON.stringify(["nisa", plan.id, selected.id]),
               "年率（basis points、-10000以上）",
               selected.annualReturnBasisPoints,
-              (value) =>
-                updateScenario(selected, (draft) => {
-                  draft.annualReturnBasisPoints = value;
-                }),
+              (value, immediate) =>
+                updateScenario(
+                  selected,
+                  (draft) => {
+                    draft.annualReturnBasisPoints = value;
+                  },
+                  immediate,
+                ),
               "nisa-return-bp",
+              false,
             ),
-            assumptionField(
-              document,
+            numberField(
+              "investment-fee",
+              JSON.stringify(["nisa", plan.id, selected.id]),
               "年間費用率（basis points）",
               selected.annualFeeBasisPoints,
-              (value) =>
-                updateScenario(selected, (draft) => {
-                  draft.annualFeeBasisPoints = value;
-                }),
+              (value, immediate) =>
+                updateScenario(
+                  selected,
+                  (draft) => {
+                    draft.annualFeeBasisPoints = value;
+                  },
+                  immediate,
+                ),
               "nisa-fee-bp",
+              false,
             ),
-            assumptionField(
-              document,
+            numberField(
+              "investment-inflation",
+              JSON.stringify(["nisa", plan.id, selected.id]),
               "年間インフレ率（basis points）",
               selected.annualInflationBasisPoints,
-              (value) =>
-                updateScenario(selected, (draft) => {
-                  draft.annualInflationBasisPoints = value;
-                }),
+              (value, immediate) =>
+                updateScenario(
+                  selected,
+                  (draft) => {
+                    draft.annualInflationBasisPoints = value;
+                  },
+                  immediate,
+                ),
               "nisa-inflation-bp",
+              false,
             ),
           );
           scenarioSection.append(scenarioForm);
@@ -717,8 +791,9 @@ export function createInvestmentsRenderer(
         card.append(layout);
         const deletePlan = node(document, "button", "NISA計画を削除");
         deletePlan.type = "button";
-        deletePlan.addEventListener("click", () =>
-          dispatch({ type: "delete-nisa-plan", planId: plan.id }),
+        deletePlan.addEventListener(
+          "click",
+          () => void dispatch({ type: "delete-nisa-plan", planId: plan.id }),
         );
         card.append(deletePlan);
       }

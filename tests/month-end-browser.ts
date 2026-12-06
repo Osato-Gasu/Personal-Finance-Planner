@@ -1,4 +1,4 @@
-// Optional synthetic smoke test. No real origin, browser profile, or personal data.
+// Optional synthetic HTTPS smoke test. File-ledger coverage lives in test-portable-build.mjs.
 import { readFileSync } from "node:fs";
 import { chromium, type BrowserContext, type Page } from "playwright-core";
 
@@ -7,33 +7,26 @@ const html = readFileSync(
   "utf8",
 );
 const origin = "https://task-052.invalid/";
-const portable = new URL("../Personal-Finance-Planner.html", import.meta.url)
-  .href;
 const browser = await chromium.launch({ channel: "msedge", headless: true });
 function check(condition: unknown, message: string): void {
   if (!condition) throw new Error(message);
 }
 try {
-  for (const file of [false, true]) await run(file);
+  await run();
 } finally {
   await browser.close();
 }
 
-async function run(file: boolean): Promise<void> {
-  const documentUrl = file ? portable : origin;
-  const oldKey = file
-    ? `personal-finance-planner:file-state:v1:${portable}`
-    : "personal-finance-planner:state:v10";
-  const newKey = file
-    ? `personal-finance-planner:monthly:v1:${oldKey}`
-    : "personal-finance-planner:monthly:v1";
+async function run(): Promise<void> {
+  const documentUrl = origin;
+  const oldKey = "personal-finance-planner:state:v10";
+  const newKey = "personal-finance-planner:monthly:v1";
   const context = await browser.newContext({ serviceWorkers: "block" });
   const unexpected: string[] = [];
   const errors: string[] = [];
   const guardNetwork = async (isolated: BrowserContext) => {
     await isolated.route(/^https?:\/\//, async (route) => {
       if (
-        !file &&
         route.request().isNavigationRequest() &&
         route.request().url() === origin
       )
@@ -61,7 +54,29 @@ async function run(file: boolean): Promise<void> {
   };
   await open(a);
   await selectMonth(a);
-  await setCash(a, "1000");
+  await setCash(a, "997");
+  const rawBefore = await a.evaluate(
+    (key) => localStorage.getItem(key),
+    newKey,
+  );
+  const amount = cash(a).getByLabel("金額（円）");
+  const step = cash(a).locator('[data-numeric-direction="1"]');
+  await amount.press("Tab");
+  await step.click({ clickCount: 3 });
+  check(
+    (await amount.inputValue()) === "1000",
+    "Repeated draft stepping must apply three local steps",
+  );
+  check(
+    !(await cash(a).getByLabel("確認済み").isChecked()),
+    "Draft amount change must clear confirmation",
+  );
+  check(
+    (await a.evaluate((key) => localStorage.getItem(key), newKey)) ===
+      rawBefore,
+    "Draft steps must not write or create history",
+  );
+  await cash(a).getByLabel("確認済み").check();
   await a.getByRole("button", { name: "初版を確定" }).click();
   await a.getByText("有効版 Rev1", { exact: true }).waitFor();
   await open(b);
@@ -102,6 +117,18 @@ async function run(file: boolean): Promise<void> {
   await winner
     .getByText(`現預金：${winnerYen} 円／合成明細／確認済み`)
     .waitFor();
+  const existingRecord = await winner.evaluate(
+    (key) => localStorage.getItem(key),
+    newKey,
+  );
+  await cash(winner).locator('[data-numeric-direction="1"]').click();
+  await cash(winner).locator('[data-numeric-direction="-1"]').click();
+  await winner.getByText("有効版 Rev2", { exact: true }).waitFor();
+  check(
+    (await winner.evaluate((key) => localStorage.getItem(key), newKey)) ===
+      existingRecord,
+    "Draft steps modified existing history or financial data",
+  );
   const failures: string[] = [];
   // Old HTML writes its original key after the new key already exists.
   const legacy = await winner.evaluate(
@@ -347,7 +374,7 @@ async function run(file: boolean): Promise<void> {
   );
   check(errors.length === 0, `Browser errors: ${errors.join(", ")}`);
   console.log(
-    `PASS: synthetic Edge ${file ? "file://" : "intercepted HTTPS"}, legacy block/recovery, stale draft/month/backup guarded, zero external requests`,
+    `PASS: synthetic Edge intercepted HTTPS, legacy block/recovery, stale draft/month/backup guarded, zero external requests`,
   );
   await draftContext.close();
   await recoveryContext.close();

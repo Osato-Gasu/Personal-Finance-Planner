@@ -1,3 +1,4 @@
+import "./numeric-fields.css";
 import {
   HashRouter,
   createBrowserHashEnvironment,
@@ -444,6 +445,9 @@ function mountApplication(
     getReferenceDate,
   });
   const investmentsRenderer = createInvestmentsRenderer({
+    announceNumeric: (message) => {
+      numericStatus.textContent = message;
+    },
     browserWindow,
     document,
     store,

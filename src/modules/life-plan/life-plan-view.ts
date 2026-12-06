@@ -1,3 +1,4 @@
+import { numericField, type NumericKey } from "../../app/numeric-input";
 import type { Store } from "../../app/store";
 import {
   selectLifePlanAssets,
@@ -28,9 +29,16 @@ function field(
   document: Document,
   labelText: string,
   input: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
-): HTMLLabelElement {
+  numeric?: { key: NumericKey; instance: string; isLocked: () => boolean },
+): HTMLElement {
   const label = node(document, "label");
-  label.append(node(document, "span", labelText), input);
+  label.append(node(document, "span", labelText));
+  if (numeric && input instanceof HTMLInputElement)
+    return numericField(
+      { document, input, label: labelText, ...numeric },
+      label,
+    );
+  label.append(input);
   return label;
 }
 
@@ -95,6 +103,7 @@ function investmentDetail(value: InvestmentYearValue): string {
 
 function eventFields(
   document: Document,
+  isLocked: () => boolean,
   initial?: Readonly<LifePlanEvent>,
 ): {
   root: HTMLDivElement;
@@ -143,9 +152,21 @@ function eventFields(
   root.append(
     field(document, "イベント名", name),
     field(document, "種類", kind),
-    field(document, "開始年", start),
-    field(document, "終了年", end),
-    field(document, "年間金額（円）", amount),
+    field(document, "開始年", start, {
+      key: "life-event-start",
+      instance: initial?.id ?? "new-event",
+      isLocked,
+    }),
+    field(document, "終了年", end, {
+      key: "life-event-end",
+      instance: initial?.id ?? "new-event",
+      isLocked,
+    }),
+    field(document, "年間金額（円）", amount, {
+      key: "life-event-amount",
+      instance: initial?.id ?? "new-event",
+      isLocked,
+    }),
     field(document, "メモ", memo),
     field(document, "有効", active),
   );
@@ -169,6 +190,7 @@ export function createLifePlanRenderer(
   let editingEventId: string | null = null;
   return (container) => {
     const { document, store } = options;
+    const isLocked = () => store.isWritePending();
     const state = store.getState();
     const comparison = node(document, "div");
     comparison.className = "life-plan-comparison";
@@ -233,9 +255,21 @@ export function createLifePlanRenderer(
     saveSettings.type = "submit";
     settingsForm.append(
       field(document, "手残り計算の基準日", baseDate),
-      field(document, "投影開始年（1月1日時点）", startYear),
-      field(document, "開始年1月1日の現預金残高（円）", startingAssets),
-      field(document, "投影年数（1～60年）", years),
+      field(document, "投影開始年（1月1日時点）", startYear, {
+        key: "life-start-year",
+        instance: "settings",
+        isLocked,
+      }),
+      field(document, "開始年1月1日の現預金残高（円）", startingAssets, {
+        key: "life-starting-assets",
+        instance: "settings",
+        isLocked,
+      }),
+      field(document, "投影年数（1～60年）", years, {
+        key: "life-years",
+        instance: "settings",
+        isLocked,
+      }),
       saveSettings,
     );
     settingsForm.addEventListener("submit", (event) => {
@@ -271,7 +305,7 @@ export function createLifePlanRenderer(
     eventsSection.append(node(document, "h3", "ライフイベント"));
     const addForm = node(document, "form");
     addForm.dataset.testid = "life-plan-add-event-form";
-    const addFields = eventFields(document);
+    const addFields = eventFields(document, isLocked);
     const addButton = node(document, "button", "イベントを追加");
     addButton.type = "submit";
     addForm.append(addFields.root, addButton);
@@ -314,7 +348,7 @@ export function createLifePlanRenderer(
       if (item.memo !== "") card.append(node(document, "p", item.memo));
       if (editingEventId === item.id) {
         const editForm = node(document, "form");
-        const editFields = eventFields(document, item);
+        const editFields = eventFields(document, isLocked, item);
         const save = node(document, "button", "変更を保存");
         save.type = "submit";
         const cancel = node(document, "button", "編集をキャンセル");

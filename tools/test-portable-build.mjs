@@ -410,10 +410,14 @@ async function addExpense(page, values) {
   const form = section.locator("form.expense-form").first();
   await form.getByLabel("費目カテゴリ").selectOption({ label: "生活費" });
   await form.getByLabel("用途").fill(values.purpose);
-  await form.getByLabel("1回あたり出費").fill(String(values.amount));
-  await form.getByLabel("周期値").fill(String(values.cycle));
+  await form
+    .getByLabel("1回あたり出費", { exact: true })
+    .fill(String(values.amount));
+  await form.getByLabel("周期値", { exact: true }).fill(String(values.cycle));
   await form.getByLabel("周期単位").selectOption(values.unit);
-  await form.getByLabel("周期内回数").fill(String(values.occurrences));
+  await form
+    .getByLabel("周期内回数", { exact: true })
+    .fill(String(values.occurrences));
   await form.getByLabel("費目範囲").selectOption(values.scope);
   await form.getByRole("button", { name: "費目を追加" }).click();
   await waitForWrites(page);
@@ -1432,6 +1436,282 @@ async function evaluateAfterWrites(page, action, args) {
   return result;
 }
 
+async function auditNumericInputs(page, seen) {
+  const result = await page.locator("main").evaluate((main) => {
+    const entries = [...main.querySelectorAll(".numeric-control")].map(
+      (group) => ({
+        key: group.dataset.numericKey,
+        instance: group.dataset.numericInstance,
+        mode: group.dataset.numericMode,
+        unit: group.querySelector(".numeric-control-row > span")?.textContent,
+        buttons: [...group.querySelectorAll("button")].map((button) => {
+          const { width, height } = button.getBoundingClientRect();
+          return { label: button.getAttribute("aria-label"), width, height };
+        }),
+      }),
+    );
+    const missing = [...main.querySelectorAll('input[type="number"]')]
+      .filter(
+        (field) =>
+          !field.closest(".numeric-control") &&
+          !field.readOnly &&
+          !(field.name === "loan" && field.closest(".repayment-view")),
+      )
+      .map((field) => field.labels?.[0]?.textContent ?? field.name);
+    return {
+      entries,
+      missing,
+      width: main.ownerDocument.documentElement.clientWidth,
+      scroll: main.ownerDocument.documentElement.scrollWidth,
+    };
+  });
+  assert.deepEqual(result.missing, []);
+  const identities = new Set();
+  for (const { key, instance, mode, unit, buttons } of result.entries) {
+    assert.ok(Object.hasOwn(numericFields, key), key);
+    assert.ok(instance);
+    assert.equal(mode, numericFields[key].save);
+    assert.ok(unit);
+    if (key !== "budget-expense-cycle")
+      assert.equal(unit, numericFields[key].unit);
+    assert.equal(buttons.length, 2);
+    for (const button of buttons) {
+      assert.ok(button.label?.includes(unit), key);
+      if (button.width > 0)
+        assert.ok(button.width >= 44 && button.height >= 44, key);
+    }
+    const id = JSON.stringify([key, instance]);
+    assert.ok(!identities.has(id), id);
+    identities.add(id);
+    seen.add(key);
+  }
+  assert.ok(
+    result.scroll <= result.width,
+    JSON.stringify([result.width, result.scroll]),
+  );
+}
+
+async function testRepaymentNumeric(page, seen) {
+  const open = page.getByRole("link", { name: "返済計画", exact: true });
+  await open.click();
+  const repayment = page.locator(".repayment-view");
+  const group = (key) =>
+    repayment.locator('[data-numeric-key="repayment-' + key + '"]');
+  const plus = (locator) => locator.locator('[data-numeric-direction="1"]');
+  const fill = async (locator, value) => {
+    const input = locator.locator("input");
+    await input.fill(value);
+    await input.press("Tab");
+  };
+  const before = await readRaw(page, storageKey);
+  await repayment.locator('input[name="cutoff"]').fill("2026-08-31");
+  await fill(group("cash"), "123457");
+  await plus(group("cash")).press("Enter");
+  assert.equal(await group("cash").locator("input").inputValue(), "123458");
+  await plus(group("cash")).press("Space");
+  assert.equal(await group("cash").locator("input").inputValue(), "123459");
+  for (const key of [
+    "income",
+    "living",
+    "nisa",
+    "ideco",
+    "regularBudget",
+    "extraBudget",
+  ])
+    await fill(group(key), "0");
+  const rate = group("rate");
+  await fill(rate, "2.35");
+  await plus(rate).click();
+  assert.equal(await rate.locator("input").inputValue(), "2.45");
+  await fill(group("principal"), "1000");
+  await fill(group("confirmed"), "0");
+  await fill(group("accrued"), "0");
+  await fill(group("monthly"), "0");
+  await fill(group("day"), "31");
+  await plus(group("day")).click();
+  assert.equal(await group("day").locator("input").inputValue(), "31");
+  await repayment.locator('input[name="first"]').fill("2026-09-30");
+  await repayment
+    .getByRole("button", { name: "月別の収支・予算上書きを追加" })
+    .click();
+  const override = group("income").last();
+  await repayment.locator('input[name="month"]').last().fill("2026-09");
+  await plus(override).click();
+  assert.equal(await override.locator("input").inputValue(), "");
+  await assertContains(override, "空欄");
+  await fill(override, "0");
+  await plus(override).click();
+  assert.equal(await override.locator("input").inputValue(), "1");
+  await group("income").first().locator("input").fill("5");
+  await override.locator("input").fill("0");
+  const run = repayment.getByRole("button", { name: "月別に試算する" });
+  await run.click();
+  await assertContains(repayment.locator(".repayment-results"), "123,459円");
+  await override.locator("input").fill("");
+  await run.click();
+  await assertContains(repayment.locator(".repayment-results"), "123,464円");
+  await repayment
+    .getByRole("button", { name: "基準案をコピーして比較案を作る" })
+    .click();
+  assert.equal(
+    await group("rate").last().locator("input").inputValue(),
+    "2.45",
+  );
+  await plus(group("rate").last()).click();
+  assert.deepEqual(
+    await group("rate")
+      .locator("input")
+      .evaluateAll((fields) => fields.map((input) => input.value)),
+    ["2.45", "2.55"],
+  );
+  for (const title of ["通常返済の月額上書き", "税引後賞与", "追加返済配分"])
+    await repayment
+      .getByRole("button", { name: title + "を追加", exact: true })
+      .first()
+      .click();
+  for (const width of [320, 360, 375, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await auditNumericInputs(page, seen);
+  }
+  const prior = await readRaw(page, storageKey);
+  assert.equal(prior, before, "repayment trial changed storage");
+  await repayment.getByRole("button", { name: "総合サマリーへ戻る" }).click();
+  await open.waitFor();
+  assert.equal(
+    await readRaw(page, storageKey),
+    before,
+    "leaving repayment changed storage",
+  );
+  console.log(
+    "TASK-055 repayment: empty/zero, interest, bounds, focus, comparison and file bytes passed",
+  );
+}
+
+async function testMonthEndNumericLedger(browser, url, observe) {
+  const context = await browser.newContext({ offline: true });
+  try {
+    const key = currentStateKey(url);
+    const createPage = async () => {
+      const p = await context.newPage();
+      await observe(p, url);
+      await p.goto(url + "#/overview");
+      return p;
+    };
+    const month = (p) => p.getByLabel("対象年月", { exact: true });
+    const cash = (p) => p.locator('[data-numeric-key="month-end-cash"]');
+    const amount = (p) => cash(p).locator("input");
+    const setAmount = async (p, value) => {
+      await amount(p).fill(value);
+      await amount(p).press("Tab");
+    };
+    const confirmCash = async (p) => {
+      const group = p.getByRole("group", { name: "現預金", exact: true });
+      await group.getByLabel("出所", { exact: true }).fill("合成月末記録");
+      await group.getByLabel("確認済み", { exact: true }).check();
+    };
+    const records = async (p) => {
+      const raw = await readRaw(p, key);
+      assert.ok(raw, "File ledger current path is missing");
+      return JSON.parse(JSON.parse(raw).state);
+    };
+    const a = await createPage();
+    await authorizePortable(a, "create");
+    await a.getByRole("link", { name: "設定", exact: true }).click();
+    await a
+      .getByRole("button", { name: "通知間隔を保存", exact: true })
+      .click();
+    await a
+      .getByText("バックアップ通知間隔を保存しました。", { exact: true })
+      .waitFor();
+    await a.getByRole("link", { name: "総合サマリ", exact: true }).click();
+    await month(a).fill("2024-02");
+    await setAmount(a, "997");
+    await confirmCash(a);
+    const before = await readRaw(a, key);
+    assert.ok(before, "fixture requires an explicitly saved starting state");
+    await cash(a)
+      .locator('[data-numeric-direction="1"]')
+      .click({ clickCount: 3 });
+    assert.equal(await amount(a).inputValue(), "1000");
+    assert.equal(
+      await a
+        .getByRole("group", { name: "現預金", exact: true })
+        .getByLabel("確認済み", { exact: true })
+        .isChecked(),
+      false,
+    );
+    assert.equal(
+      await readRaw(a, key),
+      before,
+      "stepping changed the committed ledger",
+    );
+    await confirmCash(a);
+    await a.getByRole("button", { name: "下書きを保存", exact: true }).click();
+    await a.getByText("保存済み下書きあり", { exact: true }).waitFor();
+    let state = await records(a);
+    assert.equal(state.monthEnds[0].draft.cash.yen, 1000);
+    assert.deepEqual(state.monthEnds[0].revisions, []);
+    const finance = (state) => ({
+      ...state,
+      monthEnds: undefined,
+      backup: undefined,
+    });
+    assert.deepEqual(
+      finance(state),
+      finance(JSON.parse(JSON.parse(before).state)),
+    );
+    await a.getByRole("button", { name: "初版を確定", exact: true }).click();
+    await a.getByText("有効版 Rev1", { exact: true }).waitFor();
+    const oldRev = (await records(a)).monthEnds[0].revisions[0];
+    const b = await createPage();
+    await month(b).fill("2024-02");
+    await b.getByText("有効版 Rev1", { exact: true }).waitFor();
+    await setAmount(b, "2000");
+    await setAmount(a, "1010");
+    await confirmCash(a);
+    await a.getByLabel("訂正理由", { exact: true }).fill("合成訂正");
+    await a.getByRole("button", { name: "訂正版を確定", exact: true }).click();
+    await a.getByText("有効版 Rev2", { exact: true }).waitFor();
+    const committed = await readRaw(a, key);
+    await b.getByRole("button", { name: "下書きを保存", exact: true }).click();
+    await b
+      .locator("#month-end-save-status")
+      .getByText(/別のタブ/u)
+      .waitFor();
+    assert.equal(
+      await readRaw(a, key),
+      committed,
+      "stale tab changed the ledger",
+    );
+    const oldMonthButton = await a
+      .getByRole("button", { name: "下書きを保存", exact: true })
+      .elementHandle();
+    try {
+      await month(a).fill("2024-03");
+      await oldMonthButton.evaluate((button) => button.click());
+      await a
+        .locator("#month-end-save-status")
+        .getByText(/対象年月が変わりました/u)
+        .waitFor();
+      assert.equal(
+        await readRaw(a, key),
+        committed,
+        "stale editor wrote to another month",
+      );
+    } finally {
+      await oldMonthButton.dispose();
+    }
+    state = await records(a);
+    assert.deepEqual(state.monthEnds[0].revisions[0], oldRev);
+    assert.equal(state.monthEnds[0].revisions.length, 2);
+    console.log(
+      "TASK-055 month-end numeric on TASK-057 ledger: no step writes, explicit draft and history, stale tab and month rejected",
+    );
+  } finally {
+    await context.close();
+  }
+}
+
 const temporaryDirectory = await mkdtemp(
   path.join(tmpdir(), "Personal Finance Planner ポータブル "),
 );
@@ -1486,6 +1766,7 @@ try {
     });
   };
   await observeRuntimePage(page);
+  const expandedKeys = new Set();
 
   await page.addInitScript(() => {
     const NativeDate = Date;
@@ -1518,6 +1799,7 @@ try {
 
   for (const [route, label] of routes) {
     await expectRoute(page, standaloneUrl, route, label);
+    await auditNumericInputs(page, expandedKeys);
     if (["payroll", "take-home", "budget", "investments"].includes(route)) {
       assert.ok(
         (await page.locator("main [data-area='input']").count()) > 0,
@@ -2620,13 +2902,43 @@ try {
     JSON.parse(exportedBytes).backup.lastExportedAt,
     "2026-08-13T03:00:00.000Z",
   );
-  await page.getByLabel("通知間隔（日）").fill("14");
-  await page.getByRole("button", { name: "通知間隔を保存" }).click();
+  await page.getByLabel("通知間隔（日）", { exact: true }).fill("14");
+
+  await page.evaluate(() => {
+    void globalThis.navigator.locks.request(
+      "personal-finance-planner:file-write:v1",
+      () =>
+        new Promise((resolve) => {
+          const root = globalThis.document.documentElement;
+          root.dataset.task055ReminderLocked = "yes";
+          root.addEventListener("task055-reminder-release", () => resolve(), {
+            once: true,
+          });
+        }),
+    );
+  });
+  const reminderLock = page.locator('html[data-task055-reminder-locked="yes"]');
+  await reminderLock.waitFor();
+  try {
+    await page.getByRole("button", { name: "通知間隔を保存" }).click();
+    const group = page.locator('[data-numeric-key="settings-backup-reminder"]');
+    await group.locator('[data-numeric-direction="1"]').click();
+    assert.equal(await group.locator("input").inputValue(), "14");
+    await assertContains(group, "保存中");
+  } finally {
+    await reminderLock.evaluate((root) =>
+      root.dispatchEvent(new globalThis.Event("task055-reminder-release")),
+    );
+  }
+
   await page
     .getByText("バックアップ通知間隔を保存しました。", { exact: true })
     .waitFor();
   await page.reload({ waitUntil: "load" });
-  assert.equal(await page.getByLabel("通知間隔（日）").inputValue(), "14");
+  assert.equal(
+    await page.getByLabel("通知間隔（日）", { exact: true }).inputValue(),
+    "14",
+  );
 
   const beforeInvalidImport = await evaluateAfterWrites(
     page,
@@ -2728,6 +3040,7 @@ try {
   await page
     .getByRole("heading", { name: "運用シナリオ（推奨値なし）" })
     .waitFor();
+  await auditNumericInputs(page, expandedKeys);
   await page.getByTestId("nisa-resident-confirmed").check();
   await waitForWrites(page);
   await page.getByRole("heading", { name: "試算状態: incomplete" }).waitFor();
@@ -2817,10 +3130,13 @@ try {
   const purchaseRow = page
     .locator(".inline-form")
     .filter({ has: page.getByRole("button", { name: "臨時拠出を削除" }) });
-  assert.equal(await purchaseRow.getByLabel("金額").inputValue(), "");
+  assert.equal(
+    await purchaseRow.getByLabel("金額", { exact: true }).inputValue(),
+    "",
+  );
   await page.getByRole("heading", { name: "試算状態: incomplete" }).waitFor();
-  await purchaseRow.getByLabel("金額").fill("1");
-  await purchaseRow.getByLabel("金額").press("Tab");
+  await purchaseRow.getByLabel("金額", { exact: true }).fill("1");
+  await purchaseRow.getByLabel("金額", { exact: true }).press("Tab");
   await waitForWrites(page);
   await page.getByRole("heading", { name: "試算状態: invalid" }).waitFor();
   await assertContains(page.getByTestId("nisa-issues"), "1円超過");
@@ -2838,12 +3154,17 @@ try {
   await page.reload({ waitUntil: "load" });
   await page.getByRole("heading", { name: "試算状態: invalid" }).waitFor();
   await assertContains(page.getByTestId("nisa-issues"), "1円超過");
+  await auditNumericInputs(page, expandedKeys);
   const reloadedPurchaseRow = page
     .locator(".inline-form")
     .filter({ has: page.getByRole("button", { name: "臨時拠出を削除" }) });
-  assert.equal(await reloadedPurchaseRow.getByLabel("金額").inputValue(), "1");
-  await reloadedPurchaseRow.getByLabel("金額").fill("2");
-  await reloadedPurchaseRow.getByLabel("金額").press("Tab");
+  assert.equal(
+    await reloadedPurchaseRow.getByLabel("金額", { exact: true }).inputValue(),
+    "1",
+  );
+  await reloadedPurchaseRow
+    .locator('[data-numeric-direction="1"]')
+    .press("Enter");
   await waitForWrites(page);
   await assertContains(page.getByTestId("nisa-issues"), "2円超過");
   await page.getByRole("button", { name: "臨時拠出を削除" }).click();
@@ -2871,6 +3192,7 @@ try {
   await waitForWrites(page);
   await page.getByTestId("ideco-create-member-self").click();
   await waitForWrites(page);
+  await auditNumericInputs(page, expandedKeys);
   const idecoCard = page.locator(".ideco-card");
   await idecoCard
     .getByTestId("ideco-participant-category")
@@ -2898,8 +3220,12 @@ try {
     await idecoCard.getByTestId(testId).press("Tab");
     await waitForWrites(page);
   }
-  await idecoCard.getByLabel("開始月直前までの本人拠出元本累計").fill("0");
-  await idecoCard.getByLabel("開始月直前までの本人拠出元本累計").press("Tab");
+  await idecoCard
+    .getByLabel("開始月直前までの本人拠出元本累計", { exact: true })
+    .fill("0");
+  await idecoCard
+    .getByLabel("開始月直前までの本人拠出元本累計", { exact: true })
+    .press("Tab");
   await waitForWrites(page);
   assert.equal(
     await idecoCard.getByTestId("ideco-monthly-contribution").inputValue(),
@@ -2914,7 +3240,89 @@ try {
   await idecoCard
     .getByRole("heading", { name: "iDeCo試算状態: complete" })
     .waitFor();
+
+  const idecoBeforeAudit = await evaluateAfterWrites(
+    page,
+    (key) => globalThis.portableStateBytes(key),
+    storageKey,
+  );
+  const idecoAgeSelect = idecoCard
+    .locator("label")
+    .filter({ hasText: "目標の指定方法" })
+    .locator("select");
+  await idecoAgeSelect.selectOption("receipt-age");
+  await waitForWrites(page);
+  await idecoCard
+    .getByRole("button", { name: "基準年のスナップショットを追加" })
+    .click();
+  await waitForWrites(page);
+  await auditNumericInputs(page, expandedKeys);
+  const ageControl = idecoCard.locator(
+    '[data-numeric-key="ideco-receipt-age"]',
+  );
+  const age = await ageControl.locator("input").inputValue();
+  await ageControl.locator('[data-numeric-direction="1"]').click();
+  await waitForWrites(page);
+  assert.equal(
+    await ageControl.locator("input").inputValue(),
+    String(Number(age) + 1),
+  );
+  const taxYearControl = idecoCard.locator(
+    '[data-numeric-key="ideco-tax-year"]',
+  );
+  const beforeRejectedYear = await readRaw(page, storageKey);
+  await taxYearControl.locator('[data-numeric-direction="1"]').click();
+  await waitForWrites(page);
+  assert.equal(await readRaw(page, storageKey), beforeRejectedYear);
+  assert.equal(
+    await page.locator(".app-shell + .numeric-sr-only").textContent(),
+    "",
+  );
+
+  await evaluateAfterWrites(
+    page,
+    (key) => {
+      const state = JSON.parse(globalThis.portableStateBytes(key));
+      for (const plans of [state.nisaPlans, state.idecoPlans]) {
+        const [plan] = plans;
+        plans.unshift({
+          ...plan,
+          id: "scenario-focus-test-" + plan.id,
+          active: false,
+        });
+      }
+      globalThis.seedPortableState(key, JSON.stringify(state));
+    },
+    storageKey,
+  );
+  await page.reload();
+  await auditNumericInputs(page, expandedKeys);
+  const returns = page.locator(
+    ".nisa-card [data-numeric-key='investment-return']",
+  );
+  assert.equal(await returns.count(), 2);
+  const secondPlus = returns.last().locator('[data-numeric-direction="1"]');
+  const focusKey = await secondPlus.getAttribute("data-numeric-focus");
+  await secondPlus.focus();
+  await secondPlus.press("Enter");
+  await waitForWrites(page);
+  assert.equal(
+    await page.evaluate(
+      () => globalThis.document.activeElement?.dataset.numericFocus,
+    ),
+    focusKey,
+  );
+  assert.equal(await returns.last().locator("input").inputValue(), "1");
+  assert.equal(await returns.first().locator("input").inputValue(), "1");
+
+  await evaluateAfterWrites(
+    page,
+    ({ key, bytes }) => globalThis.seedPortableState(key, bytes),
+    { key: storageKey, bytes: idecoBeforeAudit },
+  );
+  await page.reload();
   await idecoCard.getByTestId("ideco-monthly-contribution").fill("23001");
+
   await idecoCard.getByTestId("ideco-monthly-contribution").press("Tab");
   await waitForWrites(page);
   await idecoCard
@@ -3586,15 +3994,24 @@ try {
     "legacy",
   );
   assert.equal(
-    await page.getByLabel("本人の月間手取り").inputValue(),
+    await page.getByLabel("本人の月間手取り", { exact: true }).inputValue(),
     String(explicitUnlinkState.manualYen),
   );
 
-  await page.getByLabel("本人の月間手取り").fill("300000");
+  await page.getByLabel("本人の月間手取り", { exact: true }).fill("300000");
   await page.getByLabel("同棲モード").check();
   await waitForWrites(page);
-  await page.getByLabel("相手の月間手取り").fill("200000");
-  await page.getByLabel("本人の既定負担割合（%）").fill("60");
+  await page.getByLabel("相手の月間手取り", { exact: true }).fill("200000");
+
+  const globalShare = page.locator('[data-numeric-key="budget-global-share"]');
+  const shareInput = globalShare.locator("input");
+  await shareInput.fill("2.35");
+  await shareInput.press("Tab");
+  await globalShare.locator('[data-numeric-direction="1"]').click();
+  assert.equal(await shareInput.inputValue(), "2.35");
+  await assertContains(globalShare, "送信できる精度");
+
+  await page.getByLabel("本人の既定負担割合（%）", { exact: true }).fill("60");
   await page.getByRole("button", { name: "世帯設定を保存" }).click();
   await waitForWrites(page);
 
@@ -3672,12 +4089,15 @@ try {
     has: page.getByRole("heading", { name: "生活費", exact: true }),
   });
   await categoryCard.getByText("編集", { exact: true }).click();
+  await auditNumericInputs(page, expandedKeys);
   await waitForWrites(page);
   await categoryCard
     .getByLabel("生活費カテゴリ負担設定")
     .selectOption("custom");
   await waitForWrites(page);
-  await categoryCard.getByLabel("生活費カテゴリ本人割合（%）").fill("70");
+  await categoryCard
+    .getByLabel("生活費カテゴリ本人割合（%）", { exact: true })
+    .fill("70");
   await categoryCard
     .getByRole("button", { name: "カテゴリ編集を保存" })
     .click();
@@ -3688,10 +4108,11 @@ try {
     .locator("article.entity-card")
     .filter({ has: page.getByRole("heading", { name: "家賃", exact: true }) });
   await rentCard.getByText("編集", { exact: true }).click();
+  await auditNumericInputs(page, expandedKeys);
   await waitForWrites(page);
   await rentCard.getByLabel("費目負担設定").selectOption("custom");
   await waitForWrites(page);
-  await rentCard.getByLabel("費目本人割合（%）").fill("80");
+  await rentCard.getByLabel("費目本人割合（%）", { exact: true }).fill("80");
   await rentCard.getByRole("button", { name: "費目編集を保存" }).click();
   await waitForWrites(page);
   await assertContains(page.getByTestId("self-summary"), "負担額 88,772円");
@@ -3705,7 +4126,7 @@ try {
 
   await page.getByLabel("簡易集計").check();
   await waitForWrites(page);
-  await page.getByLabel("月間世帯生活費").fill("50000");
+  await page.getByLabel("月間世帯生活費", { exact: true }).fill("50000");
   await page.getByRole("button", { name: "簡易生活費を保存" }).click();
   await waitForWrites(page);
   await assertContains(page.getByTestId("household-expense"), "50,000円");
@@ -4017,8 +4438,10 @@ try {
       `Repayment entry and month-end amount fit: viewport=${width}px, document=${viewport.scrollWidth}px`,
     );
   }
+  await testRepaymentNumeric(page, expandedKeys);
   await page.setViewportSize({ width: 360, height: 800 });
   await page.getByRole("button", { name: "借入を追加", exact: true }).click();
+  await auditNumericInputs(page, expandedKeys);
   const addedLoan = page.getByRole("group", { name: /^借入 \[/u });
   for (const width of [360, 375]) {
     await page.setViewportSize({ width, height: 800 });
@@ -4150,8 +4573,8 @@ try {
   assert.equal(await legacyPartnerName.inputValue(), legacyLongName);
   await legacySelfName.fill(String.raw`本人\r\n旧版更新`);
   await legacyPartnerName.fill(`${legacyLongName}更新`);
-  await page.getByLabel("本人の月間手取り").fill("345678");
-  await page.getByLabel("本人の既定負担割合（%）").fill("64");
+  await page.getByLabel("本人の月間手取り", { exact: true }).fill("345678");
+  await page.getByLabel("本人の既定負担割合（%）", { exact: true }).fill("64");
   await page.getByLabel("同棲モード").uncheck();
   await waitForWrites(page);
   await page.getByRole("button", { name: "世帯設定を保存" }).click();
@@ -4340,13 +4763,18 @@ try {
     ),
     null,
   );
+  await auditNumericInputs(page, expandedKeys);
   const lifePlanSettings = page.getByTestId("life-plan-settings-form");
   await lifePlanSettings.getByLabel("手残り計算の基準日").fill("2026-08-13");
-  await lifePlanSettings.getByLabel("投影開始年（1月1日時点）").fill("2027");
   await lifePlanSettings
-    .getByLabel("開始年1月1日の現預金残高（円）")
+    .getByLabel("投影開始年（1月1日時点）", { exact: true })
+    .fill("2027");
+  await lifePlanSettings
+    .getByLabel("開始年1月1日の現預金残高（円）", { exact: true })
     .fill("10000");
-  await lifePlanSettings.getByLabel("投影年数（1～60年）").fill("3");
+  await lifePlanSettings
+    .getByLabel("投影年数（1～60年）", { exact: true })
+    .fill("3");
   await lifePlanSettings.getByRole("button", { name: "設定を保存" }).click();
   await waitForWrites(page);
 
@@ -4354,9 +4782,11 @@ try {
   await addLifeEvent.getByLabel("イベント名").fill("住宅購入");
   await addLifeEvent.getByLabel("種類").selectOption("expense");
   await waitForWrites(page);
-  await addLifeEvent.getByLabel("開始年").fill("2027");
-  await addLifeEvent.getByLabel("終了年").fill("2027");
-  await addLifeEvent.getByLabel("年間金額（円）").fill("900000000");
+  await addLifeEvent.getByLabel("開始年", { exact: true }).fill("2027");
+  await addLifeEvent.getByLabel("終了年", { exact: true }).fill("2027");
+  await addLifeEvent
+    .getByLabel("年間金額（円）", { exact: true })
+    .fill("900000000");
   await addLifeEvent.getByRole("button", { name: "イベントを追加" }).click();
   await waitForWrites(page);
 
@@ -4364,9 +4794,11 @@ try {
   await addLifeEvent.getByLabel("イベント名").fill("副収入");
   await addLifeEvent.getByLabel("種類").selectOption("income");
   await waitForWrites(page);
-  await addLifeEvent.getByLabel("開始年").fill("2028");
-  await addLifeEvent.getByLabel("終了年").fill("2029");
-  await addLifeEvent.getByLabel("年間金額（円）").fill("100000");
+  await addLifeEvent.getByLabel("開始年", { exact: true }).fill("2028");
+  await addLifeEvent.getByLabel("終了年", { exact: true }).fill("2029");
+  await addLifeEvent
+    .getByLabel("年間金額（円）", { exact: true })
+    .fill("100000");
   await addLifeEvent.getByRole("button", { name: "イベントを追加" }).click();
   await waitForWrites(page);
 
@@ -4593,6 +5025,18 @@ try {
     "BODY",
   );
 
+  const expandedDefinitionKeys = Object.keys(numericFields).filter(
+    (key) => !/^(payroll|take-home)-/u.test(key),
+  );
+  assert.deepEqual(
+    expandedDefinitionKeys.filter((key) => !expandedKeys.has(key)),
+    [],
+  );
+  console.log(
+    "TASK-055 numeric input DOM audit exercised " +
+      expandedKeys.size +
+      " definition keys",
+  );
   const evidence = await testFileHandoff(
     browser,
     temporaryDirectory,
@@ -4609,6 +5053,7 @@ try {
     evidence.legacyBytes,
   );
   await testWebAndPortableBoundary(browser, standaloneUrl, observeRuntimePage);
+  await testMonthEndNumericLedger(browser, standaloneUrl, observeRuntimePage);
   assert.deepEqual(consoleErrors, []);
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(unexpectedRequests, []);

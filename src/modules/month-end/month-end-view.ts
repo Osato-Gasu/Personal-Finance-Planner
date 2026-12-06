@@ -1,3 +1,4 @@
+import { numericField, type NumericKey } from "../../app/numeric-input";
 import type { Store } from "../../app/store";
 import {
   actualFields,
@@ -167,7 +168,12 @@ export function createMonthEndRenderer({
       }
       const editing = make("fieldset");
       editing.append(make("legend", active ? "訂正用の下書き" : "下書き"));
-      const field = (label: string, value: ActualValue): HTMLElement => {
+      const field = (
+        label: string,
+        value: ActualValue,
+        key: NumericKey,
+        debtId?: string,
+      ): HTMLElement => {
         const group = make("fieldset");
         group.append(make("legend", label));
         const amount = make("input");
@@ -180,14 +186,15 @@ export function createMonthEndRenderer({
         const confirmed = make("input");
         confirmed.type = "checkbox";
         confirmed.checked = value.confirmed;
-        amount.addEventListener("input", () => {
+        const editAmount = () => {
           value.yen = amount.validity.badInput
             ? NaN
             : amount.value === ""
               ? null
               : amount.valueAsNumber;
           value.confirmed = confirmed.checked = false;
-        });
+        };
+        amount.addEventListener("input", editAmount);
         source.addEventListener("input", () => {
           value.source = source.value;
           value.confirmed = confirmed.checked = false;
@@ -201,13 +208,35 @@ export function createMonthEndRenderer({
           ["確認済み", confirmed],
         ] as const) {
           const fieldLabel = make("label", name);
-          fieldLabel.append(control);
-          group.append(fieldLabel);
+          if (control === amount) {
+            group.append(
+              numericField(
+                {
+                  document,
+                  input: amount,
+                  key,
+                  instance: JSON.stringify([owner.id, editMonth, debtId]),
+                  label: label + "の金額",
+                  onLocalStep: editAmount,
+                  lockReason: () =>
+                    !editing.isConnected ||
+                    month !== editMonth ||
+                    store.getSaveGeneration() !== editGeneration
+                      ? "表示が更新されました。入力欄を開き直してください。"
+                      : undefined,
+                },
+                fieldLabel,
+              ),
+            );
+          } else {
+            fieldLabel.append(control);
+            group.append(fieldLabel);
+          }
         }
         return group;
       };
       for (const [key, label] of actualFields)
-        editing.append(field(label, values[key]));
+        editing.append(field(label, values[key], `month-end-${key}`));
       const loans = make("div");
       loans.className = "month-end-loans";
       const reuse = make("select");
@@ -248,7 +277,7 @@ export function createMonthEndRenderer({
           label.append(name);
           group.append(label);
           for (const [key, title] of debtFields)
-            group.append(field(title, debt[key]));
+            group.append(field(title, debt[key], `month-end-${key}`, debt.id));
           const remove = make("button", "この借入を下書きから外す");
           remove.addEventListener("click", () => {
             values.debts = values.debts.filter((item) => item.id !== debt.id);

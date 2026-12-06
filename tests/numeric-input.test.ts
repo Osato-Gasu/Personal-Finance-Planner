@@ -50,7 +50,13 @@ describe("TASK-054 numeric storage units", () => {
   it("assigns every item a storage contract, condition, unit and valid step", () => {
     for (const [key, spec] of Object.entries(numericFields)) {
       expect(spec.save).toBe(
-        key.startsWith("payroll-") ? "submit" : "immediate",
+        /^(payroll|budget|life|settings)-/u.test(key)
+          ? "submit"
+          : key.startsWith("month-end-")
+            ? "draft"
+            : key.startsWith("repayment-")
+              ? "simulation"
+              : "immediate",
       );
       expect(spec.unit.length).toBeGreaterThan(0);
       expect(spec.condition.length).toBeGreaterThan(0);
@@ -84,4 +90,40 @@ describe("TASK-054 numeric storage units", () => {
       storedNull: "blank",
     });
   });
+});
+
+describe("TASK-055 expanded numeric storage units", () => {
+  it.each([
+    ["budget-expense-amount", "123457", 1, 123458],
+    ["repayment-rate", "2.35", 1, 245],
+    ["repayment-rate", "2.45", -1, 235],
+    ["budget-expense-cycle", "24", 1, 25],
+    ["month-end-cash", "0", 1, 1],
+    ["repayment-regular-amount", "0", 1, 1],
+    ["investment-return", "-235", -1, -236],
+  ] as const)(
+    "%s steps %s in its existing unit",
+    (key, value, direction, expected) => {
+      expect(
+        readNumericStep(numericFields[key], value, undefined, direction),
+      ).toBe(expected);
+    },
+  );
+
+  it.each([
+    ["repayment-rate", "2.350", 1, /数値形式/u],
+    ["repayment-regular-amount", "", 1, /空欄/u],
+    ["repayment-day", "31", 1, /範囲外/u],
+    ["repayment-day", "1", -1, /範囲外/u],
+    ["settings-backup-reminder", "365", 1, /範囲外/u],
+    ["life-years", "60", 1, /範囲外/u],
+    ["investment-return", "-10000", -1, /範囲外/u],
+  ] as const)(
+    "%s rejects invalid activation on %s",
+    (key, value, direction, expected) => {
+      expect(
+        readNumericStep(numericFields[key], value, undefined, direction),
+      ).toMatch(expected);
+    },
+  );
 });
