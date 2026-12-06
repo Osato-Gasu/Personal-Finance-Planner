@@ -1,10 +1,19 @@
 ---
+schema: 1
 id: TASK-058
 title: "資産管理｜公開アダプターの端末固有参照を整理"
+kind: chore
 status: READY
+mode: standard
+risk: normal
+owner:
 branch: work/TASK-058
-base: 04f96ac5e5325246077d6a66e1d8db8313ebdd84
-device: false
+touches_paths: ["docs/ai/PROJECT_ADAPTER.psd1", "docs/ai/tasks/TASK-058.md"]
+verification: NOT_RUN
+runtime: NOT_REQUIRED
+ci: NOT_REQUESTED
+next_action: "運航側で本人の明示GOを確認し、既存の互換契約と対象項目の利用状況を照合する"
+shared:
 ---
 
 # TASK-058｜資産管理｜公開アダプターの端末固有参照を整理

@@ -10,7 +10,7 @@ owner:
 branch: work/TASK-055
 touches_paths: ["src/app/**","src/modules/**","tests/**","tools/test-portable-build.mjs","Personal-Finance-Planner.html","docs/ai/tasks/TASK-055.md"]
 verification: PASS
-runtime: NOT_RUN
+runtime: PENDING
 ci: NOT_REQUESTED
 next_action: "指定端末の可視 Edge で代表操作を確認し、本人試用・承認を得る"
 shared:
