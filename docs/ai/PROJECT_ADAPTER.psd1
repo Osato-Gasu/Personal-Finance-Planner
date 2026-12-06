@@ -6,7 +6,6 @@
         Tests              = 'tests'
         ProductDocs        = 'docs/product'
         RootLauncher       = 'Personal-Finance-Planner.html'
-        CanonicalLocalMain = 'C:\Users\satoshi-sugaya.dh\Development\personal\Personal-Finance-Planner'
         CompletionTool     = 'tools/complete-task-local.ps1'
     }
 
