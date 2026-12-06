@@ -72,3 +72,9 @@ shared:
 - 再レビュー候補 `8b761c6f94cf3e3977b39bd2ae3c469491c3d4ba` は CHANGES_REQUIRED（必須3件）。承認済みの DEV-03 支援枠1（Codex GPT-6.2 Sol／High）が差分のみを返し、実装担当が取り込んだ。支援は共有候補・インデックス・枝を変更していない。元の指摘と差分は専用証跡に保全。
 - 旧月末記録と同じ世代の異なる状態を正規化後に拒否し、引き継ぎ消費済みの場合は未登録の別パスの切替前実効JSONに旧共通データを混ぜない。元の生記録は保全できる。同時切替の実機試験は、隔離された永続プロファイル内で敗者の IDB 書込要求0件と、両タブを閉じて別文書を開いた後の全記録一致を確認する。
 - 取り込み・正式試験時の Project Main は `04f96ac5e5325246077d6a66e1d8db8313ebdd84`。共通の最新読取は `23e4fbfee388b6bc81ba3e2a8f48cf010f65a5db` の `AGENTS.md`・`RULES.md`、固定適用版は `0b6670756bfbd4c912e4430efc0592bb45a0dca1`。自力修正1回と支援枠1を使用。作業枝のローカル更新は同一候補の試験・独立レビュー合格後のみ。push・実データ移行・Main統合は未許可。
+
+### Governance CI の製品文書差分修正
+
+- PR #57 の run 47590057974、job 145894087004 の手順5は、候補 `2fff2e7831622b79dde9a3d469834125b89f7cc2` に含めた `docs/product/REQUIREMENTS.md` と `docs/product/ARCHITECTURE.md` が、`docs/ai/PRODUCT_IDENTITIES.yml` の固定バイトハッシュと一致せず失敗した。同じ隔離コピー・PowerShell 7・検証スクリプトで候補は同じ2件を再現し、基準 Main `04f96ac5e5325246077d6a66e1d8db8313ebdd84` は成功。最新 Main `9ef41462ed7a1ff3c32628863e6caaa66aa1bd6c` は2文書のハッシュが一致するが、別件の TASK-058 の frontmatter 形式で失敗。後者はこの作業枝の修正対象外。
+- 2文書だけを固定バイトに戻し、認められた `docs/product/FILE_STORAGE.md` に Windows 単一 HTML の保存契約であることを明示。起動案内と実装は保持。識別台帳、検証・CI、TASK-058、本番データは変更しない。実装・試験ランナー・単一 HTML は独立再レビュー PASS 済み候補とバイト同一であり、その判定と試験を製品差分に再利用する。
+- 失敗確認・修正時の Project Main は `9ef41462ed7a1ff3c32628863e6caaa66aa1bd6c`。共通の現行読取 `7bccc431df0691db31d8ccae06bbff612d8de99e` の `AGENTS.md`／`RULES.md` を照合。固定適用版 `0b6670756bfbd4c912e4430efc0592bb45a0dca1` と製品候補の修正枠は変更しない。
