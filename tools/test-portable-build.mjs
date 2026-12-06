@@ -1875,7 +1875,7 @@ try {
   await page.getByLabel("通知間隔（日）", { exact: true }).fill("14");
 
   await page.evaluate(() => {
-    void navigator.locks.request(
+    void globalThis.navigator.locks.request(
       "personal-finance-planner:file-write:v1",
       () =>
         new Promise((resolve) => {
