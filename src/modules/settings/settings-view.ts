@@ -243,6 +243,7 @@ export function createSettingsRenderer(
           input: interval,
           key: "settings-backup-reminder",
           instance: "backup",
+          isLocked: () => options.store.isWritePending(),
           label: "通知間隔",
         },
         intervalLabel,

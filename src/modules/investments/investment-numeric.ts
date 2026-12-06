@@ -1,25 +1,6 @@
 import { numericField, type NumericKey } from "../../app/numeric-input";
 import type { Store } from "../../app/store";
 
-const writes = new WeakMap<Store, number>();
-
-export function investmentWritePending(store: Store): boolean {
-  return (writes.get(store) ?? 0) > 0;
-}
-
-export async function trackInvestmentWrite(
-  store: Store,
-  operation: () => void,
-  immediate: boolean,
-): Promise<void> {
-  writes.set(store, (writes.get(store) ?? 0) + 1);
-  try {
-    await store.write(operation, false, store.getSaveGeneration(), immediate);
-  } finally {
-    writes.set(store, (writes.get(store) ?? 1) - 1);
-  }
-}
-
 export function investmentNumber(
   document: Document,
   store: Store,
@@ -54,7 +35,7 @@ export function investmentNumber(
       instance,
       label: name,
       announce,
-      isLocked: () => investmentWritePending(store),
+      isLocked: () => store.isWritePending(),
       lockReason: () =>
         !input.isConnected || generation !== store.getSaveGeneration()
           ? "表示が更新されました。入力欄を開き直してください。"

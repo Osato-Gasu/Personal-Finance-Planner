@@ -60,6 +60,7 @@ function labeledInput(
     numeric?: {
       key: NumericKey;
       instance: string;
+      isLocked: () => boolean;
       lockReason?: () => string | undefined;
     };
   },
@@ -153,6 +154,7 @@ function shareFields(
   selfShareBasisPoints: number | undefined,
   key: "budget-category-share" | "budget-expense-share",
   instance: string,
+  isLocked: () => boolean,
   inScope: () => boolean = () => true,
 ): {
   fragment: DocumentFragment;
@@ -175,6 +177,7 @@ function shareFields(
     numeric: {
       key,
       instance,
+      isLocked,
       lockReason: () =>
         select.select.value !== "custom" || !inScope()
           ? "個別負担が有効な場合だけ増減できます。"
@@ -206,6 +209,7 @@ export function createBudgetRenderer(options: {
     activeFilter: "all",
     sort: "purpose",
   };
+  const isLocked = () => options.store.isWritePending();
   const perform = (action: AppAction): void => {
     ui.error = null;
     void options.store.dispatchFromUi(action).catch((error: unknown) => {
@@ -443,7 +447,7 @@ export function createBudgetRenderer(options: {
     );
     const selfIncome = labeledInput(options.document, "本人の月間手取り", {
       name: "self-income",
-      numeric: { key: "budget-self-income", instance: selfTarget.id },
+      numeric: { key: "budget-self-income", instance: selfTarget.id, isLocked },
       type: "number",
       value: String(
         selfResolved.status === "selected"
@@ -487,7 +491,11 @@ export function createBudgetRenderer(options: {
     );
     const partnerIncome = labeledInput(options.document, "相手の月間手取り", {
       name: "partner-income",
-      numeric: { key: "budget-partner-income", instance: partnerTarget.id },
+      numeric: {
+        key: "budget-partner-income",
+        instance: partnerTarget.id,
+        isLocked,
+      },
       type: "number",
       value: String(
         partnerResolved.status === "selected"
@@ -504,7 +512,11 @@ export function createBudgetRenderer(options: {
       "本人の既定負担割合（%）",
       {
         name: "global-share",
-        numeric: { key: "budget-global-share", instance: "household" },
+        numeric: {
+          key: "budget-global-share",
+          instance: "household",
+          isLocked,
+        },
         type: "number",
         value: String(state.budget.globalSelfShareBasisPoints / 100),
         min: "0",
@@ -646,7 +658,11 @@ export function createBudgetRenderer(options: {
     simpleForm.className = "inline-form";
     const simple = labeledInput(options.document, "月間世帯生活費", {
       name: "simple-expense",
-      numeric: { key: "budget-simple-expense", instance: "household" },
+      numeric: {
+        key: "budget-simple-expense",
+        instance: "household",
+        isLocked,
+      },
       type: "number",
       value: String(state.budget.simpleMonthlyExpenseYen),
       min: "0",
@@ -691,6 +707,7 @@ export function createBudgetRenderer(options: {
       undefined,
       "budget-category-share",
       "new-category",
+      isLocked,
     );
     form.append(name.wrapper, description.wrapper, share.fragment);
     const add = node(options.document, "button", "カテゴリを追加");
@@ -810,6 +827,7 @@ export function createBudgetRenderer(options: {
       category.selfShareBasisPoints,
       "budget-category-share",
       category.id,
+      isLocked,
     );
     const save = node(options.document, "button", "カテゴリ編集を保存");
     save.type = "submit";
@@ -983,6 +1001,7 @@ export function createBudgetRenderer(options: {
       numeric: {
         key: "budget-expense-amount",
         instance: existing?.id ?? "new-expense",
+        isLocked,
       },
       type: "number",
       min: "1",
@@ -1014,6 +1033,7 @@ export function createBudgetRenderer(options: {
       numeric: {
         key: "budget-expense-occurrences",
         instance: existing?.id ?? "new-expense",
+        isLocked,
       },
       type: "number",
       value: "1",
@@ -1039,6 +1059,7 @@ export function createBudgetRenderer(options: {
       undefined,
       "budget-expense-share",
       existing?.id ?? "new-expense",
+      isLocked,
       () => scope.select.value === "shared",
     );
     const cycleControl = numericField(
@@ -1047,6 +1068,7 @@ export function createBudgetRenderer(options: {
         input: cycle.input,
         key: "budget-expense-cycle",
         instance: existing?.id ?? "new-expense",
+        isLocked,
         label: "周期値",
         unit: () => unit.select.selectedOptions[0]?.textContent ?? "周期単位",
         unitSource: unit.select,

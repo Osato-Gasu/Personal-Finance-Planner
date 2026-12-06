@@ -1873,7 +1873,34 @@ try {
     "2026-08-13T03:00:00.000Z",
   );
   await page.getByLabel("通知間隔（日）", { exact: true }).fill("14");
-  await page.getByRole("button", { name: "通知間隔を保存" }).click();
+
+  await page.evaluate(() => {
+    void navigator.locks.request(
+      "personal-finance-planner:file-write:v1",
+      () =>
+        new Promise((resolve) => {
+          const root = globalThis.document.documentElement;
+          root.dataset.task055ReminderLocked = "yes";
+          root.addEventListener("task055-reminder-release", () => resolve(), {
+            once: true,
+          });
+        }),
+    );
+  });
+  const reminderLock = page.locator('html[data-task055-reminder-locked="yes"]');
+  await reminderLock.waitFor();
+  try {
+    await page.getByRole("button", { name: "通知間隔を保存" }).click();
+    const group = page.locator('[data-numeric-key="settings-backup-reminder"]');
+    await group.locator('[data-numeric-direction="1"]').click();
+    assert.equal(await group.locator("input").inputValue(), "14");
+    await assertContains(group, "保存中");
+  } finally {
+    await reminderLock.evaluate((root) =>
+      root.dispatchEvent(new globalThis.Event("task055-reminder-release")),
+    );
+  }
+
   await page
     .getByText("バックアップ通知間隔を保存しました。", { exact: true })
     .waitFor();
@@ -2221,6 +2248,43 @@ try {
     await page.locator(".app-shell + .numeric-sr-only").textContent(),
     "",
   );
+
+  await evaluateAfterWrites(
+    page,
+    (key) => {
+      const state = JSON.parse(globalThis.portableStateBytes(key));
+      for (const plans of [state.nisaPlans, state.idecoPlans]) {
+        const [plan] = plans;
+        plans.unshift({
+          ...plan,
+          id: "scenario-focus-test-" + plan.id,
+          active: false,
+        });
+      }
+      globalThis.seedPortableState(key, JSON.stringify(state));
+    },
+    storageKey,
+  );
+  await page.reload();
+  await auditNumericInputs(page, expandedKeys);
+  const returns = page.locator(
+    ".nisa-card [data-numeric-key='investment-return']",
+  );
+  assert.equal(await returns.count(), 2);
+  const secondPlus = returns.last().locator('[data-numeric-direction="1"]');
+  const focusKey = await secondPlus.getAttribute("data-numeric-focus");
+  await secondPlus.focus();
+  await secondPlus.press("Enter");
+  await waitForWrites(page);
+  assert.equal(
+    await page.evaluate(
+      () => globalThis.document.activeElement?.dataset.numericFocus,
+    ),
+    focusKey,
+  );
+  assert.equal(await returns.last().locator("input").inputValue(), "1");
+  assert.equal(await returns.first().locator("input").inputValue(), "1");
+
   await evaluateAfterWrites(
     page,
     ({ key, bytes }) => globalThis.seedPortableState(key, bytes),
@@ -2906,6 +2970,15 @@ try {
   await page.getByLabel("同棲モード").check();
   await waitForWrites(page);
   await page.getByLabel("相手の月間手取り", { exact: true }).fill("200000");
+
+  const globalShare = page.locator('[data-numeric-key="budget-global-share"]');
+  const shareInput = globalShare.locator("input");
+  await shareInput.fill("2.35");
+  await shareInput.press("Tab");
+  await globalShare.locator('[data-numeric-direction="1"]').click();
+  assert.equal(await shareInput.inputValue(), "2.35");
+  await assertContains(globalShare, "送信できる精度");
+
   await page.getByLabel("本人の既定負担割合（%）", { exact: true }).fill("60");
   await page.getByRole("button", { name: "世帯設定を保存" }).click();
   await waitForWrites(page);

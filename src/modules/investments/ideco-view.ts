@@ -1,9 +1,5 @@
 import type { NumericKey } from "../../app/numeric-input";
-import {
-  investmentNumber,
-  investmentWritePending,
-  trackInvestmentWrite,
-} from "./investment-numeric";
+import { investmentNumber } from "./investment-numeric";
 import type { Store } from "../../app/store";
 import {
   calculateIdecoPlan,
@@ -145,21 +141,22 @@ export function createIdecoRenderer(
     operation: () => void,
     immediate = false,
   ): Promise<boolean> => {
-    if (immediate && investmentWritePending(store))
-      return Promise.resolve(false);
-    return trackInvestmentWrite(store, operation, immediate).then(
-      () => {
-        lastError = null;
-        options.requestRender();
-        return true;
-      },
-      (error: unknown) => {
-        lastError =
-          error instanceof Error ? error.message : "保存できませんでした";
-        options.requestRender();
-        return false;
-      },
-    );
+    if (immediate && store.isWritePending()) return Promise.resolve(false);
+    return store
+      .write(operation, false, store.getSaveGeneration(), immediate)
+      .then(
+        () => {
+          lastError = null;
+          options.requestRender();
+          return true;
+        },
+        (error: unknown) => {
+          lastError =
+            error instanceof Error ? error.message : "保存できませんでした";
+          options.requestRender();
+          return false;
+        },
+      );
   };
   const dispatch = (
     action: Parameters<Store["dispatch"]>[0],
@@ -755,7 +752,7 @@ export function createIdecoRenderer(
         scenarioSection.append(
           nullableNumber(
             "investment-return",
-            JSON.stringify(["ideco", selectedScenario.id]),
+            JSON.stringify(["ideco", plan.id, selectedScenario.id]),
             "年率（basis points）",
             selectedScenario.annualReturnBasisPoints,
             (value, immediate) =>
@@ -769,7 +766,7 @@ export function createIdecoRenderer(
           ),
           nullableNumber(
             "investment-fee",
-            JSON.stringify(["ideco", selectedScenario.id]),
+            JSON.stringify(["ideco", plan.id, selectedScenario.id]),
             "運用商品の年間比率費用（basis points）",
             selectedScenario.annualFeeBasisPoints,
             (value, immediate) =>
@@ -783,7 +780,7 @@ export function createIdecoRenderer(
           ),
           nullableNumber(
             "investment-inflation",
-            JSON.stringify(["ideco", selectedScenario.id]),
+            JSON.stringify(["ideco", plan.id, selectedScenario.id]),
             "年間インフレ率（basis points）",
             selectedScenario.annualInflationBasisPoints,
             (value, immediate) =>

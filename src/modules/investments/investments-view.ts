@@ -1,9 +1,5 @@
 import type { NumericKey } from "../../app/numeric-input";
-import {
-  investmentNumber,
-  investmentWritePending,
-  trackInvestmentWrite,
-} from "./investment-numeric";
+import { investmentNumber } from "./investment-numeric";
 import type { Store } from "../../app/store";
 import {
   calculateNisaPlan,
@@ -158,21 +154,22 @@ export function createInvestmentsRenderer(
     operation: () => void,
     immediate = false,
   ): Promise<boolean> => {
-    if (immediate && investmentWritePending(store))
-      return Promise.resolve(false);
-    return trackInvestmentWrite(store, operation, immediate).then(
-      () => {
-        lastError = null;
-        options.requestRender();
-        return true;
-      },
-      (error: unknown) => {
-        lastError =
-          error instanceof Error ? error.message : "保存できませんでした";
-        options.requestRender();
-        return false;
-      },
-    );
+    if (immediate && store.isWritePending()) return Promise.resolve(false);
+    return store
+      .write(operation, false, store.getSaveGeneration(), immediate)
+      .then(
+        () => {
+          lastError = null;
+          options.requestRender();
+          return true;
+        },
+        (error: unknown) => {
+          lastError =
+            error instanceof Error ? error.message : "保存できませんでした";
+          options.requestRender();
+          return false;
+        },
+      );
   };
   const dispatch = (
     action: Parameters<Store["dispatch"]>[0],
@@ -737,7 +734,7 @@ export function createInvestmentsRenderer(
           scenarioForm.append(
             numberField(
               "investment-return",
-              JSON.stringify(["nisa", selected.id]),
+              JSON.stringify(["nisa", plan.id, selected.id]),
               "年率（basis points、-10000以上）",
               selected.annualReturnBasisPoints,
               (value, immediate) =>
@@ -753,7 +750,7 @@ export function createInvestmentsRenderer(
             ),
             numberField(
               "investment-fee",
-              JSON.stringify(["nisa", selected.id]),
+              JSON.stringify(["nisa", plan.id, selected.id]),
               "年間費用率（basis points）",
               selected.annualFeeBasisPoints,
               (value, immediate) =>
@@ -769,7 +766,7 @@ export function createInvestmentsRenderer(
             ),
             numberField(
               "investment-inflation",
-              JSON.stringify(["nisa", selected.id]),
+              JSON.stringify(["nisa", plan.id, selected.id]),
               "年間インフレ率（basis points）",
               selected.annualInflationBasisPoints,
               (value, immediate) =>

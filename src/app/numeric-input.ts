@@ -625,6 +625,12 @@ export function numericControl(options: Options) {
     if (options.inherited)
       return "継承値は増減できません。値を入力してください。";
     if (input.validity.badInput) return "有効な数値を入力してください。";
+    if (
+      options.preserveInputConstraints &&
+      model.save === "submit" &&
+      input.validity.stepMismatch
+    )
+      return "この欄で送信できる精度の数値を入力してください。";
     return undefined;
   }
   for (const direction of [-1, 1]) {

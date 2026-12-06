@@ -21,6 +21,7 @@ export class Store {
   readonly #listeners = new Set<StoreListener>();
   #state: Readonly<AppState>;
   #generation = 0;
+  #pendingWrites = 0;
 
   readonly #now: () => string;
 
@@ -44,6 +45,10 @@ export class Store {
     return this.#generation;
   }
 
+  isWritePending(): boolean {
+    return this.#pendingWrites !== 0;
+  }
+
   async write<T>(
     operation: () => T,
     useLatest = false,
@@ -57,7 +62,14 @@ export class Store {
         );
       return operation();
     };
-    return this.writeGate ? this.writeGate(guarded, immediate) : guarded();
+    this.#pendingWrites += 1;
+    try {
+      return this.writeGate
+        ? await this.writeGate(guarded, immediate)
+        : guarded();
+    } finally {
+      this.#pendingWrites -= 1;
+    }
   }
 
   dispatchFromUi(
