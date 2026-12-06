@@ -3,16 +3,16 @@ schema: 1
 id: TASK-055
 title: 数値入力UIを残りの画面へ展開
 kind: feature
-status: READY
+status: REVIEW
 mode: strict
 risk: high
 owner:
 branch: work/TASK-055
 touches_paths: ["src/app/**","src/modules/**","tests/**","tools/test-portable-build.mjs","Personal-Finance-Planner.html","docs/ai/tasks/TASK-055.md"]
-verification: NOT_RUN
+verification: PASS
 runtime: NOT_RUN
 ci: NOT_REQUESTED
-next_action: "TASK-054完了後、本人の明示GOを運航側が確認して着手"
+next_action: "指定端末の可視 Edge で代表操作を確認し、本人試用・承認を得る"
 shared:
 ---
 
@@ -61,3 +61,12 @@ shared:
 | 設定 | settings-backup-reminder | 全体設定 | submit |
 
 除外IDは `numericExclusions` に置く。専用日付・年月、選択肢の識別値、返済の借入先番号、読み取り専用の計算・履歴・比較結果、メモ・用途・出所・理由等の自由記述、真偽値とファイル選択は数量入力ではない。手取り・給与は TASK-054 の各定義を保持する。家計のシナリオ関連の数値は概要のライフプランおよび投資の運用シナリオにあり、家計に独立した数値フォームはない。
+
+## 実装候補と判定
+
+- 第1候補 `392935ea6966c1deb36a9f06e316127568ef0b29`｜実装担当：T3 Code / Codex｜DEV-04 **CHANGES_REQUIRED**（必須3件）｜自力修正1回を使用。複数計画に表示される運用シナリオの識別・フォーカス、家計の割合欄のネイティブ精度違反、submit フォームの保存中の増減を修正した。
+- 修正候補 `eafd23de4a4d30507f62872bfae056f53a905caa`｜実装担当：同上｜自動試験 PASS、DEV-04 **APPROVED**（GPT-6.2 Astra／Medium、読み取り専用 Codex CLI、必須残0件）｜支援枠5枠未使用。次は指定端末の可視 Edge と本人試用。
+- `eafd23de4a4d30507f62872bfae056f53a905caa` の型・lint・整形・ビルド・launcher 鮮度・基準からの差分検査と、標準 Edge 158.0.4370.45 の隔離 headless `file://` portable 全体 PASS。新規全定義を含む76定義を実 DOM と照合。320／360／375／1280px、返済の空欄継承と明示0の別、金融データ無変更、JSON 復元・取消・拒否、二タブ、給与の整数分、通信0を確認した。
+- Vitest 全31ファイル662件・個別6ファイル251件、月末実績の隔離 Edge（`file://` を含む）とオフラインのタッチ・投資人物分離・保存排他は 候補 `6442cfafd4fdf63a299d0280c804d47916c273da` で PASS。後続差分は portable 試験内のブラウザー変数の修飾だけで製品・HTML・当該試験に差分がない。月末の連打・明示保存前に金融データ／履歴の書込みがないことと、古い編集・別月・他タブの保護を確認した。
+- 単一 HTML SHA-256 `e2cd573b9a4c1928e1de929d7e02ab3462eb696113593713a0b8e3efc7eeb48d`。証拠は専用非公開領域の `evidence/verification-status.txt`、`static.log`、`vitest.log`、`focused.log`、`portable.log`、`month-end.log`、`touch-investment.log`、`independent-review-2.txt`。試験・レビューの前に共通現行 `7bccc431df0691db31d8ccae06bbff612d8de99e` の `AGENTS.md`・`RULES.md` を再照合。
+- 本コミットは判定記録のみで、製品・試験・HTML はレビュー済み候補と同一。指定端末での可視 Edge の代表操作、本人試用と承認は未実施。push、CI、Main 統合、公開は行っていない。
