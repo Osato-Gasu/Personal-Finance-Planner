@@ -3,7 +3,7 @@ schema: 1
 id: TASK-054
 title: 数値入力の共通部品と手取り・給与への導入
 kind: feature
-status: REVIEW
+status: DONE
 mode: strict
 risk: high
 owner:
@@ -12,7 +12,7 @@ touches_paths: ["src/app/**","src/modules/take-home/**","src/modules/payroll/**"
 verification: PASS
 runtime: PASS
 ci: FAIL
-next_action: "統合後の本人試用で手取りの給与連携保存を確認し、別セッションの Main 配置・起動確認と照合して完了を記録する"
+next_action: なし
 shared:
 ---
 
@@ -68,3 +68,10 @@ shared:
 - `ci: FAIL` は記録修正候補 `137852695f6bf1509a3919337c7d91c3e6fa648f` の [Governance CI run 47550425606](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/47550425606) の結果。本人決定により既存の二タブ引き継ぎ競合だけを TASK-054 の合格判定から切り分けた。CI 全体を PASS にはしない。
 - 統合前に、固定適用版 `0b6670756bfbd4c912e4430efc0592bb45a0dca1` と最新読取版 `23e4fbfee388b6bc81ba3e2a8f48cf010f65a5db` の `AGENTS.md`・`RULES.md` を照合。固定の仕様・受入条件・レビュー条件は変更していない。
 - GitHub の Main 統合は済み。デスクトップ2台の Main 配置・起動確認は別セッション、残る手取りの確認は統合後の本人試用が担当。本番確認済み・DONE にはせず REVIEW とする。
+
+## 本人試用と完了承認（2026-12-06）
+
+- 2026-12-06 13:13 JST、本人の完了承認をむぎ経由で受領。統合後の本人試用を含む完了条件は、この承認をもって充足とし、TASK-054 を DONE とする。
+- 本人の完了承認をもって、単位表示、ステッパーの操作と31分・61分の保持、変換できない入力を保存できないこと、保存中の操作無効と失敗時の表示、手取り画面での給与連携の保存を確認済みとして記録する。
+- [統合記録 PR #56](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/56) の試験・実機・統合記録を引き継ぐ。既存の二タブ引き継ぎ競合の扱いと CI の失敗記録は変更しない。この更新は完了記録のみで、製品コードや配布 HTML は変更しない。
+- 完了記録時に、固定適用版 `0b6670756bfbd4c912e4430efc0592bb45a0dca1` と最新読取版 `a728f7a8d79e56b4da9ef2cab3ce517d083f43d4` の `AGENTS.md`・`RULES.md` を照合した。
