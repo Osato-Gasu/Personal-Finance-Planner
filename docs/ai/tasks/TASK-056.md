@@ -3,16 +3,16 @@ schema: 1
 id: TASK-056
 title: 数値の刻み幅設定と起動経路別の保存
 kind: feature
-status: ACTIVE
+status: BLOCKED
 mode: strict
 risk: high
 owner:
 branch: work/TASK-056-r8
 touches_paths: ["src/app/**","src/modules/settings/**","docs/product/FILE_STORAGE.md","tests/**","tools/test-portable-build.mjs","Personal-Finance-Planner.html","docs/ai/tasks/TASK-056.md"]
-verification: NOT_RUN
+verification: FAIL
 runtime: PENDING
 ci: NOT_REQUESTED
-next_action: "再開承認済み。R8の後継候補を実装・検証する"
+next_action: "独立レビューの製品不具合とR8の正式原票不足を運航・設計へ返す。承認後の次候補は支援第1段から"
 shared:
 ---
 
@@ -164,3 +164,9 @@ shared:
 - 後継は同じ候補列、最新Mainからの別枝 `work/TASK-056-r8` と専用作業木。旧枝・旧候補・正規Main・実データには触れない。実装、隔離試験、必須の読取り専用独立レビューが許可範囲。push と Main 統合の許可は別。前者は実施対象候補・許可の照合後のみ、後者は別GO待ち。専用作業資源は統合・確認と証拠保全後に撤収する。
 - 着手前実証は1回で合格。指定ノートPCの標準Edge 158.0.4370.45、隔離合成永続プロファイル、照合済みMainの単一HTMLの異なるfile:パス。既存の通常編集入口を両方で確認後、試験側の専用DBでA→B・B→Aの読書き、別レコード維持、Edge完全再起動保持、別プロファイル非共有を確認。これは保存方式の実施可否の証拠で、候補の正式試験ではない。旧TASK専用証跡の `evidence/r8-preflight/result.log` を保全。
 - 予約する刻み専用DBは `personal-finance-planner:ui-step`、スキーマ版1、ストア `steps`。独立実装レビューは必須。対象は経路キー、確定／中断／未確認、他ストア不変、同一候補SHAの正式試験証拠。実機の安全原票・回数・帰属条件、観測付きと無注入の区別は上記R8と補足を固定計画とし省略しない。
+## 後継候補の判定と停止
+- 後継候補 `500ca39d051fe558d0217010b6727c191754d798`（同じ候補列の自力修正1回目）｜初回実装担当｜自動試験33ファイル683件・型・lint・整形・ビルド・launcher鮮度・差分・ガバナンス、および標準Edgeの既存回帰に合格。配布HTML SHA-256 `a5dc53584e87061c78583355dad37e03f9877eb9d4d48f68e8616de0d038e22c`。自力修正1消化／残り0、支援0消化／残り5。次の製品修正は許可範囲でDEV-03支援第1段。
+- 指定端末の隔離標準Edge 158.0.4370.45で4タブ競合6、無注入対照2、因果対照12、同一キー実同時3の全23試行の試験器上の検査は合格。記録された範囲で経路別の設定、再読込・再起動後の値、家計DB・旧キー・金融JSONの非干渉を確認。正式R8は下記の原票不足があるため未確認とし、runtimeをPASSにしない。旧候補の正式FAILとは別判定。
+- DEV-04：読み取り専用・一時セッションのCodex CLI、GPT-6.2 Astra／Medium。判定は要修正（必須5、任意0）。製品側2件は、(1) 別タブが解除した後に同じ項目を解除すると古い実効刻みが残る、(2) 未確定の刻み入力が親の金融フォームの保存を妨げる。証拠側3件は、(3) Web・UI・障害対照の安全原票不足、(4) B経路の通常起動と運航記録の対応不足、(5) Edge正常終了を強制終了と区別できる原票不足。
+- 証跡は後継専用領域の `checks-500ca39.log`、`portable-500ca39.log`、`r8-formal-500ca39/`。正式試験器のログ `runtime.log` SHA-256 `7026da23c7ffa8f5bdaa8c1dbcf49c913cde1d72acc63cf1137657822f1c9512`。独立レビュー原票 `review-500ca39.txt` SHA-256 `4ecc83e11f082c86c36929005c741dbc815ae6e2d1e731d82a7fc220eda6d8e3`。読み取りの現行共通版は試験・レビュー前も `8231fb630977cd690b2fe008250f65a063e65f5a`。
+- R8の共通判定2・4に従い、原票不足を別試行の成功や自動試験で代用せず差し戻す。後継候補と原票は保全。以後は製品修正2件と必須原票3件を同じ後続候補で扱う。支援呼出し、プッシュ、PR、CI、Main統合、本人試用は未実施。
