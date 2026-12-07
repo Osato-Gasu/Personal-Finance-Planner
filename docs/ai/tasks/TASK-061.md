@@ -3,7 +3,7 @@ schema: 1
 id: TASK-061
 title: "資産管理｜ポータブル試験の44px判定を安定させる"
 kind: chore
-status: REVIEW
+status: DONE
 mode: strict
 risk: high
 owner:
@@ -12,7 +12,7 @@ touches_paths: ["tools/test-portable-build.mjs", "tools/portable-hit-area-proof.
 verification: PASS
 runtime: PASS
 ci: NOT_REQUESTED
-next_action: "資格確認・独立再レビュー合格。作業枝のPRを運航に返却し、統合判断とTASK-060正式再実行は後工程"
+next_action: "完了（2026-12-08、Main統合済み。TASK-060の正式再確認は運航側で合格済み）"
 shared:
 ---
 
@@ -69,3 +69,11 @@ Astra／Mediumが固定 R2 `7b0c1fb00c397bdb7ff9d2fd66c2d0b62216004f` を独立�
 - 同じ固定060 HTMLとWindows Edge隔離環境の無改変ランで、旧試験器は320pxの44px判定で停止し、給与件数は未到達。新試験器は全4幅・給与結果3件・既定の後続ケース・実測43.5px負例・実入力ハッシュ照合を通過して終了コード0。基準HTMLは先行の無改変ランで全体合格、専用23件も合格。061の資格確認であり、060の正式再実行ではない。合格原票は `evidence/c3-portable-main.log` と `evidence/followup-B1-exact.log`（後者のSHA-256 `ac19c8085f2241e952c781e1b193ebaac2ed087567fa378ad02769731050245f`）。B1のログ内SHA欄は未記録のため、比較と専用試験で使用した試験器の3ファイルを候補のGit blobと別途照合した。
 - IndexedDBの読込完了通知だけを遅らせた診断では、新旧試験器とMain基準HTMLで「再読込直後0件、描画後3件」を再現し、保存内容はバイト単位で一致。既定試験が描画より先に件数を数え得る、基線にもある待ち条件の弱さであり、44px是正・060候補固有の現象や保存消失としては扱わない。先行0件回は同時計測がなく、当時の内部状態までは遡及判定しない。診断は資格合格に算入せず、既定の待ち・期待値は変更しない。切り分け原票 `evidence/followup-findings.txt`（SHA-256 `e92f737fbc975e0882fe48845d64dcd817eec95b386ff46b3821163295473874`）。
 - `3d7317933e7b4839da318d29b7783615dc0841f3`｜後任担当｜独立実装再レビュー（別Codex CLI、GPT-6.2 Astra／Medium、読み取り専用、`--ephemeral`）は合格、必須0・任意0。前回の必須1件は無改変ランの完走で解消。差分・実測・固定R2・切り分け結果を照合済み。レビュー原票 `evidence/finalization-review-result.txt`（SHA-256 `6199f7b9b6dfc91dae19fa6e9cccadf211e19876b2fabe7c53c12dccea46ffd0`）。試験・レビューの判定対象SHAはこの候補のまま。PRの先端はTASK記録のみを加え、候補の試験器・製品・固定契約を変更しない。次はPRを運航へ返却する。
+
+## 統合・完了記録（2026-12-08）
+
+- 2026-12-08 00:36 JST、本人が「Main 統合まで進めて」と指示（運航経由）。TASK-060の正式再確認（条件1〜3・44px判定を含む）は運航側で合格済みの報告があり、TASK-060のMain統合が完了。このTASKの是正対象は道具側3ファイルのみで、製品・固定契約・旧原票は不変のまま統合する。統合・記録担当は T3 Code 上の統合セッション（GLM-5.3-Flash、PCN-HN2402 の正規clone・このPCの認証）。PR #69 先端と候補 `3d7317933e7b4839da318d29b7783615dc0841f3` の差分は TASK 記録のみのまま統合。
+- 統合直前の再確認: 共通規定の最新読取は ai-dev-workflow main `79e2878ca74b3a555bcfcf2167eba7cee79b6b03` の AGENTS.md・RULES.md（適用版と同一・変更なし）。TASK-060統合後のMain `b2e276c096ceb20b981dbd73683a43fff10aa8ec` に対し PR #69 は open・CLEAN・head `10fa9ae9d1c348e0a7ccc67acc87962908843214`、競合なし。
+- [PR #69](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/69) を通常マージ（マージコミット `27a2ca5fdc8618d36c773d55fb01d428e040eb73`、2026-12-07 15:44:16 UTC）。統合後 main の tools 3ファイル（`test-portable-build.mjs`・`portable-hit-area-proof.mjs`・`portable-hit-area-proof.test.mjs`）は候補 `3d731793` と blob 一致。
+- 統合後 main（`27a2ca5…`）で merge_check 全項目を実行し PASS: `npm run typecheck`・`npm run lint`・`npm run format:check`・`npm test`（35ファイル719件・061の専用試験を含む）・`npm run verify:launcher`（PASS）・`git diff --check 2449b90 27a2ca5`（出力なし）。`npm run test:portable` の実行は本セッションでは行わず、TASK-060の正式再確認（運航側・合格済み報告）をその根拠とする。
+- 完了記録はこのファイルの追記のみ。試験器・既存の試験ケース・44px判定・既定の待ち・期待値・CI設定は不変。TASK-059・TASK-060の記録と候補履歴は変更しない。
