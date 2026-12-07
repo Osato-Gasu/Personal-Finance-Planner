@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
-import { numericFields } from "../src/app/numeric-input.ts";
+import { numericFields } from "../src/app/numeric-definitions.ts";
 
 const projectRoot = path.resolve(import.meta.dirname, "..");
 const builtHtml = path.join(projectRoot, "Personal-Finance-Planner.html");
@@ -1712,6 +1712,942 @@ async function testMonthEndNumericLedger(browser, url, observe) {
   }
 }
 
+const r8Db = "personal-finance-planner:ui-step";
+const r8Store = "steps";
+const r8OldKey = "personal-finance-planner:ui-step:v1";
+const r8X = "payroll-base";
+const r8Y = "payroll-allowance";
+const r8Spare = "payroll-annual-bonus";
+const r8Saved = "刻み幅を保存しました。";
+
+function watchR8Native({ name, store }) {
+  const events = [];
+  globalThis.r8Events = events;
+  let next = 0;
+  let operation = null;
+  const ids = new WeakMap();
+  const txns = new WeakMap();
+  const safe = (record) => {
+    try {
+      events.push({ ...record, at: globalThis.performance.now() });
+    } catch {
+      /* Observation is optional to the product. */
+    }
+  };
+  globalThis.document.addEventListener(
+    "click",
+    (event) => {
+      try {
+        const button = event.target.closest("button");
+        if (
+          button?.textContent === "刻み幅を確定" ||
+          button?.textContent === "項目設定を解除（既定に戻す）"
+        ) {
+          const key = button.closest("[data-step-item]").dataset.stepItem;
+          operation = ++next;
+          safe({
+            type: "input",
+            operation,
+            key,
+            reset: button.textContent !== "刻み幅を確定",
+          });
+        }
+      } catch {
+        /* No interference with dispatch. */
+      }
+    },
+    { capture: true, passive: true },
+  );
+  const open = globalThis.IDBFactory.prototype.open;
+  globalThis.IDBFactory.prototype.open = function (...args) {
+    const q = Reflect.apply(open, this, args);
+    if (args[0] === name) {
+      try {
+        const id = ++next;
+        safe({ type: "open", id, operation });
+        q.addEventListener("success", () => ids.set(q.result, id));
+        for (const type of ["success", "error", "blocked", "upgradeneeded"])
+          q.addEventListener(type, () =>
+            safe({ type: "open:" + type, id, operation }),
+          );
+      } catch {
+        /* Preserve native result. */
+      }
+    }
+    return q;
+  };
+  const transaction = globalThis.IDBDatabase.prototype.transaction;
+  globalThis.IDBDatabase.prototype.transaction = function (...args) {
+    const tx = Reflect.apply(transaction, this, args);
+    if (this.name === name && tx.objectStoreNames.contains(store)) {
+      try {
+        const id = ++next;
+        const correlation = {
+          id,
+          operation,
+          connection: ids.get(this),
+          mode: tx.mode,
+        };
+        txns.set(tx, correlation);
+        safe({ type: "transaction", ...correlation });
+        for (const type of ["complete", "abort"])
+          tx.addEventListener(type, () => safe({ type, ...correlation }));
+      } catch {
+        /* Preserve native result. */
+      }
+    }
+    return tx;
+  };
+  for (const method of ["put", "delete"]) {
+    const native = globalThis.IDBObjectStore.prototype[method];
+    globalThis.IDBObjectStore.prototype[method] = function (...args) {
+      const correlation = txns.get(this.transaction);
+      const target = this.name === store && correlation;
+      const requestId = target ? ++next : null;
+      if (target)
+        safe({ type: "issue:" + method, ...correlation, requestId, args });
+      const q = Reflect.apply(native, this, args);
+      if (target) {
+        try {
+          safe({ type: "returned:" + method, ...correlation, requestId });
+          for (const type of ["success", "error"])
+            q.addEventListener(type, () =>
+              safe({ type: "request:" + type, ...correlation, requestId }),
+            );
+        } catch {
+          /* Preserve native result. */
+        }
+      }
+      return q;
+    };
+  }
+}
+
+async function r8Snapshot(page, stepStore = true) {
+  return page.evaluate(
+    async ({ stepStore, name, store, old }) => {
+      const root = await globalThis.portableRootRead();
+      const names = await globalThis.indexedDB.databases();
+      const step = names.find((info) => info.name === name);
+      const read = () =>
+        new Promise((resolve, reject) => {
+          const q = globalThis.indexedDB.open(name, 1);
+          q.onupgradeneeded = () => q.transaction.abort();
+          q.onerror = () => reject(q.error);
+          q.onsuccess = () => {
+            const db = q.result;
+            const tx = db.transaction(store, "readonly");
+            const all = tx.objectStore(store).openCursor();
+            const items = {};
+            all.onsuccess = () => {
+              if (all.result) {
+                items[JSON.stringify(all.result.key)] = all.result.value;
+                all.result.continue();
+              }
+            };
+            tx.oncomplete = () => {
+              db.close();
+              resolve(items);
+            };
+            tx.onabort = () => {
+              db.close();
+              reject(tx.error);
+            };
+          };
+        });
+      return {
+        ledger: root,
+        financeJSON: Object.values(root?.paths ?? {}).map(({ state }) =>
+          JSON.stringify(JSON.parse(state), null, 2),
+        ),
+        old: globalThis.localStorage.getItem(old),
+        schema: step?.version ?? null,
+        values: stepStore && step?.version === 1 ? await read() : {},
+      };
+    },
+    { stepStore, name: r8Db, store: r8Store, old: r8OldKey },
+  );
+}
+
+function r8Financial({ ledger, financeJSON, old }) {
+  // The raw paths in the finance ledger never enter the evidence file.
+  return {
+    finance: createHash("sha256").update(JSON.stringify(ledger)).digest("hex"),
+    financeJSON: financeJSON.map((value) =>
+      createHash("sha256").update(value).digest("hex"),
+    ),
+    legacyStep: old,
+    paths: Object.values(ledger?.paths ?? {}).map(
+      ({ generation }) => generation,
+    ),
+  };
+}
+
+async function r8Field(page, key) {
+  const p = page.locator('[data-step-item="' + key + '"]');
+  await p.locator(":scope > summary").click();
+  const input = p.locator("input");
+  await input.waitFor({ timeout: 6000 });
+  const save = p.getByRole("button", { name: "刻み幅を確定", exact: true });
+  await save
+    .and(p.locator('[aria-disabled="false"]'))
+    .waitFor({ timeout: 6000 });
+  return {
+    p,
+    input,
+    save,
+    reset: p.getByRole("button", { name: /既定に戻す/u }),
+  };
+}
+
+async function r8Hold(page, key) {
+  await page.evaluate(
+    ({ name, store, key }) => {
+      globalThis.r8Released = false;
+      globalThis.r8Held = "opening";
+      const q = globalThis.indexedDB.open(name, 1);
+      q.onupgradeneeded = () => q.transaction.abort();
+      q.onerror = () => {
+        globalThis.r8Held = "error";
+      };
+      q.onsuccess = () => {
+        const db = q.result;
+        const tx = db.transaction(store, "readwrite");
+        const object = tx.objectStore(store);
+        const until = globalThis.performance.now() + 4000;
+        tx.oncomplete = () => {
+          db.close();
+          globalThis.r8Held = "complete";
+        };
+        tx.onabort = () => {
+          db.close();
+          globalThis.r8Held = "abort";
+        };
+        const next = () => {
+          const req = object.get(key);
+          req.onsuccess = () => {
+            if (!req.result) {
+              tx.abort();
+              return;
+            }
+            globalThis.r8Held = "held";
+            if (!globalThis.r8Released && globalThis.performance.now() < until)
+              next();
+          };
+        };
+        next();
+      };
+    },
+    { name: r8Db, store: r8Store, key },
+  );
+  await page.waitForFunction(() => globalThis.r8Held === "held", null, {
+    timeout: 3000,
+  });
+}
+
+async function r8Trial(root, caseName, mode, order, index) {
+  const directory = path.join(root, caseName + "-" + index);
+  await mkdir(directory);
+  const a = path.join(directory, "経路 A.html");
+  const b = path.join(directory, "B.html");
+  await Promise.all([copyFile(builtHtml, a), copyFile(builtHtml, b)]);
+  const files = [pathToFileURL(a).href, pathToFileURL(b).href];
+  const bytes = (file) =>
+    readFile(file).then((buffer) =>
+      createHash("sha256").update(buffer).digest("hex"),
+    );
+  const sha = await bytes(builtHtml);
+  assert.deepEqual(await Promise.all([bytes(a), bytes(b)]), [sha, sha]);
+  const paths = files.map((url) =>
+    createHash("sha256").update(url).digest("hex"),
+  );
+  const profile = path.join(directory, "isolated");
+  const open = () => launchSystemChromium(profile, "msedge");
+  let runtime;
+  const out = process.env.TASK056_R8_EVIDENCE;
+  assert.ok(out);
+  const evidence = {
+    caseName,
+    index,
+    order,
+    html: sha,
+    candidate: process.env.TASK056_R8_SHA ?? null,
+    paths,
+    clock: [],
+    steps: {},
+    network: [],
+  };
+  let seq = 0;
+  const mark = (event, data = {}) => {
+    const time = globalThis.performance.now();
+    evidence.clock.push({ seq: ++seq, event, time, ...data });
+    return time;
+  };
+  const entry = (page, i) => expectRoute(page, files[i], "payroll", "給与計算");
+  const newPage = async (watch) => {
+    const page = await runtime.profile.newPage();
+    await page.addInitScript(installStateReader);
+    if (watch)
+      await page.addInitScript(watchR8Native, { name: r8Db, store: r8Store });
+    page.on("request", (event) => {
+      if (
+        !event.isNavigationRequest() ||
+        !files.includes(event.url().split("#")[0])
+      )
+        evidence.network.push(event.resourceType());
+    });
+    return page;
+  };
+  const storeKey = (pathIndex, key) =>
+    JSON.stringify([paths[pathIndex], "item:" + key]);
+  const expected = {};
+  try {
+    runtime = await open();
+    evidence.edge = runtime.browser.version();
+    const seed = [await newPage(false), await newPage(false)];
+    await entry(seed[0], 0);
+    await entry(seed[1], 1);
+    for (let i = 0; i < 2; i++) {
+      assert.equal(
+        await seed[i]
+          .locator('[data-numeric-key="payroll-base"] input')
+          .isEditable(),
+        true,
+      );
+      assert.equal(
+        await seed[i].locator(".legacy-change-warning").isVisible(),
+        false,
+      );
+    }
+    evidence.start = ["A", "B"];
+    const empty = await r8Snapshot(seed[0]);
+    assert.equal(empty.schema, null);
+    mark("normal-start-before-step-db");
+    // This is a deliberately unrelated legacy test marker, never used by the application.
+    await seed[0].evaluate(
+      (key) =>
+        globalThis.localStorage.setItem(key, "synthetic legacy unchanged"),
+      r8OldKey,
+    );
+    const beforeCreate = await r8Snapshot(seed[0]);
+    evidence.beforeCreate = r8Financial(beforeCreate);
+    for (let i = 0; i < 2; i++) {
+      for (const [j, key] of [r8X, r8Y, r8Spare].entries()) {
+        const value = (i + 1) * 100 + j + 1;
+        const { p, input, save } = await r8Field(seed[i], key);
+        await input.fill(String(value));
+        await save.click();
+        await p.getByText(r8Saved, { exact: true }).waitFor({ timeout: 7000 });
+        expected[storeKey(i, key)] = { version: 1, value };
+      }
+    }
+    const seeded = await r8Snapshot(seed[0]);
+    const mirrored = await r8Snapshot(seed[1]);
+    evidence.seeded = { values: seeded.values, finance: r8Financial(seeded) };
+    assert.deepEqual(seeded.values, expected);
+    assert.deepEqual(mirrored.values, expected);
+    assert.deepEqual(r8Financial(seeded), evidence.beforeCreate);
+    await Promise.all(seed.map((page) => page.close()));
+
+    const tabs = await Promise.all(
+      Array.from({ length: 4 }, () => newPage(mode !== "control")),
+    );
+    for (const [i, page] of tabs.entries())
+      await entry(page, Math.floor(i / 2));
+    const allBefore = await Promise.all(tabs.map((page) => r8Snapshot(page)));
+    evidence.before = allBefore.map((snapshot) => ({
+      values: snapshot.values,
+      finance: r8Financial(snapshot),
+    }));
+    for (const snapshot of allBefore) {
+      assert.deepEqual(snapshot.values, expected);
+      assert.deepEqual(r8Financial(snapshot), evidence.beforeCreate);
+    }
+    const same = mode === "causal" || mode === "simultaneous";
+    const ops = same
+      ? [
+          { key: r8X, path: 0, n: 701, tab: 0 },
+          {
+            key: r8X,
+            path: 0,
+            n: 702,
+            tab: 1,
+            reset: caseName.includes("reset"),
+          },
+        ]
+      : [
+          { key: r8X, path: 0, n: 701, tab: 0 },
+          { key: r8Y, path: 0, n: 702, tab: 1 },
+          { key: r8X, path: 1, n: 703, tab: 2 },
+          { key: r8Y, path: 1, n: 704, tab: 3, reset: true },
+        ];
+    const controls = await Promise.all(
+      ops.map(({ tab, key }) => r8Field(tabs[tab], key)),
+    );
+    await Promise.all(
+      ops.map(({ n, reset }, i) =>
+        reset ? undefined : controls[i].input.fill(String(n)),
+      ),
+    );
+    const target = await Promise.all(
+      ops.map(async ({ reset }, i) => {
+        const button = reset ? controls[i].reset : controls[i].save;
+        await button.evaluate((el) =>
+          el.scrollIntoView({ block: "center", behavior: "instant" }),
+        );
+        const box = await button.boundingBox();
+        assert.ok(box && box.width > 0 && box.height > 0);
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      }),
+    );
+    const checkResult = async (i) => {
+      const { p } = controls[i];
+      await p.getByText(r8Saved, { exact: true }).waitFor({ timeout: 7000 });
+      mark("saved-display", { tab: ops[i].tab });
+    };
+    const trigger = async (i) => {
+      const { tab } = ops[i];
+      mark("input-dispatch", { tab });
+      await tabs[tab].mouse.click(target[i].x, target[i].y);
+    };
+    const events = (i) => tabs[ops[i].tab].evaluate(() => globalThis.r8Events);
+    const registration = async (i) => {
+      await tabs[ops[i].tab].waitForFunction(
+        () => {
+          const records = globalThis.r8Events;
+          return records.some(
+            (record) =>
+              record.type === "transaction" &&
+              record.mode === "readwrite" &&
+              record.operation !== null,
+          );
+        },
+        null,
+        { timeout: 1700, polling: 10 },
+      );
+      mark("registered", { tab: ops[i].tab });
+    };
+    const terminal = async (i) => {
+      const log = await events(i);
+      const input = log.find((x) => x.type === "input" && x.key === ops[i].key);
+      assert.ok(input, "product input must be observed");
+      const rw = log.find(
+        (x) =>
+          x.type === "transaction" &&
+          x.mode === "readwrite" &&
+          x.operation === input.operation,
+      );
+      assert.ok(rw, "native readwrite must be observed");
+      assert.ok(
+        log.some((x) => x.type === "open:success" && x.id === rw.connection),
+      );
+      const issued = log.filter(
+        (x) => x.id === rw.id && x.type.startsWith("issue:"),
+      );
+      assert.equal(issued.length, 1);
+      assert.deepEqual(issued[0].args.at(-1), [
+        paths[ops[i].path],
+        "item:" + ops[i].key,
+      ]);
+      assert.equal(issued[0].type, ops[i].reset ? "issue:delete" : "issue:put");
+      assert.ok(log.some((x) => x.type === "complete" && x.id === rw.id));
+      assert.ok(!log.some((x) => x.type === "abort" && x.id === rw.id));
+      evidence.steps[ops[i].tab] = log;
+      mark("terminal", { tab: ops[i].tab });
+    };
+    const putExpected = ({ path, key, n, reset }) => {
+      if (reset) Reflect.deleteProperty(expected, storeKey(path, key));
+      else expected[storeKey(path, key)] = { version: 1, value: n };
+    };
+    if (mode === "causal") {
+      for (const i of order === "A" ? [0, 1] : [1, 0]) {
+        await trigger(i);
+        await checkResult(i);
+        await terminal(i);
+        putExpected(ops[i]);
+      }
+    } else if (mode === "control") {
+      const groups =
+        order === "A"
+          ? [
+              [0, 1],
+              [2, 3],
+            ]
+          : [
+              [2, 3],
+              [0, 1],
+            ];
+      for (const group of groups) await Promise.all(group.map(trigger));
+      for (const i of ops.keys()) {
+        await checkResult(i);
+        putExpected(ops[i]);
+      }
+      evidence.observation = "unmodified product, UI and before/after only";
+    } else {
+      const holder = tabs[3];
+      await r8Hold(holder, [paths[1], "item:" + r8Spare]);
+      const start = mark("holder-acquired");
+      try {
+        const groups = same
+          ? [[0, 1]]
+          : order === "A"
+            ? [
+                [0, 1],
+                [2, 3],
+              ]
+            : [
+                [2, 3],
+                [0, 1],
+              ];
+        for (const group of groups)
+          await Promise.all(
+            group.map(async (i) => {
+              await trigger(i);
+              await registration(i);
+            }),
+          );
+        const all = mark("all-registered");
+        assert.ok(all - start <= 2000, "registration deadline exceeded");
+        const releaseAt = mark("release-directed");
+        assert.ok(releaseAt - all <= 100 && releaseAt - start <= 2000);
+        await holder.evaluate(() => {
+          globalThis.r8Released = true;
+        });
+        await holder.waitForFunction(
+          () => globalThis.r8Held === "complete",
+          null,
+          { timeout: 1000, polling: 10 },
+        );
+        assert.ok(mark("holder-complete") - releaseAt <= 1000);
+      } catch (error) {
+        mark("trial-abandoned");
+        await holder.evaluate(() => {
+          globalThis.r8Released = true;
+        });
+        throw error;
+      }
+      for (const i of ops.keys()) {
+        await checkResult(i);
+        await terminal(i);
+        if (!same) putExpected(ops[i]);
+      }
+      if (same) {
+        const record = (await r8Snapshot(tabs[0])).values[storeKey(0, r8X)];
+        assert.ok([701, 702].includes(record?.value));
+        expected[storeKey(0, r8X)] = record;
+      }
+    }
+    const after = await Promise.all(tabs.map((page) => r8Snapshot(page)));
+    evidence.after = after.map((snapshot) => ({
+      values: snapshot.values,
+      finance: r8Financial(snapshot),
+    }));
+    for (const snapshot of after) {
+      assert.deepEqual(snapshot.values, expected);
+      assert.deepEqual(r8Financial(snapshot), evidence.beforeCreate);
+    }
+    await Promise.all(tabs.map((page) => page.reload()));
+    evidence.reloaded = [];
+    for (const page of tabs) {
+      const s = await r8Snapshot(page);
+      evidence.reloaded.push({ values: s.values, finance: r8Financial(s) });
+      assert.deepEqual(s.values, expected);
+      assert.deepEqual(r8Financial(s), evidence.beforeCreate);
+    }
+    await runtime.close();
+    runtime = undefined;
+    mark("edge-exited");
+    runtime = await open();
+    evidence.restarted = [];
+    for (let i = 0; i < 2; i++) {
+      const page = await newPage(false);
+      await entry(page, i);
+      const s = await r8Snapshot(page);
+      evidence.restarted.push({ values: s.values, finance: r8Financial(s) });
+      assert.deepEqual(s.values, expected);
+      assert.deepEqual(r8Financial(s), evidence.beforeCreate);
+    }
+    assert.deepEqual(evidence.network, []);
+    evidence.verdict = "pass";
+  } catch (error) {
+    evidence.verdict = "not-passed";
+    evidence.error = String(error);
+    if (runtime) {
+      evidence.failureTrace = await Promise.all(
+        runtime.profile
+          .pages()
+          .map((page) =>
+            page.evaluate(() => globalThis.r8Events ?? []).catch(() => []),
+          ),
+      );
+      evidence.failureSnapshots = await Promise.all(
+        runtime.profile.pages().map((page) =>
+          r8Snapshot(page)
+            .then((s) => ({ values: s.values, finance: r8Financial(s) }))
+            .catch(() => null),
+        ),
+      );
+    }
+    throw error;
+  } finally {
+    try {
+      await runtime?.close();
+    } finally {
+      await writeFile(
+        path.join(out, caseName + "-" + index + ".json"),
+        JSON.stringify(evidence, null, 2),
+      );
+    }
+  }
+}
+
+async function r8FailureTrial(root) {
+  const directory = path.join(root, "failure-finance");
+  await mkdir(directory);
+  const html = path.join(directory, "failure.html");
+  await copyFile(builtHtml, html);
+  const url = pathToFileURL(html).href;
+  const r = await launchSystemChromium(
+    path.join(directory, "profile"),
+    "msedge",
+  );
+  const evidence = { edge: r.browser.version(), events: [], checks: [] };
+  try {
+    const page = await r.profile.newPage();
+    await page.addInitScript(installStateReader);
+    await page.addInitScript(watchR8Native, { name: r8Db, store: r8Store });
+    await page.addInitScript((name) => {
+      const put = globalThis.IDBObjectStore.prototype.put;
+      globalThis.IDBObjectStore.prototype.put = function (...args) {
+        const request = Reflect.apply(put, this, args);
+        if (this.name === name && globalThis.r8Abort)
+          request.addEventListener("success", () => this.transaction.abort());
+        return request;
+      };
+    }, r8Store);
+    await expectRoute(page, url, "payroll", "給与計算");
+    const initial = await r8Snapshot(page);
+    assert.equal(initial.schema, null);
+    await page.setViewportSize({ width: 320, height: 900 });
+    const markup = await r8Field(page, r8X);
+    assert.equal(
+      await page.evaluate(
+        () => globalThis.document.documentElement.scrollWidth,
+      ),
+      320,
+    );
+    await markup.input.fill("41");
+    await markup.save.click();
+    await markup.p
+      .getByText(r8Saved, { exact: true })
+      .waitFor({ timeout: 7000 });
+    const before = await r8Snapshot(page);
+    assert.deepEqual(r8Financial(before), r8Financial(initial));
+    await page.evaluate(() => {
+      globalThis.r8Abort = true;
+    });
+    await markup.input.fill("99");
+    await markup.save.click();
+    await markup.p
+      .getByText(/保存できませんでした/u)
+      .waitFor({ timeout: 7000 });
+    assert.equal(await markup.input.inputValue(), "41");
+    assert.equal(await markup.p.getByText(r8Saved, { exact: true }).count(), 0);
+    const events = await page.evaluate(() => globalThis.r8Events);
+    const input = events.findLast(({ type }) => type === "input");
+    const tx = events.find(
+      ({ type, operation, mode }) =>
+        type === "transaction" &&
+        mode === "readwrite" &&
+        operation === input.operation,
+    );
+    assert.ok(
+      events.some(({ type, id }) => type === "issue:put" && id === tx.id),
+    );
+    assert.ok(
+      events.some(({ type, id }) => type === "request:success" && id === tx.id),
+    );
+    assert.ok(events.some(({ type, id }) => type === "abort" && id === tx.id));
+    assert.ok(
+      !events.some(({ type, id }) => type === "complete" && id === tx.id),
+    );
+    evidence.events = events;
+    const after = await r8Snapshot(page);
+    assert.deepEqual(after.values, before.values);
+    assert.deepEqual(r8Financial(after), r8Financial(before));
+    evidence.checks.push({
+      abortPreservesValues: after.values,
+      finance: r8Financial(after),
+    });
+    await expectRoute(page, url, "settings", "設定");
+    const previous = await r8Snapshot(page);
+    const name = page.getByLabel("本人の表示名", { exact: true });
+    await name.fill("刻み失敗後の合成データ");
+    await page.getByRole("button", { name: "表示名を保存" }).first().click();
+    await page.getByText("人物設定を保存しました。", { exact: true }).waitFor();
+    assert.notDeepEqual(
+      r8Financial(await r8Snapshot(page)),
+      r8Financial(previous),
+    );
+    assert.deepEqual((await r8Snapshot(page)).values, before.values);
+    const exportRequest = page.waitForEvent("download");
+    await page.getByRole("button", { name: "JSONバックアップを保存" }).click();
+    const bytes = await readFile(await (await exportRequest).path());
+    await page
+      .getByText("JSONバックアップを保存しました。", { exact: true })
+      .waitFor();
+    const imported = JSON.parse(bytes.toString("utf8"));
+    assert.doesNotMatch(bytes.toString("utf8"), /ui-step|payroll-base/u);
+    imported.members.find((m) => m.role === "self").displayName =
+      "復元した合成人物";
+    const upload = page.locator('input[name="backup-import"]');
+    const snapshot = await r8Snapshot(page);
+    const valid = {
+      name: "synthetic.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(imported)),
+    };
+    await upload.setInputFiles({ ...valid, buffer: Buffer.from("{broken") });
+    await page.getByRole("alert").waitFor();
+    assert.deepEqual(
+      r8Financial(await r8Snapshot(page)),
+      r8Financial(snapshot),
+    );
+    assert.deepEqual((await r8Snapshot(page)).values, before.values);
+    await upload.setInputFiles(valid);
+    await page.getByRole("button", { name: "復元をキャンセル" }).click();
+    assert.deepEqual(
+      r8Financial(await r8Snapshot(page)),
+      r8Financial(snapshot),
+    );
+    assert.deepEqual((await r8Snapshot(page)).values, before.values);
+    await upload.setInputFiles(valid);
+    await page.getByRole("button", { name: "確認して復元" }).click();
+    await page
+      .getByText("バックアップを復元しました。", { exact: true })
+      .waitFor();
+    const restored = await r8Snapshot(page);
+    assert.deepEqual(restored.values, before.values);
+    assert.equal(restored.old, before.old);
+    assert.ok(
+      restored.financeJSON.some((json) => json.includes("復元した合成人物")),
+    );
+    evidence.checks.push({
+      export: createHash("sha256").update(bytes).digest("hex"),
+      restored: r8Financial(restored),
+      stored: restored.values,
+    });
+    evidence.verdict = "pass";
+  } catch (error) {
+    evidence.verdict = String(error);
+    throw error;
+  } finally {
+    await r.close();
+    await writeFile(
+      path.join(process.env.TASK056_R8_EVIDENCE, "failure-finance.json"),
+      JSON.stringify(evidence, null, 2),
+    );
+  }
+}
+
+async function r8WebTrial(root) {
+  const html = await readFile(builtHtml);
+  const server = createServer((_request, response) => {
+    response.setHeader("Content-Type", "text/html; charset=utf-8");
+    response.end(html);
+  });
+  server.listen({ host: "127.0.0.1", port: 0 });
+  await once(server, "listening");
+  const host = "http://127.0.0.1:" + server.address().port;
+  let runtime;
+  const evidence = {};
+  try {
+    runtime = await launchSystemChromium(path.join(root, "step-web"), "msedge");
+    await runtime.profile.setOffline(false);
+    const page = await runtime.profile.newPage();
+    const evidenceRequests = [];
+    await runtime.profile.route("**/*", (r) => {
+      if (
+        !r
+          .request()
+          .url()
+          .startsWith(host + "/")
+      ) {
+        evidenceRequests.push(r.request().resourceType());
+        return r.abort();
+      }
+      return r.continue();
+    });
+    const entry = (pathname) =>
+      expectRoute(page, host + pathname, "payroll", "給与計算");
+    await entry("/route-a");
+    const setting = await r8Field(page, r8X);
+    await setting.input.fill("420");
+    await setting.save.click();
+    await setting.p.getByText(r8Saved, { exact: true }).waitFor();
+    await expectRoute(page, host + "/route-a?q=1", "settings", "設定");
+    await entry("/route-a?q=2");
+    assert.equal(await (await r8Field(page, r8X)).input.inputValue(), "420");
+    await entry("/route-b");
+    assert.equal(await (await r8Field(page, r8X)).input.inputValue(), "1");
+    assert.deepEqual(evidenceRequests, []);
+    evidence.result = "pass";
+  } catch (error) {
+    evidence.result = String(error);
+    throw error;
+  } finally {
+    await runtime?.close();
+    await new Promise((resolve, reject) =>
+      server.close((err) => (err ? reject(err) : resolve())),
+    );
+    await writeFile(
+      path.join(process.env.TASK056_R8_EVIDENCE, "web.json"),
+      JSON.stringify(evidence, null, 2),
+    );
+  }
+}
+
+async function r8EntryGuard(root) {
+  const directory = path.join(root, "entry-guard");
+  await mkdir(directory);
+  const dormant = path.join(directory, "synthetic.html");
+  await writeFile(dormant, "<!doctype html><title>隔離検証用</title>");
+  const entry = path.join(directory, "entry.html");
+  await copyFile(builtHtml, entry);
+  const target = pathToFileURL(entry).href;
+  const route = createHash("sha256").update(target).digest("hex");
+  const observations = [];
+  for (const setup of ["none", "schema-only", "values"]) {
+    const edge = await launchSystemChromium(
+      path.join(directory, setup),
+      "msedge",
+    );
+    try {
+      const page = await edge.profile.newPage();
+      await page.addInitScript(installStateReader);
+      await page.goto(pathToFileURL(dormant).href);
+      if (setup !== "none") {
+        await page.evaluate(
+          ({ setup, name, store, route }) =>
+            new Promise((res, rej) => {
+              const open = globalThis.indexedDB.open(name, 1);
+              open.onupgradeneeded = () => open.result.createObjectStore(store);
+              open.onerror = () => rej(open.error);
+              open.onsuccess = () => {
+                const db = open.result;
+                if (setup === "schema-only") {
+                  db.close();
+                  res();
+                  return;
+                }
+                const tx = db.transaction(store, "readwrite");
+                tx.objectStore(store).put({ version: 1, value: 123 }, [
+                  route,
+                  "item:payroll-base",
+                ]);
+                tx.oncomplete = () => {
+                  db.close();
+                  res();
+                };
+                tx.onabort = () => {
+                  db.close();
+                  rej(tx.error);
+                };
+              };
+            }),
+          { setup, name: r8Db, store: r8Store, route },
+        );
+      }
+      const before = await r8Snapshot(page);
+      assert.equal(before.ledger, null);
+      assert.equal(before.schema, setup === "none" ? null : 1);
+      const names = await page.evaluate(() => globalThis.indexedDB.databases());
+      await page.goto(target);
+      await page.getByLabel("運航側の切替記録").waitFor();
+      const financeHeading = await page.getByRole("alert").textContent();
+      const options = {
+        verifySources: await page
+          .getByRole("button", { name: "この領域の切替前保存を照合" })
+          .isVisible(),
+        archive: await page
+          .getByLabel("完全復旧用アーカイブ（復旧の場合のみ）")
+          .isVisible(),
+        commit: await page
+          .getByRole("button", { name: "確認して切り替える" })
+          .isEnabled(),
+        financeHeading,
+      };
+      assert.equal(options.verifySources, true);
+      assert.equal(options.archive, true);
+      assert.equal(options.commit, false);
+      assert.equal(await page.locator("[data-step-item]").count(), 0);
+      if (setup === "none") await authorizePortable(page, "create");
+      const after = await r8Snapshot(page);
+      assert.deepEqual(after.values, before.values);
+      assert.equal(after.old, before.old);
+      if (setup !== "none") {
+        assert.notEqual(names.length, 0);
+        // Existing IndexedDB is not an empty region. No cutover authorization is issued.
+        assert.equal(after.ledger, null);
+      } else assert.ok(after.ledger);
+      observations.push({
+        setup,
+        options,
+        names,
+        before: { finance: r8Financial(before), steps: before.values },
+        after: { finance: r8Financial(after), steps: after.values },
+      });
+    } finally {
+      await edge.close();
+    }
+  }
+  assert.deepEqual(observations[1].options, observations[0].options);
+  assert.deepEqual(observations[2].options, observations[0].options);
+  await writeFile(
+    path.join(process.env.TASK056_R8_EVIDENCE, "entry-guard.json"),
+    JSON.stringify(observations, null, 2),
+  );
+}
+
+async function runR8Formal() {
+  assert.ok(process.env.TASK056_R8_EVIDENCE);
+  const root = await mkdtemp(
+    path.join(tmpdir(), "Personal Finance Planner R8 "),
+  );
+  try {
+    const cases = [
+      ["concurrent-a", "held", "A", 3],
+      ["concurrent-b", "held", "B", 3],
+      ["control-a", "control", "A", 1],
+      ["control-b", "control", "B", 1],
+      ["causal-save-a", "causal", "A", 3],
+      ["causal-save-b", "causal", "B", 3],
+      ["causal-reset-a", "causal", "A", 3],
+      ["causal-reset-b", "causal", "B", 3],
+      ["simultaneous", "simultaneous", "A", 3],
+    ];
+    const selected = process.env.TASK056_R8_CASE;
+    if (!selected || selected === "failure-finance") await r8FailureTrial(root);
+    if (!selected || selected === "web") await r8WebTrial(root);
+    if (!selected || selected === "entry-guard") await r8EntryGuard(root);
+    for (const [test, mode, order, count] of cases) {
+      if (selected && selected !== test) continue;
+      for (let i = 1; i <= count; i++) {
+        await r8Trial(root, test, mode, order, i);
+        console.log("TASK-056 R8 " + test + " " + i + "/" + count + " PASS");
+      }
+    }
+  } finally {
+    if (path.dirname(root) === path.resolve(tmpdir()))
+      await rm(root, { recursive: true, force: true, maxRetries: 4 });
+  }
+}
+
+if (process.argv.includes("--task-056-r8")) {
+  await runR8Formal();
+  process.exit(0);
+}
+
 const temporaryDirectory = await mkdtemp(
   path.join(tmpdir(), "Personal Finance Planner ポータブル "),
 );
@@ -2088,9 +3024,9 @@ try {
   );
   const payrollDetails = page.locator("details.payroll-details");
   assert.equal(await payrollDetails.getAttribute("open"), null);
-  await payrollDetails.locator("summary").click();
+  await payrollDetails.locator(":scope > summary").click();
   assert.equal(await payrollDetails.getAttribute("open"), "");
-  await payrollDetails.locator("summary").click();
+  await payrollDetails.locator(":scope > summary").click();
   assert.equal(await payrollDetails.getAttribute("open"), null);
   await carCommute.focus();
   await carCommute.press("Space");
@@ -2230,7 +3166,7 @@ try {
     "0以上の整数",
   );
   await baseInput.fill("320001");
-  await page.locator("details.payroll-details summary").click();
+  await page.locator("details.payroll-details > summary").click();
   const scheduledPlus = payrollInputs
     .filter({ has: page.locator("#payroll-scheduled") })
     .locator('[data-numeric-direction="-1"]');
@@ -3594,7 +4530,7 @@ try {
   ]);
   const advanced = page.locator("details.take-home-details");
   assert.equal(await advanced.getAttribute("open"), null);
-  await advanced.locator("summary").click();
+  await advanced.locator(":scope > summary").click();
   await waitForWrites(page);
   const payrollBinding = page.getByLabel("給与情報の入力元");
   assert.equal(await payrollBinding.inputValue(), savedPayroll.id);
@@ -3870,13 +4806,13 @@ try {
     { key: storageKey, bytes: beforeLedgerProbe },
   );
   await page.reload({ waitUntil: "load" });
-  await advanced.locator("summary").click();
+  await advanced.locator(":scope > summary").click();
 
   assert.equal(await advanced.getAttribute("open"), "");
   assert.equal(await monthlySalary.inputValue(), String(editedSalary));
-  await advanced.locator("summary").click();
+  await advanced.locator(":scope > summary").click();
   assert.equal(await advanced.getAttribute("open"), null);
-  await advanced.locator("summary").click();
+  await advanced.locator(":scope > summary").click();
   assert.equal(await advanced.getAttribute("open"), "");
   const persistedAverageMonthly = await page
     .getByTestId("take-home-result-average-monthly")
@@ -3925,7 +4861,7 @@ try {
   await waitForWrites(page);
   await page.waitForURL(`${standaloneUrl}#/take-home`);
   await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
-  await page.locator("details.take-home-details summary").click();
+  await page.locator("details.take-home-details > summary").click();
   await waitForWrites(page);
   await page.getByRole("button", { name: "家計の月間手取りへ連携" }).click();
   await waitForWrites(page);

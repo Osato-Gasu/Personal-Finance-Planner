@@ -1,4 +1,5 @@
 import "./numeric-fields.css";
+import { connectNumericSteps } from "./numeric-step-view";
 import {
   HashRouter,
   createBrowserHashEnvironment,
@@ -285,8 +286,18 @@ function mountApplication(
   const legacyWarning = element(document, "section");
   legacyWarning.className = "legacy-change-warning";
   legacyWarning.hidden = true;
+  let fileNormallyEditable = false;
+  const protocol = browserWindow.location.protocol;
+  const numericSteps = connectNumericSteps(browserWindow, document, root, () =>
+    protocol === "file:"
+      ? fileNormallyEditable
+      : protocol === "http:" || protocol === "https:",
+  );
   const renderLegacyWarning = (): void => {
     const change = persistence.legacyChange();
+    fileNormallyEditable =
+      persistence instanceof PortablePersistence && change === null;
+    numericSteps.refresh();
     legacyWarning.replaceChildren();
     legacyWarning.hidden = !change;
     if (!change) return;
@@ -645,5 +656,6 @@ function mountApplication(
     wideLayout.removeEventListener("change", syncPanelOrder);
     unsubscribe();
     stopRouter();
+    numericSteps.close();
   };
 }

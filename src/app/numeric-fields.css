@@ -14,3 +14,30 @@
 .repayment-view .numeric-control-row > input {
   width: auto;
 }
+
+.step-panel {
+  min-inline-size: 0;
+  margin-block: 0.4rem;
+  overflow-wrap: anywhere;
+}
+
+.step-panel summary {
+  cursor: pointer;
+}
+
+.step-panel-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.step-panel-body > p,
+.step-panel-body > label {
+  flex-basis: 100%;
+  margin-block: 0.125rem;
+}
+
+.step-panel-body .numeric-control-row {
+  flex-wrap: wrap;
+}
