@@ -1,4 +1,5 @@
 import { numericField } from "../../app/numeric-input";
+import { renderUnitStepSettings } from "../../app/numeric-step-view";
 import type { Store } from "../../app/store";
 import { commitPreparedImport } from "../../data/import-coordinator";
 import {
@@ -74,6 +75,7 @@ export function createSettingsRenderer(
       main.append(message);
     }
 
+    renderUnitStepSettings(options.document, main);
     const profile = node(options.document, "section");
     profile.append(node(options.document, "h3", "人物設定"));
     for (const member of state.members) {
