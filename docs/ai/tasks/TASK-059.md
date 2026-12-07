@@ -3,16 +3,16 @@ schema: 1
 id: TASK-059
 title: "資産管理｜ポータブルCIの隔離プロファイル照合を安定させる"
 kind: chore
-status: ACTIVE
+status: DONE
 mode: strict
 risk: high
 owner:
 branch: work/TASK-059
 touches_paths: ["tools/test-portable-build.mjs", "tools/portable-profile-proof.mjs", "tools/portable-profile-proof.test.mjs", "docs/ai/tasks/TASK-059.md"]
-verification: NOT_RUN
-runtime: PENDING
-ci: NOT_REQUESTED
-next_action: "候補固定後、指定ノートPCの隔離試験と独立実装レビュー、同一SHAの正式CIを確認する"
+verification: PASS
+runtime: PASS
+ci: PASS
+next_action: "完了。統合済み・候補とMainの試験器差分なし"
 shared:
 ---
 
@@ -63,3 +63,10 @@ Astra／Medium が固定 `ac0675d69a0014b8bf8ed0be9b1bca8b236d0377` を読み取
 - `6a4dd7bc3222a4836c289fb37aed9580cdf43131`｜主担当｜指定ノートPCの全体と正負対照16件・独立再レビューは合格。Windows CI [47790437604](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/47790437604)／[47790442808](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/47790442808) は不合格。いずれも対照16件合格後、接続前の `DevToolsActivePort` 読み取りで `EBUSY`。失敗位置はそれぞれ `r5-false-B-first` と `r5-true-overlap-1` の初回起動（起動後332 ms、218 ms）。前試行が同じディレクトリを再利用したケースではなく、ログから実際のロック所有者は確定できない。
 - 同じ指定ノートPCの使い捨てファイルを別プロセスで排他保持すると、Node 24.20.0 の読み取りは `EBUSY` を返し、解放後に成功した。後継と同じ読取処理でも、保持中の `EBUSY` 1件を観測し、同じファイルの解放後に接続先情報を取得した（この対照はブラウザーに接続しない）。
 - 後継は同じ起動・同じファイルを既存の上限20秒・200読取以内で待つ。`ENOENT`（未作成）と `EBUSY`（共有競合）のみ待機対象とし、永続ロック・その他の読取エラー・起動終了・期限切れは失敗のまま。起動ごとに待機理由と再起動の有無を記録し、接続先PIDとプロファイルの実体照合は変更しない。運航の明示依頼に従い、指定ノートPC・独立再レビュー・新しい同一SHAのCI 2回を確認する。PR #65を継続し、main 統合は行わない。
+
+### 完了・Main統合（2026-12-07 JST）
+
+- 最終候補 `f25ff92b3543b6677e66eb2865e5c827d02e57da`｜主担当｜指定WindowsノートPCの標準Edgeで `npm run test:portable` が1回完走。正負対照16件、`r5-true-overlap-1` を含む競合10試行、ポータブル全体が合格。通常の自動試験696件、型・lint・整形・launcher鮮度・ガバナンス・差分検査も合格。独立実装再レビュー（Astra／Medium）は必須・任意とも0件。
+- 同じ候補 SHA の Windows CI [47793393953](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/47793393953) と [47793399321](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/47793399321) は2回連続合格。両方の「Test standalone file build」で正負対照16件、競合10試行、対象試行のプロファイル実体一致とポータブル全体の完走を原票で確認した。旧候補の2回の失敗記録は維持。
+- 本人の統合GO（19:08 JST、運航経由）を受け、枝先を最終候補 SHA に拘束して [PR #65](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/65) を main へ統合した。試験器の統合コミットは `21915f35cb035046d31201b79871a94e39705482`。リモートから統合後の main を取得し、最終候補と同一ツリーであることを確認した。この完了記録は試験器・製品・生成HTML・CI設定を変更しない。
+- 統合前に Project Main `e1fb8f017391657b111761d7e6cf8b663a788d88` の `AGENTS.md`・`docs/ai/PROJECT.md`・`docs/ai/BACKLOG.md` と、共通規定の適用版・最新読取版 `79e2878ca74b3a555bcfcf2167eba7cee79b6b03` の `AGENTS.md`・`RULES.md` を再照合した。
