@@ -32,8 +32,8 @@ import {
   proveBrowserPid,
   proveProfileAllocation,
   proveProfilePath,
+  runProfileControls,
 } from "./portable-profile-proof.mjs";
-import { runProfileControls } from "./portable-profile-proof.test.mjs";
 
 const projectRoot = path.resolve(import.meta.dirname, "..");
 const builtHtml = path.join(projectRoot, "Personal-Finance-Planner.html");

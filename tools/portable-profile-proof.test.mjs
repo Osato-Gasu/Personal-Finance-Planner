@@ -1,157 +1,113 @@
-import assert from "node:assert/strict";
-import { mkdir, symlink } from "node:fs/promises";
-import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { describe, expect, it } from "vitest";
 import {
-  attestProfileEndpoint,
   observeProfilePath,
-  proveProfileAllocation,
+  profileEndpoint,
+  profilePathEvidence,
+  proveBrowserPid,
   proveProfilePath,
 } from "./portable-profile-proof.mjs";
 
-export async function runProfileControls(root, launch) {
-  const allowed = path.join(root, "task059-controls");
-  const caseA = path.join(allowed, "control-a");
-  const caseB = path.join(allowed, "control-b");
-  const outside = path.join(root, "task059-outside");
-  await mkdir(allowed);
-  await mkdir(path.join(outside, "Default"), { recursive: true });
+const profile = "C:\\isolated\\trial\\Default";
+const socket = "/devtools/browser/01234567-0123-0123-0123-0123456789ab";
+const deadline = (ms = 1000) => globalThis.performance.now() + ms;
 
-  let a;
-  let b;
-  const passed = [];
-  const rejects = async (name, operation, reason) => {
-    await assert.rejects(operation, reason);
-    passed.push(name);
-  };
-  try {
-    a = await launch(caseA, "msedge");
-    b = await launch(caseB, "msedge");
-    const expected = await proveProfileAllocation(allowed, caseA);
-    await proveProfilePath(expected, expected);
-    passed.push("native");
-    const alternate = expected.replaceAll("\\", "/");
-    assert.notEqual(alternate, expected);
-    await proveProfilePath(alternate, expected);
-    passed.push("same-directory-alternate-separators");
+describe("portable profile proof", () => {
+  it("uses only the exact loopback socket from the port file", () => {
+    expect(profileEndpoint("9222\r\n" + socket + "\r\n")).toBe(
+      "ws://127.0.0.1:9222" + socket,
+    );
+    for (const value of [
+      "9222",
+      "0\n" + socket,
+      "65536\n" + socket,
+      "9222\n" + socket + "\nother",
+      "9222\nws://example.com" + socket,
+    ])
+      expect(profileEndpoint(value)).toBeNull();
+  });
 
-    await rejects("empty", () => proveProfilePath("", expected), /blank path/u);
-    await rejects(
-      "whitespace",
-      () => proveProfilePath(" \t", expected),
-      /blank path/u,
-    );
-    await rejects(
-      "relative",
-      () => proveProfilePath("Default", expected),
-      /non-absolute path/u,
-    );
-    await rejects(
-      "missing",
-      () => proveProfilePath(path.join(allowed, "missing"), expected),
-      /observed path missing/u,
-    );
-    await rejects(
-      "checkout",
-      () => proveProfilePath(path.resolve(import.meta.dirname, ".."), expected),
-      /different profile/u,
-    );
-    await rejects(
-      "other-trial",
-      () => proveProfilePath(path.join(caseB, "Default"), expected),
-      /different profile/u,
-    );
-    await rejects(
-      "other-cdp",
-      () => attestProfileEndpoint(b.endpoint, a.pid),
-      /different CDP process/u,
-    );
-    // Both sessions remain usable. No state-changing CDP command was sent
-    // through the intentionally wrong endpoint during rejection.
-    await attestProfileEndpoint(a.endpoint, a.pid);
-    await attestProfileEndpoint(b.endpoint, b.pid);
+  it("requires the browser PID, not a worker PID or ambiguous response", () => {
+    expect(() =>
+      proveBrowserPid([{ type: "browser", id: 7 }], 7),
+    ).not.toThrow();
+    expect(() =>
+      proveBrowserPid(
+        [
+          { type: "renderer", id: 7 },
+          { type: "browser", id: 8 },
+        ],
+        7,
+      ),
+    ).toThrow("different CDP process");
+    expect(() =>
+      proveBrowserPid(
+        [
+          { type: "browser", id: 7 },
+          { type: "browser", id: 8 },
+        ],
+        7,
+      ),
+    ).toThrow("different CDP process");
+  });
 
-    const redirected = path.join(allowed, "redirected");
-    await symlink(outside, redirected, "junction");
-    await rejects(
-      "allocation-junction",
-      () => proveProfileAllocation(allowed, redirected),
-      /allocation redirected/u,
+  it("will not resolve blank and relative values against the checkout", async () => {
+    await expect(proveProfilePath("", profile)).rejects.toThrow("blank path");
+    await expect(proveProfilePath(" \t", profile)).rejects.toThrow(
+      "blank path",
     );
-    await rejects(
-      "observation-junction",
-      () => proveProfilePath(path.join(redirected, "Default"), expected),
-      /different profile/u,
+    await expect(proveProfilePath("Default", profile)).rejects.toThrow(
+      "non-absolute path",
     );
-    const wrongDefault = path.join(allowed, "wrong-default");
-    await mkdir(wrongDefault);
-    await symlink(
-      path.join(outside, "Default"),
-      path.join(wrongDefault, "Default"),
-      "junction",
+    await expect(proveProfilePath("C:Default", profile)).rejects.toThrow(
+      "non-absolute path",
     );
-    const wrongExpected = await proveProfileAllocation(allowed, wrongDefault);
-    await rejects(
-      "default-junction",
-      () => proveProfilePath(wrongExpected, wrongExpected),
-      /expected path redirected/u,
-    );
+  });
 
+  it("leaves raw empty and whitespace values distinguishable without publishing local paths", () => {
+    expect(profilePathEvidence("", "trial").raw).toBe("");
+    expect(profilePathEvidence(" \t", "trial").raw).toBe(" \t");
+    expect(profilePathEvidence(profile, "trial").raw).toBe(
+      "<isolated>/trial\\Default",
+    );
+    expect(
+      profilePathEvidence("C:\\Users\\PRIVATE\\Default", "trial").raw,
+    ).toBe("<redacted>");
+  });
+
+  it("retries only pending display values and preserves the first nonempty value", async () => {
+    const values = ["", " \t", "wrong", profile];
     const observed = [];
-    const values = ["", expected];
-    const settled = await observeProfilePath(
-      async () => values.shift(),
-      (value) => observed.push(value),
-      globalThis.performance.now() + 1000,
-    );
-    assert.equal(settled, expected);
-    assert.deepEqual(observed, ["", expected]);
-    await proveProfilePath(settled, expected);
-    passed.push("same-connection-display-ready");
+    await expect(
+      observeProfilePath(
+        async () => values.shift(),
+        (v) => observed.push(v),
+        deadline(),
+      ),
+    ).resolves.toBe("wrong");
+    expect(observed).toEqual(["", " \t", "wrong"]);
+    expect(values).toEqual([profile]);
+  });
 
-    let reads = 0;
-    const wrong = await observeProfilePath(
-      async () => {
-        reads++;
-        return path.join(caseB, "Default");
-      },
-      () => {},
-      globalThis.performance.now() + 1000,
-    );
-    await rejects(
-      "nonempty-mismatch-not-retried",
-      () => proveProfilePath(wrong, expected),
-      /different profile/u,
-    );
-    assert.equal(reads, 1);
-    await rejects(
-      "display-timeout",
-      () =>
-        observeProfilePath(
-          async () => "",
-          () => {},
-          globalThis.performance.now() + 60,
-        ),
-      /display timeout/u,
-    );
-    await rejects(
-      "display-error",
-      () =>
-        observeProfilePath(
-          async () => {
-            throw new Error("synthetic display error");
-          },
-          () => {},
-          globalThis.performance.now() + 1000,
-        ),
-      /synthetic display error/u,
-    );
-
-    console.log("TASK-059 profile controls PASS " + JSON.stringify(passed));
-  } finally {
-    try {
-      await b?.close();
-    } finally {
-      await a?.close();
-    }
-  }
-}
+  it("rejects late values and read errors", async () => {
+    await expect(
+      observeProfilePath(
+        async () => {
+          await delay(40);
+          return profile;
+        },
+        () => {},
+        deadline(10),
+      ),
+    ).rejects.toThrow("display timeout");
+    await expect(
+      observeProfilePath(
+        async () => {
+          throw new Error("read failure");
+        },
+        () => {},
+        deadline(),
+      ),
+    ).rejects.toThrow("read failure");
+  });
+});
