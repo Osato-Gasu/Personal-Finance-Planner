@@ -3,16 +3,16 @@ schema: 1
 id: TASK-061
 title: "資産管理｜ポータブル試験の44px判定を安定させる"
 kind: chore
-status: READY
+status: BLOCKED
 mode: strict
 risk: high
 owner:
 branch: work/TASK-061
 touches_paths: ["tools/test-portable-build.mjs", "tools/portable-hit-area-proof.mjs", "tools/portable-hit-area-proof.test.mjs", "docs/ai/tasks/TASK-061.md"]
-verification: NOT_RUN
-runtime: PENDING
+verification: FAIL
+runtime: FAIL
 ci: NOT_REQUESTED
-next_action: "運航が番号・原票・適用経路を照合し、本人GO後に試験器のみ是正"
+next_action: "運航に返却。061資格確認で停止した既定給与結果テストの原因を切り分け、既定条件を維持して再開"
 shared:
 ---
 
@@ -53,3 +53,11 @@ Astra／Mediumが固定 R2 `7b0c1fb00c397bdb7ff9d2fd66c2d0b62216004f` を独立�
 
 - 初回候補 90b358f16c8e4b4846a4061097957b8aa44362dc｜主担当｜基準・060配布物の資格確認、専用22件および既定回帰718件は合格。独立実装レビューは必須1件（採取途中のCDP座標がDOM前後の座標と食い違っていても救済可能）で要修正。未push。固定設計の同一状態の条件を満たすよう位置を追加照合し、別候補として再検証する。060の修正枠は不使用。初回のレビュー資料不足はGit差分と原票を標準入力に展開して解消した。
 - 位置照合を追加した候補 7b31c998631f0ff5e28c7c5174faf9ccf7abc5c1｜主担当｜専用23件・既定719件・Edgeの43.5px負例は合格。並行の両製品および単独基準の再試験は、44px判定より前の既定の再読込直後の給与入力一覧が空で非PASS。対照用の新規ブラウザーページが既定ケースに先行する構成を外し、既定ケース終了後に対照を分離する。既定の待ち・期待値は変更しない。未push。
+
+### 資格確認と正式停止
+
+- 3d7317933e7b4839da318d29b7783615dc0841f3｜主担当｜基準HTMLは隔離Windows Edge 158.0.4370.45でポータブル全体合格（全4幅・競合10試行）。実測43.5pxの合成ボタンを不合格にできた。専用23件・通常719件・型・lint・整形・launcher鮮度・差分検査・ガバナンス・契約31件は合格。誤ピンはEdge起動前に拒否。
+- 固定060製品 00874b41fb78b388492aa96cc487eb7c8b2ede4a の061資格確認は4幅とも44px判定合格。320／360／375pxではCDP高さ43.999969482421875px、同一ボタンの前後の未丸めDOM矩形44×44pxと座標一致を確認。1280pxは従来判定で合格。その後、既定の再読込後の給与結果件数（test-portable-build.mjs:4450）が期待3件・実測0件で停止（終了コード1）。後続の既定ケース、末尾の合成対照、試験器内の終了後照合は未到達。原因の帰属は未確認。待ちや期待値は変更しない。
+- 独立再レビュー（別Codex CLI GPT-6.2 Astra／Medium、読み取り専用）は座標照合の指摘解消を確認。提出判定は要修正（必須1件、任意0件）。残る必須は固定設計R2条件3の未達であり、実装の追加欠陥と確定したものではない。レビュー原票SHA-256 cea1ae55ee045f1b3a0d1f87063b96520d62aac6ed0d6ecfa606d2273526957f。
+- 正式試験・レビュー前に入口・Project文書と共通 79e2878ca74b3a555bcfcf2167eba7cee79b6b03 のAGENTS.md／RULES.mdを再照合。新試験器blobは28f3c8347fd9905f04fbdb5645ae513f630fae15、旧試験器blobは5d74b3a2340849078305f6ad6f09b3eb4dc30881。基準と060配布物のroot／distは実行後の外部照合でも独立期待SHA-256と一致。旧原票7件の着手時ハッシュ一致を再確認。新原票は専用証拠領域の c3-portable-main.log、c3-portable-060-qualification.log、c3-review-result.txt、c3-qualification-sha256.txt（一覧SHA-256 5fa68006430effebea4b7d58c04b15631c0d89fb86623ae3a2e40f89c5359b04）に保全。製品・060候補・旧原票に変更なし。
+- 資格条件未達のため、作業枝push、PR作成、Main統合は実施しない。TASK-060の正式再実行とCIも未実施。試験・レビュー終了。運航へ返却し、既定の給与結果件数の不一致を切り分けた後、固定条件を変えずに061資格確認を再開する。
