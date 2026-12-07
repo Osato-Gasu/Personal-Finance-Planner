@@ -3,16 +3,16 @@ schema: 1
 id: TASK-060
 title: "資産管理｜6画面の情報と操作の配置を整える"
 kind: feature
-status: ACTIVE
+status: REVIEW
 mode: strict
 risk: high
 owner:
 branch: work/TASK-060
 touches_paths: ["src/styles.css", "src/app/numeric-fields.css", "src/app/numeric-step-view.ts", "src/app/app.ts", "src/modules/overview/*-view.ts", "src/modules/life-plan/life-plan-view.ts", "src/modules/month-end/month-end-view.ts", "src/modules/payroll/payroll-view.ts", "src/modules/take-home/take-home-view.ts", "src/modules/budget/budget-view.ts", "src/modules/investments/*-view.ts", "src/modules/settings/settings-view.ts", "tests/task-060-layout/**", "Personal-Finance-Planner.html", "docs/ai/tasks/TASK-060.md"]
-verification: SELF_ONLY
+verification: PASS
 runtime: PENDING
 ci: NOT_REQUESTED
-next_action: "候補と合成証拠の作成・独立実装レビュー。正式Windows Edge試験・本人確認は後段"
+next_action: "候補提出可。運航が正式Windows Edge試験を手配し、本人の見た目確認へ引き継ぐ"
 shared:
 ---
 
@@ -72,3 +72,7 @@ Astra／Medium が固定版 `809b790f7e9535b3cc256d196ea693b8e8a279fe` を独立
 - 候補の単一HTML SHA-256 は `ed996051f5140c03149dfe14ed7866e97bf6aa088919b65c5a595bb1e6e417bb`。ビルド、launcher鮮度、型、lint、整形、既定回帰696件、ガバナンス、差分検査は合格。正式 Windows Edge 試験（`npm run test:portable` を含む）・本人試用は後工程。
 - 開発時の隔離合成比較：同じ Edge 158.0.4370.45、独立した使い捨てプロファイル、同じ日付と合成操作。360／375／768／1280px の6画面、給与の刻み詳細・入力エラーは360／719／721px、手取りプレビューとJSON復元確認は360px。前後原画像58枚と操作・寸法原票を専用証拠領域に保全。主要表示・操作コントロールは一致、候補の全ページ横あふれ・対象コントロールはみ出し・アプリ発のHTTP(S)要求・ページ例外は観測0件。
 - 合成代表操作：総合の返済詳細とフォーカス復帰、給与の計算・保存、手取りのプレビュー確認／取消、家計簿の明細追加／編集保存・絞込み／検索復帰／並び替え、NISA・iDeCo設定と試算表示、設定のJSON取消／復元、刻みのキーボード開閉・確定・再読込保持・増減・項目優先／単位設定への復帰。保存障害時・別起動経路への非混入の正式比較は後段に残す。
+- 初回製品候補 `00874b41fb78b388492aa96cc487eb7c8b2ede4a`（tree `64718edb92ce59be4337150ae0ede9e8be5786fe`）｜実装担当｜既定回帰・隔離合成比較に合格。独立実装レビュー第1回（Codex CLI／GPT-6.2 Astra／Medium／読み取り専用）は、投資試算の数値あり画像・原票不足を必須1件、家計簿の検索結果件数を任意1件と判定。製品不具合の指摘なし。
+- 同一製品候補に両制度の計算済み結果・家計簿の検索件数を補足。NISA残枠14,400,000円、iDeCo上限23,000円・月額掛金12,000円・想定残高24,000円、家計簿明細1→0→1件が基準と一致。独立実装レビュー再確認（同指定の別読み取り専用実行）で必須／任意とも解消、残件0・開発候補提出可。候補差分・判定対象のSHA・自力修正／支援枠は不変。
+- 正式Windows Edge試験・本人確認・Main統合は未実施。CIは未起動。レビュー後に本ファイルだけ記録更新し、製品・検証済みHTMLの同一性を確認する。
+- 非公開の証拠一式は TASK-060-comparison.zip（SHA-256 80f0ced5a480ec3bdb92732fa2a373080b4c2191cd428f508f43ef5224c7aeab）。
