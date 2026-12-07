@@ -159,7 +159,7 @@ shared:
 - Astraの任意指摘を採用。独立実装レビューでは、専用ストアに put/delete 以外の変更経路（add、clear、cursor update/delete 等）がないことを差分で照合する。別経路を発見した場合は、値の書込み0を推定せず設計へ戻す。
 
 
-## R8 追補：標準 Edge の正常終了を示す証拠（追補R2・レビュー用）
+## R8 追補：標準 Edge の正常終了を示す証拠（追補R2・確定）
 
 - 決定対象は R8「確認時点」の専用プロファイルの終了証拠に限る。基準の設計記録 `489523d697224233cc1df3824b268c57086ec431`、読取時の Project Main `789c7b424c9340ede573de417056dc86b46a04c9` の AGENTS.md／docs/ai/PROJECT.md、共通 Main `8231fb630977cd690b2fe008250f65a063e65f5a` の AGENTS.md／RULES.md を照合した。試験ランナー・運航の原票は未照合。固定適用版・許可は運航記録と別途照合する。
 - [2026-12-07 の報告](https://app.slack.com/archives/C0CMHLCHN8M/p1796627177993999)によると、候補 `1d9bedb5` で保存・経路分離の7操作、終了指示への応答、強制停止なし、終了コード0を2回観測。第1回は監査時の残存7件に個別記録なし。第2回は終了前一覧の取得エラー、終了後の残存0のみ確認（報告された原票 `evidence/r8-recheck-1d9bedb/web/web.json`、SHA-256先頭 `fe7ef9e6`）。どちらも終了・再起動の正式判定は未確認のまま保全する。完全候補SHA・配布物ハッシュ・原票の完全SHA-256・実際の枝・運航上の枠の記録は正式確認前に照合する。報告値は自力修正残り0、支援残り4。本追補で枠・候補履歴・過去の判定は変更しない。
@@ -174,3 +174,5 @@ shared:
 参考：[Windows のプロセスハンドルと識別子](https://learn.microsoft.com/windows/win32/procthread/process-handles-and-identifiers)、[プロセス終了時の通知と終了状態](https://learn.microsoft.com/windows/win32/procthread/terminating-a-process)、[Win32_Process の PID再利用と生成時刻](https://learn.microsoft.com/windows/win32/cimwin32prov/win32-process)。
 
 Astra／Medium の追補R1（`fa05618d17ce0819bce7599705e511d90129dbfe`）の必須1件（補助一覧の取得失敗と必須証拠の欠落を区別）と任意1件（6秒の対象は終了監査のみと明記）を採用。
+
+追補R2 `f82d1f0bbe7633acda9d6b6ba39a8a2f59857183` を Astra／Medium が読み取り専用で再レビューし合格（必須0件・任意0件）。この確定記録では判定文面を変更していない。むぎへの引き渡しは上記の「判定と次の手」「運航への引き渡し」に従う。
