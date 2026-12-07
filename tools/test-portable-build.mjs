@@ -205,6 +205,22 @@ async function launchSystemChromium(directory, onlyChannel, reportExit) {
       assert.ok(endpoint, "isolated browser did not open DevTools");
       // A read-only PID query on the exact per-launch socket precedes
       // Playwright attachment, which can initialize browser context settings.
+      const attachDeadline = globalThis.performance.now() + 30_000;
+      const remainingAttachTime = () => {
+        const remaining = Math.ceil(
+          attachDeadline - globalThis.performance.now(),
+        );
+        assert.ok(remaining > 0, "isolated browser attachment timed out");
+        return remaining;
+      };
+      const attachment = (operation) => {
+        const remaining = remainingAttachTime();
+        return r8Within(
+          operation(),
+          remaining,
+          "isolated browser attachment timed out",
+        );
+      };
       await attestProfileEndpoint(endpoint, child.pid);
       assert.equal(
         child.exitCode,
@@ -216,11 +232,15 @@ async function launchSystemChromium(directory, onlyChannel, reportExit) {
         null,
         "isolated browser terminated after attestation",
       );
-      const connection = await chromium.connectOverCDP(endpoint);
-      const identitySession = await connection.newBrowserCDPSession();
+      const connection = await chromium.connectOverCDP(endpoint, {
+        timeout: remainingAttachTime(),
+      });
+      const identitySession = await attachment(() =>
+        connection.newBrowserCDPSession(),
+      );
       try {
-        const { processInfo } = await identitySession.send(
-          "SystemInfo.getProcessInfo",
+        const { processInfo } = await attachment(() =>
+          identitySession.send("SystemInfo.getProcessInfo"),
         );
         proveBrowserPid(processInfo, child.pid);
         assert.equal(
@@ -235,7 +255,7 @@ async function launchSystemChromium(directory, onlyChannel, reportExit) {
         );
         browser = connection;
       } finally {
-        await identitySession.detach();
+        await attachment(() => identitySession.detach());
       }
       report({
         phase: "connected",
@@ -440,13 +460,17 @@ async function closeR8Edge(child, done, browser, directory, report) {
   }
 }
 
-async function r8Within(promise, ms) {
+async function r8Within(
+  promise,
+  ms,
+  message = "R8 runner observation timed out",
+) {
   const timer = new globalThis.AbortController();
   try {
     return await Promise.race([
       promise,
       delay(ms, undefined, { signal: timer.signal }).then(() => {
-        throw new Error("R8 runner observation timed out");
+        throw new Error(message);
       }),
     ]);
   } finally {
@@ -3840,7 +3864,6 @@ try {
     path.join(temporaryDirectory, "fixture.html"),
     "<!doctype html><title>synthetic fixture</title>",
   );
-  await runProfileControls(temporaryDirectory, launchSystemChromium);
   const standaloneUrl = pathToFileURL(standaloneHtml).href;
   storageKey = currentStateKey(standaloneUrl);
 
@@ -3849,6 +3872,9 @@ try {
   );
   closeBrowser = launched.close;
   browser = launched.browser;
+  await runProfileControls(temporaryDirectory, (directory) =>
+    launchSystemChromium(directory, launched.channel),
+  );
   const page = await browser.newPage({
     viewport: { width: 1280, height: 900 },
   });

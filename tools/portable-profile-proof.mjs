@@ -170,8 +170,8 @@ export async function runProfileControls(root, launch) {
     passed.push(name);
   };
   try {
-    a = await launch(caseA, "msedge");
-    b = await launch(caseB, "msedge");
+    a = await launch(caseA);
+    b = await launch(caseB);
     const expected = await proveProfileAllocation(allowed, caseA);
     await proveProfilePath(expected, expected);
     passed.push("native");
