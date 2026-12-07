@@ -41,3 +41,49 @@
 .step-panel-body .numeric-control-row {
   flex-wrap: wrap;
 }
+
+/* Keep the editor in the field's flow, with actions below its numeric row. */
+.planner-workspace :is(.numeric-field, .numeric-control) {
+  min-inline-size: 0;
+}
+
+.planner-workspace .step-panel:is([data-step-item], [data-step-unit]) {
+  margin-block: 0.5rem 0;
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+}
+
+.planner-workspace .step-panel[open]:is([data-step-item], [data-step-unit]) {
+  background: #f4f9f8;
+}
+
+.planner-workspace .step-panel-body {
+  align-items: start;
+  gap: 0.5rem;
+  margin-block-start: 0.5rem;
+}
+
+.planner-workspace .step-panel-body > :is(p, label, .numeric-control) {
+  flex: 0 0 100%;
+  margin: 0;
+}
+
+.planner-workspace .step-panel-body > .numeric-control {
+  max-inline-size: 22rem;
+}
+
+.planner-workspace .step-panel-body > button {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  text-align: start;
+  white-space: normal;
+}
+
+.planner-workspace .step-panel-body > [role="status"]:empty {
+  margin-block-start: -0.5rem;
+}
+
+.planner-workspace .numeric-control-row > input {
+  flex-basis: 5ch;
+}

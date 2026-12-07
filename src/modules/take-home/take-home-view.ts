@@ -598,7 +598,9 @@ export function createTakeHomeRenderer(
             }),
           );
         });
-        card.append(
+        const persistence = node(document, "div");
+        persistence.className = "take-home-persist";
+        persistence.append(
           node(
             document,
             "p",
@@ -606,6 +608,7 @@ export function createTakeHomeRenderer(
           ),
           persist,
         );
+        card.append(persistence);
       }
     } else if (context.status !== "persisted" && plans.length === 0) {
       const message = node(document, "p", context.message);

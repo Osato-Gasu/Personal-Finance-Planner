@@ -330,7 +330,7 @@ export function attachStepEditor(
 
 export function renderUnitStepSettings(document: Document, main: HTMLElement) {
   const panel = document.createElement("details");
-  panel.className = "step-panel";
+  panel.className = "step-panel settings-step-group";
   const summary = document.createElement("summary");
   summary.textContent = "数値入力の共通刻み幅";
   panel.append(summary);

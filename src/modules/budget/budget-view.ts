@@ -257,7 +257,7 @@ export function createBudgetRenderer(options: {
     section.dataset.area = "result";
     section.append(node(options.document, "h3", "家計サマリー"));
     const grid = node(options.document, "div");
-    grid.className = "summary-grid";
+    grid.className = "summary-grid budget-totals";
     const cards: [string, string, string][] = [
       ["世帯手取り", yen(summary.householdIncomeYen), "household-income"],
       ["生活費合計", yen(summary.householdExpenseYen), "household-expense"],
@@ -300,6 +300,8 @@ export function createBudgetRenderer(options: {
         card.append(node(options.document, "strong", "支出超過"));
       grid.append(card);
     }
+    const members = node(options.document, "div");
+    members.className = "summary-grid budget-members";
     for (const member of [summary.self, summary.partner]) {
       const card = node(options.document, "article");
       card.className = "summary-card member-summary";
@@ -327,9 +329,9 @@ export function createBudgetRenderer(options: {
         card.append(
           node(options.document, "strong", "連携値を解決できないため未計算"),
         );
-      grid.append(card);
+      members.append(card);
     }
-    section.append(grid);
+    section.append(grid, members);
     if (summary.mode === "detailed" && summary.categories.length > 0) {
       const table = node(options.document, "table");
       table.className = "summary-table";
@@ -904,6 +906,7 @@ export function createBudgetRenderer(options: {
   ): void {
     const state = options.store.getState();
     const section = node(options.document, "section");
+    section.className = "budget-expenses";
     section.append(node(options.document, "h3", "費目管理"));
     const activeCategories = state.budget.categories
       .filter((category) => category.active)
