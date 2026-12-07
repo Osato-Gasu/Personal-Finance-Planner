@@ -3,16 +3,16 @@ schema: 1
 id: TASK-060
 title: "資産管理｜6画面の情報と操作の配置を整える"
 kind: feature
-status: REVIEW
+status: DONE
 mode: strict
 risk: high
 owner:
 branch: work/TASK-060
 touches_paths: ["src/styles.css", "src/app/numeric-fields.css", "src/app/numeric-step-view.ts", "src/app/app.ts", "src/modules/overview/*-view.ts", "src/modules/life-plan/life-plan-view.ts", "src/modules/month-end/month-end-view.ts", "src/modules/payroll/payroll-view.ts", "src/modules/take-home/take-home-view.ts", "src/modules/budget/budget-view.ts", "src/modules/investments/*-view.ts", "src/modules/settings/settings-view.ts", "tests/task-060-layout/**", "Personal-Finance-Planner.html", "docs/ai/tasks/TASK-060.md"]
 verification: PASS
-runtime: PENDING
+runtime: PASS
 ci: NOT_REQUESTED
-next_action: "候補提出可。運航が正式Windows Edge試験を手配し、本人の見た目確認へ引き継ぐ"
+next_action: "完了（2026-12-08、Main統合・バッジ更新済み）"
 shared:
 ---
 
@@ -76,3 +76,13 @@ Astra／Medium が固定版 `809b790f7e9535b3cc256d196ea693b8e8a279fe` を独立
 - 同一製品候補に両制度の計算済み結果・家計簿の検索件数を補足。NISA残枠14,400,000円、iDeCo上限23,000円・月額掛金12,000円・想定残高24,000円、家計簿明細1→0→1件が基準と一致。独立実装レビュー再確認（同指定の別読み取り専用実行）で必須／任意とも解消、残件0・開発候補提出可。候補差分・判定対象のSHA・自力修正／支援枠は不変。
 - 正式Windows Edge試験・本人確認・Main統合は未実施。CIは未起動。レビュー後に本ファイルだけ記録更新し、製品・検証済みHTMLの同一性を確認する。
 - 非公開の証拠一式は TASK-060-comparison.zip（SHA-256 80f0ced5a480ec3bdb92732fa2a373080b4c2191cd428f508f43ef5224c7aeab）。
+
+## 統合・完了記録（2026-12-08）
+
+- 2026-12-08 00:36 JST、本人が「Main 統合まで進めて」と指示（運航経由）。正式再確認の条件1〜3は合格済み（運航側で正式実施。44px判定は TASK-061 の是正後試験器で合格）、条件4（本人の見た目確認）は候補バッジでの確認が OK。これを受けて統合セッションが Main 統合・バッジ更新・完了記録を実施。統合・記録担当は T3 Code 上の統合セッション（GLM-5.3-Flash、PCN-HN2402 の正規clone・このPCの認証）。候補・製品HTML・旧原票は変更せず、PR先端との差分は TASK 記録のみのまま統合。
+- 統合直前の再確認: 共通規定の最新読取は ai-dev-workflow main `79e2878ca74b3a555bcfcf2167eba7cee79b6b03` の AGENTS.md・RULES.md（適用版と同一・変更なし、RULES.md blob `2100b0ce`、AGENTS.md blob `83e862d3`）。Project Main は `2449b908…` のまま、PR #68 は open・CLEAN・head `e20289192a0235758604785582abee1d626be910`（候補 `00874b41fb78b388492aa96cc487eb7c8b2ede4a` との差分は TASK 記録のみ）。
+- [PR #68](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/68) を通常マージ（マージコミット `b2e276c096ceb20b981dbd73683a43fff10aa8ec`、2026-12-07 15:43:39 UTC）。続く PR #69（TASK-061）統合後の Main は `27a2ca5fdc8618d36c773d55fb01d428e040eb73`。統合後 main の `Personal-Finance-Planner.html` の SHA-256 は `ed996051f5140c03149dfe14ed7866e97bf6aa088919b65c5a595bb1e6e417bb`（候補と同一）、060対象の製品ファイルは候補 `00874b41` と blob 一致。
+- 統合後 main（`27a2ca5…`）で merge_check 全項目を実行し PASS: `npm run typecheck`・`npm run lint`・`npm run format:check`・`npm test`（35ファイル719件）・`npm run verify:launcher`（PASS・415,924バイト）・`git diff --check 2449b90 27a2ca5`（出力なし）。
+- Main バッジ（`Main-preview-bbfe9b02`）のHTMLを新しい main のビルドへその場で差し替え（フォルダー名・起動bat不変。旧HTML `e56b8624…` はGit上のblobとして復元可能）。差し替え後のバッジHTMLのSHA-256は統合後 main のビルドと一致（`ed996051…`）。候補バッジ（Dev-TASK060-00874b41）は未変更。
+- バッジ実起動確認（2026-12-08、PCN-HN2402・既定ブラウザーChrome・既定プロファイルの同一file://起点）: 起動batから起動し `#/overview` が開く。6画面（総合サマリ・給与計算・手取り計算・家計簿・NISA + iDeCo・設定）が全て開き、保存済みの基準年月・給与の入力値と計算結果・項目限定の刻み設定が表示された（従来のMain保存領域のまま・無入力で再表示）。代表操作として給与の「基本給（月）の刻み幅の詳細設定」の開閉を確認。保存・削除・復元等の書込み操作は実施せず、実データは変更なし。セッションロック中のため画面操作はUIA（アクセシビリティ）で実施し、原票はPrintWindowのPNGで取得（一時領域）。ノートPC側の本人試用は、本人が候補バッジで実施済みの確認とTASK-055・056と同じMain配置経路。
+- 完了記録はこのファイルの追記のみ。製品・試験・依存・CI設定は不変。
