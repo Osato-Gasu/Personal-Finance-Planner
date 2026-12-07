@@ -3,16 +3,16 @@ schema: 1
 id: TASK-055
 title: 数値入力UIを残りの画面へ展開
 kind: feature
-status: REVIEW
+status: DONE
 mode: strict
 risk: high
 owner:
 branch: work/TASK-055
 touches_paths: ["src/app/**","src/modules/**","tests/**","tools/test-portable-build.mjs","Personal-Finance-Planner.html","docs/ai/tasks/TASK-055.md"]
 verification: PASS
-runtime: PENDING
-ci: NOT_REQUESTED
-next_action: "指定端末の可視 Edge で代表操作を確認し、本人試用・承認を得る"
+runtime: PASS
+ci: PASS
+next_action: なし
 shared:
 ---
 
@@ -76,3 +76,10 @@ shared:
 - 進行役の許可で Main `f316642fa6233026741b635244744c9a0f889159` を `work/TASK-055` に取り込む。直前の PR #60 head は `e2dc7d9f7f84dc1f259ad8ec46678832a952eee5`。前回 CI run 47640233962 は手順27のみ失敗。共通現行 `7bccc431df0691db31d8ccae06bbff612d8de99e` の `AGENTS.md`・`RULES.md` を着手・試験前に再照合。
 - TASK-057 の保存・引き継ぎ処理とその試験を Main から保持。TASK-055 の数値入力・各画面の差分は維持し、Store の保存中カウンターだけを Main の確定処理の外側に重ねた。旧 File 保存を前提とした月末試験は HTTPS 用に残し、現行 File 台帳では増減の書込なし、明示保存、履歴保全、古いタブ・別月の拒否を確認した。
 - 全体 Vitest 669件、個別251件、型・lint・整形・ビルド・launcher 鮮度、PowerShell 7／5.1 のガバナンス検証と契約・補助試験、Edge／Chrome の隔離 `file://` 全回帰、Edge の隔離 HTTPS 月末試験が PASS。単一 HTML SHA-256 は `1168ca1756e34ca666a24a38f97aac15984d70b30996c78c1214f3fa07fa3eee`。CI 最終判定と本人試用は未確定。
+
+## 本人試用と完了承認（2026-12-07）
+
+- 2026-12-07、本人の試用 OK をむぎ経由で受領。TASK-055 を DONE とする。Main 版（統合済み）の確認として、ノートPC（PCN-HN2402）の Main 配置から本人が普段使う入口で起動・代表操作を確認した。保存正本パス `Main-preview-bbfe9b02`、Project Main `94aaf0fa37a6d0668be9263e1bddee58245fddfc`。
+- 試用中の所見「ステップ量を設定する場所がない（基本給が1ずつしか増えない）」は、刻み幅の設定・保存を担当範囲とする [TASK-056](TASK-056.md) で設計済みであり、TASK-055 の合否判定には含めない。本記録更新に合わせて TASK-056 の確定設計記録を main に登録する。
+- CI は最終候補 `3c7c6849963782bb96196e786a6bdca9dd2ce5c6`（[PR #60](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/60) head）の [Governance CI run 47657975833](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/47657975833) が PASS。前回 run 47640233962（手順27のみ失敗）の記録は変更しない。
+- この更新は完了記録のみで、製品コードや配布 HTML は変更しない。記録時に、共通現行 `8231fb630977cd690b2fe008250f65a063e65f5a` の `AGENTS.md`・`RULES.md` と Project Main `94aaf0fa37a6d0668be9263e1bddee58245fddfc` の `AGENTS.md`・`docs/ai/PROJECT.md`・`docs/ai/BACKLOG.md` を照合した。

@@ -3,16 +3,16 @@ schema: 1
 id: TASK-057
 title: 単一HTMLの初回引き継ぎの二タブ競合を防ぐ
 kind: fix
-status: READY
+status: DONE
 mode: strict
 risk: high
 owner:
 branch: work/TASK-057
 touches_paths: ["src/app/**", "src/data/**", "tests/**", "tools/test-portable-build.mjs", "docs/product/FILE_STORAGE.md", "Personal-Finance-Planner.html", "docs/ai/tasks/TASK-057.md"]
-verification: NOT_RUN
-runtime: PENDING
-ci: NOT_REQUESTED
-next_action: "ローカル候補の試験と独立再レビューを対応付ける。作業枝へのpush・実データ移行・本人試用・Main統合は運航側が別途扱う"
+verification: PASS
+runtime: PASS
+ci: PASS
+next_action: なし
 shared:
 ---
 
@@ -78,3 +78,10 @@ shared:
 - PR #57 の run 47590057974、job 145894087004 の手順5は、候補 `2fff2e7831622b79dde9a3d469834125b89f7cc2` に含めた `docs/product/REQUIREMENTS.md` と `docs/product/ARCHITECTURE.md` が、`docs/ai/PRODUCT_IDENTITIES.yml` の固定バイトハッシュと一致せず失敗した。同じ隔離コピー・PowerShell 7・検証スクリプトで候補は同じ2件を再現し、基準 Main `04f96ac5e5325246077d6a66e1d8db8313ebdd84` は成功。最新 Main `9ef41462ed7a1ff3c32628863e6caaa66aa1bd6c` は2文書のハッシュが一致するが、別件の TASK-058 の frontmatter 形式で失敗。後者はこの作業枝の修正対象外。
 - 2文書だけを固定バイトに戻し、認められた `docs/product/FILE_STORAGE.md` に Windows 単一 HTML の保存契約であることを明示。起動案内と実装は保持。識別台帳、検証・CI、TASK-058、本番データは変更しない。実装・試験ランナー・単一 HTML は独立再レビュー PASS 済み候補とバイト同一であり、その判定と試験を製品差分に再利用する。
 - 失敗確認・修正時の Project Main は `9ef41462ed7a1ff3c32628863e6caaa66aa1bd6c`。共通の現行読取 `7bccc431df0691db31d8ccae06bbff612d8de99e` の `AGENTS.md`／`RULES.md` を照合。固定適用版 `0b6670756bfbd4c912e4430efc0592bb45a0dca1` と製品候補の修正枠は変更しない。
+
+## 切替の完了（2026-12-07）
+
+- Windows 単一 HTML の保存正本の IndexedDB への切替は完了。両デスクトップ（DESKTOP-D7MSJQ0・DESKTOP-R3V088N）は切替済み、ノートPCは初回移行（migrate）を 2026-12-07 に完了。
+- 全PCで、起動バッジからアプリ本体が直接開くことを確認。
+- GitHub の Main 統合は済み（[PR #57](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/57)、merge commit `f316642fa6233026741b635244744c9a0f889159`）。CI は最終候補 head `d8b00c27846398ab860f85159e9b42bf86b31a53` の [Governance CI run 47634714357](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/47634714357) が PASS。run 47590057974（手順5）の失敗記録は変更しない。
+- この更新は完了記録のみで、製品コードや配布 HTML は変更しない。記録時に、共通現行 `8231fb630977cd690b2fe008250f65a063e65f5a` の `AGENTS.md`・`RULES.md` を照合した。
