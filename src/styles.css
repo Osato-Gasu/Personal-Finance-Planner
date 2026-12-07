@@ -1588,3 +1588,324 @@ select {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* Visual grouping for the six routes. Grid follows the existing DOM order. */
+.planner-workspace {
+  --layout-item-gap: 0.5rem;
+  --layout-group-gap: 1rem;
+  --layout-section-gap: clamp(1.5rem, 3vw, 2rem);
+}
+
+.planner-workspace main {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.planner-workspace main > h2 {
+  margin-block-end: var(--layout-group-gap);
+}
+
+.planner-workspace main > :is(section, .work-tab-layout, .overview-layout) {
+  margin-block-end: var(--layout-section-gap);
+}
+
+.planner-workspace main > section + section {
+  margin-block-start: 0;
+}
+
+.planner-workspace
+  :is(.summary-card, .member-summary, .overview-primary)
+  strong {
+  white-space: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+.planner-workspace :is(.dashboard-card, main > section, .entity-card) > h3 {
+  margin-block: 0 var(--layout-group-gap);
+}
+
+.planner-workspace :is(.form-grid, .filter-grid, .summary-grid) > * {
+  min-inline-size: 0;
+}
+
+.overview-start > .summary-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+}
+
+.pipeline-overview .pipeline-steps {
+  gap: var(--layout-item-gap);
+  margin-block: var(--layout-item-gap) var(--layout-group-gap);
+}
+
+.pipeline-overview .pipeline-steps > li {
+  align-content: start;
+  padding: var(--layout-item-gap);
+}
+
+.overview-start .summary-card {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  gap: var(--layout-item-gap);
+}
+
+.overview-primary {
+  padding-block: 1rem;
+}
+
+.overview-breakdown {
+  display: grid;
+  gap: var(--layout-section-gap);
+}
+
+.overview-breakdown > section + section {
+  margin-block-start: 0;
+}
+
+.overview-layout > .embedded-life-plan {
+  margin-block-start: var(--layout-section-gap);
+}
+
+.payroll-context,
+.take-home-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  align-items: baseline;
+  gap: var(--layout-item-gap) var(--layout-group-gap);
+  border-block-end: 1px solid var(--border);
+  padding-block-end: var(--layout-item-gap);
+}
+
+.form-grid.payroll-form {
+  gap: var(--layout-group-gap);
+  max-inline-size: 58rem;
+}
+
+.payroll-field {
+  min-inline-size: 0;
+}
+
+.payroll-field-heading,
+.payroll-result-heading {
+  justify-content: flex-start;
+  gap: var(--layout-item-gap);
+}
+
+.payroll-layout .payroll-primary-result {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  gap: var(--layout-item-gap);
+}
+
+.payroll-layout .payroll-primary-result strong {
+  font-size: clamp(1.25rem, 2vw, 1.65rem);
+}
+
+.payroll-layout :is(.payroll-submit, .payroll-activate) {
+  justify-self: start;
+}
+
+.take-home-output {
+  border-block-start: 3px solid var(--primary);
+}
+
+.take-home-output > .take-home-source-summary {
+  margin-block: var(--layout-group-gap) var(--layout-item-gap);
+  padding: var(--layout-item-gap) var(--layout-group-gap);
+  border-inline-start: 3px solid var(--border);
+  background: #f4f9f8;
+  color: inherit;
+  font-weight: 650;
+}
+
+.take-home-payroll-summary {
+  margin-block: var(--layout-item-gap);
+}
+
+.take-home-result {
+  margin-block-start: var(--layout-item-gap);
+}
+
+.take-home-result > h4 {
+  margin-block: var(--layout-item-gap);
+}
+
+.take-home-primary-results {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+  gap: var(--layout-item-gap);
+  margin-block: var(--layout-item-gap) var(--layout-group-gap);
+}
+
+.take-home-primary-result {
+  grid-template-rows: 1fr auto;
+}
+
+.take-home-primary-result strong {
+  font-size: clamp(1.15rem, 2vw, 1.5rem);
+}
+
+.take-home-persist {
+  background: #f4f9f8;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  margin-block-start: var(--layout-group-gap);
+  padding: var(--layout-group-gap);
+}
+
+.take-home-persist > p {
+  margin-block: 0 var(--layout-item-gap);
+}
+
+.take-home-persist > button {
+  margin-block-end: 0;
+}
+
+.budget-page > [data-area="result"] {
+  border-block-start: 3px solid var(--primary);
+}
+
+.budget-totals,
+.budget-members {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--layout-item-gap);
+}
+
+.budget-members {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-block-start: var(--layout-group-gap);
+}
+
+.budget-totals > article {
+  display: grid;
+  align-content: space-between;
+  gap: var(--layout-item-gap);
+}
+
+.budget-totals > article:nth-child(-n + 3) > p,
+.budget-members > article > p:last-of-type {
+  color: #174c46;
+  font-size: 1.25rem;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+.budget-totals > article:nth-child(n + 4) {
+  background: var(--surface);
+}
+
+.budget-members > article > h4 {
+  margin-block-end: var(--layout-item-gap);
+}
+
+.budget-page .summary-table {
+  margin-block-start: var(--layout-group-gap);
+}
+
+.budget-expenses > :is(.expense-form, .filter-grid) {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--layout-group-gap);
+}
+
+.budget-expenses > .filter-grid {
+  background: #f4f9f8;
+  gap: var(--layout-item-gap) var(--layout-group-gap);
+  margin-block: var(--layout-section-gap) var(--layout-item-gap);
+}
+
+.budget-page :is(.expense-form, .entity-list .form-grid, .button-row) {
+  gap: var(--layout-item-gap) var(--layout-group-gap);
+}
+
+.investment-plan-layout {
+  margin-block-start: var(--layout-group-gap);
+}
+
+.funding-context,
+.ideco-section {
+  margin-block-start: var(--layout-section-gap);
+}
+
+.planner-workspace :is(.nisa-result, .ideco-result) {
+  border-block-start: 3px solid var(--primary);
+  border-radius: var(--radius);
+  background: #f4f9f8;
+  padding: var(--layout-group-gap);
+}
+
+.planner-workspace :is(.nisa-result, .ideco-result) > h4 {
+  margin-block: 0 var(--layout-item-gap);
+}
+
+.planner-workspace :is(.nisa-result, .ideco-result) > dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
+  gap: 0 var(--layout-item-gap);
+  margin-block: var(--layout-group-gap);
+}
+
+.planner-workspace :is(.nisa-result, .ideco-result) > dl > :is(dt, dd) {
+  border-block-end: 1px solid var(--border);
+  margin: 0;
+  padding: var(--layout-item-gap) 0;
+}
+
+.planner-workspace :is(.nisa-result, .ideco-result) > dl > dd {
+  text-align: end;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.planner-workspace main > .settings-step-group {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: var(--layout-group-gap);
+  margin-block: 0 var(--layout-section-gap);
+}
+
+.settings-step-group > summary {
+  font-weight: 750;
+}
+
+.settings-step-group > p,
+.settings-step-group > .step-panel {
+  max-inline-size: 44rem;
+}
+
+.settings-profiles .compact {
+  max-inline-size: 36rem;
+}
+
+.settings-backup .import-preview {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  margin-block: var(--layout-group-gap);
+  padding: var(--layout-group-gap);
+}
+
+@media screen and (min-width: 74rem) {
+  .planner-workspace .take-home-layout {
+    gap: var(--layout-group-gap);
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  }
+
+  .overview-layout > .embedded-life-plan {
+    margin-block-start: 0;
+  }
+}
+
+@media screen and (max-width: 40rem) {
+  .overview-start > .summary-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pipeline-overview .pipeline-steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .budget-totals,
+  .budget-members {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

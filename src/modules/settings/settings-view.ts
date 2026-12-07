@@ -77,6 +77,7 @@ export function createSettingsRenderer(
 
     renderUnitStepSettings(options.document, main);
     const profile = node(options.document, "section");
+    profile.className = "settings-profiles";
     profile.append(node(options.document, "h3", "人物設定"));
     for (const member of state.members) {
       const form = node(options.document, "form");
@@ -132,6 +133,7 @@ export function createSettingsRenderer(
     main.append(profile);
 
     const backup = node(options.document, "section");
+    backup.className = "settings-backup";
     backup.append(node(options.document, "h3", "バックアップ"));
     backup.append(
       node(
