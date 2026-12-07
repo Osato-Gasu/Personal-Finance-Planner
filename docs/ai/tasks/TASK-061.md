@@ -3,16 +3,16 @@ schema: 1
 id: TASK-061
 title: "資産管理｜ポータブル試験の44px判定を安定させる"
 kind: chore
-status: BLOCKED
+status: REVIEW
 mode: strict
 risk: high
 owner:
 branch: work/TASK-061
 touches_paths: ["tools/test-portable-build.mjs", "tools/portable-hit-area-proof.mjs", "tools/portable-hit-area-proof.test.mjs", "docs/ai/tasks/TASK-061.md"]
-verification: FAIL
-runtime: FAIL
+verification: PASS
+runtime: PASS
 ci: NOT_REQUESTED
-next_action: "運航に返却。061資格確認で停止した既定給与結果テストの原因を切り分け、既定条件を維持して再開"
+next_action: "資格確認・独立再レビュー合格。作業枝のPRを運航に返却し、統合判断とTASK-060正式再実行は後工程"
 shared:
 ---
 
@@ -61,3 +61,11 @@ Astra／Mediumが固定 R2 `7b0c1fb00c397bdb7ff9d2fd66c2d0b62216004f` を独立�
 - 独立再レビュー（別Codex CLI GPT-6.2 Astra／Medium、読み取り専用）は座標照合の指摘解消を確認。提出判定は要修正（必須1件、任意0件）。残る必須は固定設計R2条件3の未達であり、実装の追加欠陥と確定したものではない。レビュー原票SHA-256 cea1ae55ee045f1b3a0d1f87063b96520d62aac6ed0d6ecfa606d2273526957f。
 - 正式試験・レビュー前に入口・Project文書と共通 79e2878ca74b3a555bcfcf2167eba7cee79b6b03 のAGENTS.md／RULES.mdを再照合。新試験器blobは28f3c8347fd9905f04fbdb5645ae513f630fae15、旧試験器blobは5d74b3a2340849078305f6ad6f09b3eb4dc30881。基準と060配布物のroot／distは実行後の外部照合でも独立期待SHA-256と一致。旧原票7件の着手時ハッシュ一致を再確認。新原票は専用証拠領域の c3-portable-main.log、c3-portable-060-qualification.log、c3-review-result.txt、c3-qualification-sha256.txt（一覧SHA-256 5fa68006430effebea4b7d58c04b15631c0d89fb86623ae3a2e40f89c5359b04）に保全。製品・060候補・旧原票に変更なし。
 - 資格条件未達のため、作業枝push、PR作成、Main統合は実施しない。TASK-060の正式再実行とCIも未実施。試験・レビュー終了。運航へ返却し、既定の給与結果件数の不一致を切り分けた後、固定条件を変えずに061資格確認を再開する。
+
+### 統制比較と候補確定
+
+- 2026-12-07 JST、運航の仕上げ指示により、担当セッション方式のまま後任（Codex GPT-6.2 Sol／Medium）が停止地点を受領。元実装・診断セッションはT3上で終了し、稼働・保留処理なし。専用 `work/TASK-061` はクリーンで、引継ぎの記録先端は `b065064c2ae43036e054fea4da18bb0e14f1674f`。候補・固定条件・消化済みの枠を維持し、追加の自力修正・支援枠は使わない。許可は読み取り専用の独立再レビュー、合格時のTASK記録・同作業枝push・PR作成に限る。Main統合、CI起動、060正式再実行は対象外。
+- Project Main `2449b908b5242e840bf590d16b33d0ac45b88add` の AGENTS.md・PROJECT.md・BACKLOG.md と、共通規定の適用版・最新読取版ともに `79e2878ca74b3a555bcfcf2167eba7cee79b6b03` の AGENTS.md・RULES.md を照合。旧原票7件は着手時ハッシュと一致。
+- 同じ固定060 HTMLとWindows Edge隔離環境の無改変ランで、旧試験器は320pxの44px判定で停止し、給与件数は未到達。新試験器は全4幅・給与結果3件・既定の後続ケース・実測43.5px負例・実入力ハッシュ照合を通過して終了コード0。基準HTMLは先行の無改変ランで全体合格、専用23件も合格。061の資格確認であり、060の正式再実行ではない。合格原票は `evidence/c3-portable-main.log` と `evidence/followup-B1-exact.log`（後者のSHA-256 `ac19c8085f2241e952c781e1b193ebaac2ed087567fa378ad02769731050245f`）。B1のログ内SHA欄は未記録のため、比較と専用試験で使用した試験器の3ファイルを候補のGit blobと別途照合した。
+- IndexedDBの読込完了通知だけを遅らせた診断では、新旧試験器とMain基準HTMLで「再読込直後0件、描画後3件」を再現し、保存内容はバイト単位で一致。既定試験が描画より先に件数を数え得る、基線にもある待ち条件の弱さであり、44px是正・060候補固有の現象や保存消失としては扱わない。先行0件回は同時計測がなく、当時の内部状態までは遡及判定しない。診断は資格合格に算入せず、既定の待ち・期待値は変更しない。切り分け原票 `evidence/followup-findings.txt`（SHA-256 `e92f737fbc975e0882fe48845d64dcd817eec95b386ff46b3821163295473874`）。
+- `3d7317933e7b4839da318d29b7783615dc0841f3`｜後任担当｜独立実装再レビュー（別Codex CLI、GPT-6.2 Astra／Medium、読み取り専用、`--ephemeral`）は合格、必須0・任意0。前回の必須1件は無改変ランの完走で解消。差分・実測・固定R2・切り分け結果を照合済み。レビュー原票 `evidence/finalization-review-result.txt`（SHA-256 `6199f7b9b6dfc91dae19fa6e9cccadf211e19876b2fabe7c53c12dccea46ffd0`）。試験・レビューの判定対象SHAはこの候補のまま。PRの先端はTASK記録のみを加え、候補の試験器・製品・固定契約を変更しない。次はPRを運航へ返却する。
