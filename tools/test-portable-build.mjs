@@ -26,13 +26,13 @@ import { numericFields } from "../src/app/numeric-definitions.ts";
 import {
   attestProfileEndpoint,
   observeProfilePath,
-  profileEndpoint,
   profilePathEvidence,
   profileProofTimeoutMs,
   proveBrowserPid,
   proveProfileAllocation,
   proveProfilePath,
   runProfileControls,
+  waitForProfileEndpoint,
 } from "./portable-profile-proof.mjs";
 
 const projectRoot = path.resolve(import.meta.dirname, "..");
@@ -186,23 +186,13 @@ async function launchSystemChromium(directory, onlyChannel, reportExit) {
       }
     };
     try {
-      let endpoint;
-      const deadline = globalThis.performance.now() + 20_000;
-      for (
-        let i = 0;
-        i < 200 && !endpoint && globalThis.performance.now() < deadline;
-        i++
-      ) {
-        if (child.exitCode !== null || child.signalCode !== null)
-          throw Error("isolated browser exited before DevTools");
-        const contents = await readFile(portFile, "utf8").catch((error) => {
-          if (error.code !== "ENOENT") throw error;
-          return "";
-        });
-        endpoint = profileEndpoint(contents);
-        if (!endpoint) await delay(100);
-      }
-      assert.ok(endpoint, "isolated browser did not open DevTools");
+      const endpoint = await waitForProfileEndpoint({
+        read: () => readFile(portFile, "utf8"),
+        isRunning: () => child.exitCode === null && child.signalCode === null,
+        deadline: globalThis.performance.now() + 20_000,
+        report: (reads) =>
+          report({ phase: "port-file", reopen: oldDefault !== null, ...reads }),
+      });
       // A read-only PID query on the exact per-launch socket precedes
       // Playwright attachment, which can initialize browser context settings.
       const attachDeadline = globalThis.performance.now() + 30_000;

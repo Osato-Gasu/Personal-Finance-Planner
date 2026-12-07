@@ -74,6 +74,48 @@ export function profileEndpoint(portFile) {
   return "ws://127.0.0.1:" + port + socket;
 }
 
+export async function waitForProfileEndpoint({
+  read,
+  isRunning,
+  report,
+  deadline,
+  interval = 100,
+  maxReads = 200,
+}) {
+  const reads = { missing: 0, busy: 0, incomplete: 0 };
+  try {
+    for (
+      let i = 0;
+      i < maxReads && globalThis.performance.now() < deadline;
+      i++
+    ) {
+      requireProof(isRunning(), "browser exited before DevTools");
+      let contents;
+      try {
+        contents = await read();
+      } catch (error) {
+        // Windows may briefly deny sharing while Chromium creates or writes
+        // this exact file. Other errors are not part of startup readiness.
+        if (error.code === "ENOENT") reads.missing++;
+        else if (error.code === "EBUSY") reads.busy++;
+        else throw error;
+      }
+      requireProof(isRunning(), "browser exited before DevTools");
+      const remaining = deadline - globalThis.performance.now();
+      if (remaining <= 0) break;
+      if (contents !== undefined) {
+        const endpoint = profileEndpoint(contents);
+        if (endpoint) return endpoint;
+        reads.incomplete++;
+      }
+      await delay(Math.min(interval, remaining));
+    }
+    throw new Error("portable profile proof: DevTools port file timeout");
+  } finally {
+    report(reads);
+  }
+}
+
 export async function attestProfileEndpoint(endpoint, pid) {
   requireProof(Number.isSafeInteger(pid) && pid > 0, "missing process");
   const socket = new globalThis.WebSocket(endpoint);

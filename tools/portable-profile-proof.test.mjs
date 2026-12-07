@@ -6,6 +6,7 @@ import {
   profilePathEvidence,
   proveBrowserPid,
   proveProfilePath,
+  waitForProfileEndpoint,
 } from "./portable-profile-proof.mjs";
 
 const profile = "C:\\isolated\\trial\\Default";
@@ -25,6 +26,94 @@ describe("portable profile proof", () => {
       "9222\nws://example.com" + socket,
     ])
       expect(profileEndpoint(value)).toBeNull();
+  });
+
+  describe("DevTools port file readiness", () => {
+    const complete = "9222\n" + socket + "\n";
+    const failure = (code) => Object.assign(new Error(code), { code });
+
+    it("waits through missing, Windows sharing conflict and incomplete file", async () => {
+      const sequence = ["ENOENT", "EBUSY", "9222\n", complete];
+      const report = [];
+      const endpoint = await waitForProfileEndpoint({
+        read: async () => {
+          const next = sequence.shift();
+          if (next === "ENOENT" || next === "EBUSY") throw failure(next);
+          return next;
+        },
+        isRunning: () => true,
+        deadline: deadline(),
+        interval: 0,
+        report: (reads) => report.push(reads),
+      });
+      expect(endpoint).toBe("ws://127.0.0.1:9222" + socket);
+      expect(sequence).toEqual([]);
+      expect(report).toEqual([{ missing: 1, busy: 1, incomplete: 1 }]);
+    });
+
+    it("rejects a permanent read error without a retry", async () => {
+      let attempts = 0;
+      const error = failure("EACCES");
+      await expect(
+        waitForProfileEndpoint({
+          read: async () => {
+            attempts++;
+            throw error;
+          },
+          isRunning: () => true,
+          deadline: deadline(),
+          report: () => {},
+        }),
+      ).rejects.toBe(error);
+      expect(attempts).toBe(1);
+    });
+
+    it("rejects a persistent sharing conflict within the existing limits", async () => {
+      let attempts = 0;
+      await expect(
+        waitForProfileEndpoint({
+          read: async () => {
+            attempts++;
+            throw failure("EBUSY");
+          },
+          isRunning: () => true,
+          deadline: deadline(),
+          interval: 0,
+          maxReads: 3,
+          report: () => {},
+        }),
+      ).rejects.toThrow("DevTools port file timeout");
+      expect(attempts).toBe(3);
+    });
+
+    it("rejects a port file if the launched browser already exited", async () => {
+      let running = true;
+      await expect(
+        waitForProfileEndpoint({
+          read: async () => {
+            running = false;
+            return complete;
+          },
+          isRunning: () => running,
+          deadline: deadline(),
+          report: () => {},
+        }),
+      ).rejects.toThrow("browser exited before DevTools");
+    });
+
+    it("does not accept a late endpoint", async () => {
+      await expect(
+        waitForProfileEndpoint({
+          read: async () => {
+            await delay(40);
+            return complete;
+          },
+          isRunning: () => true,
+          deadline: deadline(10),
+          report: () => {},
+        }),
+      ).rejects.toThrow("DevTools port file timeout");
+    });
   });
 
   it("requires the browser PID, not a worker PID or ambiguous response", () => {
