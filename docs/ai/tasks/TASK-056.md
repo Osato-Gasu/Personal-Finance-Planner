@@ -3,7 +3,7 @@ schema: 1
 id: TASK-056
 title: 数値の刻み幅設定と起動経路別の保存
 kind: feature
-status: REVIEW
+status: DONE
 mode: strict
 risk: high
 owner:
@@ -12,7 +12,7 @@ touches_paths: ["src/app/**","src/modules/settings/**","docs/product/FILE_STORAG
 verification: PASS
 runtime: PASS
 ci: PASS
-next_action: "製品はmain統合済み。運航が開発PC側のMain確認と、ノートPCの実プロファイルで未確認の代表操作を確認後に完了判定"
+next_action: なし
 shared:
 ---
 
@@ -186,3 +186,9 @@ shared:
 - [初回 Governance CI](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/47778345531) の既存ポータブル試験「隔離Edgeのプロファイルパス厳密一致」の失敗は、2026-12-07の本人決定により本TASKの統合可否から切り離し、別TASKで扱う。根拠と統合許可は [PRの決定記録](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/63#issuecomment-7477000462)。[mainの比較](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/47780380338) は先行するTASK記録の検査で止まり、同じ失敗の再現は未確認。候補・CI設定を変更せず、同一PR枝先の [Governance CI再実行](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/47783729520) は合格。初回の失敗は保全。
 - ノートPCの既存Mainバッジはパスを変更せずHTMLのみ更新。通常のChromeで既存の起動パスから総合サマリが開き、保存済み対象年月と刻み幅の詳細設定を表示。同じ配置のHTMLを隔離合成プロファイルで開き、基本給の刻み1から420に設定、正常終了後の保持、個別解除、財務状態不変を確認した（原票SHA-256 caff202c5bc628aab2f5368aa44262d401959564b25957c30ea771b84248f98d）。実プロファイルの代表操作は操作環境の制約で未確認。実データの保存・移行は行っていない。開発PC側のMain確認は運航の別手配とし、本番確認全体の完了は保留。
 - この更新は記録のみ。共通固定版 8231fb630977cd690b2fe008250f65a063e65f5a、最新読取版 79e2878ca74b3a555bcfcf2167eba7cee79b6b03 の AGENTS.md・RULES.md と、Project Mainの AGENTS.md・docs/ai/PROJECT.md・docs/ai/BACKLOG.md を照合した。
+
+## 本人試用と完了承認（2026-12-07）
+
+- 2026-12-07、本人の試用完了を受領。刻みの設定、再開後の保持、既定への復帰を確認し、機能面は問題なしと確認済み。前節で保留としていた完了判定を、この本人試用の完了をもって確定とし、本TASKを DONE とする。実データの保存・移行は行っていない。
+- 製品は [PR #63](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/63)、記録は [PR #64](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/64) で main に統合済み（merge `e1fb8f017391657b111761d7e6cf8b663a788d88`）。本更新は完了記録のみで、製品コード・配布HTML・他のTASK記録・実データは変更しない。
+- 記録時に、共通最新 `79e2878ca74b3a555bcfcf2167eba7cee79b6b03` の `AGENTS.md`・`RULES.md` と、Project Main `e1fb8f017391657b111761d7e6cf8b663a788d88` の `AGENTS.md`・`docs/ai/PROJECT.md`・`docs/ai/BACKLOG.md` を照合した。
