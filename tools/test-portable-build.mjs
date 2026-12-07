@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
@@ -18,6 +18,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import { chromium } from "playwright-core";
 import { numericFields } from "../src/app/numeric-definitions.ts";
 
@@ -40,7 +41,7 @@ const routes = [
   ["settings", "設定"],
 ];
 
-async function launchSystemChromium(directory, onlyChannel) {
+async function launchSystemChromium(directory, onlyChannel, reportExit) {
   const channels = onlyChannel
     ? [onlyChannel]
     : process.env.PORTABLE_BROWSER_CHANNEL
@@ -99,7 +100,18 @@ async function launchSystemChromium(directory, onlyChannel) {
     const done = once(child, "exit");
     void done.catch(() => {});
     let browser;
+    let formalClose;
     const close = async () => {
+      if (reportExit) {
+        formalClose ??= closeR8Edge(
+          child,
+          done,
+          browser,
+          directory,
+          reportExit,
+        );
+        return formalClose;
+      }
       if (browser) {
         try {
           const session = await browser.newBrowserCDPSession();
@@ -158,6 +170,200 @@ async function launchSystemChromium(directory, onlyChannel) {
   );
 }
 
+// Only the formal runner asks for Windows process attestation. PID, command
+// line and profile path stay in this process and are never put in the evidence.
+async function r8EdgeProcesses() {
+  const { stdout } = await promisify(execFile)(
+    path.join(
+      process.env.SystemRoot,
+      "System32",
+      "WindowsPowerShell",
+      "v1.0",
+      "powershell.exe",
+    ),
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); " +
+        "Get-CimInstance Win32_Process -ErrorAction Stop | " +
+        "Select-Object ProcessId,ParentProcessId,CreationDate," +
+        "@{Name='Edge';Expression={$_.Name -match '^(msedge.*|crashpad_handler)\\.exe$'}}," +
+        "@{Name='CommandLine';Expression={if ($_.Name -match '^(msedge.*|crashpad_handler)\\.exe$') {$_.CommandLine}}} | " +
+        "ConvertTo-Json -Compress",
+    ],
+    { windowsHide: true, timeout: 4000 },
+  );
+  const rows = stdout.trim() ? JSON.parse(stdout) : [];
+  return Array.isArray(rows) ? rows : [rows];
+}
+
+async function closeR8Edge(child, done, browser, directory, report) {
+  const evidence = {
+    cdp: "not-sent",
+    forcedAttempt: false,
+    forceAccepted: false,
+    exitCode: null,
+    signal: null,
+    processes: { before: null, observed: null, remaining: null },
+    normal: false,
+  };
+  const profile = path.resolve(directory).toLowerCase();
+  const seen = new Map();
+  const scan = async (rootPid, cdpPids = []) => {
+    const all = await r8EdgeProcesses();
+    const owned = new Set();
+    for (const p of all) {
+      if (p.Edge && (!p.CreationDate || typeof p.CommandLine !== "string")) {
+        // Without command lines we cannot rule out a detached profile process.
+        throw new Error("Edge process inventory incomplete");
+      }
+      const args = (p.CommandLine ?? "").matchAll(
+        /(?:"--(user-data-dir|database)=([^"]+)"|--(user-data-dir|database)="([^"]+)"|--(user-data-dir|database)=([^\s"]+))/giu,
+      );
+      for (const [, type1, value1, type2, value2, type3, value3] of args) {
+        const value = path.resolve(value1 ?? value2 ?? value3).toLowerCase();
+        const type = (type1 ?? type2 ?? type3).toLowerCase();
+        if (
+          type === "user-data-dir"
+            ? value === profile
+            : value.startsWith(profile + path.sep)
+        )
+          owned.add(p.ProcessId);
+      }
+      if (
+        p.ProcessId === rootPid ||
+        cdpPids.includes(p.ProcessId) ||
+        seen.get(p.ProcessId) === p.CreationDate
+      )
+        owned.add(p.ProcessId);
+    }
+    // Traverse descendants before the browser exits. After exit the stored
+    // creation time prevents a recycled PID counting as a live profile process.
+    for (let size = -1; size !== owned.size;) {
+      size = owned.size;
+      for (const p of all)
+        if (owned.has(p.ParentProcessId)) owned.add(p.ProcessId);
+    }
+    for (const p of all) {
+      if (!owned.has(p.ProcessId)) continue;
+      if (!p.CreationDate)
+        throw new Error("Profile process identity incomplete");
+      seen.set(p.ProcessId, p.CreationDate);
+    }
+    evidence.processes.observed = seen.size;
+    return owned;
+  };
+  const force = () => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    evidence.forcedAttempt = true;
+    try {
+      evidence.forceAccepted = child.kill();
+    } catch {
+      evidence.forceAccepted = false;
+    }
+  };
+  let preflight = false;
+  try {
+    let session;
+    if (browser) {
+      try {
+        session = await r8Within(browser.newBrowserCDPSession(), 3000);
+        const { processInfo } = await r8Within(
+          session.send("SystemInfo.getProcessInfo"),
+          3000,
+        );
+        const pids = processInfo.map(({ id }) => id);
+        const before = await scan(child.pid, pids);
+        evidence.processes.before = before.size;
+        preflight =
+          before.has(child.pid) &&
+          pids.length > 0 &&
+          processInfo.some(
+            ({ type, id }) => type === "browser" && id === child.pid,
+          ) &&
+          pids.every((pid) => before.has(pid));
+      } catch {
+        evidence.processes.before = null;
+      }
+    }
+    if (session) {
+      evidence.cdp = "attempted";
+      try {
+        await r8Within(session.send("Browser.close"), 3000);
+        evidence.cdp = "acknowledged";
+      } catch (error) {
+        evidence.cdp =
+          !browser.isConnected() && /closed|disconnect/iu.test(String(error))
+            ? "expected-disconnect"
+            : "unconfirmed";
+      }
+    } else force();
+    try {
+      [evidence.exitCode, evidence.signal] = await r8Within(done, 6000);
+    } catch {
+      force();
+      try {
+        [evidence.exitCode, evidence.signal] = await r8Within(done, 4000);
+      } catch {
+        /* No observed terminal process status. */
+      }
+    }
+    try {
+      const deadline = globalThis.performance.now() + 6000;
+      do {
+        evidence.processes.remaining = (await scan()).size;
+        if (evidence.processes.remaining === 0) break;
+        await delay(150);
+      } while (globalThis.performance.now() < deadline);
+    } catch {
+      evidence.processes.remaining = null;
+    }
+    evidence.normal =
+      preflight &&
+      ["acknowledged", "expected-disconnect"].includes(evidence.cdp) &&
+      !evidence.forcedAttempt &&
+      evidence.exitCode === 0 &&
+      evidence.signal === null &&
+      evidence.processes.remaining === 0;
+  } finally {
+    report(evidence);
+  }
+}
+
+async function r8Within(promise, ms) {
+  const timer = new globalThis.AbortController();
+  try {
+    return await Promise.race([
+      promise,
+      delay(ms, undefined, { signal: timer.signal }).then(() => {
+        throw new Error("R8 runner observation timed out");
+      }),
+    ]);
+  } finally {
+    timer.abort();
+  }
+}
+
+async function r8Open(directory, evidence) {
+  evidence.edgeExits ??= [];
+  const runtime = await launchSystemChromium(directory, "msedge", (exit) => {
+    evidence.edgeExits.push(exit);
+  });
+  evidence.edge = runtime.browser.version();
+  return runtime;
+}
+
+async function r8Close(runtime, evidence) {
+  if (!runtime) return;
+  await runtime.close();
+  assert.equal(
+    evidence.edgeExits.at(-1)?.normal,
+    true,
+    "normal exit of all isolated Edge processes was not confirmed",
+  );
+}
+
 function assertStandaloneMarkup(html) {
   assert.doesNotMatch(html, /<script\b[^>]*\bsrc\s*=/iu);
   assert.doesNotMatch(
@@ -170,8 +376,9 @@ function assertStandaloneMarkup(html) {
   assert.match(html, /<style\b[^>]*>[\s\S]+<\/style>/iu);
 }
 
-async function expectRoute(page, standaloneUrl, route, label) {
-  await page.goto(`${standaloneUrl}#/${route}`, { waitUntil: "load" });
+async function expectRoute(page, standaloneUrl, route, label, decision) {
+  if (decision?.reload) await page.reload({ waitUntil: "load" });
+  else await page.goto(`${standaloneUrl}#/${route}`, { waitUntil: "load" });
   const fresh = page.getByLabel("運航側の切替記録");
   if (
     (await fresh
@@ -183,7 +390,22 @@ async function expectRoute(page, standaloneUrl, route, label) {
       .or(page.getByRole("navigation", { name: "主要画面" }))
       .first()
       .waitFor();
-  if (await fresh.isVisible()) await authorizePortable(page, "create");
+  const cutoverVisible = await fresh.isVisible();
+  decision?.onDecision?.(cutoverVisible);
+  if (cutoverVisible) {
+    assert.notEqual(
+      decision?.create,
+      false,
+      "normal startup required; cutover not authorized",
+    );
+    await authorizePortable(
+      page,
+      "create",
+      undefined,
+      false,
+      decision?.onRecord,
+    );
+  }
   await page
     .getByRole("heading", { level: 2, name: label, exact: true })
     .waitFor();
@@ -296,7 +518,13 @@ async function readRaw(page, key) {
   );
 }
 
-async function authorizePortable(page, mode, archive, readyOnly = false) {
+async function authorizePortable(
+  page,
+  mode,
+  archive,
+  readyOnly = false,
+  onRecord,
+) {
   await page.getByText("運航側の切替記録", { exact: true }).waitFor();
   const entry = fileKey(page.url());
   const challenge = await page
@@ -325,6 +553,7 @@ async function authorizePortable(page, mode, archive, readyOnly = false) {
       .update(archive ?? JSON.stringify(source))
       .digest("hex"),
   };
+  onRecord?.(record);
   const getFile = (name, text) => ({
     name,
     mimeType: "application/json",
@@ -1764,11 +1993,12 @@ function watchR8Native({ name, store }) {
     if (args[0] === name) {
       try {
         const id = ++next;
-        safe({ type: "open", id, operation });
+        const owner = operation;
+        safe({ type: "open", id, operation: owner });
         q.addEventListener("success", () => ids.set(q.result, id));
         for (const type of ["success", "error", "blocked", "upgradeneeded"])
           q.addEventListener(type, () =>
-            safe({ type: "open:" + type, id, operation }),
+            safe({ type: "open:" + type, id, operation: owner }),
           );
       } catch {
         /* Preserve native result. */
@@ -1823,20 +2053,51 @@ function watchR8Native({ name, store }) {
   }
 }
 
-async function r8Snapshot(page, stepStore = true) {
+const r8FinanceDb = "personal-finance-planner:portable:v1";
+const r8WebFinance = "personal-finance-planner:monthly:v1";
+
+const r8Digest = (value) => createHash("sha256").update(value).digest("hex");
+const r8Route = (url) => {
+  const entry = new globalThis.URL(url);
+  entry.hash = entry.search = "";
+  return r8Digest(entry.href);
+};
+
+async function r8Identity() {
+  const html = r8Digest(await readFile(builtHtml));
+  assert.equal(
+    html,
+    process.env.TASK056_R8_HTML_SHA256,
+    "launcher bytes differ from the fixed candidate",
+  );
+  return { html, candidate: process.env.TASK056_R8_SHA };
+}
+
+async function r8Snapshot(page) {
   return page.evaluate(
-    async ({ stepStore, name, store, old }) => {
-      const root = await globalThis.portableRootRead();
+    async ({ name, store, old, financeDb, webFinance }) => {
       const names = await globalThis.indexedDB.databases();
       const step = names.find((info) => info.name === name);
+      const financeSchema =
+        names.find((info) => info.name === financeDb)?.version ?? null;
+      const ledger =
+        financeSchema === null ? null : await globalThis.portableRootRead();
       const read = () =>
         new Promise((resolve, reject) => {
           const q = globalThis.indexedDB.open(name, 1);
           q.onupgradeneeded = () => q.transaction.abort();
+          q.onblocked = () => reject(new Error("Evidence read blocked"));
           q.onerror = () => reject(q.error);
           q.onsuccess = () => {
             const db = q.result;
-            const tx = db.transaction(store, "readonly");
+            let tx;
+            try {
+              tx = db.transaction(store, "readonly");
+            } catch (error) {
+              db.close();
+              reject(error);
+              return;
+            }
             const all = tx.objectStore(store).openCursor();
             const items = {};
             all.onsuccess = () => {
@@ -1855,32 +2116,183 @@ async function r8Snapshot(page, stepStore = true) {
             };
           };
         });
+      const rawWeb =
+        globalThis.location.protocol === "file:"
+          ? null
+          : globalThis.localStorage.getItem(webFinance);
       return {
-        ledger: root,
-        financeJSON: Object.values(root?.paths ?? {}).map(({ state }) =>
-          JSON.stringify(JSON.parse(state), null, 2),
-        ),
+        ledger,
+        financeSchema,
+        web: rawWeb === null ? null : JSON.parse(rawWeb),
         old: globalThis.localStorage.getItem(old),
         schema: step?.version ?? null,
-        values: stepStore && step?.version === 1 ? await read() : {},
+        values: step?.version === 1 ? await read() : {},
       };
     },
-    { stepStore, name: r8Db, store: r8Store, old: r8OldKey },
+    {
+      name: r8Db,
+      store: r8Store,
+      old: r8OldKey,
+      financeDb: r8FinanceDb,
+      webFinance: r8WebFinance,
+    },
   );
 }
 
-function r8Financial({ ledger, financeJSON, old }) {
-  // The raw paths in the finance ledger never enter the evidence file.
+function r8Financial({ ledger, financeSchema, web, old }) {
+  // Use the same JSON.stringify(state, null, 2) as StorageRepository.export,
+  // on the read-only stored synthetic state. Clicking Export updates finance.
+  const record = ({ generation, state }) => ({
+    generation,
+    state: JSON.parse(state),
+    financeJSON: r8Digest(JSON.stringify(JSON.parse(state), null, 2)),
+  });
   return {
-    finance: createHash("sha256").update(JSON.stringify(ledger)).digest("hex"),
-    financeJSON: financeJSON.map((value) =>
-      createHash("sha256").update(value).digest("hex"),
-    ),
-    legacyStep: old,
-    paths: Object.values(ledger?.paths ?? {}).map(
-      ({ generation }) => generation,
-    ),
+    file: {
+      schema: financeSchema,
+      region: ledger ? r8Digest(ledger.region) : null,
+      entry: ledger ? r8Digest(ledger.entry) : null,
+      revision: ledger?.revision ?? null,
+      ledgerSHA256: ledger ? r8Digest(JSON.stringify(ledger)) : null,
+      paths: Object.fromEntries(
+        Object.entries(ledger?.paths ?? {}).map(([target, saved]) => [
+          r8Digest(target),
+          record(saved),
+        ]),
+      ),
+    },
+    web:
+      web === null
+        ? null
+        : { ...record(web), envelopeSHA256: r8Digest(JSON.stringify(web)) },
+    legacyStep: { present: old !== null, value: old },
   };
+}
+
+const r8StepKey = (route, key) => JSON.stringify([route, "item:" + key]);
+const r8Record = (snapshot, targets = []) => {
+  const selected = new Set(targets);
+  return {
+    schema: snapshot.schema,
+    targets: Object.fromEntries(
+      targets.map((target) => [
+        target,
+        {
+          present: Object.hasOwn(snapshot.values, target),
+          value: snapshot.values[target] ?? null,
+        },
+      ]),
+    ),
+    other: Object.fromEntries(
+      Object.entries(snapshot.values).filter(([key]) => !selected.has(key)),
+    ),
+    finance: r8Financial(snapshot),
+  };
+};
+
+function r8SameSteps(before, after) {
+  assert.equal(after.schema, before.schema);
+  assert.deepEqual(after.values, before.values);
+  assert.equal(after.old, before.old);
+}
+
+async function r8Operation(evidence, operation, page, targets, run) {
+  const proof = { operation, result: "not-passed" };
+  evidence.operations.push(proof);
+  const before = await r8Snapshot(page);
+  proof.before = r8Record(before, targets);
+  const traceAt = await r8TraceLength(page);
+  let outcome;
+  try {
+    outcome = await run(before);
+    proof.display = outcome.display;
+    proof.write = outcome.write;
+  } finally {
+    if (traceAt !== null) {
+      proof.trace = await page.evaluate(
+        (i) => globalThis.r8Events.slice(i),
+        traceAt,
+      );
+    }
+    const after = await r8Snapshot(page);
+    proof.after = r8Record(after, targets);
+    if (outcome) {
+      outcome.verify(before, after);
+      proof.result = outcome.result;
+    }
+  }
+}
+
+async function r8Display(locator, expected) {
+  const status = locator.getByText(expected, {
+    exact: typeof expected === "string",
+  });
+  await status.waitFor({ timeout: 7000 });
+  return status.textContent();
+}
+
+async function r8FileEntry(
+  page,
+  url,
+  route,
+  heading,
+  evidence,
+  entryId,
+  create = false,
+) {
+  evidence.start ??= [];
+  const proof = {
+    entryId,
+    route: r8Route(url),
+    requested: create ? "create-A" : "normal-only",
+  };
+  evidence.start.push(proof);
+  await expectRoute(page, url, route, heading, {
+    create,
+    reload: entryId.endsWith(":reload"),
+    onDecision: (visible) => {
+      proof.cutoverVisible = visible;
+    },
+    onRecord: (record) => {
+      proof.cutover = {
+        mode: record.mode,
+        region: r8Digest(record.region),
+        id: r8Digest(JSON.stringify(record)),
+      };
+    },
+  });
+  assert.equal(r8Route(page.url()), proof.route);
+  const edit = page.locator(
+    route === "payroll"
+      ? '[data-numeric-key="payroll-base"] input'
+      : 'input[name="backup-reminder-days"]',
+  );
+  await edit.waitFor();
+  proof.editable = await edit.isEditable();
+  proof.legacyWarning = await page
+    .locator(".legacy-change-warning")
+    .isVisible();
+  const { ledger, schema } = await r8Snapshot(page);
+  proof.region = ledger ? r8Digest(ledger.region) : null;
+  proof.ledgerEntry = ledger ? r8Digest(ledger.entry) : null;
+  proof.revision = ledger?.revision ?? null;
+  proof.stepSchema = schema;
+  assert.ok(proof.editable && !proof.legacyWarning && proof.region);
+  if (create) {
+    assert.equal(proof.cutoverVisible, true);
+    assert.equal(proof.region, proof.cutover.region);
+    assert.equal(proof.ledgerEntry, r8Digest(fileKey(url)));
+    evidence.initialCutover = proof.cutover.id;
+    evidence.region = proof.region;
+    evidence.ledgerEntry = proof.ledgerEntry;
+  } else {
+    assert.equal(proof.cutoverVisible, false);
+    assert.equal(proof.region, evidence.region);
+    assert.equal(proof.ledgerEntry, evidence.ledgerEntry);
+    proof.cutoverRef = evidence.initialCutover;
+    assert.ok(proof.cutoverRef);
+  }
+  proof.result = "normal-editable";
 }
 
 async function r8Field(page, key) {
@@ -1956,13 +2368,16 @@ async function r8Trial(root, caseName, mode, order, index) {
     readFile(file).then((buffer) =>
       createHash("sha256").update(buffer).digest("hex"),
     );
-  const sha = await bytes(builtHtml);
-  assert.deepEqual(await Promise.all([bytes(a), bytes(b)]), [sha, sha]);
+  const identity = await r8Identity();
+  assert.deepEqual(await Promise.all([bytes(a), bytes(b)]), [
+    identity.html,
+    identity.html,
+  ]);
   const paths = files.map((url) =>
     createHash("sha256").update(url).digest("hex"),
   );
   const profile = path.join(directory, "isolated");
-  const open = () => launchSystemChromium(profile, "msedge");
+  const open = () => r8Open(profile, evidence);
   let runtime;
   const out = process.env.TASK056_R8_EVIDENCE;
   assert.ok(out);
@@ -1970,11 +2385,12 @@ async function r8Trial(root, caseName, mode, order, index) {
     caseName,
     index,
     order,
-    html: sha,
-    candidate: process.env.TASK056_R8_SHA ?? null,
+    ...identity,
+    profile: r8Digest(profile),
     paths,
     clock: [],
     steps: {},
+    operations: [],
     network: [],
   };
   let seq = 0;
@@ -1983,7 +2399,8 @@ async function r8Trial(root, caseName, mode, order, index) {
     evidence.clock.push({ seq: ++seq, event, time, ...data });
     return time;
   };
-  const entry = (page, i) => expectRoute(page, files[i], "payroll", "給与計算");
+  const entry = (page, i, id, create = false) =>
+    r8FileEntry(page, files[i], "payroll", "給与計算", evidence, id, create);
   const newPage = async (watch) => {
     const page = await runtime.profile.newPage();
     await page.addInitScript(installStateReader);
@@ -1998,28 +2415,16 @@ async function r8Trial(root, caseName, mode, order, index) {
     });
     return page;
   };
-  const storeKey = (pathIndex, key) =>
-    JSON.stringify([paths[pathIndex], "item:" + key]);
+  const storeKey = (pathIndex, key) => r8StepKey(paths[pathIndex], key);
   const expected = {};
   try {
     runtime = await open();
     evidence.edge = runtime.browser.version();
     const seed = [await newPage(false), await newPage(false)];
-    await entry(seed[0], 0);
-    await entry(seed[1], 1);
-    for (let i = 0; i < 2; i++) {
-      assert.equal(
-        await seed[i]
-          .locator('[data-numeric-key="payroll-base"] input')
-          .isEditable(),
-        true,
-      );
-      assert.equal(
-        await seed[i].locator(".legacy-change-warning").isVisible(),
-        false,
-      );
-    }
-    evidence.start = ["A", "B"];
+    await entry(seed[0], 0, "A:setup", true);
+    await entry(seed[1], 1, "B:setup");
+    assert.equal(evidence.start[0].stepSchema, null);
+    assert.equal(evidence.start[1].stepSchema, null);
     const empty = await r8Snapshot(seed[0]);
     assert.equal(empty.schema, null);
     mark("normal-start-before-step-db");
@@ -2034,11 +2439,16 @@ async function r8Trial(root, caseName, mode, order, index) {
     for (let i = 0; i < 2; i++) {
       for (const [j, key] of [r8X, r8Y, r8Spare].entries()) {
         const value = (i + 1) * 100 + j + 1;
-        const { p, input, save } = await r8Field(seed[i], key);
-        await input.fill(String(value));
-        await save.click();
-        await p.getByText(r8Saved, { exact: true }).waitFor({ timeout: 7000 });
-        expected[storeKey(i, key)] = { version: 1, value };
+        const id = storeKey(i, key);
+        await r8SetStep(
+          evidence,
+          seed[i],
+          await r8Field(seed[i], key),
+          "seed-" + i + "-" + key,
+          id,
+          value,
+        );
+        expected[id] = { version: 1, value };
       }
     }
     const seeded = await r8Snapshot(seed[0]);
@@ -2053,7 +2463,7 @@ async function r8Trial(root, caseName, mode, order, index) {
       Array.from({ length: 4 }, () => newPage(mode !== "control")),
     );
     for (const [i, page] of tabs.entries())
-      await entry(page, Math.floor(i / 2));
+      await entry(page, Math.floor(i / 2), ["A1", "A2", "B1", "B2"][i]);
     const allBefore = await Promise.all(tabs.map((page) => r8Snapshot(page)));
     evidence.before = allBefore.map((snapshot) => ({
       values: snapshot.values,
@@ -2081,6 +2491,17 @@ async function r8Trial(root, caseName, mode, order, index) {
           { key: r8X, path: 1, n: 703, tab: 2 },
           { key: r8Y, path: 1, n: 704, tab: 3, reset: true },
         ];
+    const touched = [
+      ...new Set(ops.map(({ path, key }) => storeKey(path, key))),
+    ];
+    const operations = ops.map(({ tab, path, key, n, reset }) => ({
+      operation: caseName + "-" + index + "-tab-" + tab,
+      tab,
+      target: storeKey(path, key),
+      request: reset ? "reset" : n,
+      before: r8Record(allBefore[tab], touched),
+    }));
+    evidence.operations.push(...operations);
     const controls = await Promise.all(
       ops.map(({ tab, key }) => r8Field(tabs[tab], key)),
     );
@@ -2102,8 +2523,11 @@ async function r8Trial(root, caseName, mode, order, index) {
     );
     const checkResult = async (i) => {
       const { p } = controls[i];
-      await p.getByText(r8Saved, { exact: true }).waitFor({ timeout: 7000 });
-      mark("saved-display", { tab: ops[i].tab });
+      operations[i].display = await r8Display(p, r8Saved);
+      mark("saved-display", {
+        tab: ops[i].tab,
+        operation: operations[i].operation,
+      });
     };
     const trigger = async (i) => {
       const { tab } = ops[i];
@@ -2150,10 +2574,33 @@ async function r8Trial(root, caseName, mode, order, index) {
         "item:" + ops[i].key,
       ]);
       assert.equal(issued[0].type, ops[i].reset ? "issue:delete" : "issue:put");
+      assert.ok(
+        log.some(
+          (x) =>
+            x.type === "returned:" + (ops[i].reset ? "delete" : "put") &&
+            x.id === rw.id &&
+            x.requestId === issued[0].requestId,
+        ),
+      );
+      assert.ok(
+        log.some(
+          (x) =>
+            x.type === "request:success" &&
+            x.id === rw.id &&
+            x.requestId === issued[0].requestId,
+        ),
+      );
       assert.ok(log.some((x) => x.type === "complete" && x.id === rw.id));
       assert.ok(!log.some((x) => x.type === "abort" && x.id === rw.id));
       evidence.steps[ops[i].tab] = log;
-      mark("terminal", { tab: ops[i].tab });
+      operations[i].write = {
+        basis: "native",
+        operation: input.operation,
+        transaction: rw.id,
+        terminal: "complete",
+        issued: 1,
+      };
+      mark("terminal", { tab: ops[i].tab, operation: operations[i].operation });
     };
     const putExpected = ({ path, key, n, reset }) => {
       if (reset) Reflect.deleteProperty(expected, storeKey(path, key));
@@ -2161,10 +2608,18 @@ async function r8Trial(root, caseName, mode, order, index) {
     };
     if (mode === "causal") {
       for (const i of order === "A" ? [0, 1] : [1, 0]) {
+        const pre = await r8Snapshot(tabs[ops[i].tab]);
+        operations[i].before = r8Record(pre, touched);
+        assert.deepEqual(pre.values, expected);
+        assert.deepEqual(r8Financial(pre), evidence.beforeCreate);
         await trigger(i);
         await checkResult(i);
         await terminal(i);
         putExpected(ops[i]);
+        const post = await r8Snapshot(tabs[ops[i].tab]);
+        operations[i].after = r8Record(post, touched);
+        assert.deepEqual(post.values, expected);
+        assert.deepEqual(r8Financial(post), evidence.beforeCreate);
       }
     } else if (mode === "control") {
       const groups =
@@ -2183,6 +2638,12 @@ async function r8Trial(root, caseName, mode, order, index) {
         putExpected(ops[i]);
       }
       evidence.observation = "unmodified product, UI and before/after only";
+      for (const proof of operations)
+        proof.write = {
+          basis: "non-instrumented UI and snapshots",
+          issued: "not observed",
+          terminal: "not observed",
+        };
     } else {
       const holder = tabs[3];
       await r8Hold(holder, [paths[1], "item:" + r8Spare]);
@@ -2246,7 +2707,16 @@ async function r8Trial(root, caseName, mode, order, index) {
       assert.deepEqual(snapshot.values, expected);
       assert.deepEqual(r8Financial(snapshot), evidence.beforeCreate);
     }
-    await Promise.all(tabs.map((page) => page.reload()));
+    for (const proof of operations) {
+      proof.after ??= r8Record(after[proof.tab], touched);
+      proof.result = proof.after.targets[proof.target];
+    }
+    for (const [i, page] of tabs.entries())
+      await entry(
+        page,
+        Math.floor(i / 2),
+        ["A1", "A2", "B1", "B2"][i] + ":reload",
+      );
     evidence.reloaded = [];
     for (const page of tabs) {
       const s = await r8Snapshot(page);
@@ -2254,20 +2724,22 @@ async function r8Trial(root, caseName, mode, order, index) {
       assert.deepEqual(s.values, expected);
       assert.deepEqual(r8Financial(s), evidence.beforeCreate);
     }
-    await runtime.close();
+    await r8Close(runtime, evidence);
     runtime = undefined;
-    mark("edge-exited");
+    mark("edge-exited-normally");
     runtime = await open();
     evidence.restarted = [];
     for (let i = 0; i < 2; i++) {
       const page = await newPage(false);
-      await entry(page, i);
+      await entry(page, i, ["A:restart", "B:restart"][i]);
       const s = await r8Snapshot(page);
       evidence.restarted.push({ values: s.values, finance: r8Financial(s) });
       assert.deepEqual(s.values, expected);
       assert.deepEqual(r8Financial(s), evidence.beforeCreate);
     }
     assert.deepEqual(evidence.network, []);
+    await r8Close(runtime, evidence);
+    runtime = undefined;
     evidence.verdict = "pass";
   } catch (error) {
     evidence.verdict = "not-passed";
@@ -2301,21 +2773,394 @@ async function r8Trial(root, caseName, mode, order, index) {
   }
 }
 
-async function r8FailureTrial(root) {
-  const directory = path.join(root, "failure-finance");
-  await mkdir(directory);
-  const html = path.join(directory, "failure.html");
-  await copyFile(builtHtml, html);
-  const url = pathToFileURL(html).href;
-  const r = await launchSystemChromium(
-    path.join(directory, "profile"),
-    "msedge",
+function r8StoredFinance(snapshot, url) {
+  const file = new globalThis.URL(url).protocol === "file:";
+  const saved = file ? snapshot.ledger?.paths[fileKey(url)] : snapshot.web;
+  assert.ok(saved, "synthetic financial state missing");
+  return { generation: saved.generation, state: JSON.parse(saved.state) };
+}
+
+function r8FinanceChange(before, after, url, change, didSave = true) {
+  r8SameSteps(before, after);
+  const previous = r8StoredFinance(before, url);
+  const current = r8StoredFinance(after, url);
+  assert.equal(current.generation, previous.generation + 1);
+  const expected = globalThis.structuredClone(previous.state);
+  change(expected, current.state);
+  if (didSave) {
+    assert.ok(current.state.backup.lastSuccessfulSaveAt);
+    expected.backup.lastSuccessfulSaveAt =
+      current.state.backup.lastSuccessfulSaveAt;
+  }
+  assert.deepEqual(current.state, expected);
+  if (before.ledger) {
+    assert.equal(after.ledger.region, before.ledger.region);
+    assert.equal(after.ledger.entry, before.ledger.entry);
+    assert.equal(after.ledger.revision, before.ledger.revision + 1);
+    const others = ({ ledger }) =>
+      Object.fromEntries(
+        Object.entries(ledger.paths).filter(([key]) => key !== fileKey(url)),
+      );
+    assert.deepEqual(others(after), others(before));
+  }
+}
+
+function r8NoChange(before, after) {
+  r8SameSteps(before, after);
+  assert.deepEqual(r8Financial(after), r8Financial(before));
+}
+
+function r8OneStep(before, after, target, value) {
+  assert.deepEqual(r8Financial(after), r8Financial(before));
+  assert.equal(after.schema, 1);
+  const expected = { ...before.values };
+  if (value === null) Reflect.deleteProperty(expected, target);
+  else expected[target] = { version: 1, value };
+  assert.deepEqual(after.values, expected);
+}
+
+async function r8TraceLength(page) {
+  return page.evaluate(() => globalThis.r8Events?.length ?? null);
+}
+
+async function r8NativeResult(page, from, method, terminal, target) {
+  const events = await page.evaluate((i) => globalThis.r8Events.slice(i), from);
+  const deliveries = events.filter(({ type }) => type === "input");
+  assert.equal(deliveries.length, 1);
+  const { operation } = deliveries[0];
+  const writes = events.filter(
+    (e) =>
+      e.operation === operation &&
+      e.type === "transaction" &&
+      e.mode === "readwrite",
   );
-  const evidence = { edge: r.browser.version(), events: [], checks: [] };
-  try {
-    const page = await r.profile.newPage();
-    await page.addInitScript(installStateReader);
+  assert.equal(writes.length, 1);
+  const { id } = writes[0];
+  const related = events.filter((e) => e.id === id);
+  const issues = related.filter(({ type }) => type.startsWith("issue:"));
+  assert.equal(issues.length, method ? 1 : 0);
+  assert.equal(
+    events.filter(({ type }) => type.startsWith("issue:")).length,
+    issues.length,
+  );
+  if (method) {
+    const [issue] = issues;
+    assert.equal(issue.type, "issue:" + method);
+    assert.deepEqual(issue.args.at(-1), JSON.parse(target));
+    assert.ok(
+      related.some(
+        (e) =>
+          e.type === "returned:" + method && e.requestId === issue.requestId,
+      ),
+    );
+    assert.ok(
+      related.some(
+        (e) => e.type === "request:success" && e.requestId === issue.requestId,
+      ),
+    );
+  }
+  assert.deepEqual(
+    related
+      .filter((e) => ["complete", "abort"].includes(e.type))
+      .map((e) => e.type),
+    [terminal],
+  );
+  return {
+    basis: "native",
+    operation,
+    transaction: id,
+    terminal,
+    issued: issues.length,
+  };
+}
+
+async function r8NoStepWrite(page, from) {
+  const events = await page.evaluate((i) => globalThis.r8Events.slice(i), from);
+  assert.ok(!events.some(({ type }) => type.startsWith("issue:")));
+  return { basis: "native", issued: 0 };
+}
+
+async function r8SetStep(evidence, page, field, operation, target, value) {
+  await r8Operation(evidence, operation, page, [target], async () => {
+    const at = await r8TraceLength(page);
+    if (value !== null) await field.input.fill(String(value));
+    await (value === null ? field.reset : field.save).click();
+    const display = await r8Display(field.p, r8Saved);
+    const write =
+      at === null
+        ? { basis: "UI and stored value", issued: "not observed" }
+        : await r8NativeResult(
+            page,
+            at,
+            value === null ? "delete" : "put",
+            "complete",
+            target,
+          );
+    return {
+      display,
+      write,
+      result: "saved",
+      verify: (before, after) => r8OneStep(before, after, target, value),
+    };
+  });
+}
+
+async function r8FormalPage(runtime, watch = false) {
+  const page = await runtime.profile.newPage();
+  await page.addInitScript(installStateReader);
+  if (watch)
     await page.addInitScript(watchR8Native, { name: r8Db, store: r8Store });
+  return page;
+}
+
+async function r8FileCase(root, name, run) {
+  const directory = path.join(root, name);
+  await mkdir(directory);
+  const html = path.join(directory, name + ".html");
+  const url = pathToFileURL(html).href;
+  const profile = path.join(directory, "profile");
+  const evidence = {
+    ...(await r8Identity()),
+    profile: r8Digest(profile),
+    route: r8Route(url),
+    operations: [],
+  };
+  let runtime;
+  try {
+    await copyFile(builtHtml, html);
+    assert.equal(r8Digest(await readFile(html)), evidence.html);
+    runtime = await r8Open(profile, evidence);
+    evidence.external = [];
+    runtime.profile.on("request", (request) => {
+      const protocol = new globalThis.URL(request.url()).protocol;
+      if (protocol === "http:" || protocol === "https:")
+        evidence.external.push(request.resourceType());
+    });
+    await run(runtime, url, evidence);
+    assert.deepEqual(evidence.external, []);
+    await r8Close(runtime, evidence);
+    evidence.result = "pass";
+  } catch (error) {
+    evidence.result = "not-passed";
+    evidence.error = String(error);
+    throw error;
+  } finally {
+    try {
+      await runtime?.close();
+    } finally {
+      await writeFile(
+        path.join(process.env.TASK056_R8_EVIDENCE, name + ".json"),
+        JSON.stringify(evidence, null, 2),
+      );
+    }
+  }
+}
+
+async function r8UiTrial(root) {
+  await r8FileCase(root, "ui", async (runtime, url, evidence) => {
+    const page = await r8FormalPage(runtime, true);
+    const other = await r8FormalPage(runtime, true);
+    await r8FileEntry(page, url, "payroll", "給与計算", evidence, "UI:A", true);
+    const target = r8StepKey(r8Route(url), r8X);
+    await r8SetStep(
+      evidence,
+      page,
+      await r8Field(page, r8Spare),
+      "keep-unrelated",
+      r8StepKey(r8Route(url), r8Spare),
+      81,
+    );
+    const field = await r8Field(page, r8X);
+    await r8SetStep(evidence, page, field, "create-override", target, 41);
+    await r8FileEntry(other, url, "payroll", "給与計算", evidence, "UI:A2");
+    const otherField = await r8Field(other, r8X);
+    assert.equal(await field.input.inputValue(), "41");
+    assert.equal(await otherField.input.inputValue(), "41");
+    await r8SetStep(evidence, other, otherField, "A2-reset", target, null);
+    const plus = page.locator(
+      '[data-numeric-key="payroll-base"] button[data-numeric-direction="1"]',
+    );
+    await r8Operation(evidence, "A1-stale-reset", page, [target], async () => {
+      const at = await r8TraceLength(page);
+      assert.match(await plus.getAttribute("aria-label"), /41 /u);
+      await field.reset.click();
+      const display = await r8Display(
+        field.p,
+        "解除する刻み設定はありません。",
+      );
+      const write = await r8NativeResult(page, at, null, "complete", target);
+      assert.match(await plus.getAttribute("aria-label"), /1 /u);
+      assert.equal(await field.input.inputValue(), "1");
+      const amount = page.locator('[data-numeric-key="payroll-base"] input');
+      const previous = Number(await amount.inputValue());
+      await plus.click();
+      assert.equal(Number(await amount.inputValue()), previous + 1);
+      return {
+        display,
+        write,
+        result: "unchanged; cached override gone",
+        verify: r8NoChange,
+      };
+    });
+
+    await r8FileEntry(page, url, "settings", "設定", evidence, "UI:A/settings");
+    const reminderTarget = r8StepKey(r8Route(url), "settings-backup-reminder");
+    const checkFields = async () => {
+      const step = await r8Field(page, "settings-backup-reminder");
+      const interval = page.locator('input[name="backup-reminder-days"]');
+      assert.equal(
+        await step.input.evaluate((input) => input.form === null),
+        true,
+      );
+      assert.equal(await interval.evaluate((input) => !!input.form), true);
+      assert.equal(
+        await step.input.evaluate(
+          (input) =>
+            !!input.labels.length &&
+            input
+              .getAttribute("aria-describedby")
+              .split(" ")
+              .every((id) => globalThis.document.getElementById(id)),
+        ),
+        true,
+      );
+      return { step, interval };
+    };
+    const formSave = page.getByRole("button", {
+      name: "通知間隔を保存",
+      exact: true,
+    });
+    const { step } = await checkFields();
+    await r8Operation(
+      evidence,
+      "invalid-step-enter",
+      page,
+      [reminderTarget],
+      async () => {
+        const at = await r8TraceLength(page);
+        await step.input.fill("0");
+        await step.input.press("Enter");
+        const display = await r8Display(
+          step.p,
+          "正の数を、項目の精度と範囲内で入力してください。",
+        );
+        assert.equal(
+          await step.input.evaluate(
+            (input) => input === globalThis.document.activeElement,
+          ),
+          true,
+        );
+        return {
+          display,
+          write: await r8NoStepWrite(page, at),
+          result: "step rejected",
+          verify: r8NoChange,
+        };
+      },
+    );
+    await r8Operation(
+      evidence,
+      "ime-lock",
+      page,
+      [reminderTarget],
+      async () => {
+        const at = await r8TraceLength(page);
+        await step.input.dispatchEvent("compositionstart");
+        await step.input.dispatchEvent("keydown", {
+          key: "Enter",
+          isComposing: true,
+        });
+        assert.equal(await step.save.getAttribute("aria-disabled"), "true");
+        await step.save.dispatchEvent("click");
+        await step.reset.dispatchEvent("click");
+        await step.input.dispatchEvent("compositionend");
+        const display = await step.save.getAttribute("aria-disabled");
+        assert.equal(display, "false");
+        return {
+          display: "aria-disabled: true → " + display,
+          write: await r8NoStepWrite(page, at),
+          result: "IME controls locked",
+          verify: r8NoChange,
+        };
+      },
+    );
+    for (const [i, invalid] of ["0", "", "1.5"].entries()) {
+      const controls =
+        i === 0
+          ? {
+              step,
+              interval: page.locator('input[name="backup-reminder-days"]'),
+            }
+          : await checkFields();
+      const days = 47 + i;
+      await r8Operation(
+        evidence,
+        "save-reminder-draft-" + i,
+        page,
+        [reminderTarget],
+        async () => {
+          const at = await r8TraceLength(page);
+          await controls.interval.fill(String(days));
+          await controls.step.input.fill(invalid);
+          if (invalid)
+            assert.equal(
+              await controls.step.input.evaluate((input) =>
+                input.checkValidity(),
+              ),
+              false,
+            );
+          await formSave.click();
+          const display = await r8Display(
+            page,
+            "バックアップ通知間隔を保存しました。",
+          );
+          return {
+            display,
+            write: await r8NoStepWrite(page, at),
+            result: { reminderDays: days, stepDraft: invalid },
+            verify: (before, after) =>
+              r8FinanceChange(before, after, url, (state) => {
+                state.backup.reminderIntervalDays = days;
+              }),
+          };
+        },
+      );
+    }
+
+    const { step: invalidParent } = await checkFields();
+    await r8Operation(
+      evidence,
+      "parent-validation-still-applies",
+      page,
+      [reminderTarget],
+      async () => {
+        const at = await r8TraceLength(page);
+        const interval = page.locator('input[name="backup-reminder-days"]');
+        await interval.fill("0");
+        await invalidParent.input.fill("2");
+        await formSave.click();
+        assert.equal(
+          await interval.evaluate(
+            (input) =>
+              input.validity.rangeUnderflow &&
+              input === globalThis.document.activeElement,
+          ),
+          true,
+        );
+        return {
+          display: "親フォームの制約で通知間隔へフォーカス",
+          write: await r8NoStepWrite(page, at),
+          result: "parent rejected",
+          verify: r8NoChange,
+        };
+      },
+    );
+  });
+}
+
+async function r8FailureTrial(root) {
+  await r8FileCase(root, "failure-finance", async (runtime, url, evidence) => {
+    const page = await r8FormalPage(runtime, true);
     await page.addInitScript((name) => {
       const put = globalThis.IDBObjectStore.prototype.put;
       globalThis.IDBObjectStore.prototype.put = function (...args) {
@@ -2325,133 +3170,205 @@ async function r8FailureTrial(root) {
         return request;
       };
     }, r8Store);
-    await expectRoute(page, url, "payroll", "給与計算");
-    const initial = await r8Snapshot(page);
-    assert.equal(initial.schema, null);
+    await r8FileEntry(
+      page,
+      url,
+      "payroll",
+      "給与計算",
+      evidence,
+      "failure:A",
+      true,
+    );
+    assert.equal((await r8Snapshot(page)).schema, null);
     await page.setViewportSize({ width: 320, height: 900 });
     const markup = await r8Field(page, r8X);
+    const target = r8StepKey(r8Route(url), r8X);
     assert.equal(
       await page.evaluate(
         () => globalThis.document.documentElement.scrollWidth,
       ),
       320,
     );
-    await markup.input.fill("41");
-    await markup.save.click();
-    await markup.p
-      .getByText(r8Saved, { exact: true })
-      .waitFor({ timeout: 7000 });
-    const before = await r8Snapshot(page);
-    assert.deepEqual(r8Financial(before), r8Financial(initial));
+    await r8SetStep(evidence, page, markup, "seed-step", target, 41);
+    await r8SetStep(
+      evidence,
+      page,
+      await r8Field(page, r8Spare),
+      "seed-unrelated",
+      r8StepKey(r8Route(url), r8Spare),
+      82,
+    );
     await page.evaluate(() => {
       globalThis.r8Abort = true;
     });
-    await markup.input.fill("99");
-    await markup.save.click();
-    await markup.p
-      .getByText(/保存できませんでした/u)
-      .waitFor({ timeout: 7000 });
-    assert.equal(await markup.input.inputValue(), "41");
-    assert.equal(await markup.p.getByText(r8Saved, { exact: true }).count(), 0);
-    const events = await page.evaluate(() => globalThis.r8Events);
-    const input = events.findLast(({ type }) => type === "input");
-    const tx = events.find(
-      ({ type, operation, mode }) =>
-        type === "transaction" &&
-        mode === "readwrite" &&
-        operation === input.operation,
+    await r8Operation(
+      evidence,
+      "step-request-success-then-abort",
+      page,
+      [target],
+      async () => {
+        const at = await r8TraceLength(page);
+        await markup.input.fill("99");
+        await markup.save.click();
+        const display = await r8Display(markup.p, /保存できませんでした/u);
+        assert.equal(await markup.input.inputValue(), "41");
+        assert.equal(
+          await markup.p.getByText(r8Saved, { exact: true }).count(),
+          0,
+        );
+        const write = await r8NativeResult(page, at, "put", "abort", target);
+        return { display, write, result: "aborted", verify: r8NoChange };
+      },
     );
-    assert.ok(
-      events.some(({ type, id }) => type === "issue:put" && id === tx.id),
+    await r8FileEntry(
+      page,
+      url,
+      "settings",
+      "設定",
+      evidence,
+      "failure:A/settings",
     );
-    assert.ok(
-      events.some(({ type, id }) => type === "request:success" && id === tx.id),
-    );
-    assert.ok(events.some(({ type, id }) => type === "abort" && id === tx.id));
-    assert.ok(
-      !events.some(({ type, id }) => type === "complete" && id === tx.id),
-    );
-    evidence.events = events;
-    const after = await r8Snapshot(page);
-    assert.deepEqual(after.values, before.values);
-    assert.deepEqual(r8Financial(after), r8Financial(before));
-    evidence.checks.push({
-      abortPreservesValues: after.values,
-      finance: r8Financial(after),
+    // A setting-view navigation can replace the document. The fault remains
+    // armed in that document without modifying the finance stores.
+    await page.evaluate(() => {
+      globalThis.r8Abort = true;
     });
-    await expectRoute(page, url, "settings", "設定");
-    const previous = await r8Snapshot(page);
-    const name = page.getByLabel("本人の表示名", { exact: true });
-    await name.fill("刻み失敗後の合成データ");
-    await page.getByRole("button", { name: "表示名を保存" }).first().click();
-    await page.getByText("人物設定を保存しました。", { exact: true }).waitFor();
-    assert.notDeepEqual(
-      r8Financial(await r8Snapshot(page)),
-      r8Financial(previous),
+    await r8Operation(
+      evidence,
+      "financial-save-with-step-fault-armed",
+      page,
+      [target],
+      async () => {
+        const at = await r8TraceLength(page);
+        await page
+          .getByLabel("本人の表示名", { exact: true })
+          .fill("刻み失敗後の合成データ");
+        await page
+          .getByRole("button", { name: "表示名を保存" })
+          .first()
+          .click();
+        const display = await r8Display(page, "人物設定を保存しました。");
+        return {
+          display,
+          write: await r8NoStepWrite(page, at),
+          result: "finance saved",
+          verify: (before, after) =>
+            r8FinanceChange(before, after, url, (state) => {
+              state.members.find((m) => m.role === "self").displayName =
+                "刻み失敗後の合成データ";
+            }),
+        };
+      },
     );
-    assert.deepEqual((await r8Snapshot(page)).values, before.values);
-    const exportRequest = page.waitForEvent("download");
-    await page.getByRole("button", { name: "JSONバックアップを保存" }).click();
-    const bytes = await readFile(await (await exportRequest).path());
-    await page
-      .getByText("JSONバックアップを保存しました。", { exact: true })
-      .waitFor();
-    const imported = JSON.parse(bytes.toString("utf8"));
-    assert.doesNotMatch(bytes.toString("utf8"), /ui-step|payroll-base/u);
+
+    let imported;
+    await r8Operation(
+      evidence,
+      "financial-export-with-history-update",
+      page,
+      [target],
+      async (before) => {
+        const at = await r8TraceLength(page);
+        const download = page.waitForEvent("download");
+        await page
+          .getByRole("button", { name: "JSONバックアップを保存" })
+          .click();
+        const bytes = await readFile(await (await download).path());
+        const display = await r8Display(
+          page,
+          "JSONバックアップを保存しました。",
+        );
+        const hash = r8Digest(bytes);
+        assert.equal(
+          hash,
+          r8Financial(before).file.paths[r8Digest(fileKey(url))].financeJSON,
+        );
+        assert.doesNotMatch(bytes.toString("utf8"), /ui-step|payroll-base/u);
+        imported = JSON.parse(bytes.toString("utf8"));
+        return {
+          display,
+          write: await r8NoStepWrite(page, at),
+          result: { downloadSHA256: hash },
+          verify: (prior, after) =>
+            r8FinanceChange(prior, after, url, (state, actual) => {
+              assert.ok(actual.backup.lastExportedAt);
+              state.backup.lastExportedAt = actual.backup.lastExportedAt;
+              state.backup.reminderDismissedUntil = null;
+            }),
+        };
+      },
+    );
     imported.members.find((m) => m.role === "self").displayName =
       "復元した合成人物";
     const upload = page.locator('input[name="backup-import"]');
-    const snapshot = await r8Snapshot(page);
     const valid = {
       name: "synthetic.json",
       mimeType: "application/json",
       buffer: Buffer.from(JSON.stringify(imported)),
     };
-    await upload.setInputFiles({ ...valid, buffer: Buffer.from("{broken") });
-    await page.getByRole("alert").waitFor();
-    assert.deepEqual(
-      r8Financial(await r8Snapshot(page)),
-      r8Financial(snapshot),
-    );
-    assert.deepEqual((await r8Snapshot(page)).values, before.values);
-    await upload.setInputFiles(valid);
-    await page.getByRole("button", { name: "復元をキャンセル" }).click();
-    assert.deepEqual(
-      r8Financial(await r8Snapshot(page)),
-      r8Financial(snapshot),
-    );
-    assert.deepEqual((await r8Snapshot(page)).values, before.values);
-    await upload.setInputFiles(valid);
-    await page.getByRole("button", { name: "確認して復元" }).click();
-    await page
-      .getByText("バックアップを復元しました。", { exact: true })
-      .waitFor();
-    const restored = await r8Snapshot(page);
-    assert.deepEqual(restored.values, before.values);
-    assert.equal(restored.old, before.old);
-    assert.ok(
-      restored.financeJSON.some((json) => json.includes("復元した合成人物")),
-    );
-    evidence.checks.push({
-      export: createHash("sha256").update(bytes).digest("hex"),
-      restored: r8Financial(restored),
-      stored: restored.values,
-    });
-    evidence.verdict = "pass";
-  } catch (error) {
-    evidence.verdict = String(error);
-    throw error;
-  } finally {
-    await r.close();
-    await writeFile(
-      path.join(process.env.TASK056_R8_EVIDENCE, "failure-finance.json"),
-      JSON.stringify(evidence, null, 2),
-    );
-  }
+    for (const action of ["reject", "cancel", "restore"]) {
+      await r8Operation(
+        evidence,
+        "financial-import-" + action,
+        page,
+        [target],
+        async () => {
+          const at = await r8TraceLength(page);
+          let display;
+          if (action === "reject") {
+            await upload.setInputFiles({
+              ...valid,
+              buffer: Buffer.from("{broken"),
+            });
+            const alert = page.getByRole("alert");
+            await alert.waitFor();
+            display = await alert.textContent();
+            assert.ok(display);
+          } else {
+            await upload.setInputFiles(valid);
+            await r8Display(page, /^復元候補を検証しました/u);
+            await page
+              .getByRole("button", {
+                name: action === "cancel" ? "復元をキャンセル" : "確認して復元",
+              })
+              .click();
+            display = await r8Display(
+              page,
+              action === "cancel"
+                ? "復元をキャンセルしました。"
+                : "バックアップを復元しました。",
+            );
+          }
+          return {
+            display,
+            write: await r8NoStepWrite(page, at),
+            result: action,
+            verify:
+              action !== "restore"
+                ? r8NoChange
+                : (before, after) =>
+                    r8FinanceChange(
+                      before,
+                      after,
+                      url,
+                      (expected) => {
+                        for (const key of Object.keys(expected))
+                          Reflect.deleteProperty(expected, key);
+                        Object.assign(expected, imported);
+                      },
+                      false,
+                    ),
+          };
+        },
+      );
+    }
+  });
 }
 
 async function r8WebTrial(root) {
   const html = await readFile(builtHtml);
+  const evidence = { ...(await r8Identity()), operations: [], external: [] };
+  assert.equal(r8Digest(html), evidence.html);
   const server = createServer((_request, response) => {
     response.setHeader("Content-Type", "text/html; charset=utf-8");
     response.end(html);
@@ -2459,51 +3376,131 @@ async function r8WebTrial(root) {
   server.listen({ host: "127.0.0.1", port: 0 });
   await once(server, "listening");
   const host = "http://127.0.0.1:" + server.address().port;
+  const profile = path.join(root, "step-web");
+  evidence.profile = r8Digest(profile);
+  const [a, b] = ["/route-a", "/route-b"].map((segment) =>
+    r8Route(host + segment),
+  );
+  const [ta, tb] = [a, b].map((route) => r8StepKey(route, r8X));
+  const allTargets = [ta, tb];
   let runtime;
-  const evidence = {};
-  try {
-    runtime = await launchSystemChromium(path.join(root, "step-web"), "msedge");
+  const open = async () => {
+    runtime = await r8Open(profile, evidence);
     await runtime.profile.setOffline(false);
-    const page = await runtime.profile.newPage();
-    const evidenceRequests = [];
-    await runtime.profile.route("**/*", (r) => {
+    await runtime.profile.route("**/*", (request) => {
       if (
-        !r
+        !request
           .request()
           .url()
           .startsWith(host + "/")
       ) {
-        evidenceRequests.push(r.request().resourceType());
-        return r.abort();
+        evidence.external.push(request.request().resourceType());
+        return request.abort();
       }
-      return r.continue();
+      return request.continue();
     });
-    const entry = (pathname) =>
-      expectRoute(page, host + pathname, "payroll", "給与計算");
-    await entry("/route-a");
-    const setting = await r8Field(page, r8X);
-    await setting.input.fill("420");
-    await setting.save.click();
-    await setting.p.getByText(r8Saved, { exact: true }).waitFor();
-    await expectRoute(page, host + "/route-a?q=1", "settings", "設定");
-    await entry("/route-a?q=2");
-    assert.equal(await (await r8Field(page, r8X)).input.inputValue(), "420");
-    await entry("/route-b");
-    assert.equal(await (await r8Field(page, r8X)).input.inputValue(), "1");
-    assert.deepEqual(evidenceRequests, []);
+    return r8FormalPage(runtime, true);
+  };
+  const entry = (page, pathname, route = "payroll") =>
+    expectRoute(
+      page,
+      host + pathname,
+      route,
+      route === "payroll" ? "給与計算" : "設定",
+      { create: false },
+    );
+  const observe = (page, operation, pathname, value) =>
+    r8Operation(evidence, operation, page, allTargets, async () => {
+      await entry(page, pathname);
+      const panel = page.locator('[data-step-item="' + r8X + '"]');
+      if ((await panel.getAttribute("open")) !== null)
+        await panel.locator(":scope > summary").click();
+      const { input, p } = await r8Field(page, r8X);
+      assert.equal(await input.inputValue(), String(value));
+      return {
+        display: await p.locator("[aria-live]").textContent(),
+        write: { basis: "read-only UI and snapshots", issued: "not inferred" },
+        result: { value },
+        verify: r8NoChange,
+      };
+    });
+  try {
+    const page = await open();
+    await entry(page, "/route-a");
+    const field = await r8Field(page, r8X);
+    assert.ok(
+      (await r8Snapshot(page)).web,
+      "synthetic web financial state missing",
+    );
+    await r8SetStep(evidence, page, field, "web-A-save", ta, 420);
+    await observe(page, "web-A-query", "/route-a?q=1", 420);
+    for (const [route, display] of [
+      ["settings", "設定"],
+      ["payroll", "給与計算"],
+    ]) {
+      await r8Operation(
+        evidence,
+        "web-A-fragment-" + route,
+        page,
+        allTargets,
+        async () => {
+          await entry(page, "/route-a?q=1", route);
+          return {
+            display,
+            write: {
+              basis: "navigation and read-only step comparison",
+              issued: "not inferred",
+            },
+            result: route,
+            verify: (before, after) =>
+              r8FinanceChange(before, after, host, (state) => {
+                state.activeRoute = route;
+              }),
+          };
+        },
+      );
+    }
+    await observe(page, "web-B-separate-path", "/route-b", 1);
+    // The previous operation left this panel open.
+    const bPanel = page.locator('[data-step-item="' + r8X + '"]');
+    await bPanel.locator(":scope > summary").click();
+    await r8SetStep(
+      evidence,
+      page,
+      await r8Field(page, r8X),
+      "web-B-save",
+      tb,
+      270,
+    );
+    await observe(page, "web-A-retained", "/route-a?q=2", 420);
+    await r8Close(runtime, evidence);
+    runtime = undefined;
+    const reopened = await open();
+    await entry(reopened, "/route-a");
+    const after = await r8Snapshot(reopened);
+    evidence.restarted = r8Record(after, allTargets);
+    assert.equal(after.values[ta]?.value, 420);
+    assert.equal(after.values[tb]?.value, 270);
+    assert.deepEqual(evidence.restarted, evidence.operations.at(-1).after);
+    await r8Close(runtime, evidence);
+    assert.deepEqual(evidence.external, []);
     evidence.result = "pass";
   } catch (error) {
-    evidence.result = String(error);
+    evidence.result = "not-passed";
+    evidence.error = String(error);
     throw error;
   } finally {
-    await runtime?.close();
-    await new Promise((resolve, reject) =>
-      server.close((err) => (err ? reject(err) : resolve())),
-    );
-    await writeFile(
-      path.join(process.env.TASK056_R8_EVIDENCE, "web.json"),
-      JSON.stringify(evidence, null, 2),
-    );
+    try {
+      await runtime?.close();
+      await new Promise((resolve, reject) =>
+        server.close((err) => (err ? reject(err) : resolve())),
+      );
+    } finally {
+      await writeFile(
+        path.join(process.env.TASK056_R8_EVIDENCE, "web.json"),
+        JSON.stringify(evidence, null, 2),
+      );
+    }
   }
 }
 
@@ -2514,15 +3511,21 @@ async function r8EntryGuard(root) {
   await writeFile(dormant, "<!doctype html><title>隔離検証用</title>");
   const entry = path.join(directory, "entry.html");
   await copyFile(builtHtml, entry);
+  assert.equal(r8Digest(await readFile(entry)), (await r8Identity()).html);
   const target = pathToFileURL(entry).href;
   const route = createHash("sha256").update(target).digest("hex");
   const observations = [];
   for (const setup of ["none", "schema-only", "values"]) {
-    const edge = await launchSystemChromium(
-      path.join(directory, setup),
-      "msedge",
-    );
+    const profile = path.join(directory, setup);
+    const proof = {
+      setup,
+      profile: r8Digest(profile),
+      ...(await r8Identity()),
+    };
+    observations.push(proof);
+    let edge;
     try {
+      edge = await r8Open(profile, proof);
       const page = await edge.profile.newPage();
       await page.addInitScript(installStateReader);
       await page.goto(pathToFileURL(dormant).href);
@@ -2559,6 +3562,9 @@ async function r8EntryGuard(root) {
         );
       }
       const before = await r8Snapshot(page);
+      const targets = [r8StepKey(route, r8X)];
+      proof.operation = "file-entry-" + setup;
+      proof.before = r8Record(before, targets);
       assert.equal(before.ledger, null);
       assert.equal(before.schema, setup === "none" ? null : 1);
       const names = await page.evaluate(() => globalThis.indexedDB.databases());
@@ -2581,39 +3587,66 @@ async function r8EntryGuard(root) {
       assert.equal(options.archive, true);
       assert.equal(options.commit, false);
       assert.equal(await page.locator("[data-step-item]").count(), 0);
-      if (setup === "none") await authorizePortable(page, "create");
+      proof.display = options;
+      proof.names = names;
+      if (setup === "none") {
+        await authorizePortable(page, "create", undefined, false, (record) => {
+          proof.cutover = {
+            mode: record.mode,
+            id: r8Digest(JSON.stringify(record)),
+            region: r8Digest(record.region),
+          };
+        });
+      }
       const after = await r8Snapshot(page);
-      assert.deepEqual(after.values, before.values);
+      proof.after = r8Record(after, targets);
+      r8SameSteps(before, after);
       assert.equal(after.old, before.old);
       if (setup !== "none") {
         assert.notEqual(names.length, 0);
         // Existing IndexedDB is not an empty region. No cutover authorization is issued.
         assert.equal(after.ledger, null);
-      } else assert.ok(after.ledger);
-      observations.push({
-        setup,
-        options,
-        names,
-        before: { finance: r8Financial(before), steps: before.values },
-        after: { finance: r8Financial(after), steps: after.values },
-      });
+      } else {
+        assert.ok(after.ledger);
+        assert.equal(proof.after.finance.file.region, proof.cutover.region);
+      }
+      proof.write = {
+        basis: "negative fixture and read-only comparison",
+        issued: "not inferred",
+      };
+      await r8Close(edge, proof);
+      proof.result =
+        setup === "none"
+          ? "authorized create (synthetic A)"
+          : "cutover not authorized";
+    } catch (error) {
+      proof.result = "not-passed";
+      proof.error = String(error);
+      throw error;
     } finally {
-      await edge.close();
+      try {
+        await edge?.close();
+      } finally {
+        await writeFile(
+          path.join(process.env.TASK056_R8_EVIDENCE, "entry-guard.json"),
+          JSON.stringify(observations, null, 2),
+        );
+      }
     }
   }
-  assert.deepEqual(observations[1].options, observations[0].options);
-  assert.deepEqual(observations[2].options, observations[0].options);
-  await writeFile(
-    path.join(process.env.TASK056_R8_EVIDENCE, "entry-guard.json"),
-    JSON.stringify(observations, null, 2),
-  );
+  assert.deepEqual(observations[1].display, observations[0].display);
+  assert.deepEqual(observations[2].display, observations[0].display);
 }
 
 async function runR8Formal() {
   assert.ok(process.env.TASK056_R8_EVIDENCE);
+  assert.match(process.env.TASK056_R8_SHA ?? "", /^[\da-f]{40}$/u);
+  assert.match(process.env.TASK056_R8_HTML_SHA256 ?? "", /^[\da-f]{64}$/u);
+  await r8Identity();
   const root = await mkdtemp(
     path.join(tmpdir(), "Personal Finance Planner R8 "),
   );
+  let completed = false;
   try {
     const cases = [
       ["concurrent-a", "held", "A", 3],
@@ -2627,6 +3660,18 @@ async function runR8Formal() {
       ["simultaneous", "simultaneous", "A", 3],
     ];
     const selected = process.env.TASK056_R8_CASE;
+    assert.ok(
+      !selected ||
+        [
+          "ui",
+          "failure-finance",
+          "web",
+          "entry-guard",
+          ...cases.map(([name]) => name),
+        ].includes(selected),
+      "unknown TASK-056 R8 case",
+    );
+    if (!selected || selected === "ui") await r8UiTrial(root);
     if (!selected || selected === "failure-finance") await r8FailureTrial(root);
     if (!selected || selected === "web") await r8WebTrial(root);
     if (!selected || selected === "entry-guard") await r8EntryGuard(root);
@@ -2637,8 +3682,9 @@ async function runR8Formal() {
         console.log("TASK-056 R8 " + test + " " + i + "/" + count + " PASS");
       }
     }
+    completed = true;
   } finally {
-    if (path.dirname(root) === path.resolve(tmpdir()))
+    if (completed && path.dirname(root) === path.resolve(tmpdir()))
       await rm(root, { recursive: true, force: true, maxRetries: 4 });
   }
 }

@@ -274,7 +274,7 @@ export class NumericStepStore {
         const currentTx = tx;
         const store = tx.objectStore(STEP_STORE);
         const id = [route, key];
-        const read = store.get(id);
+        const read = store.getKey(id);
         currentTx.onabort = () =>
           finish(expiredBeforeWrite ? "expired" : "failed");
         currentTx.oncomplete = () => {
@@ -282,7 +282,12 @@ export class NumericStepStore {
             if (value === null) this.#values.delete(key);
             else this.#values.set(key, value);
             finish("saved");
-          } else finish(unchanged ? "unchanged" : "failed");
+          } else if (unchanged) {
+            // An earlier tab may have removed this override. Refresh only
+            // this tab's cache, after the read-only-in-effect transaction ends.
+            this.#values.delete(key);
+            finish("unchanged");
+          } else finish("failed");
         };
         read.onsuccess = () => {
           if (!permitted() || this.awaitingResult) {
@@ -290,7 +295,7 @@ export class NumericStepStore {
             interrupt();
             return;
           }
-          const existing: unknown = read.result;
+          const existing = read.result;
           // Old or invalid values are never used as inputs to a write. An
           // explicit reset removes that one record, even if its value is invalid.
           if (value === null && existing === undefined) {

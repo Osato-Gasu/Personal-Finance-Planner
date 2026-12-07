@@ -190,6 +190,9 @@ function editor(
   outcome.setAttribute("role", "status");
   const input = document.createElement("input");
   input.type = "number";
+  // An explicit empty form owner keeps this editor out of an enclosing
+  // financial form's validation and submission without disabling the input.
+  input.setAttribute("form", "");
   input.id =
     "step-" + encodeURIComponent(JSON.stringify([common, key, identity]));
   const caption = document.createElement("label");

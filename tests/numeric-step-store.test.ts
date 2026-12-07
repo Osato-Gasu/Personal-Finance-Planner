@@ -28,7 +28,7 @@ class Transaction {
   objectStore(name: string) {
     expect(name).toBe(STEP_STORE);
     return {
-      get: () => this.get,
+      getKey: () => this.get,
       put: (...args: unknown[]) => {
         this.writes.push(args);
         return this.request;
@@ -81,7 +81,7 @@ function fixture() {
     { bound: () => ({}) } as unknown as typeof IDBKeyRange,
     () => allowed,
     (key, value): value is number =>
-      key === "item:test" &&
+      (key === "item:test" || key === "item:other") &&
       typeof value === "number" &&
       Number.isSafeInteger(value) &&
       value > 0,
@@ -98,9 +98,9 @@ function fixture() {
     clock += duration;
     vi.advanceTimersByTime(duration);
   };
-  const edit = (value: number | null) => {
+  const edit = (value: number | null, key = "item:test") => {
     const results: Result[] = [];
-    controller.edit("item:test", value, (outcome) => results.push(outcome));
+    controller.edit(key, value, (outcome) => results.push(outcome));
     return results;
   };
   const first = async (value = 10) => {
@@ -167,6 +167,62 @@ describe("TASK-056 R8 IndexedDB operation boundaries", () => {
     second?.onabort?.();
     expect(update).toEqual(["failed"]);
     expect(f.controller.get("item:test")).toBe(10);
+  });
+
+  it("forgets only a stale override after a completed reset finds it already absent", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    await f.start();
+    const { tx } = await f.first();
+    tx?.get.onsuccess?.();
+    tx?.oncomplete?.();
+    f.edit(22, "item:other");
+    await f.idle();
+    f.writes.at(-1)?.get.onsuccess?.();
+    f.writes.at(-1)?.oncomplete?.();
+
+    // The database read reflects the other tab's completed deletion.
+    const reset = f.edit(null);
+    await f.idle();
+    const missing = f.writes.at(-1);
+    missing?.get.onsuccess?.();
+    expect(missing?.writes).toEqual([]);
+    expect(f.controller.get("item:test")).toBe(10);
+    missing?.onabort?.();
+    expect(reset).toEqual(["failed"]);
+    expect(f.controller.get("item:test")).toBe(10);
+
+    const retry = f.edit(null);
+    await f.idle();
+    const confirmed = f.writes.at(-1);
+    confirmed?.get.onsuccess?.();
+    expect(confirmed?.writes).toEqual([]);
+    expect(retry).toEqual([]);
+    confirmed?.oncomplete?.();
+    expect(retry).toEqual(["unchanged"]);
+    expect(f.controller.get("item:test")).toBeUndefined();
+    expect(f.controller.get("item:other")).toBe(22);
+    expect(f.opens).toHaveLength(1);
+    expect(f.upgrades).toHaveBeenCalledTimes(1);
+  });
+
+  it("resets an existing key regardless of its stored payload", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    await f.start();
+    const { tx } = await f.first();
+    tx?.get.onsuccess?.();
+    tx?.oncomplete?.();
+
+    const reset = f.edit(null);
+    await f.idle();
+    const present = f.writes.at(-1);
+    if (!present) throw new Error("expected the reset transaction");
+    present.get.result = ["route-id", "item:test"];
+    present.get.onsuccess?.();
+    expect(present.writes).toEqual([[["route-id", "item:test"]]]);
+    present.oncomplete?.();
+    expect(reset).toEqual(["saved"]);
   });
 
   it("does not issue put/delete or start a transaction after an expired open", async () => {
