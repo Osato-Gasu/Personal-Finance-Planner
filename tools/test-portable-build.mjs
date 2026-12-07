@@ -24,6 +24,10 @@ import { promisify } from "node:util";
 import { chromium } from "playwright-core";
 import { numericFields } from "../src/app/numeric-definitions.ts";
 import {
+  assertPortableHitArea,
+  proveBrowserHitAreaNegative,
+} from "./portable-hit-area-proof.mjs";
+import {
   attestProfileEndpoint,
   observeProfilePath,
   profilePathEvidence,
@@ -38,6 +42,32 @@ import {
 const projectRoot = path.resolve(import.meta.dirname, "..");
 const builtHtml = path.join(projectRoot, "Personal-Finance-Planner.html");
 const distHtml = path.join(projectRoot, "dist", "index.html");
+const pinnedHtml = process.env.PORTABLE_HTML_SHA256;
+const pinnedCopies = [];
+if (pinnedHtml !== undefined) {
+  assert.match(pinnedHtml, /^[a-f0-9]{64}$/u, "expected a pinned HTML SHA-256");
+}
+
+function assertPinnedBytes(bytes, label) {
+  if (pinnedHtml === undefined) return;
+  assert.equal(
+    createHash("sha256").update(bytes).digest("hex"),
+    pinnedHtml,
+    "pinned portable HTML mismatch: " + label,
+  );
+}
+
+async function verifyPinnedFile(file, label) {
+  if (pinnedHtml !== undefined) assertPinnedBytes(await readFile(file), label);
+}
+
+async function copyPortableHtml(file, label) {
+  await copyFile(builtHtml, file);
+  if (pinnedHtml !== undefined) {
+    await verifyPinnedFile(file, label);
+    pinnedCopies.push({ file, label });
+  }
+}
 const oldCurrentKey = "personal-finance-planner:state:v10";
 const handoffKey = "personal-finance-planner:file-handoff:v1";
 let storageKey;
@@ -781,7 +811,7 @@ async function testFileHandoff(browser, directory, observe, channel) {
     const folder = path.join(directory, side);
     await mkdir(folder);
     const filename = path.join(folder, "index.html");
-    await copyFile(builtHtml, filename);
+    await copyPortableHtml(filename, "handoff " + side);
     assert.deepEqual(await readFile(filename), await readFile(builtHtml));
     assert.deepEqual(await readdir(folder), ["index.html"]);
     locations.push(pathToFileURL(filename).href);
@@ -1333,7 +1363,8 @@ async function testTransactionalFile(directory, channel, observe, legacyBytes) {
   const fs = path.join(directory, "r5-files");
   await mkdir(fs);
   const files = ["A", "B"].map((side) => path.join(fs, side + ".html"));
-  for (const name of files) await copyFile(builtHtml, name);
+  for (const name of files)
+    await copyPortableHtml(name, "transaction " + path.basename(name));
   const urls = files.map((name) => pathToFileURL(name).href);
   const lock = "personal-finance-planner:file-write:v1";
   const confirm = (page) =>
@@ -1710,6 +1741,7 @@ async function testTransactionalFile(directory, channel, observe, legacyBytes) {
 
 async function testWebAndPortableBoundary(browser, url, observe) {
   const buffer = await readFile(builtHtml);
+  assertPinnedBytes(buffer, "web/portable boundary response");
   const server = createServer((_request, response) => {
     response.setHeader("Content-Type", "text/html; charset=utf-8");
     response.end(buffer);
@@ -3843,17 +3875,25 @@ try {
         workspace: "checkout",
       }),
   );
+  await verifyPinnedFile(builtHtml, "root");
+  await verifyPinnedFile(distHtml, "dist");
   assert.deepEqual(await readFile(builtHtml), await readFile(distHtml));
   const html = await readFile(builtHtml, "utf8");
   assertStandaloneMarkup(html);
 
   const standaloneHtml = path.join(temporaryDirectory, "index.html");
-  await copyFile(builtHtml, standaloneHtml);
+  await copyPortableHtml(standaloneHtml, "standalone entry");
   assert.deepEqual(await readdir(temporaryDirectory), ["index.html"]);
   await writeFile(
     path.join(temporaryDirectory, "fixture.html"),
     "<!doctype html><title>synthetic fixture</title>",
   );
+  if (pinnedHtml !== undefined) {
+    console.log(
+      "TASK-061 product inputs before browser: root, dist, and standalone entry SHA-256=" +
+        pinnedHtml,
+    );
+  }
   const standaloneUrl = pathToFileURL(standaloneHtml).href;
   storageKey = currentStateKey(standaloneUrl);
 
@@ -3910,6 +3950,7 @@ try {
     globalThis.Date = FixedDate;
   });
 
+  await verifyPinnedFile(standaloneHtml, "standalone entry before navigation");
   await page.goto(standaloneUrl, { waitUntil: "load" });
   await authorizePortable(page, "create");
   await page
@@ -4369,8 +4410,7 @@ try {
 
   for (const width of [320, 360, 375, 1280]) {
     await page.setViewportSize({ width, height: 900 });
-    const area = await overtimePlus.boundingBox();
-    assert.ok(area && area.width >= 44 && area.height >= 44);
+    await assertPortableHitArea(overtimePlus, "payroll-overtime-plus", width);
     assert.equal(
       await page.evaluate(
         () =>
@@ -7185,6 +7225,21 @@ try {
   assert.deepEqual(consoleErrors, []);
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(unexpectedRequests, []);
+  if (pinnedHtml !== undefined) {
+    // Keep the additional fixture out of the existing browser test sequence.
+    await proveBrowserHitAreaNegative(browser);
+    await verifyPinnedFile(builtHtml, "root after test");
+    await verifyPinnedFile(distHtml, "dist after test");
+    for (const { file, label } of pinnedCopies) {
+      await verifyPinnedFile(file, label + " after test");
+    }
+    console.log(
+      "TASK-061 product inputs after test: root, dist, and " +
+        pinnedCopies.length +
+        " copies SHA-256=" +
+        pinnedHtml,
+    );
+  }
   console.log(
     `Portable file:// browser test passed: channel=${launched.channel}, checks=TASK053-advanced-details-and-TASK019-transient-no-write-confirm-cancel-atomic-persist-reload-explicit-link-manual-off-safe-unlink-plus-TASK018-TASK017-TASK016-regressions, routes=${routes.length}, payrollContext=self-current-year, payrollPrimaryResults=3, task019CurrentContext=passed, task019AutomaticPayrollBinding=passed, task019ExplicitLink=passed, task019BudgetAndOverviewDownstream=passed, task019Viewport=360px, unsupportedYear2027=zero-write, unsupportedBindingImport=blocked, userOverride=passed, compactChoices=${String(compactChoiceCount)}, legacyNames=lossless-explicit-edit, legacyLocalStorage=preserved, runtimeRequests=0, consoleErrors=0, pageErrors=0.`,
   );
