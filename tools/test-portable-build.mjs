@@ -218,7 +218,8 @@ async function closeR8Edge(child, done, browser, directory, report) {
         // Without command lines we cannot rule out a detached profile process.
         throw new Error("Edge process inventory incomplete");
       }
-      const args = (p.CommandLine ?? "").matchAll(
+      const command = typeof p.CommandLine === "string" ? p.CommandLine : "";
+      const args = command.matchAll(
         /(?:"--(user-data-dir|database)=([^"]+)"|--(user-data-dir|database)="([^"]+)"|--(user-data-dir|database)=([^\s"]+))/giu,
       );
       for (const [, type1, value1, type2, value2, type3, value3] of args) {
@@ -2264,7 +2265,7 @@ async function r8FileEntry(
   assert.equal(r8Route(page.url()), proof.route);
   const edit = page.locator(
     route === "payroll"
-      ? '[data-numeric-key="payroll-base"] input'
+      ? '[data-numeric-key="payroll-base"] > .numeric-control-row > input'
       : 'input[name="backup-reminder-days"]',
   );
   await edit.waitFor();
@@ -2991,7 +2992,9 @@ async function r8UiTrial(root) {
       const write = await r8NativeResult(page, at, null, "complete", target);
       assert.match(await plus.getAttribute("aria-label"), /1 /u);
       assert.equal(await field.input.inputValue(), "1");
-      const amount = page.locator('[data-numeric-key="payroll-base"] input');
+      const amount = page.locator(
+        '[data-numeric-key="payroll-base"] > .numeric-control-row > input',
+      );
       const previous = Number(await amount.inputValue());
       await plus.click();
       assert.equal(Number(await amount.inputValue()), previous + 1);
