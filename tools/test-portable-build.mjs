@@ -3905,7 +3905,6 @@ try {
   await runProfileControls(temporaryDirectory, (directory) =>
     launchSystemChromium(directory, launched.channel),
   );
-  if (pinnedHtml !== undefined) await proveBrowserHitAreaNegative(browser);
   const page = await browser.newPage({
     viewport: { width: 1280, height: 900 },
   });
@@ -7227,6 +7226,8 @@ try {
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(unexpectedRequests, []);
   if (pinnedHtml !== undefined) {
+    // Keep the additional fixture out of the existing browser test sequence.
+    await proveBrowserHitAreaNegative(browser);
     await verifyPinnedFile(builtHtml, "root after test");
     await verifyPinnedFile(distHtml, "dist after test");
     for (const { file, label } of pinnedCopies) {
