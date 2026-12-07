@@ -3,16 +3,16 @@ schema: 1
 id: TASK-056
 title: 数値の刻み幅設定と起動経路別の保存
 kind: feature
-status: BLOCKED
+status: REVIEW
 mode: strict
 risk: high
 owner:
 branch: work/TASK-056-r8
 touches_paths: ["src/app/**","src/modules/settings/**","docs/product/FILE_STORAGE.md","tests/**","tools/test-portable-build.mjs","Personal-Finance-Planner.html","docs/ai/tasks/TASK-056.md"]
-verification: INCONCLUSIVE
-runtime: PENDING
-ci: NOT_REQUESTED
-next_action: "Web対照の専用Edge終了条件が未確認。原票を運航・設計へ返し、再開条件を確認する"
+verification: PASS
+runtime: PASS
+ci: PASS
+next_action: "製品はmain統合済み。運航が開発PC側のMain確認と、ノートPCの実プロファイルで未確認の代表操作を確認後に完了判定"
 shared:
 ---
 
@@ -178,3 +178,11 @@ shared:
 - 製品固定 `50132baf9dadd2ba405f85e101a8e9f75c850f8a`、試験器補正後の正式候補 `1d9bedb5a5213626e9f16116fce42f96b5e555e3`。両者の製品ソース・HTMLの差分は0。配布HTML SHA-256 `e56b86247c3752da1c7bbea300c47bd4fc8b319b367c39c60aea657e8bc4b4c3`。候補の全自動試験は33ファイル685件、型・lint・整形・ビルド・launcher鮮度・差分に合格。支援1消化／残り4、自力修正1消化／残り0。試験器の補正を別の製品修正枠には数えない。
 - 指定ノートPCの隔離標準Edge 158.0.4370.45。UI補足は10操作、障害・家計・復元対照は8操作で合格し、両試験の専用Edge正常終了も確認。Web対照は保存、query・fragment、別パス分離を含む7操作の判定まで一致したが、再起動前の終了条件を満たせず停止。CDPの終了指示応答あり、強制停止なし、終了コード0、シグナルなし。観測23プロセスのうち終了監査の時点で7プロセスが残存したため正常終了は未確認。後刻の照合では当該隔離プロファイルを明示するEdgeプロセスは見つからなかったが、期限時点の残存を覆す証拠ではなく、当該試行の原票だけでは原因を試験器固有と立証できない。
 - 原票は後継専用領域 `evidence/r8-formal-1d9bedb/`。 `web.json` SHA-256 `795ac6a79371c99c06549418a63292f22eeae79c8b3127b2c193a83179d8946d`、`runtime.log` SHA-256 `ef9a44fc17863696515356d1a1c3211a31b2dc339dbcac187c69843a925546b5`。合格したUI・障害対照の前後原票も同じ領域に保存し、未完のWeb対照を合格に数えない。競合・因果対照の本試行と同じSHAでの独立実装レビューは未実施。R8共通判定に従い終了条件や試行上限を変更せず運航・設計へ返す。旧候補・旧枝・旧原票は不変。プッシュ・PR・CI・統合は未実施。
+
+## 統合・Main版の確認記録（2026-12-07）
+
+- 正式候補 1d9bedb5a5213626e9f16116fce42f96b5e555e3。自動試験685件、R8の正式試験、独立実装レビュー（必須0・任意0）が合格。追加正式試行は A組先・B組先・実同時の各通番4～6で3成立・失敗0。旧通番1～3と旧Web第1・2回の未確認、旧Web第3回・因果・無注入対照の到達は維持。別プロファイルの同一起動経路では上書きを共有せず既定値に戻ることを確認。自力修正は残り0、支援は残り4。
+- [製品統合PR #63](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/63) を main に統合。PR枝先は b371b0d13d402698d53448ccb801eeb4324d5e2d、製品統合後の main は cd25546b86647c6f6f5c5e247baafb57fd25a520。候補からの差分は本TASKの既存記録のみで、配布HTML SHA-256 は e56b86247c3752da1c7bbea300c47bd4fc8b319b367c39c60aea657e8bc4b4c3 と一致。
+- [初回 Governance CI](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/47778345531) の既存ポータブル試験「隔離Edgeのプロファイルパス厳密一致」の失敗は、2026-12-07の本人決定により本TASKの統合可否から切り離し、別TASKで扱う。根拠と統合許可は [PRの決定記録](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/63#issuecomment-7477000462)。[mainの比較](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/47780380338) は先行するTASK記録の検査で止まり、同じ失敗の再現は未確認。候補・CI設定を変更せず、同一PR枝先の [Governance CI再実行](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/47783729520) は合格。初回の失敗は保全。
+- ノートPCの既存Mainバッジはパスを変更せずHTMLのみ更新。通常のChromeで既存の起動パスから総合サマリが開き、保存済み対象年月と刻み幅の詳細設定を表示。同じ配置のHTMLを隔離合成プロファイルで開き、基本給の刻み1から420に設定、正常終了後の保持、個別解除、財務状態不変を確認した（原票SHA-256 caff202c5bc628aab2f5368aa44262d401959564b25957c30ea771b84248f98d）。実プロファイルの代表操作は操作環境の制約で未確認。実データの保存・移行は行っていない。開発PC側のMain確認は運航の別手配とし、本番確認全体の完了は保留。
+- この更新は記録のみ。共通固定版 8231fb630977cd690b2fe008250f65a063e65f5a、最新読取版 79e2878ca74b3a555bcfcf2167eba7cee79b6b03 の AGENTS.md・RULES.md と、Project Mainの AGENTS.md・docs/ai/PROJECT.md・docs/ai/BACKLOG.md を照合した。
