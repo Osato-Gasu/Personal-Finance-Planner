@@ -8,19 +8,32 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
   access,
   copyFile,
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
   readdir,
+  realpath,
   rm,
   writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { release, tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { chromium } from "playwright-core";
 import { numericFields } from "../src/app/numeric-definitions.ts";
+import {
+  attestProfileEndpoint,
+  observeProfilePath,
+  profileEndpoint,
+  profilePathEvidence,
+  profileProofTimeoutMs,
+  proveBrowserPid,
+  proveProfileAllocation,
+  proveProfilePath,
+} from "./portable-profile-proof.mjs";
+import { runProfileControls } from "./portable-profile-proof.test.mjs";
 
 const projectRoot = path.resolve(import.meta.dirname, "..");
 const builtHtml = path.join(projectRoot, "Personal-Finance-Planner.html");
@@ -41,6 +54,8 @@ const routes = [
   ["settings", "設定"],
 ];
 
+let portableRoot;
+let profileTrial = 0;
 async function launchSystemChromium(directory, onlyChannel, reportExit) {
   const channels = onlyChannel
     ? [onlyChannel]
@@ -79,7 +94,48 @@ async function launchSystemChromium(directory, onlyChannel, reportExit) {
     // On Windows fs.mkdir(...,{recursive:true}) may return an extended path.
     // Build the argument independently; Chrome LevelDB needs ordinary separators.
     assert.match(directory, /^[A-Za-z]:\\/u);
-    await mkdir(directory, { recursive: true });
+    const parent = path.dirname(directory);
+    const canonicalRoot = await realpath(portableRoot);
+    const relativeParent = path.relative(portableRoot, parent);
+    assert.ok(
+      relativeParent !== ".." &&
+        !relativeParent.startsWith(".." + path.sep) &&
+        !path.isAbsolute(relativeParent),
+      "profile parent outside trial root",
+    );
+    assert.ok(
+      (await realpath(parent)) === path.join(canonicalRoot, relativeParent),
+      "profile parent redirected",
+    );
+    try {
+      await mkdir(directory);
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
+    const expected = await proveProfileAllocation(portableRoot, directory);
+    const oldDefault = await lstat(expected).catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+      return null;
+    });
+    if (oldDefault) await proveProfilePath(expected, expected);
+    const trial = path.basename(directory);
+    const id = ++profileTrial;
+    const started = globalThis.performance.now();
+    const report = (details) =>
+      console.log(
+        "TASK-059 profile " +
+          JSON.stringify({
+            id,
+            trial,
+            channel,
+            location:
+              process.env.GITHUB_ACTIONS === "true"
+                ? "windows-ci"
+                : "windows-local",
+            elapsedMs: Math.round(globalThis.performance.now() - started),
+            ...details,
+          }),
+      );
     const portFile = path.join(directory, "DevToolsActivePort");
     await rm(portFile, { force: true });
     const child = spawn(
@@ -130,38 +186,90 @@ async function launchSystemChromium(directory, onlyChannel, reportExit) {
       }
     };
     try {
-      let port = 0;
-      for (let i = 0; i < 200 && !port; i++) {
-        if (child.exitCode !== null)
-          throw Error("browser exited " + child.exitCode);
-        try {
-          port = Number((await readFile(portFile, "utf8")).split(/\r?\n/u)[0]);
-        } catch {
-          /* Chrome is opening. */
-        }
-        if (!port) await delay(100);
+      let endpoint;
+      const deadline = globalThis.performance.now() + 20_000;
+      for (
+        let i = 0;
+        i < 200 && !endpoint && globalThis.performance.now() < deadline;
+        i++
+      ) {
+        if (child.exitCode !== null || child.signalCode !== null)
+          throw Error("isolated browser exited before DevTools");
+        const contents = await readFile(portFile, "utf8").catch((error) => {
+          if (error.code !== "ENOENT") throw error;
+          return "";
+        });
+        endpoint = profileEndpoint(contents);
+        if (!endpoint) await delay(100);
       }
-      assert.ok(port > 0, "isolated browser did not open DevTools");
-      browser = await chromium.connectOverCDP("http://127.0.0.1:" + port);
-      const profile = browser.contexts()[0];
-      await profile.setOffline(true);
-      const proof = await profile.newPage();
-      await proof.goto("chrome://version/");
+      assert.ok(endpoint, "isolated browser did not open DevTools");
+      // A read-only PID query on the exact per-launch socket precedes
+      // Playwright attachment, which can initialize browser context settings.
+      await attestProfileEndpoint(endpoint, child.pid);
       assert.equal(
-        path
-          .resolve(await proof.locator("#profile_path").innerText())
-          .toLowerCase(),
-        path.join(directory, "Default").toLowerCase(),
+        child.exitCode,
+        null,
+        "isolated browser exited after attestation",
       );
-      await proof.close();
-      return { browser, profile, channel, close };
+      assert.equal(
+        child.signalCode,
+        null,
+        "isolated browser terminated after attestation",
+      );
+      const connection = await chromium.connectOverCDP(endpoint);
+      const identitySession = await connection.newBrowserCDPSession();
+      try {
+        const { processInfo } = await identitySession.send(
+          "SystemInfo.getProcessInfo",
+        );
+        proveBrowserPid(processInfo, child.pid);
+        assert.equal(
+          child.exitCode,
+          null,
+          "isolated browser exited after attachment",
+        );
+        assert.equal(
+          child.signalCode,
+          null,
+          "isolated browser terminated after attachment",
+        );
+        browser = connection;
+      } finally {
+        await identitySession.detach();
+      }
+      report({
+        phase: "connected",
+        childPidVerified: true,
+        allocatedArgument: true,
+        expected: "<isolated>/" + trial + "/Default",
+        edge: browser.version(),
+      });
+      const profile = browser.contexts()[0];
+      assert.ok(profile, "isolated default context missing");
+      const proof = await profile.newPage();
+      try {
+        const navigationDeadline = globalThis.performance.now() + 30_000;
+        await proof.goto("chrome://version/", { timeout: 30_000 });
+        const raw = await observeProfilePath(
+          (timeout) => proof.locator("#profile_path").innerText({ timeout }),
+          (value) =>
+            report({ phase: "sample", ...profilePathEvidence(value, trial) }),
+          Math.min(
+            navigationDeadline,
+            globalThis.performance.now() + profileProofTimeoutMs,
+          ),
+        );
+        await proveProfilePath(raw, expected);
+        report({ phase: "accepted", exists: true, sameRealDirectory: true });
+      } finally {
+        await proof.close();
+      }
+      await profile.setOffline(true);
+      return { browser, profile, channel, close, endpoint, pid: child.pid };
     } catch (error) {
+      report({ phase: "rejected" });
       await close();
-      failures.push(
-        channel +
-          ": " +
-          (error instanceof Error ? error.message : String(error)),
-      );
+      throw error;
     }
   }
   throw new Error(
@@ -3649,6 +3757,7 @@ async function runR8Formal() {
   const root = await mkdtemp(
     path.join(tmpdir(), "Personal Finance Planner R8 "),
   );
+  portableRoot = root;
   let completed = false;
   try {
     const cases = [
@@ -3700,9 +3809,26 @@ if (process.argv.includes("--task-056-r8")) {
 const temporaryDirectory = await mkdtemp(
   path.join(tmpdir(), "Personal Finance Planner ポータブル "),
 );
+portableRoot = temporaryDirectory;
 let browser;
 let closeBrowser;
 try {
+  console.log(
+    "TASK-059 profile environment " +
+      JSON.stringify({
+        sha:
+          process.env.GITHUB_SHA ?? process.env.TASK059_SHA ?? "not-recorded",
+        node: process.version,
+        windows: release(),
+        playwright: JSON.parse(
+          await readFile(
+            path.join(projectRoot, "node_modules/playwright-core/package.json"),
+            "utf8",
+          ),
+        ).version,
+        workspace: "checkout",
+      }),
+  );
   assert.deepEqual(await readFile(builtHtml), await readFile(distHtml));
   const html = await readFile(builtHtml, "utf8");
   assertStandaloneMarkup(html);
@@ -3714,6 +3840,7 @@ try {
     path.join(temporaryDirectory, "fixture.html"),
     "<!doctype html><title>synthetic fixture</title>",
   );
+  await runProfileControls(temporaryDirectory, launchSystemChromium);
   const standaloneUrl = pathToFileURL(standaloneHtml).href;
   storageKey = currentStateKey(standaloneUrl);
 
