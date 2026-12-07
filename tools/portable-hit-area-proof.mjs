@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 const minimum = 44;
 const maxDelta = 0.0001;
 const axes = ["width", "height"];
+const position = ["x", "y"];
 
 export function classifyHitArea({ cdp, before, after, sameElement }) {
   const valid = (value) =>
@@ -27,15 +28,15 @@ export function classifyHitArea({ cdp, before, after, sameElement }) {
   }
   if (!atLeast44(before.rect)) return reject("dom-below-44");
   // Compare to the bounds without rounding either measurement.
-  if (
-    axes.some(
-      (axis) =>
-        cdp[axis] < before.rect[axis] - maxDelta ||
-        cdp[axis] > before.rect[axis] + maxDelta,
-    )
-  ) {
-    return reject("measurements-disagree");
-  }
+  const differs = (key) =>
+    !Number.isFinite(cdp[key]) ||
+    !Number.isFinite(before.rect[key]) ||
+    cdp[key] < before.rect[key] - maxDelta ||
+    cdp[key] > before.rect[key] + maxDelta;
+  if (axes.some(differs)) return reject("measurements-disagree");
+  // A near-size CDP box also needs to describe the same layout position
+  // as both DOM samples, not just the same size.
+  if (position.some(differs)) return reject("measurement-position-unproven");
   return { pass: true, reason: "cdp-observation-error" };
 }
 
@@ -168,7 +169,7 @@ export async function proveBrowserHitAreaNegative(browser) {
     await target.evaluate((button) => {
       button.style.height = "44px";
     });
-    const modeledCdp = { width: 44, height: 43.999969482421875 };
+    const modeledSize = { width: 44, height: 43.999969482421875 };
     for (const [css, eligible] of [
       ["", true],
       ["transform: translateX(0px)", false],
@@ -182,7 +183,7 @@ export async function proveBrowserHitAreaNegative(browser) {
       assert.equal(before.eligible, eligible, css);
       assert.equal(
         classifyHitArea({
-          cdp: modeledCdp,
+          cdp: { x: before.rect.x, y: before.rect.y, ...modeledSize },
           before,
           after: before,
           sameElement: true,

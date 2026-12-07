@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { classifyHitArea } from "./portable-hit-area-proof.mjs";
 
-const box = (width, height = width) => ({ width, height });
+const box = (width, height = width) => ({ x: 10, y: 20, width, height });
 const observed = 43.999969482421875;
 const inside = 44 - 0.000099999;
 const boundary = 44 - 0.0001;
@@ -61,6 +61,22 @@ describe("portable 44 CSS px hit area", () => {
     "rejects invalid CDP %j",
     (cdp) => expect(verdict(cdp).pass).toBe(false),
   );
+
+  it("rejects a CDP sample taken at a different or unproven position", () => {
+    const cdp = box(44, observed);
+    for (const moved of [
+      { ...cdp, x: 100 },
+      { ...cdp, y: cdp.y + 0.000100001 },
+      { ...cdp, x: undefined },
+      { ...cdp, y: Infinity },
+    ]) {
+      expect(verdict(moved)).toEqual({
+        pass: false,
+        reason: "measurement-position-unproven",
+      });
+    }
+    expect(verdict({ ...cdp, y: cdp.y + 0.0001 }).pass).toBe(true);
+  });
 
   it("rejects missing/nonfinite DOM, another element, changed geometry or viewport, or ineligible layout", () => {
     for (const result of [
