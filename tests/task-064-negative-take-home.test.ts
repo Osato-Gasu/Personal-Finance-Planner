@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Store } from "../src/app/store";
+import { createBudgetRenderer } from "../src/modules/budget/budget-view";
 import { calculateTakeHome } from "../src/domain/take-home-calculator";
 import { resolveIncomeTarget } from "../src/domain/linked-value";
 import { selectOverview } from "../src/domain/overview";
@@ -358,4 +359,159 @@ describe("TASK-064 negative statutory take-home handling", () => {
         ?.takeHomeStatus,
     ).toBe("complete");
   });
+
+  it.each(["auto", "explicit"] as const)(
+    "renders empty uncomputed income input (preserving manualYen) on broken-link and recovers on normal for %s link",
+    async (linkMode) => {
+      interface FakeEl {
+        tagName: string;
+        children: FakeEl[];
+        attributes: Record<string, string>;
+        dataset: Record<string, string>;
+        classList: { add(): void; remove(): void; toggle(): void };
+        className: string;
+        textContent: string;
+        name: string;
+        type: string;
+        value: string;
+        placeholder: string;
+        required: boolean;
+        readOnly: boolean;
+        disabled: boolean;
+        checked: boolean;
+        selected: boolean;
+        min: string;
+        max: string;
+        step: string;
+        rows: number;
+        id: string;
+        htmlFor: string;
+        append(...nodes: (FakeEl | string)[]): void;
+        setAttribute(k: string, v: string): void;
+        addEventListener(): void;
+      }
+      function makeEl(tagName: string): FakeEl {
+        const el: FakeEl = {
+          tagName,
+          children: [],
+          attributes: {},
+          dataset: {},
+          classList: {
+            add() {
+              // no-op
+            },
+            remove() {
+              // no-op
+            },
+            toggle() {
+              // no-op
+            },
+          },
+          className: "",
+          textContent: "",
+          name: "",
+          type: "",
+          value: "",
+          placeholder: "",
+          required: false,
+          readOnly: false,
+          disabled: false,
+          checked: false,
+          selected: false,
+          min: "",
+          max: "",
+          step: "",
+          rows: 0,
+          id: "",
+          htmlFor: "",
+          append(...nodes: (FakeEl | string)[]) {
+            for (const n of nodes) {
+              if (typeof n !== "string") this.children.push(n);
+            }
+          },
+          setAttribute(k: string, v: string) {
+            this.attributes[k] = v;
+          },
+          addEventListener() {
+            // no-op
+          },
+        };
+        return el;
+      }
+      function findInput(root: FakeEl, name: string): FakeEl | undefined {
+        if (root.tagName === "input" && root.name === name) return root;
+        for (const child of root.children) {
+          const found = findInput(child, name);
+          if (found) return found;
+        }
+        return undefined;
+      }
+      const fakeDoc = {
+        createElement: (tag: string) => makeEl(tag),
+        createTextNode: (text: string) => text,
+        createDocumentFragment: () => makeEl("fragment"),
+      } as unknown as Document;
+
+      const validPlan = createManualPlan({
+        annualGrossYen: 1_200_000,
+        annualHealthInsuranceYen: 120_000,
+      });
+      const initial = createStateWithPlan(validPlan, linkMode);
+      const store = new Store(initial);
+      const render = createBudgetRenderer({
+        browserWindow: {} as unknown as Window,
+        document: fakeDoc,
+        store,
+        createId: () => "id-1",
+        requestRender: () => {
+          // no-op
+        },
+        getReferenceDate: () => "2026-08-25",
+      });
+
+      const renderAndGetSelfIncome = (): FakeEl => {
+        const main = makeEl("main");
+        render(main as unknown as HTMLElement);
+        return required(
+          findInput(main, "self-income"),
+          "missing self-income input",
+        );
+      };
+
+      // 1. Normal: shows calculated monthly take-home (90,000)
+      const normalInput = renderAndGetSelfIncome();
+      expect(normalInput.value).toBe("90000");
+      expect(normalInput.readOnly).toBe(true);
+
+      // 2. Deductions exceed gross (100 vs 166): input is empty with "未算出" placeholder, manualYen (250,000) preserved
+      const negativeDraft = structuredClone(validPlan);
+      negativeDraft.compensation.annualTaxableSalaryYen = 100;
+      negativeDraft.socialInsurance.manual.annualHealthInsuranceYen = 166;
+      await store.dispatchFromUi({
+        type: "update-take-home-plan",
+        planId: validPlan.id,
+        plan: negativeDraft,
+      });
+      const brokenInput = renderAndGetSelfIncome();
+      expect(brokenInput.value).toBe("");
+      expect(brokenInput.placeholder).toBe("未算出");
+      expect(brokenInput.required).toBe(false);
+      expect(brokenInput.readOnly).toBe(true);
+      expect(store.getState().incomeTargets[0]?.manualYen).toBe(250_000);
+
+      // 3. Recover to normal: shows new calculated monthly take-home
+      const recoveredDraft = structuredClone(negativeDraft);
+      recoveredDraft.compensation.annualTaxableSalaryYen = 2_400_000;
+      recoveredDraft.socialInsurance.manual.annualHealthInsuranceYen = 0;
+      await store.dispatchFromUi({
+        type: "update-take-home-plan",
+        planId: validPlan.id,
+        plan: recoveredDraft,
+      });
+      const recoveredInput = renderAndGetSelfIncome();
+      expect(Number(recoveredInput.value)).toBeGreaterThan(0);
+      expect(recoveredInput.placeholder).toBe("");
+      expect(recoveredInput.readOnly).toBe(true);
+    },
+  );
 });

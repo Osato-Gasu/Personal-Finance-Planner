@@ -49,3 +49,6 @@ shared:
   - `verify:launcher` (`sync-root-launcher.mjs --check`): PASS（416127 bytes）
   - `git diff --check`: PASS
   - `test:portable` (`tools/test-portable-build.mjs`, Windows Edge 隔離プロファイル): PASS（`channel=msedge, runtimeRequests=0, consoleErrors=0, pageErrors=0`）
+- 独立実装レビュー R1（Astra/Medium、候補1 `afdbb793e6a3465abff0ee2d078b5212bc692122`）：不合格（必須指摘1件：`budget-view.ts` の `broken-link` 時に月間手取り欄へ `manualYen` が表示される）。
+- 自力修正（1/1、DEV-03）：`src/modules/budget/budget-view.ts` の本人・相手月間手取り欄を `broken-link` 時は空欄＋`placeholder="未算出"`・`required=false` とし、保存済み `manualYen` を保持したまま未算出と分かる表示に修正。`tests/task-064-negative-take-home.test.ts` に自動連携・明示リンク双方の画面表示回帰（正常→控除超過→正常）を追加。
+- 検証結果（候補2）：`typecheck` / `lint` / `format:check` / `test`（36 files / 727 tests）/ `verify:launcher`（416409 bytes）/ `git diff --check` すべて PASS。
