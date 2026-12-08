@@ -397,13 +397,18 @@ function transientPlanFromPayroll(
     residencePrefecture: prefectureCode(member.residencePrefecture),
   });
   plan.inputMode = "monthly";
+  const bonuses = structuredClone(payrollPlan.bonuses);
+  const positive = bonuses.filter((bonus) => bonus.grossYen > 0);
+  if (positive.length === 1 && positive[0]) {
+    positive[0].paymentDetails = "unverified";
+  }
   plan.compensation = {
     annualTaxableSalaryYen: payroll.annualTaxableSalaryYen,
     annualNonTaxableCommutingYen: payroll.annualNonTaxableCommutingYen,
     monthlyTaxableSalaryYen: payroll.monthlyTaxableSalaryYen,
     monthlyNonTaxableCommutingYen: payroll.monthlyNonTaxableCommutingYen,
     annualOtherTaxableSalaryYen: 0,
-    bonuses: structuredClone(payrollPlan.bonuses),
+    bonuses,
     monthlyEmploymentInsuranceWagesYen: null,
     ...legacyEmploymentInsuranceWageField(null),
   };
@@ -646,9 +651,14 @@ export function resolveCurrentTakeHomeContext(
     );
   }
   const bonusInput = bonusInsuranceInput(previewPlan, member, payrollPlan);
-  if (options.transientBonusInsuranceConfirmation?.scope === bonusInput.scope)
-    previewPlan.bonusInsuranceConfirmation =
-      options.transientBonusInsuranceConfirmation;
+  const confirmation = options.transientBonusInsuranceConfirmation;
+  if (confirmation?.scope === bonusInput.scope)
+    previewPlan.bonusInsuranceConfirmation = confirmation;
+  else if (confirmation && confirmation.treatment !== "ordinary")
+    previewPlan.bonusInsuranceConfirmation = {
+      treatment: confirmation.treatment,
+      scope: "invalidated",
+    };
   const resolved = calculatePlanWithResidentTaxEstimate(
     state,
     previewPlan,

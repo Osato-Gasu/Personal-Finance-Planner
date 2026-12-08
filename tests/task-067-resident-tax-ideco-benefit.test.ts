@@ -230,6 +230,7 @@ describe("TASK-067 (#5): iDeCo tax benefit comparison and opt-in resident tax es
     plan.compensation.bonuses = [
       {
         id: "independent-bonus",
+        paymentDetails: "entered",
         paymentDate: "2026-06-20",
         grossYen: 250_000,
         socialInsuranceEligible: true,

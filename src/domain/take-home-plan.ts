@@ -9,6 +9,8 @@ export type TakeHomePlanStatus =
   "complete" | "incomplete" | "unsupported" | "missing-rule" | "out-of-range";
 
 export interface BonusPayment {
+  /** Take-home only. An annual payroll snapshot is not a payment detail. */
+  paymentDetails?: "entered" | "unverified";
   id: string;
   paymentDate: ISODate;
   grossYen: number;
@@ -281,7 +283,15 @@ function parseBonus(value: unknown, targetYear: number): BonusPayment {
     throw new Error("bonus paymentDate must be within targetYear");
   }
   assertSafeYenValue(value.grossYen, "bonus grossYen");
+  const paymentDetails = value.paymentDetails;
+  if (
+    paymentDetails !== undefined &&
+    paymentDetails !== "entered" &&
+    paymentDetails !== "unverified"
+  )
+    throw new Error("bonus payment details are invalid");
   return {
+    ...(paymentDetails === undefined ? {} : { paymentDetails }),
     id: string(value.id, "bonus id"),
     paymentDate,
     grossYen: value.grossYen,

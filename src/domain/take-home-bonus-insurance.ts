@@ -27,12 +27,14 @@ export function bonusInsuranceInput(
         grossYen,
         socialInsuranceEligible,
         employmentInsuranceEligible,
+        paymentDetails,
       }) => [
         id,
         paymentDate,
         grossYen,
         socialInsuranceEligible,
         employmentInsuranceEligible,
+        ...(paymentDetails === undefined ? [] : [paymentDetails]),
       ],
     );
   return {
@@ -121,6 +123,22 @@ export function confirmedBonusInsuranceTreatment(
   return confirmation?.scope === input.scope ? confirmation.treatment : null;
 }
 
+export function needsActualBonusPayment(
+  row: Readonly<BonusPayment>,
+  rows: readonly Readonly<BonusPayment>[],
+): boolean {
+  if (row.paymentDetails !== undefined)
+    return row.paymentDetails === "unverified";
+  // Old direct saves can contain a lone annual snapshot with a generated date
+  // and no record of the link. Require actual details without changing bytes.
+  return (
+    row.grossYen > 0 &&
+    rows.filter(
+      (item) => item.grossYen > 0 && item.paymentDetails === undefined,
+    ).length === 1
+  );
+}
+
 export function bonusInsuranceBlockReason(
   plan: Readonly<CalculatedTakeHomePlan>,
   input: BonusInsuranceInput,
@@ -170,7 +188,15 @@ export function bonusInsuranceBlockReason(
         return "同じ月に対象賞与が複数あり、月内合算が必要です。社会保険計算方法を年額手入力へ切り替えてください。";
       months.add(month);
     }
-    return null;
+    if (
+      !input.payrollLinked &&
+      positive.some((row) => needsActualBonusPayment(row, input.bonuses))
+    ) {
+      reason =
+        "賞与の実際の支給日・金額が未確認です。詳細計算設定で実支給の明細を入力し、区分を選び直してください。";
+    } else {
+      return null;
+    }
   }
   return `${reason} 確認できない場合や自動計算に対応しない場合は、社会保険計算方法を年額手入力へ切り替えてください。`;
 }

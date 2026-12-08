@@ -5719,9 +5719,39 @@ try {
   );
 
   const employerPrefecture = page.getByLabel("事業所都道府県（計算に必要）");
+  const bonusTreatment = page.getByLabel("賞与の社会保険区分（勤務先に確認）");
+  const seedPreviewBonuses = async (bonuses) => {
+    await evaluateAfterWrites(
+      page,
+      ({ key, bytes, bonuses }) => {
+        if (bonuses === null) {
+          globalThis.seedPortableState(key, bytes);
+        } else {
+          const state = JSON.parse(bytes);
+          state.payrollPlans[0].bonuses = bonuses;
+          globalThis.seedPortableState(key, JSON.stringify(state));
+        }
+      },
+      { key: storageKey, bytes: stateBeforeTransientPreview, bonuses },
+    );
+    await page.reload({ waitUntil: "load" });
+  };
+  for (const treatment of ["included-in-monthly", "unknown-or-mixed"]) {
+    await seedPreviewBonuses([]);
+    await bonusTreatment.selectOption(treatment);
+    await employerPrefecture.selectOption("JP-13");
+    await assertContains(
+      page.locator("main"),
+      "申告済みの賞与の扱いを勤務先に再確認",
+    );
+    assert.equal(await bonusTreatment.inputValue(), "");
+    await page.getByRole("heading", { name: "概算結果: incomplete" }).waitFor();
+    await bonusTreatment.selectOption("ordinary");
+    await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
+  }
+  await seedPreviewBonuses(null);
   await employerPrefecture.selectOption("JP-13");
   await waitForWrites(page);
-  const bonusTreatment = page.getByLabel("賞与の社会保険区分（勤務先に確認）");
   await bonusTreatment.selectOption("ordinary");
   await assertContains(page.locator("main"), "給与連携の賞与が年額1行");
   await page.getByRole("heading", { name: "概算結果: incomplete" }).waitFor();
@@ -5737,22 +5767,86 @@ try {
     stateBeforeTransientPreview,
   );
 
-  // Keep the earlier annual-one-row regression and now use the observed
-  // two actual payment months to exercise the supported confirmation path.
-  await evaluateAfterWrites(
-    page,
-    ({ key, bonuses }) => {
-      const state = JSON.parse(globalThis.portableStateBytes(key));
-      state.payrollPlans[0].bonuses = bonuses;
-      globalThis.seedPortableState(key, JSON.stringify(state));
-    },
-    { key: storageKey, bonuses: savedPayroll.bonuses },
-  );
+  const manualSave = page.getByRole("button", {
+    name: "給与連携を保存して社会保険料を手入力",
+  });
+  page.once("dialog", (dialog) => dialog.accept());
+  await manualSave.click();
+  await waitForWrites(page);
+  const annualDetails = page.locator("details.take-home-details");
+  await annualDetails.locator(":scope > summary").click();
+  const annualSource = annualDetails.getByLabel("給与情報の入力元");
+  await annualSource.selectOption("");
+  await waitForWrites(page);
   await page.reload({ waitUntil: "load" });
+  await annualDetails.locator(":scope > summary").click();
+  assert.equal(await annualSource.inputValue(), "");
+  assert.equal(
+    await annualDetails.getByLabel("社会保険計算方法").inputValue(),
+    "manual",
+  );
+  await annualDetails
+    .getByLabel("社会保険計算方法")
+    .selectOption("kyokai-auto");
+  await waitForWrites(page);
+  await bonusTreatment.selectOption("ordinary");
+  await waitForWrites(page);
+  await assertContains(page.locator("main"), "実際の支給日・金額が未確認");
+  await page.getByRole("heading", { name: "概算結果: incomplete" }).waitFor();
+  const actualDate = annualDetails.getByLabel("実際の賞与支給日");
+  const actualAmount = annualDetails.getByLabel("実際の賞与額", {
+    exact: true,
+  });
+  assert.equal(await actualDate.inputValue(), "");
+  assert.equal(await actualAmount.inputValue(), "");
+  await actualDate.fill("2026-12-18");
+  await actualAmount.fill(
+    String(transientState.payrollPlans[0].bonuses[0].grossYen),
+  );
+  await annualDetails.getByRole("button", { name: "実支給明細を保存" }).click();
+  await waitForWrites(page);
+  assert.equal(await bonusTreatment.inputValue(), "");
+  await bonusTreatment.selectOption("ordinary");
+  await waitForWrites(page);
+  await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
+
+  // Restore the untouched preview with two actual payment months.
+  await seedPreviewBonuses(savedPayroll.bonuses);
   await employerPrefecture.selectOption("JP-13");
   assert.equal(await bonusTreatment.inputValue(), "");
   await bonusTreatment.selectOption("included-in-monthly");
   await assertContains(page.locator("main"), "組入れ額・適用月");
+  await bonusTreatment.selectOption("ordinary");
+  await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
+  const payrollNav = page.getByRole("link", { name: "給与計算", exact: true });
+  const takeHomeNav = page.getByRole("link", { name: "手取り計算" });
+  await payrollNav.click();
+  await waitForWrites(page);
+  await takeHomeNav.click();
+  await waitForWrites(page);
+  assert.equal(await bonusTreatment.inputValue(), "ordinary");
+  await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
+
+  await payrollNav.click();
+  await waitForWrites(page);
+  const baseSalary = page.locator("#payroll-base");
+  const originalSalary = await baseSalary.inputValue();
+  for (const value of [String(Number(originalSalary) + 1000), originalSalary]) {
+    await baseSalary.fill(value);
+    await page.getByRole("button", { name: "給与計画を更新" }).click();
+    const committedSalary = await evaluateAfterWrites(
+      page,
+      (key) =>
+        JSON.parse(globalThis.portableStateBytes(key)).payrollPlans[0]
+          .baseMonthlyYen,
+      storageKey,
+    );
+    assert.equal(committedSalary, Number(value));
+  }
+  await takeHomeNav.click();
+  await waitForWrites(page);
+  assert.equal(await bonusTreatment.inputValue(), "");
+  await page.getByRole("heading", { name: "概算結果: incomplete" }).waitFor();
   await bonusTreatment.selectOption("ordinary");
   await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
   await assertContains(page.locator("main"), "住民税: 2026年支払額を自動概算");

@@ -4,6 +4,7 @@ import {
   type NumericKey,
 } from "../../app/numeric-input";
 import type { Store } from "../../app/store";
+import type { AppState } from "../../domain/state";
 import {
   createTakeHomePreviewPersistenceAction,
   resolveCurrentTakeHomeContext,
@@ -12,6 +13,7 @@ import {
   bonusInsuranceBlockReason,
   bonusInsuranceInputFromState,
   confirmedBonusInsuranceTreatment,
+  needsActualBonusPayment,
 } from "../../domain/take-home-bonus-insurance";
 import { calculateTakeHomeFromState } from "../../domain/take-home-linked-calculator";
 import {
@@ -289,6 +291,52 @@ export function createTakeHomeRenderer(
     BonusInsuranceConfirmation | undefined;
   let transientEmployerPrefecture: PrefectureCode | null = null;
   let transientPrefectureContextKey: string | null = null;
+
+  function resolvePreviewContext(
+    state: Readonly<AppState>,
+    referenceDate: string,
+  ) {
+    const member = state.members.find(
+      (item) => item.active && item.role === "self",
+    );
+    const year = currentYear(referenceDate);
+    const contextKey =
+      member && year !== null ? `${member.id}:${String(year)}` : null;
+    if (transientPrefectureContextKey !== contextKey) {
+      transientPrefectureContextKey = contextKey;
+      transientEmployerPrefecture = null;
+      transientBonusInsuranceConfirmation = undefined;
+    }
+    const context = resolveCurrentTakeHomeContext(state, referenceDate, {
+      transientEmployerPrefecture,
+      ...(transientBonusInsuranceConfirmation
+        ? { transientBonusInsuranceConfirmation }
+        : {}),
+    });
+    if (context.status === "transient-preview") {
+      transientBonusInsuranceConfirmation =
+        context.plan.bonusInsuranceConfirmation;
+    } else if (
+      context.status === "persisted" ||
+      transientBonusInsuranceConfirmation?.treatment === "ordinary"
+    ) {
+      transientBonusInsuranceConfirmation = undefined;
+    } else if (transientBonusInsuranceConfirmation) {
+      transientBonusInsuranceConfirmation = {
+        ...transientBonusInsuranceConfirmation,
+        scope: "invalidated",
+      };
+    }
+    return context;
+  }
+
+  // This Store belongs to the mounted app. Observe committed changes even
+  // while another tab within the app is rendered, before an edit can be undone.
+  store.subscribe((state) => {
+    if (transientBonusInsuranceConfirmation)
+      resolvePreviewContext(state, options.getReferenceDate());
+  });
+
   let pendingWrites = 0;
   const dispatchQuantity = (
     action: Parameters<Store["dispatch"]>[0],
@@ -440,23 +488,7 @@ export function createTakeHomeRenderer(
       correction.append(correctionInput);
       card.append(correction);
     }
-    const contextKey = `${member.id}:${year === null ? "unknown" : String(year)}`;
-    if (transientPrefectureContextKey !== contextKey) {
-      transientPrefectureContextKey = contextKey;
-      transientEmployerPrefecture = null;
-    }
-    const context = resolveCurrentTakeHomeContext(state, referenceDate, {
-      transientEmployerPrefecture,
-      ...(transientBonusInsuranceConfirmation
-        ? { transientBonusInsuranceConfirmation }
-        : {}),
-    });
-    if (
-      context.status !== "transient-preview" ||
-      transientBonusInsuranceConfirmation?.scope !== context.bonusInput.scope
-    ) {
-      transientBonusInsuranceConfirmation = undefined;
-    }
+    const context = resolvePreviewContext(state, referenceDate);
     const plans =
       context.status !== "transient-preview" && context.plan
         ? [context.plan]
@@ -533,18 +565,23 @@ export function createTakeHomeRenderer(
           "支給行数では判定しません。「通常の賞与のみ」は、実際の支給月・金額を確認でき、標準報酬月額への組入れもない場合に選んでください。通常の月例通勤手当や慶弔金などの対象外支給は賞与入力に混ぜないでください。",
         ),
       );
-      if (bonusInput.bonuses.some((row) => row.grossYen > 0)) {
+      const positiveBonuses = bonusInput.bonuses.filter(
+        (item) => item.grossYen > 0,
+      );
+      if (positiveBonuses.length > 0) {
         const statedRows = node(document, "ul");
-        for (const row of bonusInput.bonuses.filter(
-          (item) => item.grossYen > 0,
-        ))
+        for (const row of positiveBonuses) {
+          const missingDetails = bonusInput.payrollLinked
+            ? positiveBonuses.length === 1
+            : needsActualBonusPayment(row, positiveBonuses);
           statedRows.append(
             node(
               document,
               "li",
-              `${row.paymentDate} / ${yen(row.grossYen)}${row.socialInsuranceEligible ? "" : "（標準賞与額の自動計算に含めない）"}`,
+              `${missingDetails ? "実支給日未確認" : row.paymentDate} / ${yen(row.grossYen)}${row.socialInsuranceEligible ? "" : "（標準賞与額の自動計算に含めない）"}`,
             ),
           );
+        }
         card.append(statedRows);
       }
     }
@@ -838,7 +875,7 @@ export function createTakeHomeRenderer(
         key: NumericKey,
         labelText: string,
         value: T,
-        commit: (value: T, immediate?: boolean) => Promise<boolean>,
+        commit: ((value: T, immediate?: boolean) => Promise<boolean>) | null,
         rowId = "",
         inherited = false,
       ): HTMLElement {
@@ -860,11 +897,13 @@ export function createTakeHomeRenderer(
           label: labelText,
           inherited: definition.storedNull === "inherit" && inherited,
           isLocked: () => pendingWrites > 0,
-          onStep: (next) => commit(next as T, true),
+          ...(commit
+            ? { onStep: (next: number) => commit(next as T, true) }
+            : {}),
           announce: options.announceNumeric,
         });
         input.addEventListener("change", () => {
-          if (stepper.isComposing()) return;
+          if (!commit || stepper.isComposing()) return;
           void commit(
             (definition.empty === "null" && input.value === ""
               ? null
@@ -1338,37 +1377,89 @@ export function createTakeHomeRenderer(
       for (const bonus of plan.compensation.bonuses) {
         const row = node(document, "div");
         row.className = "inline-form";
-        const dateLabel = node(document, "label", "賞与支給日");
+        const reenter =
+          !activePayrollBinding &&
+          plan.socialInsurance.mode === "kyokai-auto" &&
+          needsActualBonusPayment(bonus, plan.compensation.bonuses);
+        const dateLabel = node(
+          document,
+          "label",
+          reenter ? "実際の賞与支給日" : "賞与支給日",
+        );
         const dateInput = node(document, "input");
         dateInput.type = "date";
-        dateInput.value = bonus.paymentDate;
-        dateInput.addEventListener("change", () =>
-          dispatch({
-            type: "update-bonus",
-            planId: plan.id,
-            bonusId: bonus.id,
-            bonus: { ...bonus, paymentDate: dateInput.value },
-          }),
-        );
+        dateInput.value = reenter ? "" : bonus.paymentDate;
         dateLabel.append(dateInput);
+        const amount = quantity<number | null>(
+          "take-home-bonus",
+          reenter ? "実際の賞与額" : "賞与額",
+          reenter ? null : bonus.grossYen,
+          reenter
+            ? null
+            : (value, immediate) =>
+                dispatchQuantity(
+                  {
+                    type: "update-bonus",
+                    planId: plan.id,
+                    bonusId: bonus.id,
+                    bonus: { ...bonus, grossYen: value ?? 0 },
+                  },
+                  immediate,
+                ),
+          bonus.id,
+        );
+        if (reenter) {
+          const details = node(document, "form");
+          details.className = "inline-form take-home-bonus-payment-details";
+          const year = String(plan.targetYear);
+          dateInput.required = true;
+          dateInput.min = `${year}-01-01`;
+          dateInput.max = `${year}-12-31`;
+          const actualAmount = amount.querySelector("input");
+          if (!actualAmount) throw new Error("bonus amount input is missing");
+          actualAmount.required = true;
+          actualAmount.min = "1";
+          actualAmount.max = String(Number.MAX_SAFE_INTEGER);
+          const save = node(document, "button", "実支給明細を保存");
+          save.type = "submit";
+          details.addEventListener("submit", (event) => {
+            event.preventDefault();
+            if (!details.reportValidity()) return;
+            dispatch({
+              type: "update-bonus",
+              planId: plan.id,
+              bonusId: bonus.id,
+              bonus: {
+                ...bonus,
+                paymentDate: dateInput.value,
+                grossYen: actualAmount.valueAsNumber,
+                paymentDetails: "entered",
+              },
+            });
+          });
+          details.append(
+            node(
+              document,
+              "p",
+              `保存済みの賞与額 ${yen(bonus.grossYen)}。実際の支給日と金額を入力してください。`,
+            ),
+            dateLabel,
+            amount,
+            save,
+          );
+          row.append(details);
+        } else {
+          dateInput.addEventListener("change", () =>
+            dispatch({
+              type: "update-bonus",
+              planId: plan.id,
+              bonusId: bonus.id,
+              bonus: { ...bonus, paymentDate: dateInput.value },
+            }),
+          );
+          row.append(dateLabel, amount);
+        }
         row.append(
-          dateLabel,
-          quantity(
-            "take-home-bonus",
-            "賞与額",
-            bonus.grossYen,
-            (value, immediate) =>
-              dispatchQuantity(
-                {
-                  type: "update-bonus",
-                  planId: plan.id,
-                  bonusId: bonus.id,
-                  bonus: { ...bonus, grossYen: value },
-                },
-                immediate,
-              ),
-            bonus.id,
-          ),
           checkInput(
             document,
             "標準賞与額の自動計算に含める",
@@ -1404,6 +1495,7 @@ export function createTakeHomeRenderer(
             id: options.createId(),
             paymentDate: "2026-06-30",
             grossYen: 0,
+            paymentDetails: "unverified",
             socialInsuranceEligible: true,
             employmentInsuranceEligible: true,
           },
