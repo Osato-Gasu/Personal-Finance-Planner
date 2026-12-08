@@ -6999,6 +6999,8 @@ try {
       for (const member of previous.members)
         if (member.role === "partner") member.active = false;
       previous.schemaVersion = 6;
+      for (const plan of previous.takeHomePlans)
+        delete plan.bonusInsuranceConfirmation;
       delete previous.lifePlan;
       delete previous.payrollPlans;
       delete previous.takeHomeCompensationBindings;
@@ -7034,6 +7036,17 @@ try {
     JSON.parse(await readEffective(page, storageKey)).schemaVersion,
     10,
   );
+
+  // The v6 handoff has no payroll binding or confirmation. Check that the
+  // legacy direct input is not silently treated as confirmed, then confirm
+  // its observed payment details before testing the life-plan arithmetic.
+  await page.getByRole("link", { name: "手取り計算" }).click();
+  await waitForWrites(page);
+  await page.getByRole("heading", { name: "概算結果: incomplete" }).waitFor();
+  assert.equal(await bonusTreatment.inputValue(), "");
+  await bonusTreatment.selectOption("ordinary");
+  await waitForWrites(page);
+  await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
 
   await page.goto(`${standaloneUrl}#/life-plan`, { waitUntil: "load" });
   await page.waitForURL(`${standaloneUrl}#/overview`);
