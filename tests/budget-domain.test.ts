@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   calculateBudgetSummary,
   effectiveSelfShareBasisPoints,
+  monthlyExpenseRoundedYenOrNull,
   monthlyExpenseYen,
   tryCalculateBudgetSummary,
 } from "../src/domain/budget";
@@ -584,5 +585,21 @@ describe("exact integer-yen share allocation boundaries (TASK-069)", () => {
     const summary = calculateBudgetSummary(state);
     expect(summary.householdExpenseYen).toBe(8);
     expect(summary.categories[0]?.householdExpenseYen).toBe(8);
+  });
+
+  it("matches single-item rounded display with aggregate summary at MAX_SAFE_INTEGER / 3 months", () => {
+    const item = expense({
+      id: "max-div-3",
+      amountYen: Number.MAX_SAFE_INTEGER,
+      cycleValue: 3,
+      cycleUnit: "month",
+      occurrencesPerCycle: 1,
+    });
+    const expected = 3_002_399_751_580_330;
+    expect(monthlyExpenseRoundedYenOrNull(item)).toBe(expected);
+    const state = stateWith([item]);
+    const summary = calculateBudgetSummary(state);
+    expect(summary.householdExpenseYen).toBe(expected);
+    expect(summary.categories[0]?.householdExpenseYen).toBe(expected);
   });
 });

@@ -246,3 +246,17 @@ export function monthlyExpenseYenOrNull(
     throw error;
   }
 }
+
+export function monthlyExpenseRoundedYenOrNull(
+  item: Readonly<ExpenseItem>,
+): number | null {
+  try {
+    return checkedRoundRational(
+      monthlyExpenseRational(item),
+      "monthly expense",
+    );
+  } catch (error) {
+    if (error instanceof CalculationRangeError) return null;
+    throw error;
+  }
+}

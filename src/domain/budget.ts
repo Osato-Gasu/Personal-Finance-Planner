@@ -22,6 +22,7 @@ import {
 
 export {
   AVERAGE_YEAR_DAYS,
+  monthlyExpenseRoundedYenOrNull,
   monthlyExpenseYen,
   monthlyExpenseYenOrNull,
 } from "./checked-arithmetic";

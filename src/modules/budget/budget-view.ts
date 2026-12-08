@@ -2,6 +2,7 @@ import { numericField, type NumericKey } from "../../app/numeric-input";
 import type { Store } from "../../app/store";
 import {
   formatFrequency,
+  monthlyExpenseRoundedYenOrNull,
   monthlyExpenseYenOrNull,
   tryCalculateBudgetSummary,
 } from "../../domain/budget";
@@ -1257,10 +1258,10 @@ export function createBudgetRenderer(options: {
         options.document,
         "p",
         (() => {
-          const monthly = monthlyExpenseYenOrNull(item);
+          const monthly = monthlyExpenseRoundedYenOrNull(item);
           return monthly === null
             ? "月換算：計算範囲超過／未計算"
-            : `月換算：${yen(Math.round(monthly))}`;
+            : `月換算：${yen(monthly)}`;
         })(),
       ),
     );
