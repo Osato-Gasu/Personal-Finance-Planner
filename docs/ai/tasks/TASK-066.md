@@ -46,4 +46,5 @@ shared:
   - `tests/storage-repository.test.ts`・`tests/backup.test.ts`・`tests/portable-storage.test.ts`：月末項目なし／空／あり × ASCII／多バイト × 上限直前／同値／超過の対照試験、書出し→読込み→復元の同値性、compact JSON の展開後超過拒否、既存超過データの読取維持と標準エクスポート拒否、`saveBackup()` 失敗時の非ダウンロード・履歴未更新、`allowMonthEndRestore=false` 維持、完全アーカイブ（`completeArchive`）への非干渉を追加。
   - `Personal-Finance-Planner.html`：正規ビルド同期済み（416,031 bytes）。
 - 候補履歴（DEV-03／DEV-05）：
-  - 候補1（本コミット）｜担当：Gemini 4 Neon (Low)｜全自動検証 PASS（`typecheck` / `lint` / `format:check` / `vitest run` 36 files 737 tests / `verify:launcher` 416,031 bytes / `git diff --check`）｜残り自力修正枠：1/1、残り支援枠：5/5｜次：独立実装レビュー R1（Astra/Medium）および Windows Edge ポータブル確認
+  - 候補1 `99b5f6261513c1e76311a1a58fdcf827daf1e7a3`｜担当：Gemini 4 Neon (Low)｜独立レビュー R1（Astra/Medium）：FAIL（必須3件：既存引き継ぎ記録の `validatedReceipt` 失敗、旧スキーマ超過データの `load()` 書き戻し失敗、境界ちょうど初回 `saveBackup()` の履歴保存失敗）｜次：担当セッション自力修正（1/1回）
+  - 候補2（本コミット）｜担当：Gemini 4 Neon (Low)｜R1 必須3件を修正（`portable-storage.ts` `validatedReceipt` で入力サイズ＋内容検証を維持、`storage-repository.ts` `#loadLegacy` で上限超過時は書き戻さず旧キー保持で読取、`settings-view.ts` `saveBackup` で境界ちょうどダウンロード成功後の履歴保存のみ容量上限超過時にスキップし画面表示と整合）および各回帰試験を追加、全自動検証 PASS（36 files / 740 tests、`verify:launcher` 415,973 bytes）｜残り自力修正枠：0/1、残り支援枠：5/5｜次：独立実装再レビュー R2（Astra/Medium）および Windows Edge ポータブル確認

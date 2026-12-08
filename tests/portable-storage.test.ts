@@ -283,4 +283,55 @@ describe("TASK-057 committed UI state", () => {
     const archive = await completeArchive(crypto, validated);
     expect(archive.length).toBeGreaterThan(1_000_000);
   });
+
+  it("preserves legacy handoff receipt whose compact JSON is under 1MB but formatted JSON exceeds 1MB", async () => {
+    const stateObj = createInitialState();
+    const self = stateObj.members[0];
+    if (!self) throw new Error("initial self is missing");
+    self.displayName = "X";
+    const formattedBase = new TextEncoder().encode(
+      JSON.stringify(stateObj, null, 2),
+    ).byteLength;
+    self.displayName = "X" + "a".repeat(1_000_001 - formattedBase);
+    const compact = JSON.stringify(stateObj);
+    expect(new TextEncoder().encode(compact).byteLength).toBeLessThanOrEqual(
+      1_000_000,
+    );
+    expect(
+      new TextEncoder().encode(JSON.stringify(stateObj, null, 2)).byteLength,
+    ).toBeGreaterThan(1_000_000);
+
+    const source = {
+      [HANDOFF_KEY]: JSON.stringify({ destination: key, backupJson: compact }),
+    };
+    const backup = await oldBackup(crypto, source, key);
+    expect(backup.state).toBeTruthy();
+
+    const ledger = await prepareCutover(
+      crypto,
+      record("migrate", backup.sha256, key),
+      source,
+    );
+    const validated = validateLedger(ledger);
+    const archive = await completeArchive(crypto, validated);
+    const archiveSha = Array.from(
+      new Uint8Array(
+        await crypto.subtle.digest(
+          "SHA-256",
+          new TextEncoder().encode(archive),
+        ),
+      ),
+      (b) => b.toString(16).padStart(2, "0"),
+    ).join("");
+    const restored = await prepareCutover(
+      crypto,
+      {
+        ...record("restore", archiveSha, key),
+        region: "region-restored-123456",
+      },
+      {},
+      archive,
+    );
+    expect(restored.receipt?.backupJson).toBe(compact);
+  });
 });

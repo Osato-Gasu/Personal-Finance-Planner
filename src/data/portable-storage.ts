@@ -9,6 +9,7 @@ import {
 } from "./file-storage";
 import type { LegacyChange } from "./month-end-storage";
 import {
+  MAX_IMPORT_BYTES,
   STORAGE_KEY,
   StorageRepository,
   type StorageLike,
@@ -157,7 +158,10 @@ function normalizeState(raw: string): string {
 function validatedReceipt(value: unknown): Receipt {
   const record = object(value);
   const backupJson = string(record.backupJson);
-  repository.prepareImport(backupJson);
+  if (new TextEncoder().encode(backupJson).byteLength > MAX_IMPORT_BYTES) {
+    invalid();
+  }
+  normalizeState(backupJson);
   return { destination: pathKey(string(record.destination)), backupJson };
 }
 function validatedPath(value: unknown): PortableRecord {

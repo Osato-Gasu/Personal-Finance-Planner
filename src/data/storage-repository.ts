@@ -12,18 +12,22 @@ export const SCHEMA_VERSION_3_STORAGE_KEY = "personal-finance-planner:state:v3";
 export const PREVIOUS_STORAGE_KEY = "personal-finance-planner:state:v2";
 export const LEGACY_STORAGE_KEY = "personal-finance-planner:state:v1";
 export const MAX_IMPORT_BYTES = 1_000_000;
-const STANDARD_JSON_SIZE_LIMIT_ERROR =
+export const STANDARD_JSON_SIZE_LIMIT_ERROR =
   "復元可能なバックアップの容量上限を超えています。標準形式では保存・書き出し・復元できません。";
 
 function utf8ByteLength(value: string): number {
   return new TextEncoder().encode(value).byteLength;
 }
 
-function serializeStandardJson(state: AppState): string {
-  validateAppState(state);
+function serializeStandardJsonUnchecked(state: AppState): string {
   const normalized =
     state.monthEnds === undefined ? { ...state, monthEnds: [] } : state;
-  const serialized = JSON.stringify(normalized, null, 2);
+  return JSON.stringify(normalized, null, 2);
+}
+
+function serializeStandardJson(state: AppState): string {
+  validateAppState(state);
+  const serialized = serializeStandardJsonUnchecked(state);
   if (utf8ByteLength(serialized) > MAX_IMPORT_BYTES) {
     throw new Error(STANDARD_JSON_SIZE_LIMIT_ERROR);
   }
@@ -88,58 +92,32 @@ export class StorageRepository {
   load(): AppState | null {
     const current = this.#storage.getItem(STORAGE_KEY);
     if (current !== null) return this.#parseAndValidate(current);
-    const version9 = this.#storage.getItem(SCHEMA_VERSION_9_STORAGE_KEY);
-    if (version9 !== null) {
-      const migrated = this.#parseAndValidate(version9);
-      this.save(migrated);
-      return cloneState(migrated);
+    const legacyKeys = [
+      SCHEMA_VERSION_9_STORAGE_KEY,
+      SCHEMA_VERSION_8_STORAGE_KEY,
+      SCHEMA_VERSION_7_STORAGE_KEY,
+      SCHEMA_VERSION_6_STORAGE_KEY,
+      SCHEMA_VERSION_5_STORAGE_KEY,
+      SCHEMA_VERSION_4_STORAGE_KEY,
+      SCHEMA_VERSION_3_STORAGE_KEY,
+      PREVIOUS_STORAGE_KEY,
+      LEGACY_STORAGE_KEY,
+    ];
+    for (const key of legacyKeys) {
+      const raw = this.#storage.getItem(key);
+      if (raw !== null) return this.#loadLegacy(raw);
     }
-    const version8 = this.#storage.getItem(SCHEMA_VERSION_8_STORAGE_KEY);
-    if (version8 !== null) {
-      const migrated = this.#parseAndValidate(version8);
+    return null;
+  }
+
+  #loadLegacy(raw: string): AppState {
+    const migrated = this.#parseAndValidate(raw);
+    if (
+      utf8ByteLength(serializeStandardJsonUnchecked(migrated)) <=
+      MAX_IMPORT_BYTES
+    ) {
       this.save(migrated);
-      return cloneState(migrated);
     }
-    const version7 = this.#storage.getItem(SCHEMA_VERSION_7_STORAGE_KEY);
-    if (version7 !== null) {
-      const migrated = this.#parseAndValidate(version7);
-      this.save(migrated);
-      return cloneState(migrated);
-    }
-    const version6 = this.#storage.getItem(SCHEMA_VERSION_6_STORAGE_KEY);
-    if (version6 !== null) {
-      const migrated = this.#parseAndValidate(version6);
-      this.save(migrated);
-      return cloneState(migrated);
-    }
-    const version5 = this.#storage.getItem(SCHEMA_VERSION_5_STORAGE_KEY);
-    if (version5 !== null) {
-      const migrated = this.#parseAndValidate(version5);
-      this.save(migrated);
-      return cloneState(migrated);
-    }
-    const version4 = this.#storage.getItem(SCHEMA_VERSION_4_STORAGE_KEY);
-    if (version4 !== null) {
-      const migrated = this.#parseAndValidate(version4);
-      this.save(migrated);
-      return cloneState(migrated);
-    }
-    const version3 = this.#storage.getItem(SCHEMA_VERSION_3_STORAGE_KEY);
-    if (version3 !== null) {
-      const migrated = this.#parseAndValidate(version3);
-      this.save(migrated);
-      return cloneState(migrated);
-    }
-    const previous = this.#storage.getItem(PREVIOUS_STORAGE_KEY);
-    if (previous !== null) {
-      const migrated = this.#parseAndValidate(previous);
-      this.save(migrated);
-      return cloneState(migrated);
-    }
-    const legacy = this.#storage.getItem(LEGACY_STORAGE_KEY);
-    if (legacy === null) return null;
-    const migrated = this.#parseAndValidate(legacy);
-    this.save(migrated);
     return cloneState(migrated);
   }
 

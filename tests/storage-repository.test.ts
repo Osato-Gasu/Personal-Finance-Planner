@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Store } from "../src/app/store";
 import { commitPreparedImport } from "../src/data/import-coordinator";
 import {
+  LEGACY_STORAGE_KEY,
   MAX_IMPORT_BYTES,
   STORAGE_KEY,
   StorageRepository,
@@ -320,6 +321,24 @@ describe("TASK-066 unified standard JSON byte limit", () => {
 
     expect(repository.load()).toEqual(oversized);
     expect(() => repository.export(oversized)).toThrow("標準形式では");
+  });
+
+  it("loads oversized legacy v1 state without writing over-limit current key or deleting legacy key", () => {
+    const storage = new MemoryStorage();
+    const repository = new StorageRepository(storage);
+    const legacy = createLegacyFixtureState();
+    const self = legacy.members[0];
+    if (!self) throw new Error("legacy self is missing");
+    self.displayName = "a".repeat(999_000);
+    const rawLegacy = JSON.stringify(legacy);
+    storage.setItem(LEGACY_STORAGE_KEY, rawLegacy);
+
+    const loaded = repository.load();
+    expect(loaded).not.toBeNull();
+    expect(loaded?.schemaVersion).toBe(10);
+    expect(loaded?.members[0]?.displayName).toBe(self.displayName);
+    expect(storage.getItem(STORAGE_KEY)).toBeNull();
+    expect(storage.getItem(LEGACY_STORAGE_KEY)).toBe(rawLegacy);
   });
 
   it("preserves allowMonthEndRestore=false restriction", () => {
