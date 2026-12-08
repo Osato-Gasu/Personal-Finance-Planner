@@ -478,8 +478,9 @@ export function createTakeHomeRenderer(
         "li",
         calculatedContextPlan?.socialInsurance.mode === "manual"
           ? "社会保険: 保存済み手入力"
-          : calculatedContextPlan?.socialInsurance.mode ===
-              "unsupported-uncomputed"
+          : (context.status === "disabled" && context.plan === null) ||
+              calculatedContextPlan?.socialInsurance.mode ===
+                "unsupported-uncomputed"
             ? "社会保険: 未計算"
             : "社会保険: 自動概算",
       ),

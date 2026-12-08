@@ -140,11 +140,15 @@ function parseCommutingFuelEstimate(
   return result;
 }
 
+const BONUS_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+const INVALID_BONUS_DATE =
+  "賞与の支給日は YYYY-MM-DD 形式の実在する日付を指定してください。";
+
 function parseBonus(value: unknown): BonusPayment {
   if (!isRecord(value)) throw new Error("payroll bonus must be an object");
-  const paymentDate = requireString(value, "paymentDate");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(paymentDate))
-    throw new Error("payroll bonus paymentDate must be YYYY-MM-DD");
+  const paymentDate = value.paymentDate;
+  if (typeof paymentDate !== "string" || !BONUS_DATE_PATTERN.test(paymentDate))
+    throw new Error(INVALID_BONUS_DATE);
   return {
     id: requireString(value, "id"),
     paymentDate,
@@ -215,7 +219,7 @@ function validatePayrollPlanFields(plan: Readonly<PayrollPlan>): void {
       throw new Error(
         "payroll bonus grossYen must be a non-negative safe integer",
       );
-    const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(bonus.paymentDate);
+    const date = BONUS_DATE_PATTERN.exec(bonus.paymentDate);
     const year = Number(date?.[1]);
     const month = Number(date?.[2]);
     const day = Number(date?.[3]);
@@ -223,13 +227,15 @@ function validatePayrollPlanFields(plan: Readonly<PayrollPlan>): void {
     const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
     if (
       !date ||
+      year === 0 ||
       month < 1 ||
       month > 12 ||
       day < 1 ||
-      day > (days[month - 1] ?? 0) ||
-      year !== plan.targetYear
+      day > (days[month - 1] ?? 0)
     )
-      throw new Error("payroll bonus paymentDate must match targetYear");
+      throw new Error(INVALID_BONUS_DATE);
+    if (year !== plan.targetYear)
+      throw new Error("賞与の支給年は給与の対象年と一致させてください。");
     if (
       typeof bonus.socialInsuranceEligible !== "boolean" ||
       typeof bonus.employmentInsuranceEligible !== "boolean"

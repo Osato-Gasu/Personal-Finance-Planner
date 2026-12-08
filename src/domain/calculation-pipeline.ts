@@ -66,7 +66,9 @@ export function runCalculationPipeline<TRuleValue>(options: {
 
   const plan = options.state.takeHomePlans.find(
     (candidate) =>
-      candidate.memberId === member.id && candidate.mode === "legacy-manual",
+      candidate.memberId === member.id &&
+      candidate.mode === "legacy-manual" &&
+      candidate.active,
   );
   if (!plan || plan.mode !== "legacy-manual")
     throw new Error("fixture take-home input is missing");
