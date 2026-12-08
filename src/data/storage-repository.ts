@@ -207,24 +207,11 @@ export class StorageRepository {
       this.#storage.setItem(STORAGE_KEY, serialized);
       return null;
     } catch (error) {
-      let currentKeyState: CurrentKeyStateAfterFailure = "unknown";
-      try {
-        const after = this.#storage.getItem(STORAGE_KEY);
-        if (after === null) {
-          currentKeyState = "unchanged";
-        } else if (after === serialized) {
-          this.#storage.removeItem(STORAGE_KEY);
-          if (this.#storage.getItem(STORAGE_KEY) === null) {
-            currentKeyState = "unchanged";
-          }
-        }
-      } catch {
-        currentKeyState = "unknown";
-      }
+      // Matching bytes cannot distinguish this write from a concurrent writer.
       return {
         reason: "write-failed",
         error,
-        currentKeyState,
+        currentKeyState: this.#checkCurrentKeyState(null),
       };
     }
   }

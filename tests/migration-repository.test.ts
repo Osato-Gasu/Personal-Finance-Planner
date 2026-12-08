@@ -256,13 +256,17 @@ describe("versioned repository migration and active link integrity", () => {
       expect(result.sourceKey).toBe(LEGACY_STORAGE_KEY);
       expect(result.state.schemaVersion).toBe(10);
       expect(result.saveFailure.reason).toBe("write-failed");
-      expect(result.saveFailure.currentKeyState).toBe("unchanged");
+      expect(result.saveFailure.currentKeyState).toBe(
+        fail === "before" ? "unchanged" : "unknown",
+      );
       expect(result.saveFailure.error).toBeInstanceOf(Error);
       expect((result.saveFailure.error as Error).message).toBe("write failed");
 
-      expect(repository.load()).toEqual(result.state);
       expect(storage.getItem(LEGACY_STORAGE_KEY)).toBe(legacyBytes);
-      expect(storage.getItem(STORAGE_KEY)).toBeNull();
+      expect(storage.getItem(STORAGE_KEY)).toBe(
+        fail === "before" ? null : JSON.stringify(result.state),
+      );
+      expect(repository.load()).toEqual(result.state);
     },
   );
 
@@ -309,32 +313,37 @@ describe("versioned repository migration and active link integrity", () => {
     expect(storage.getItem(STORAGE_KEY)).toBeNull();
   });
 
-  it("marks currentKeyState as unknown when rollback or post-failure check cannot confirm unchanged current key", () => {
+  it("preserves identical current bytes committed by another writer during a failed migration", () => {
+    const storage = new ByteStorage();
     const legacyBytes = JSON.stringify(createLegacyFixtureState());
-    const values = new Map<string, string>([[LEGACY_STORAGE_KEY, legacyBytes]]);
-    let setCalls = 0;
-    const unverifiedStorage: StorageLike = {
-      getItem: (key) => values.get(key) ?? null,
-      setItem: (key, value) => {
-        setCalls += 1;
-        values.set(key, value);
-        throw new Error("write failed after mutation");
-      },
-      removeItem: () => {
-        throw new Error("rollback failed");
-      },
-    };
+    storage.values.set(LEGACY_STORAGE_KEY, legacyBytes);
+    const writeError = new Error("write failed during concurrent migration");
+    const concurrentWriter = new StorageRepository(storage);
+    const setItem = vi.fn<StorageLike["setItem"]>(() => {
+      concurrentWriter.loadWithStatus();
+      throw writeError;
+    });
+    const removeItem = vi.spyOn(storage, "removeItem");
 
-    const result = new StorageRepository(unverifiedStorage).loadWithStatus();
+    const result = new StorageRepository({
+      getItem: (key) => storage.getItem(key),
+      setItem,
+      removeItem: (key) => storage.removeItem(key),
+    }).loadWithStatus();
     if (result.status !== "migrated-unsaved") {
       throw new Error(`expected migrated-unsaved, got ${result.status}`);
     }
     expect(result.persisted).toBe(false);
     expect(result.state.schemaVersion).toBe(10);
-    expect(result.saveFailure.reason).toBe("write-failed");
-    expect(result.saveFailure.currentKeyState).toBe("unknown");
-    expect(setCalls).toBe(1);
-    expect(values.get(LEGACY_STORAGE_KEY)).toBe(legacyBytes);
+    expect(result.saveFailure).toEqual({
+      reason: "write-failed",
+      error: writeError,
+      currentKeyState: "unknown",
+    });
+    expect(setItem).toHaveBeenCalledTimes(1);
+    expect(removeItem).not.toHaveBeenCalled();
+    expect(storage.getItem(STORAGE_KEY)).toBe(setItem.mock.calls[0]?.[1]);
+    expect(storage.getItem(LEGACY_STORAGE_KEY)).toBe(legacyBytes);
   });
 
   it("marks currentKeyState as unknown when post-failure verification read throws", () => {

@@ -43,12 +43,13 @@ shared:
 - 変更概要：
   - `src/data/storage-repository.ts`：`loadWithStatus()`（`LoadResult`）を追加し、旧キー（v9〜v1）からの移行読取りで検証済み変換結果の返却と移行保存（`#tryPersistMigrated`）を分離。保存拒否（`reason: "rejected"`）と書込み失敗（`reason: "write-failed"`）、および失敗後の現行キー未変更確認（`currentKeyState: "unchanged" | "unknown"`）を区別して返す。`load()` は `loadWithStatus().state` を返し、移行保存失敗で読み取り自体が死なないようにした。読取・JSON破損・スキーマ不正・破損現行優先時は従来通り例外を送出。
   - `tests/migration-repository.test.ts`・`tests/storage-repository.test.ts`・`tests/schema-v3.test.ts`：正常移行、保存拒否、書込み前後失敗、復元失敗・確認不能時の `unknown` 区別、`empty` / `current` の状態契約を検証。
-  - `Personal-Finance-Planner.html`：正規ビルド同期済み（416,413 bytes）。
+  - `Personal-Finance-Planner.html`：正規ビルド同期済み（416,228 bytes）。
 - 候補履歴（DEV-03／DEV-05）：
-  - 候補1 `753f0edb3f55293bb7a816feade078ef5f577d7b`｜担当：Gemini 4 Neon (Low)｜独立レビュー（Astra/Medium）：FAIL（必須2件：移行保存直前の競合現行キー上書き、書込み失敗時の別書き手データ削除と `unchanged` 誤報告）｜次：担当セッション自力修正（1/1回）
-  - 候補2（本コミット）｜担当：Gemini 4 Neon (Low)｜上記2件の修正と回帰試験2件追加、全自動検証 PASS（35 files / 726 tests）｜次：独立実装再レビュー（Astra/Medium）
-- 検証結果（候補2）：
-  - `build` + `sync-root-launcher`: PASS（416,413 bytes）
+  - 候補1 `753f0edb3f55293bb7a816feade078ef5f577d7b`｜担当：Gemini 4 Neon (Low)｜独立レビュー R1（Astra/Medium）：FAIL（必須2件：移行保存直前の競合現行キー上書き、書込み失敗時の別書き手データ削除と `unchanged` 誤報告）｜次：担当セッション自力修正（1/1回）
+  - 候補2 `0fec8f04f21951e6b1b77ffcaf202f42346ccbce`｜担当：Gemini 4 Neon (Low)｜独立レビュー R2（Astra/Medium）：FAIL（必須1件：書込み失敗後に現行値が移行結果と一致しても書込み元を区別できないため削除せず保持し `unknown` を返すこと）｜次：支援1枠目（Codex GPT-6.2 Sol／High）
+  - 候補3（本コミット）｜担当：支援1枠目（Codex GPT-6.2 Sol／High）差分を初回実装担当（Gemini 4 Neon (Low)）が取り込み・検証｜書込み失敗後に現行キーを削除せず保持し、空と確認できた場合のみ `unchanged`・それ以外は `unknown` を返すよう修正、同一内容競合の回帰試験追加、全自動検証 PASS（35 files / 726 tests）｜残り支援枠：4枠｜次：独立実装再レビュー R3（Astra/Medium）
+- 検証結果（候補3）：
+  - `build` + `sync-root-launcher`: PASS（416,228 bytes）
   - `typecheck` / `lint` / `format:check` / `verify:launcher` / `git diff --check`: PASS
   - `vitest run`: PASS（35 files / 726 tests）
-  - `test-portable-build.mjs`（Windows 標準 Edge 158.0.4370.45・隔離プロファイル）: 候補1で PASS（`runtimeRequests=0, consoleErrors=0, pageErrors=0`）。候補2はリポジトリ内 `#tryPersistMigrated` の競合保護のみで UI/通常現行キー読取経路への変更なし。
+  - `test-portable-build.mjs`（Windows 標準 Edge 158.0.4370.45・隔離プロファイル）: 候補1で PASS、候補3でも並行実行中。

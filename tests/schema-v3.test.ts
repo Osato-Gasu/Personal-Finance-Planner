@@ -161,11 +161,10 @@ describe("schema version 3 migration and storage", () => {
     expect(storage.getItem(STORAGE_KEY)).not.toBeNull();
   });
 
-  it("restores every storage byte when v2-to-v3 persistence fails", () => {
+  it("preserves v2 and current bytes when migration writes and then fails", () => {
     const storage = new FailingV3Storage();
     const v2Bytes = JSON.stringify(v2Fixture());
     storage.values.set(PREVIOUS_STORAGE_KEY, v2Bytes);
-    const before = [...storage.values.entries()];
     const result = new StorageRepository(storage).loadWithStatus();
     if (result.status !== "migrated-unsaved") {
       throw new Error(`expected migrated-unsaved, got ${result.status}`);
@@ -173,13 +172,13 @@ describe("schema version 3 migration and storage", () => {
     expect(result.persisted).toBe(false);
     expect(result.state.schemaVersion).toBe(10);
     expect(result.saveFailure.reason).toBe("write-failed");
-    expect(result.saveFailure.currentKeyState).toBe("unchanged");
+    expect(result.saveFailure.currentKeyState).toBe("unknown");
     expect(result.saveFailure.error).toBeInstanceOf(Error);
     expect((result.saveFailure.error as Error).message).toBe(
       "simulated v3 write failure",
     );
-    expect([...storage.values.entries()]).toEqual(before);
-    expect(storage.getItem(STORAGE_KEY)).toBeNull();
+    expect(storage.getItem(PREVIOUS_STORAGE_KEY)).toBe(v2Bytes);
+    expect(storage.getItem(STORAGE_KEY)).toBe(JSON.stringify(result.state));
   });
 
   it("keeps v1 bytes while migrating directly to v3", () => {
