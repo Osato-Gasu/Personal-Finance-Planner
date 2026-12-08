@@ -12,6 +12,23 @@ export const SCHEMA_VERSION_3_STORAGE_KEY = "personal-finance-planner:state:v3";
 export const PREVIOUS_STORAGE_KEY = "personal-finance-planner:state:v2";
 export const LEGACY_STORAGE_KEY = "personal-finance-planner:state:v1";
 export const MAX_IMPORT_BYTES = 1_000_000;
+const STANDARD_JSON_SIZE_LIMIT_ERROR =
+  "復元可能なバックアップの容量上限を超えています。標準形式では保存・書き出し・復元できません。";
+
+function utf8ByteLength(value: string): number {
+  return new TextEncoder().encode(value).byteLength;
+}
+
+function serializeStandardJson(state: AppState): string {
+  validateAppState(state);
+  const normalized =
+    state.monthEnds === undefined ? { ...state, monthEnds: [] } : state;
+  const serialized = JSON.stringify(normalized, null, 2);
+  if (utf8ByteLength(serialized) > MAX_IMPORT_BYTES) {
+    throw new Error(STANDARD_JSON_SIZE_LIMIT_ERROR);
+  }
+  return serialized;
+}
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -127,26 +144,17 @@ export class StorageRepository {
   }
 
   save(state: AppState): void {
-    validateAppState(state);
-    if (
-      (state.monthEnds?.length ?? 0) > 0 &&
-      new TextEncoder().encode(JSON.stringify(state, null, 2)).byteLength >
-        MAX_IMPORT_BYTES
-    )
-      throw new Error("復元可能なバックアップの容量上限を超えています。");
+    serializeStandardJson(state);
     this.#setAtomically(STORAGE_KEY, JSON.stringify(state));
   }
 
   export(state: AppState): string {
-    validateAppState(state);
-    return JSON.stringify(state, null, 2);
+    return serializeStandardJson(state);
   }
 
   prepareImport(bytes: string | Uint8Array): PreparedImport {
     const byteLength =
-      typeof bytes === "string"
-        ? new TextEncoder().encode(bytes).byteLength
-        : bytes.byteLength;
+      typeof bytes === "string" ? utf8ByteLength(bytes) : bytes.byteLength;
     if (byteLength > MAX_IMPORT_BYTES)
       throw new Error("import exceeds size limit");
     const serialized =
@@ -154,6 +162,7 @@ export class StorageRepository {
         ? bytes
         : new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     const state = this.#parseAndValidate(serialized);
+    serializeStandardJson(state);
     const prepared = Object.freeze({
       preview: Object.freeze(cloneState(state)),
       serialized: JSON.stringify(state),

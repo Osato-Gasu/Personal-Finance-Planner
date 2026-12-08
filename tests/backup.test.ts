@@ -118,6 +118,26 @@ describe("schema v6 backup metadata", () => {
     expect(download).toHaveBeenCalledOnce();
   });
 
+  it("refuses oversized standard backup export without downloading or recording export history", async () => {
+    const storage = new MemoryStorage();
+    const repository = new StorageRepository(storage);
+    const state = createFixtureState();
+    const self = state.members[0];
+    if (!self) throw new Error("fixture self is missing");
+    self.displayName = "あ".repeat(340_000);
+    const store = new Store(
+      state,
+      repository,
+      () => "2026-08-13T00:00:00.000Z",
+    );
+    const download = vi.fn();
+    await expect(
+      saveBackup(repository, store, download, () => "2026-08-13T00:00:00.000Z"),
+    ).rejects.toThrow("標準形式では");
+    expect(download).not.toHaveBeenCalled();
+    expect(store.getState().backup.lastExportedAt).toBeNull();
+  });
+
   it("records successful saves without mutating the caller state", () => {
     const state = createFixtureState();
     const save = vi.fn();

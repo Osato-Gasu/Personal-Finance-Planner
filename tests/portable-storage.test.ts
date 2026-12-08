@@ -256,4 +256,31 @@ describe("TASK-057 committed UI state", () => {
     expect(seen).toEqual(["budget"]);
     expect(store.getSaveGeneration()).toBe(1);
   });
+
+  it("does not apply standard JSON byte limit to existing oversized durable state in completeArchive", async () => {
+    const oversized = createInitialState();
+    const self = oversized.members[0];
+    if (!self) throw new Error("initial self is missing");
+    self.displayName = "a".repeat(1_050_000);
+    const serialized = JSON.stringify(oversized);
+    const ledger = {
+      version: 1 as const,
+      region: "region-1234567890",
+      entry: key,
+      revision: 1,
+      paths: {
+        [key]: { state: serialized, generation: 1 },
+      },
+      receipt: null,
+      handoffClosed: false,
+      source: {},
+      witness: {},
+      pathWitness: {},
+      retiredWitness: [],
+      recovery: null,
+    };
+    const validated = validateLedger(ledger);
+    const archive = await completeArchive(crypto, validated);
+    expect(archive.length).toBeGreaterThan(1_000_000);
+  });
 });
