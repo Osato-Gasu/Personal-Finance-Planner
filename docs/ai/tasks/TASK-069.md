@@ -42,4 +42,5 @@ shared:
 - 許可範囲：実装・ローカル検証・正規ビルド・隔離プロファイルでのポータブル確認・独立レビュー手配まで許可。push・PR・main 統合は未許可（別途指示待ち）。
 - 候補履歴（DEV-05）：
   - 候補1 `1132f60cd9505084ec9a2c3b57dd62495a6462d8`｜担当：実装担当｜判定：独立レビュー R1 FAIL（必須2件：整数＋月換算混在の0.5円境界誤差、MAX_SAFE_INTEGER近傍での世帯／費目集計の端数消失と相手額負値・上限超過見逃し）｜次：自力修正枠（1/1）で有理数集計へ統一。
-  - 候補2（本コミット）｜担当：実装担当｜検証（合成データのみ）：`npm run build` PASS（`Personal-Finance-Planner.html` 418,786 bytes）・`typecheck` PASS・`lint` PASS・`format:check` PASS・`npm test` PASS（37 files / 774 tests）・`verify:launcher` PASS・`git diff --check` PASS・`test:portable` PASS（Windows 標準 Edge `158.0.4370.45` 隔離プロファイル、`runtimeRequests=0`・`consoleErrors=0`・`pageErrors=0`）｜次：独立レビュー R2（読み取り専用・GPT-6.2 Astra／Medium）。
+  - 候補2 `53ff455231b4073fded9d0d2d647524b9a7ddf20`｜担当：実装担当｜判定：独立レビュー R2 FAIL（必須1件：`rationalSharePercent` で巨大分母の個別 `Number` 変換により `NaN` が発生）｜次：スケーリング整数除算へ修正。
+  - 候補3（本コミット）｜担当：実装担当｜検証（合成データのみ）：`npm run build` PASS（`Personal-Finance-Planner.html` 418,823 bytes）・`typecheck` PASS・`lint` PASS・`format:check` PASS・`npm test` PASS（37 files / 775 tests）・`verify:launcher` PASS・`git diff --check` PASS・`test:portable` PASS（Windows 標準 Edge `158.0.4370.45` 隔離プロファイル、`runtimeRequests=0`・`consoleErrors=0`・`pageErrors=0`）｜次：独立レビュー R3（読み取り専用・GPT-6.2 Astra／Medium）。

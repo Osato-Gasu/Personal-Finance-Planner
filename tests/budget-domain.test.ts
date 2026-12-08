@@ -506,4 +506,67 @@ describe("exact integer-yen share allocation boundaries (TASK-069)", () => {
       status: "out-of-range",
     });
   });
+
+  it("computes finite category householdSharePercent even when rational denominators exceed Number.MAX_VALUE", () => {
+    const primes: number[] = [];
+    for (let candidate = 1_001; primes.length < 105; candidate += 2) {
+      let isPrime = true;
+      for (let divisor = 3; divisor * divisor <= candidate; divisor += 2) {
+        if (candidate % divisor === 0) {
+          isPrime = false;
+          break;
+        }
+      }
+      if (isPrime) primes.push(candidate);
+    }
+
+    const items: ExpenseItem[] = primes.map((prime, index) =>
+      expense({
+        id: `prime-${String(index)}`,
+        categoryId: "category-base",
+        amountYen: prime + 1,
+        cycleValue: prime,
+        cycleUnit: "month",
+        occurrencesPerCycle: 1,
+      }),
+    );
+    items.push(
+      expense({
+        id: "cat-b-item",
+        categoryId: "category-b",
+        amountYen: 105,
+        cycleValue: 1,
+        cycleUnit: "month",
+        occurrencesPerCycle: 1,
+      }),
+    );
+
+    const state = createFixtureState();
+    state.budget.categories.push({
+      id: "category-b",
+      name: "費目B",
+      description: "",
+      shareMode: "inherit",
+      sortOrder: 1,
+      active: true,
+    });
+    state.budget.items = items;
+    state.links = [];
+    validateAppState(state);
+
+    const summary = calculateBudgetSummary(state);
+    expect(summary.householdExpenseYen).toBe(210);
+    const catA = required(
+      summary.categories.find((c) => c.categoryId === "category-base"),
+      "category A",
+    );
+    const catB = required(
+      summary.categories.find((c) => c.categoryId === "category-b"),
+      "category B",
+    );
+    expect(Number.isFinite(catA.householdSharePercent)).toBe(true);
+    expect(Number.isFinite(catB.householdSharePercent)).toBe(true);
+    expect(catA.householdSharePercent).toBeCloseTo(50.019, 2);
+    expect(catB.householdSharePercent).toBeCloseTo(49.981, 2);
+  });
 });

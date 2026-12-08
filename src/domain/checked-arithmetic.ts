@@ -168,6 +168,8 @@ export function checkedRoundRational(
   return Number(rounded);
 }
 
+const SHARE_PERCENT_SCALE = 1_000_000_000_000_000n;
+
 export function rationalSharePercent(
   part: Readonly<RationalAmount>,
   whole: Readonly<RationalAmount>,
@@ -175,8 +177,9 @@ export function rationalSharePercent(
   if (whole.num === 0n || part.num === 0n) return 0;
   const numerator = part.num * whole.den * 100n;
   const denominator = part.den * whole.num;
-  const divisor = gcdBigInt(numerator, denominator);
-  return Number(numerator / divisor) / Number(denominator / divisor);
+  const scaled =
+    (numerator * SHARE_PERCENT_SCALE + denominator / 2n) / denominator;
+  return Number(scaled) / Number(SHARE_PERCENT_SCALE);
 }
 
 export function checkedShare(
