@@ -4,6 +4,7 @@ import type { Store } from "../../app/store";
 import { commitPreparedImport } from "../../data/import-coordinator";
 import {
   MAX_IMPORT_BYTES,
+  STANDARD_JSON_SIZE_LIMIT_ERROR,
   type PreparedImport,
   type StorageRepository,
 } from "../../data/storage-repository";
@@ -23,14 +24,25 @@ export async function saveBackup(
   store: Store,
   download: BackupDownload,
   now: () => string,
-): Promise<void> {
+): Promise<{ historyRecorded: boolean }> {
   const at = now();
   const serialized = repository.export(structuredClone(store.getState()));
   await download(
     serialized,
     `personal-finance-planner-${at.slice(0, 10)}.json`,
   );
-  await store.dispatchFromUi({ type: "record-export-success", at });
+  try {
+    await store.dispatchFromUi({ type: "record-export-success", at });
+    return { historyRecorded: true };
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message === STANDARD_JSON_SIZE_LIMIT_ERROR
+    ) {
+      return { historyRecorded: false };
+    }
+    throw error;
+  }
 }
 
 interface Options {
@@ -188,13 +200,17 @@ export function createSettingsRenderer(
     exportButton.addEventListener("click", () => {
       void (async () => {
         try {
-          await saveBackup(
+          const result = await saveBackup(
             options.repository,
             options.store,
             options.download,
             options.now,
           );
-          report("JSONバックアップを保存しました。");
+          report(
+            result.historyRecorded
+              ? "JSONバックアップを保存しました。"
+              : "JSONバックアップを保存しました。容量上限に達しているため、最終エクスポート日時の記録は更新していません。",
+          );
         } catch (error) {
           report(
             error instanceof Error

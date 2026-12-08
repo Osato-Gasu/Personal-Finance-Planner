@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import { Store } from "../src/app/store";
 import { commitPreparedImport } from "../src/data/import-coordinator";
 import {
+  LEGACY_STORAGE_KEY,
   MAX_IMPORT_BYTES,
   STORAGE_KEY,
   StorageRepository,
   type StorageLike,
 } from "../src/data/storage-repository";
+import { changeMonthEnd, emptyMonthEnd } from "../src/domain/month-end";
 import { createFixtureState, createLegacyFixtureState } from "./fixtures/state";
 
 class MemoryStorage implements StorageLike {
@@ -199,5 +201,173 @@ describe("StorageRepository export/import transaction", () => {
     );
     expect(storage.getItem(STORAGE_KEY)).toBe(before);
     expect(store.getState()).toEqual(current);
+  });
+});
+
+function utf8Bytes(value: string): number {
+  return new TextEncoder().encode(value).byteLength;
+}
+
+function createStateWithExactStandardJsonBytes(
+  targetBytes: number,
+  options: {
+    monthEndsMode: "none" | "empty" | "present";
+    multibyte?: boolean;
+  },
+) {
+  const state = createFixtureState();
+  if (options.monthEndsMode === "none") {
+    Reflect.deleteProperty(state, "monthEnds");
+  } else if (options.monthEndsMode === "empty") {
+    state.monthEnds = [];
+  } else {
+    const values = emptyMonthEnd();
+    values.cash = { yen: 1_000_000, source: "合成明細", confirmed: true };
+    const selfId = state.members[0]?.id;
+    if (!selfId) throw new Error("fixture self is missing");
+    state.monthEnds = changeMonthEnd([], selfId, {
+      memberId: selfId,
+      month: "2026-08",
+      expectedActiveId: null,
+      values,
+      finalization: {
+        id: "rev-1",
+        reason: "",
+        at: "2026-08-31T00:00:00.000Z",
+      },
+    });
+  }
+  const self = state.members[0];
+  if (!self) throw new Error("fixture self is missing");
+  self.displayName = "X";
+  const canonicalForSize = () =>
+    state.monthEnds === undefined ? { ...state, monthEnds: [] } : state;
+  const baseBytes = utf8Bytes(JSON.stringify(canonicalForSize(), null, 2));
+  const extraBytes = targetBytes - baseBytes;
+  if (extraBytes < 0) {
+    throw new Error(`targetBytes ${String(targetBytes)} is smaller than base`);
+  }
+  if (options.multibyte) {
+    const kanaCount = Math.floor(extraBytes / 3);
+    const remainder = extraBytes % 3;
+    self.displayName = "X" + "あ".repeat(kanaCount) + "a".repeat(remainder);
+  } else {
+    self.displayName = "X" + "a".repeat(extraBytes);
+  }
+  const actual = utf8Bytes(JSON.stringify(canonicalForSize(), null, 2));
+  if (actual !== targetBytes) {
+    throw new Error(
+      `expected ${String(targetBytes)} bytes, got ${String(actual)}`,
+    );
+  }
+  return state;
+}
+
+describe("TASK-066 unified standard JSON byte limit", () => {
+  for (const monthEndsMode of ["none", "empty", "present"] as const) {
+    for (const multibyte of [false, true]) {
+      const label = `monthEnds=${monthEndsMode}, ${multibyte ? "multibyte" : "ASCII"}`;
+
+      it(`allows exact limit (${label}) across save, export, prepareImport, and commitImport`, () => {
+        const storage = new MemoryStorage();
+        const repository = new StorageRepository(storage);
+        const exact = createStateWithExactStandardJsonBytes(MAX_IMPORT_BYTES, {
+          monthEndsMode,
+          multibyte,
+        });
+        const below = createStateWithExactStandardJsonBytes(
+          MAX_IMPORT_BYTES - 1,
+          { monthEndsMode, multibyte },
+        );
+
+        repository.save(below);
+        expect(utf8Bytes(repository.export(below))).toBe(MAX_IMPORT_BYTES - 1);
+
+        repository.save(exact);
+        const exported = repository.export(exact);
+        expect(utf8Bytes(exported)).toBe(MAX_IMPORT_BYTES);
+
+        const targetStorage = new MemoryStorage();
+        const targetRepo = new StorageRepository(targetStorage);
+        const prepared = targetRepo.prepareImport(exported);
+        const restored = targetRepo.commitImport(prepared);
+        const expectedRestored =
+          monthEndsMode === "none" ? { ...exact, monthEnds: [] } : exact;
+        expect(restored).toEqual(expectedRestored);
+        expect(targetRepo.load()).toEqual(expectedRestored);
+      });
+
+      it(`rejects over-limit (${label}) in save, export, and prepareImport without mutating storage`, () => {
+        const storage = new MemoryStorage();
+        const repository = new StorageRepository(storage);
+        const initial = createFixtureState();
+        repository.save(initial);
+        const before = storage.getItem(STORAGE_KEY);
+
+        const over = createStateWithExactStandardJsonBytes(
+          MAX_IMPORT_BYTES + 1,
+          { monthEndsMode, multibyte },
+        );
+
+        expect(() => repository.save(over)).toThrow("容量上限");
+        expect(storage.getItem(STORAGE_KEY)).toBe(before);
+
+        expect(() => repository.export(over)).toThrow("標準形式では");
+        expect(storage.getItem(STORAGE_KEY)).toBe(before);
+
+        // Even when compact JSON is under MAX_IMPORT_BYTES, formatted standard JSON exceeds it.
+        const compactOver = JSON.stringify(over);
+        expect(utf8Bytes(compactOver)).toBeLessThanOrEqual(MAX_IMPORT_BYTES);
+        expect(() => repository.prepareImport(compactOver)).toThrow(
+          "標準形式では",
+        );
+        expect(storage.getItem(STORAGE_KEY)).toBe(before);
+      });
+    }
+  }
+
+  it("still loads existing oversized persisted state but refuses standard export", () => {
+    const storage = new MemoryStorage();
+    const repository = new StorageRepository(storage);
+    const oversized = createStateWithExactStandardJsonBytes(
+      MAX_IMPORT_BYTES + 1,
+      { monthEndsMode: "empty" },
+    );
+    storage.setItem(STORAGE_KEY, JSON.stringify(oversized));
+
+    expect(repository.load()).toEqual(oversized);
+    expect(() => repository.export(oversized)).toThrow("標準形式では");
+  });
+
+  it("loads oversized legacy v1 state without writing over-limit current key or deleting legacy key", () => {
+    const storage = new MemoryStorage();
+    const repository = new StorageRepository(storage);
+    const legacy = createLegacyFixtureState();
+    const self = legacy.members[0];
+    if (!self) throw new Error("legacy self is missing");
+    self.displayName = "a".repeat(999_000);
+    const rawLegacy = JSON.stringify(legacy);
+    storage.setItem(LEGACY_STORAGE_KEY, rawLegacy);
+
+    const loaded = repository.load();
+    expect(loaded).not.toBeNull();
+    expect(loaded?.schemaVersion).toBe(10);
+    expect(loaded?.members[0]?.displayName).toBe(self.displayName);
+    expect(storage.getItem(STORAGE_KEY)).toBeNull();
+    expect(storage.getItem(LEGACY_STORAGE_KEY)).toBe(rawLegacy);
+  });
+
+  it("preserves allowMonthEndRestore=false restriction", () => {
+    const storage = new MemoryStorage();
+    const repository = new StorageRepository(storage, (value) => value, false);
+    const withMonthEnd = createStateWithExactStandardJsonBytes(
+      MAX_IMPORT_BYTES,
+      { monthEndsMode: "present" },
+    );
+    const prepared = repository.prepareImport(JSON.stringify(withMonthEnd));
+    expect(() => repository.commitImport(prepared)).toThrow(
+      "この環境では月末実績を含む保存を復元できません。",
+    );
+    expect(storage.getItem(STORAGE_KEY)).toBeNull();
   });
 });

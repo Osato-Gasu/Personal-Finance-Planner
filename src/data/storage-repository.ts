@@ -12,6 +12,27 @@ export const SCHEMA_VERSION_3_STORAGE_KEY = "personal-finance-planner:state:v3";
 export const PREVIOUS_STORAGE_KEY = "personal-finance-planner:state:v2";
 export const LEGACY_STORAGE_KEY = "personal-finance-planner:state:v1";
 export const MAX_IMPORT_BYTES = 1_000_000;
+export const STANDARD_JSON_SIZE_LIMIT_ERROR =
+  "復元可能なバックアップの容量上限を超えています。標準形式では保存・書き出し・復元できません。";
+
+function utf8ByteLength(value: string): number {
+  return new TextEncoder().encode(value).byteLength;
+}
+
+function serializeStandardJsonUnchecked(state: AppState): string {
+  const normalized =
+    state.monthEnds === undefined ? { ...state, monthEnds: [] } : state;
+  return JSON.stringify(normalized, null, 2);
+}
+
+function serializeStandardJson(state: AppState): string {
+  validateAppState(state);
+  const serialized = serializeStandardJsonUnchecked(state);
+  if (utf8ByteLength(serialized) > MAX_IMPORT_BYTES) {
+    throw new Error(STANDARD_JSON_SIZE_LIMIT_ERROR);
+  }
+  return serialized;
+}
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -165,13 +186,7 @@ export class StorageRepository {
   }
 
   #assertSavable(state: AppState): string {
-    validateAppState(state);
-    if (
-      (state.monthEnds?.length ?? 0) > 0 &&
-      new TextEncoder().encode(JSON.stringify(state, null, 2)).byteLength >
-        MAX_IMPORT_BYTES
-    )
-      throw new Error("復元可能なバックアップの容量上限を超えています。");
+    serializeStandardJson(state);
     return JSON.stringify(state);
   }
 
@@ -227,22 +242,17 @@ export class StorageRepository {
   }
 
   export(state: AppState): string {
-    validateAppState(state);
-    return JSON.stringify(state, null, 2);
+    return serializeStandardJson(state);
+  }
+
+  // Legacy handoff checks the actual input and compact backup, not pretty JSON.
+  normalizeLegacyHandoffJson(bytes: string | Uint8Array): string {
+    return JSON.stringify(this.#parseImportBytes(bytes));
   }
 
   prepareImport(bytes: string | Uint8Array): PreparedImport {
-    const byteLength =
-      typeof bytes === "string"
-        ? new TextEncoder().encode(bytes).byteLength
-        : bytes.byteLength;
-    if (byteLength > MAX_IMPORT_BYTES)
-      throw new Error("import exceeds size limit");
-    const serialized =
-      typeof bytes === "string"
-        ? bytes
-        : new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    const state = this.#parseAndValidate(serialized);
+    const state = this.#parseImportBytes(bytes);
+    serializeStandardJson(state);
     const prepared = Object.freeze({
       preview: Object.freeze(cloneState(state)),
       serialized: JSON.stringify(state),
@@ -250,6 +260,18 @@ export class StorageRepository {
     if (this.#storage.revision)
       this.#previews.set(prepared, this.#storage.revision());
     return prepared;
+  }
+
+  #parseImportBytes(bytes: string | Uint8Array): AppState {
+    const byteLength =
+      typeof bytes === "string" ? utf8ByteLength(bytes) : bytes.byteLength;
+    if (byteLength > MAX_IMPORT_BYTES)
+      throw new Error("import exceeds size limit");
+    const serialized =
+      typeof bytes === "string"
+        ? bytes
+        : new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return this.#parseAndValidate(serialized);
   }
 
   commitImport(prepared: PreparedImport): AppState {

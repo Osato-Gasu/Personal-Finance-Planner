@@ -9,6 +9,7 @@ import {
 } from "./file-storage";
 import type { LegacyChange } from "./month-end-storage";
 import {
+  MAX_IMPORT_BYTES,
   STORAGE_KEY,
   StorageRepository,
   type StorageLike,
@@ -157,7 +158,10 @@ function normalizeState(raw: string): string {
 function validatedReceipt(value: unknown): Receipt {
   const record = object(value);
   const backupJson = string(record.backupJson);
-  repository.prepareImport(backupJson);
+  if (new TextEncoder().encode(backupJson).byteLength > MAX_IMPORT_BYTES) {
+    invalid();
+  }
+  normalizeState(backupJson);
   return { destination: pathKey(string(record.destination)), backupJson };
 }
 function validatedPath(value: unknown): PortableRecord {
@@ -763,18 +767,16 @@ export class PortablePersistence implements StorageLike {
           this.#difference(root)
         )
           throw new Error("旧データが変更されました。再読込してください。");
-        const prepared = repository.prepareImport(offer.bytes);
-        const backup = prepared.serialized;
-        const verified = repository.prepareImport(
+        const backup = repository.normalizeLegacyHandoffJson(offer.bytes);
+        const verified = repository.normalizeLegacyHandoffJson(
           new TextEncoder().encode(backup),
         );
         if (
-          comparableJson(verified.serialized) !==
-            comparableJson(prepared.serialized) ||
+          comparableJson(verified) !== comparableJson(backup) ||
           this.#difference(root)
         )
           throw new Error("退避または旧データの照合に失敗しました。");
-        root.paths[this.key] = { state: prepared.serialized, generation: 1 };
+        root.paths[this.key] = { state: backup, generation: 1 };
         root.receipt = { destination: this.key, backupJson: backup };
         root.handoffClosed = true;
         root.revision = advance(root.revision);
