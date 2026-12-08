@@ -364,6 +364,83 @@ describe("versioned repository migration and active link integrity", () => {
     expect(result.saveFailure.currentKeyState).toBe("unknown");
   });
 
+  it("does not overwrite a concurrent current key that appears before migration save", () => {
+    const legacyBytes = JSON.stringify(createLegacyFixtureState());
+    const concurrentState = createFixtureState();
+    concurrentState.activeRoute = "settings";
+    const concurrentBytes = JSON.stringify(concurrentState);
+    const values = new Map<string, string>([[LEGACY_STORAGE_KEY, legacyBytes]]);
+    let currentGets = 0;
+    let setCalls = 0;
+    let removeCalls = 0;
+    const racingStorage: StorageLike = {
+      getItem: (key) => {
+        if (key === STORAGE_KEY) {
+          currentGets += 1;
+          if (currentGets === 1) return null;
+          values.set(STORAGE_KEY, concurrentBytes);
+          return values.get(STORAGE_KEY) ?? null;
+        }
+        return values.get(key) ?? null;
+      },
+      setItem: (key, value) => {
+        setCalls += 1;
+        values.set(key, value);
+      },
+      removeItem: (key) => {
+        removeCalls += 1;
+        values.delete(key);
+      },
+    };
+
+    const result = new StorageRepository(racingStorage).loadWithStatus();
+    if (result.status !== "migrated-unsaved") {
+      throw new Error(`expected migrated-unsaved, got ${result.status}`);
+    }
+    expect(result.persisted).toBe(false);
+    expect(result.state.schemaVersion).toBe(10);
+    expect(result.saveFailure.reason).toBe("rejected");
+    expect(result.saveFailure.currentKeyState).toBe("unknown");
+    expect(setCalls).toBe(0);
+    expect(removeCalls).toBe(0);
+    expect(values.get(STORAGE_KEY)).toBe(concurrentBytes);
+    expect(values.get(LEGACY_STORAGE_KEY)).toBe(legacyBytes);
+  });
+
+  it("preserves a concurrent writer's current key and reports unknown when migration write fails", () => {
+    const legacyBytes = JSON.stringify(createLegacyFixtureState());
+    const concurrentState = createFixtureState();
+    concurrentState.activeRoute = "budget";
+    const concurrentBytes = JSON.stringify(concurrentState);
+    const values = new Map<string, string>([[LEGACY_STORAGE_KEY, legacyBytes]]);
+    let removeCalls = 0;
+    const racingWriteFailStorage: StorageLike = {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key) => {
+        values.set(key, concurrentBytes);
+        throw new Error("write failed during concurrent update");
+      },
+      removeItem: (key) => {
+        removeCalls += 1;
+        values.delete(key);
+      },
+    };
+
+    const result = new StorageRepository(
+      racingWriteFailStorage,
+    ).loadWithStatus();
+    if (result.status !== "migrated-unsaved") {
+      throw new Error(`expected migrated-unsaved, got ${result.status}`);
+    }
+    expect(result.persisted).toBe(false);
+    expect(result.state.schemaVersion).toBe(10);
+    expect(result.saveFailure.reason).toBe("write-failed");
+    expect(result.saveFailure.currentKeyState).toBe("unknown");
+    expect(removeCalls).toBe(0);
+    expect(values.get(STORAGE_KEY)).toBe(concurrentBytes);
+    expect(values.get(LEGACY_STORAGE_KEY)).toBe(legacyBytes);
+  });
+
   it("reports migrated status with persisted true on successful legacy migration", () => {
     const storage = new ByteStorage();
     const legacyBytes = JSON.stringify(createLegacyFixtureState());

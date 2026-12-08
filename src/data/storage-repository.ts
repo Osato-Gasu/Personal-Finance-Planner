@@ -186,14 +186,45 @@ export class StorageRepository {
         currentKeyState: this.#checkCurrentKeyState(null),
       };
     }
+    let before: string | null;
     try {
-      this.#setAtomically(STORAGE_KEY, serialized);
-      return null;
+      before = this.#storage.getItem(STORAGE_KEY);
     } catch (error) {
       return {
         reason: "write-failed",
         error,
-        currentKeyState: this.#checkCurrentKeyState(null),
+        currentKeyState: "unknown",
+      };
+    }
+    if (before !== null) {
+      return {
+        reason: "rejected",
+        error: new Error("current storage key appeared before migration save"),
+        currentKeyState: "unknown",
+      };
+    }
+    try {
+      this.#storage.setItem(STORAGE_KEY, serialized);
+      return null;
+    } catch (error) {
+      let currentKeyState: CurrentKeyStateAfterFailure = "unknown";
+      try {
+        const after = this.#storage.getItem(STORAGE_KEY);
+        if (after === null) {
+          currentKeyState = "unchanged";
+        } else if (after === serialized) {
+          this.#storage.removeItem(STORAGE_KEY);
+          if (this.#storage.getItem(STORAGE_KEY) === null) {
+            currentKeyState = "unchanged";
+          }
+        }
+      } catch {
+        currentKeyState = "unknown";
+      }
+      return {
+        reason: "write-failed",
+        error,
+        currentKeyState,
       };
     }
   }
