@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Store } from "../src/app/store";
 import { runCalculationPipeline } from "../src/domain/calculation-pipeline";
 import {
@@ -8,7 +8,7 @@ import {
 } from "../src/domain/contributions";
 import { resolveIncomeTarget } from "../src/domain/linked-value";
 import { RuleResolver } from "../src/domain/rule-resolver";
-import { validateAppState } from "../src/domain/state";
+import { validateAppState, type TakeHomeInput } from "../src/domain/state";
 import { pipelineRules, type FixtureRuleValue } from "./fixtures/rules";
 import { createFixtureState } from "./fixtures/state";
 
@@ -47,6 +47,17 @@ describe("linked values", () => {
       warning: "broken-link:take-home-result:missing-source",
       sourceId: "missing-source",
     });
+  });
+
+  it("rejects an active explicit link to an inactive legacy plan", () => {
+    const state = createFixtureState();
+    const source = state.takeHomePlans.find(
+      (plan) => plan.id === "take-home-self",
+    );
+    if (!source) throw new Error("fixture source is missing");
+    source.active = false;
+
+    expect(() => new Store(state)).toThrow("active link source is missing");
   });
 
   it("requires an explicit manual value when unlinking", () => {
@@ -120,6 +131,46 @@ describe("contribution separation and calculation pipeline", () => {
       "active contribution source must be unique",
     );
   });
+
+  it.each([true, false])(
+    "skips the first inactive fixture plan (later active plan: %s)",
+    (laterActive) => {
+      const state = createFixtureState();
+      const original = state.takeHomePlans[0];
+      if (original?.mode !== "legacy-manual")
+        throw new Error("fixture source is missing");
+      original.active = false;
+      state.takeHomePlans.push({
+        ...original,
+        id: "take-home-self-later",
+        manualAverageMonthlyTakeHomeYen: 350_000,
+        active: laterActive,
+      });
+      const calculate = vi.fn((input: TakeHomeInput) => ({
+        takeHomeYen: input.fixtureMonthlyTakeHomeYen,
+        warnings: [],
+      }));
+      const run = () =>
+        runCalculationPipeline({
+          state,
+          memberId: "self",
+          targetDate: "2030-06-01",
+          resolver: new RuleResolver(pipelineRules),
+          provider: { calculate },
+        });
+
+      if (laterActive) {
+        expect(run().takeHomeYen).toBe(350_000);
+        expect(calculate).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ id: "take-home-self-later" }),
+          expect.objectContaining({ fixtureOnly: true }),
+        );
+      } else {
+        expect(run).toThrow("fixture take-home input is missing");
+        expect(calculate).not.toHaveBeenCalled();
+      }
+    },
+  );
 
   it("runs the fixture pipeline in the required order", () => {
     const state = createFixtureState();

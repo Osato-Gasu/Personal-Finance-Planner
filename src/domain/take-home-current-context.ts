@@ -582,7 +582,14 @@ export function resolveCurrentTakeHomeContext(
     };
   }
 
-  if (sameYearCalculatedPlans.length > 0)
+  if (sameYearCalculatedPlans.length > 1)
+    return blockedResolution(
+      "disabled",
+      currentYear,
+      member,
+      "同じ人物・対象年の無効な手取り計算プランが複数あります。「既存データ / 上級者」で各プランを確認してください。",
+    );
+  if (sameYearCalculatedPlans.length === 1)
     return blockedResolution(
       "disabled",
       currentYear,
