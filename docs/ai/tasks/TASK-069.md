@@ -40,12 +40,6 @@ shared:
 - 方式：担当セッション方式（DEV-03）。
 - 独立実装レビュー：要（読み取り専用・GPT-6.2 Astra／Medium）。理由：端数・極端値での金額計算の正確性（`src/domain/**`・`strict_when`）。
 - 許可範囲：実装・ローカル検証・正規ビルド・隔離プロファイルでのポータブル確認・独立レビュー手配まで許可。push・PR・main 統合は未許可（別途指示待ち）。
-- 検証結果（候補1・合成データのみ）：
-  - `npm run build`：PASS（`dist/index.html` 418,548 bytes、`Personal-Finance-Planner.html` 同期済み）
-  - `npm run typecheck`：PASS
-  - `npm run lint`：PASS
-  - `npm run format:check`：PASS
-  - `npm test`：PASS（37 files / 772 tests）
-  - `npm run verify:launcher`：PASS（418,548 bytes 一致）
-  - `git diff --check`：PASS
-  - `npm run test:portable`：PASS（Windows 標準 Edge `158.0.4370.45`・隔離プロファイル、`runtimeRequests=0`・`consoleErrors=0`・`pageErrors=0`）
+- 候補履歴（DEV-05）：
+  - 候補1 `1132f60cd9505084ec9a2c3b57dd62495a6462d8`｜担当：実装担当｜判定：独立レビュー R1 FAIL（必須2件：整数＋月換算混在の0.5円境界誤差、MAX_SAFE_INTEGER近傍での世帯／費目集計の端数消失と相手額負値・上限超過見逃し）｜次：自力修正枠（1/1）で有理数集計へ統一。
+  - 候補2（本コミット）｜担当：実装担当｜検証（合成データのみ）：`npm run build` PASS（`Personal-Finance-Planner.html` 418,786 bytes）・`typecheck` PASS・`lint` PASS・`format:check` PASS・`npm test` PASS（37 files / 774 tests）・`verify:launcher` PASS・`git diff --check` PASS・`test:portable` PASS（Windows 標準 Edge `158.0.4370.45` 隔離プロファイル、`runtimeRequests=0`・`consoleErrors=0`・`pageErrors=0`）｜次：独立レビュー R2（読み取り専用・GPT-6.2 Astra／Medium）。

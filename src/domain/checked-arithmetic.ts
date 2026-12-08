@@ -60,18 +60,50 @@ export function checkedRound(value: number, field: string): number {
 }
 
 const SHARE_BASIS_POINTS_DENOMINATOR = 10_000n;
-const SHARE_HALF_REMAINDER = 5_000n;
 const MAX_SAFE_INTEGER_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
-const MAX_SAFE_EXACT_TEN_THOUSANDTHS =
-  MAX_SAFE_INTEGER_BIGINT * SHARE_BASIS_POINTS_DENOMINATOR;
+const AVERAGE_YEAR_DAYS_NUM = 48_699n; // 365.2425 / 12 = 48699 / 1600
+const DAY_MONTHLY_DEN = 1_600n;
+const WEEK_MONTHLY_DEN = 11_200n;
 
-export interface ShareAccumulator {
-  readonly exactTenThousandths: bigint;
-  readonly fractionalYen: number;
+export interface RationalAmount {
+  readonly num: bigint;
+  readonly den: bigint;
 }
 
-export function createShareAccumulator(): ShareAccumulator {
-  return { exactTenThousandths: 0n, fractionalYen: 0 };
+function gcdBigInt(left: bigint, right: bigint): bigint {
+  let a = left < 0n ? -left : left;
+  let b = right < 0n ? -right : right;
+  while (b !== 0n) {
+    const next = a % b;
+    a = b;
+    b = next;
+  }
+  return a === 0n ? 1n : a;
+}
+
+export function createRationalAmount(
+  num: bigint,
+  den: bigint,
+  field: string,
+): RationalAmount {
+  if (den <= 0n || num < 0n || num > MAX_SAFE_INTEGER_BIGINT * den) {
+    throw new CalculationRangeError(field);
+  }
+  if (num === 0n) return { num: 0n, den: 1n };
+  const divisor = gcdBigInt(num, den);
+  return { num: num / divisor, den: den / divisor };
+}
+
+export const ZERO_RATIONAL: RationalAmount = { num: 0n, den: 1n };
+
+export function rationalFromSafeInteger(
+  value: number,
+  field: string,
+): RationalAmount {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new CalculationRangeError(field);
+  }
+  return { num: BigInt(value), den: 1n };
 }
 
 export function checkedBasisPoints(value: number, field: string): number {
@@ -79,6 +111,72 @@ export function checkedBasisPoints(value: number, field: string): number {
     throw new CalculationRangeError(field);
   }
   return value;
+}
+
+export function checkedRationalSum(
+  left: Readonly<RationalAmount>,
+  right: Readonly<RationalAmount>,
+  field: string,
+): RationalAmount {
+  if (left.num === 0n) {
+    return createRationalAmount(right.num, right.den, field);
+  }
+  if (right.num === 0n) {
+    return createRationalAmount(left.num, left.den, field);
+  }
+  const common = gcdBigInt(left.den, right.den);
+  const leftScale = right.den / common;
+  const rightScale = left.den / common;
+  return createRationalAmount(
+    left.num * leftScale + right.num * rightScale,
+    left.den * leftScale,
+    field,
+  );
+}
+
+export function checkedRationalShare(
+  total: Readonly<RationalAmount>,
+  basisPoints: number,
+  field: string,
+): RationalAmount {
+  checkedBasisPoints(basisPoints, field);
+  if (total.num === 0n || basisPoints === 0) return ZERO_RATIONAL;
+  return createRationalAmount(
+    total.num * BigInt(basisPoints),
+    total.den * SHARE_BASIS_POINTS_DENOMINATOR,
+    field,
+  );
+}
+
+export function checkedRoundRational(
+  value: Readonly<RationalAmount>,
+  field: string,
+): number {
+  if (
+    value.den <= 0n ||
+    value.num < 0n ||
+    value.num > MAX_SAFE_INTEGER_BIGINT * value.den
+  ) {
+    throw new CalculationRangeError(field);
+  }
+  const quotient = value.num / value.den;
+  const remainder = value.num % value.den;
+  const rounded = remainder * 2n >= value.den ? quotient + 1n : quotient;
+  if (rounded < 0n || rounded > MAX_SAFE_INTEGER_BIGINT) {
+    throw new CalculationRangeError(field);
+  }
+  return Number(rounded);
+}
+
+export function rationalSharePercent(
+  part: Readonly<RationalAmount>,
+  whole: Readonly<RationalAmount>,
+): number {
+  if (whole.num === 0n || part.num === 0n) return 0;
+  const numerator = part.num * whole.den * 100n;
+  const denominator = part.den * whole.num;
+  const divisor = gcdBigInt(numerator, denominator);
+  return Number(numerator / divisor) / Number(denominator / divisor);
 }
 
 export function checkedShare(
@@ -91,89 +189,40 @@ export function checkedShare(
   return checkedNonNegativeAmount(total * (basisPoints / 10_000), field);
 }
 
-export function checkedShareAccumulatorAdd(
-  accumulator: Readonly<ShareAccumulator>,
-  total: number,
-  basisPoints: number,
-  field: string,
-): ShareAccumulator {
-  checkedNonNegativeAmount(total, field);
-  checkedBasisPoints(basisPoints, field);
-
-  if (Number.isSafeInteger(total)) {
-    const exactTenThousandths =
-      accumulator.exactTenThousandths + BigInt(total) * BigInt(basisPoints);
-    if (
-      exactTenThousandths < 0n ||
-      exactTenThousandths > MAX_SAFE_EXACT_TEN_THOUSANDTHS
-    ) {
-      throw new CalculationRangeError(field);
-    }
-    if (accumulator.fractionalYen > 0) {
-      const exactWhole = Number(
-        exactTenThousandths / SHARE_BASIS_POINTS_DENOMINATOR,
-      );
-      checkedAmountSum(exactWhole, accumulator.fractionalYen, field);
-    }
-    return {
-      exactTenThousandths,
-      fractionalYen: accumulator.fractionalYen,
-    };
-  }
-
-  const share = checkedShare(total, basisPoints, field);
-  const fractionalYen = checkedAmountSum(
-    accumulator.fractionalYen,
-    share,
-    field,
-  );
-  if (accumulator.exactTenThousandths > 0n) {
-    const exactWhole = Number(
-      accumulator.exactTenThousandths / SHARE_BASIS_POINTS_DENOMINATOR,
-    );
-    checkedAmountSum(exactWhole, fractionalYen, field);
-  }
-  return {
-    exactTenThousandths: accumulator.exactTenThousandths,
-    fractionalYen,
-  };
-}
-
-export function checkedRoundShare(
-  accumulator: Readonly<ShareAccumulator>,
-  field: string,
-): number {
+export function monthlyExpenseRational(
+  item: Readonly<ExpenseItem>,
+): RationalAmount {
   if (
-    accumulator.exactTenThousandths < 0n ||
-    accumulator.exactTenThousandths > MAX_SAFE_EXACT_TEN_THOUSANDTHS
+    !Number.isSafeInteger(item.amountYen) ||
+    item.amountYen < 0 ||
+    !Number.isSafeInteger(item.cycleValue) ||
+    item.cycleValue < 1 ||
+    !Number.isSafeInteger(item.occurrencesPerCycle) ||
+    item.occurrencesPerCycle < 1 ||
+    !["day", "week", "month", "year"].includes(item.cycleUnit)
   ) {
-    throw new CalculationRangeError(field);
+    throw new CalculationRangeError("monthly expense input");
   }
-  checkedNonNegativeAmount(accumulator.fractionalYen, field);
-
-  const exactWhole =
-    accumulator.exactTenThousandths / SHARE_BASIS_POINTS_DENOMINATOR;
-  const exactRemainder =
-    accumulator.exactTenThousandths % SHARE_BASIS_POINTS_DENOMINATOR;
-
-  if (accumulator.fractionalYen === 0) {
-    const rounded =
-      exactRemainder >= SHARE_HALF_REMAINDER ? exactWhole + 1n : exactWhole;
-    if (rounded < 0n || rounded > MAX_SAFE_INTEGER_BIGINT) {
-      throw new CalculationRangeError(field);
-    }
-    return Number(rounded);
+  const base = BigInt(item.amountYen) * BigInt(item.occurrencesPerCycle);
+  const cycle = BigInt(item.cycleValue);
+  switch (item.cycleUnit) {
+    case "day":
+      return createRationalAmount(
+        base * AVERAGE_YEAR_DAYS_NUM,
+        DAY_MONTHLY_DEN * cycle,
+        "monthly expense",
+      );
+    case "week":
+      return createRationalAmount(
+        base * AVERAGE_YEAR_DAYS_NUM,
+        WEEK_MONTHLY_DEN * cycle,
+        "monthly expense",
+      );
+    case "month":
+      return createRationalAmount(base, cycle, "monthly expense");
+    case "year":
+      return createRationalAmount(base, 12n * cycle, "monthly expense");
   }
-
-  const fractionalWhole = Math.floor(accumulator.fractionalYen);
-  const fractionalPart = accumulator.fractionalYen - fractionalWhole;
-  const combinedFraction = Number(exactRemainder) / 10_000 + fractionalPart;
-  const carry = BigInt(Math.round(combinedFraction));
-  const rounded = exactWhole + BigInt(fractionalWhole) + carry;
-  if (rounded < 0n || rounded > MAX_SAFE_INTEGER_BIGINT) {
-    throw new CalculationRangeError(field);
-  }
-  return Number(rounded);
 }
 
 export function monthlyExpenseYen(item: Readonly<ExpenseItem>): number {

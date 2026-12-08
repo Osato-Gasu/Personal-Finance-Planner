@@ -1,16 +1,16 @@
 import { resolveIncomeTarget } from "./linked-value";
 import {
   CalculationRangeError,
-  type ShareAccumulator,
-  checkedAmountSum,
+  type RationalAmount,
+  ZERO_RATIONAL,
   checkedIntegerDifference,
   checkedIntegerSum,
-  checkedNonNegativeAmount,
-  checkedRound,
-  checkedRoundShare,
-  checkedShareAccumulatorAdd,
-  createShareAccumulator,
-  monthlyExpenseYen,
+  checkedRationalShare,
+  checkedRationalSum,
+  checkedRoundRational,
+  monthlyExpenseRational,
+  rationalFromSafeInteger,
+  rationalSharePercent,
 } from "./checked-arithmetic";
 import {
   type AppState,
@@ -104,26 +104,26 @@ function incomeForMember(
 }
 
 interface UnroundedAllocation {
-  total: number;
-  selfBasisPoints: number;
+  total: RationalAmount;
+  self: RationalAmount;
 }
 
 function allocate(
-  total: number,
+  total: RationalAmount,
   scope: ExpenseItem["scope"],
   selfShareBasisPoints: number,
   partnerActive: boolean,
 ): UnroundedAllocation | null {
   if (!partnerActive && scope === "partner") return null;
   if (!partnerActive || scope === "self") {
-    return { total, selfBasisPoints: 10_000 };
+    return { total, self: total };
   }
   if (scope === "partner") {
-    return { total, selfBasisPoints: 0 };
+    return { total, self: ZERO_RATIONAL };
   }
   return {
     total,
-    selfBasisPoints: selfShareBasisPoints,
+    self: checkedRationalShare(total, selfShareBasisPoints, "self expense"),
   };
 }
 
@@ -142,15 +142,18 @@ export function calculateBudgetSummary(
     string,
     {
       category: Readonly<BudgetCategory>;
-      total: number;
-      self: ShareAccumulator;
+      total: RationalAmount;
+      self: RationalAmount;
     }
   >();
-  let householdUnrounded = 0;
-  let selfUnrounded = createShareAccumulator();
+  let householdUnrounded = ZERO_RATIONAL;
+  let selfUnrounded = ZERO_RATIONAL;
 
   if (state.budget.mode === "simple") {
-    const total = state.budget.simpleMonthlyExpenseYen;
+    const total = rationalFromSafeInteger(
+      state.budget.simpleMonthlyExpenseYen,
+      "household expense",
+    );
     const allocation = allocate(
       total,
       "shared",
@@ -158,16 +161,8 @@ export function calculateBudgetSummary(
       partnerActive,
     );
     if (!allocation) throw new Error("simple shared allocation is unavailable");
-    householdUnrounded = checkedNonNegativeAmount(
-      allocation.total,
-      "household expense",
-    );
-    selfUnrounded = checkedShareAccumulatorAdd(
-      selfUnrounded,
-      allocation.total,
-      allocation.selfBasisPoints,
-      "self expense",
-    );
+    householdUnrounded = allocation.total;
+    selfUnrounded = allocation.self;
   } else {
     const categories = new Map(
       state.budget.categories.map((category) => [category.id, category]),
@@ -175,7 +170,7 @@ export function calculateBudgetSummary(
     for (const item of state.budget.items) {
       const category = categories.get(item.categoryId);
       if (!item.active || !category?.active) continue;
-      const monthly = monthlyExpenseYen(item);
+      const monthly = monthlyExpenseRational(item);
       const allocation = allocate(
         monthly,
         item.scope,
@@ -183,44 +178,41 @@ export function calculateBudgetSummary(
         partnerActive,
       );
       if (!allocation) continue;
-      householdUnrounded = checkedAmountSum(
+      householdUnrounded = checkedRationalSum(
         householdUnrounded,
         allocation.total,
         "household expense",
       );
-      selfUnrounded = checkedShareAccumulatorAdd(
+      selfUnrounded = checkedRationalSum(
         selfUnrounded,
-        allocation.total,
-        allocation.selfBasisPoints,
+        allocation.self,
         "self expense",
       );
       const current = categoryAllocations.get(category.id) ?? {
         category,
-        total: 0,
-        self: createShareAccumulator(),
+        total: ZERO_RATIONAL,
+        self: ZERO_RATIONAL,
       };
-      current.total = checkedAmountSum(
+      current.total = checkedRationalSum(
         current.total,
         allocation.total,
         "category expense",
       );
-      current.self = checkedShareAccumulatorAdd(
+      current.self = checkedRationalSum(
         current.self,
-        allocation.total,
-        allocation.selfBasisPoints,
+        allocation.self,
         "category self expense",
       );
       categoryAllocations.set(category.id, current);
     }
   }
 
-  checkedNonNegativeAmount(householdUnrounded, "household expense");
-  const householdExpenseYen = checkedRound(
+  const householdExpenseYen = checkedRoundRational(
     householdUnrounded,
     "household expense",
   );
   const selfExpenseYen = partnerActive
-    ? checkedRoundShare(selfUnrounded, "self expense")
+    ? checkedRoundRational(selfUnrounded, "self expense")
     : householdExpenseYen;
   const partnerExpenseYen = checkedIntegerDifference(
     householdExpenseYen,
@@ -255,9 +247,9 @@ export function calculateBudgetSummary(
   const categories = [...categoryAllocations.values()]
     .sort((left, right) => left.category.sortOrder - right.category.sortOrder)
     .map((entry) => {
-      const total = checkedRound(entry.total, "category expense");
+      const total = checkedRoundRational(entry.total, "category expense");
       const self = partnerActive
-        ? checkedRoundShare(entry.self, "category self expense")
+        ? checkedRoundRational(entry.self, "category self expense")
         : total;
       return {
         categoryId: entry.category.id,
@@ -269,10 +261,10 @@ export function calculateBudgetSummary(
           self,
           "category partner expense",
         ),
-        householdSharePercent:
-          householdUnrounded === 0
-            ? 0
-            : (entry.total / householdUnrounded) * 100,
+        householdSharePercent: rationalSharePercent(
+          entry.total,
+          householdUnrounded,
+        ),
       };
     });
 

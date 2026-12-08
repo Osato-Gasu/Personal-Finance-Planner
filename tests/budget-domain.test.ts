@@ -447,4 +447,63 @@ describe("exact integer-yen share allocation boundaries (TASK-069)", () => {
       status: "out-of-range",
     });
   });
+
+  it("rounds exact 0.5-yen boundary when combining integer and annual items at 6000bp", () => {
+    const state = stateWith([
+      expense({ id: "monthly-1", amountYen: 1, cycleUnit: "month" }),
+      expense({ id: "annual-138", amountYen: 138, cycleUnit: "year" }),
+    ]);
+    state.budget.globalSelfShareBasisPoints = 6_000;
+    // monthly = 1 + 138/12 = 12.5 -> household 13
+    // self = 12.5 * 0.6 = 7.5 -> self 8, partner 5
+    const summary = calculateBudgetSummary(state);
+    expect(summary.householdExpenseYen).toBe(13);
+    expect(summary.self.expenseYen).toBe(8);
+    expect(summary.partner.expenseYen).toBe(5);
+    expect(summary.categories[0]).toMatchObject({
+      householdExpenseYen: 13,
+      selfExpenseYen: 8,
+      partnerExpenseYen: 5,
+    });
+  });
+
+  it("preserves fractional monthly remainders near MAX_SAFE_INTEGER and rejects overflow", () => {
+    const nearMax = stateWith([
+      expense({
+        id: "base",
+        amountYen: Number.MAX_SAFE_INTEGER - 1,
+        cycleUnit: "month",
+      }),
+      expense({ id: "q1", amountYen: 3, cycleUnit: "year" }),
+      expense({ id: "q2", amountYen: 3, cycleUnit: "year" }),
+      expense({ id: "q3", amountYen: 3, cycleUnit: "year" }),
+    ]);
+    nearMax.budget.globalSelfShareBasisPoints = 10_000;
+    const summary = calculateBudgetSummary(nearMax);
+    expect(summary.householdExpenseYen).toBe(Number.MAX_SAFE_INTEGER);
+    expect(summary.self.expenseYen).toBe(Number.MAX_SAFE_INTEGER);
+    expect(summary.partner.expenseYen).toBe(0);
+    expect(summary.categories[0]).toMatchObject({
+      householdExpenseYen: Number.MAX_SAFE_INTEGER,
+      selfExpenseYen: Number.MAX_SAFE_INTEGER,
+      partnerExpenseYen: 0,
+    });
+
+    const overflow = stateWith([
+      expense({
+        id: "base",
+        amountYen: Number.MAX_SAFE_INTEGER - 1,
+        cycleUnit: "month",
+      }),
+      expense({ id: "q1", amountYen: 3, cycleUnit: "year" }),
+      expense({ id: "q2", amountYen: 3, cycleUnit: "year" }),
+      expense({ id: "q3", amountYen: 3, cycleUnit: "year" }),
+      expense({ id: "q4", amountYen: 3, cycleUnit: "year" }),
+      expense({ id: "q5", amountYen: 3, cycleUnit: "year" }),
+    ]);
+    overflow.budget.globalSelfShareBasisPoints = 0;
+    expect(tryCalculateBudgetSummary(overflow)).toMatchObject({
+      status: "out-of-range",
+    });
+  });
 });
