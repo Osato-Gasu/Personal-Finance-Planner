@@ -4,6 +4,22 @@ import {
   numericFields,
   readNumericStep,
 } from "../src/app/numeric-input";
+import { formatHourlyStep } from "../src/app/numeric-step-view";
+
+describe("TASK-062 overtime step display", () => {
+  it.each([
+    [1, "約0.0167 時間（1分）"],
+    [3, "0.05 時間"],
+    [15, "0.25 時間"],
+    [30, "0.5 時間"],
+    [31, "約0.5167 時間（31分）"],
+    [60, "1 時間"],
+    [61, "約1.0167 時間（61分）"],
+    [Number.MAX_SAFE_INTEGER - 1, "150119987579016.5 時間"],
+  ])("formats %i stored minutes", (minutes, label) => {
+    expect(formatHourlyStep(minutes)).toBe(label);
+  });
+});
 
 describe("TASK-054 numeric storage units", () => {
   it.each([

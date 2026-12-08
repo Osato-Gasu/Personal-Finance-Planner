@@ -3847,6 +3847,196 @@ async function runR8Formal() {
   }
 }
 
+async function testPayrollOvertimeSettings(root, channel, observe) {
+  const dir = path.join(root, "task-062");
+  await mkdir(dir);
+  const files = [path.join(dir, "A.html"), path.join(dir, "B.html")];
+  const urls = files.map((file) => pathToFileURL(file).href);
+  await Promise.all(
+    files.map((file, i) => copyPortableHtml(file, "TASK-062 route " + i)),
+  );
+  const profile = path.join(dir, "profile");
+  const proof = {};
+  const open = () =>
+    channel === "msedge"
+      ? r8Open(profile, proof)
+      : launchSystemChromium(profile, channel);
+  const close = (runtime) =>
+    channel === "msedge" ? r8Close(runtime, proof) : runtime?.close();
+  let runtime;
+  const entry = async (i, create = false) => {
+    const page = await runtime.profile.newPage();
+    await observe(page, urls[i]);
+    await r8FileEntry(
+      page,
+      urls[i],
+      "payroll",
+      "給与計算",
+      proof,
+      "route-" + i,
+      create,
+    );
+    return page;
+  };
+  const key = "payroll-overtime";
+  const defaultLabel = "刻み幅：約0.0167 時間（1分）";
+  const inheritedLabel = "刻み幅：約0.5167 時間（31分）";
+  const halfHourLabel = "刻み幅：0.5 時間";
+  const hint = (page) => page.locator("#payroll-overtime-effective-step");
+  const expectHint = async (page, expected) => {
+    await page
+      .locator("#payroll-overtime-effective-step")
+      .filter({ hasText: expected })
+      .waitFor();
+    assert.equal(await hint(page).textContent(), expected);
+    assert.equal(await hint(page).isVisible(), true);
+  };
+  const target = r8StepKey(r8Route(urls[0]), key);
+  const step = (page, direction) =>
+    page.locator(
+      `[data-numeric-key="${key}"] [data-numeric-direction="${direction}"]`,
+    );
+  const verifyMinutes = async (page, minutes) => {
+    assert.equal(
+      await page.locator("#payroll-overtime").inputValue(),
+      String(minutes / 60),
+    );
+  };
+  try {
+    runtime = await open();
+    let page = await entry(0, true);
+    await expectHint(page, defaultLabel);
+    const overtime = page.getByLabel("残業（月平均）", { exact: true });
+    assert.match(
+      await overtime.getAttribute("aria-describedby"),
+      /\bpayroll-overtime-effective-step\b/u,
+    );
+    await page.getByLabel("基本給（月）", { exact: true }).fill("320000");
+    await overtime.fill("0.5");
+    await overtime.press("Tab");
+    await step(page, 1).click();
+    await verifyMinutes(page, 31);
+    await page.getByRole("button", { name: "給与計画を保存" }).click();
+    await page.getByRole("button", { name: "給与計画を更新" }).waitFor();
+    const finance = r8Financial(await r8Snapshot(page));
+
+    let editor = await r8Field(page, key);
+    assert.equal(
+      await editor.p
+        .getByLabel("残業（月平均）の刻み幅（時間）", { exact: true })
+        .count(),
+      1,
+    );
+    const saved = async (panel) => {
+      await panel
+        .getByRole("status")
+        .getByText("刻み幅を保存しました。", { exact: true })
+        .waitFor();
+    };
+    // An untouched approximation explicitly saved creates the exact item override.
+    await editor.input.press("Enter");
+    await saved(editor.p);
+    assert.deepEqual((await r8Snapshot(page)).values[target], {
+      version: 1,
+      value: 1,
+    });
+    for (const value of ["", "0", "-1", "0.51", "150119987579017"]) {
+      await editor.input.fill(value);
+      await editor.save.click();
+      await assertContains(
+        editor.p,
+        "正の数を、項目の精度と範囲内で入力してください。",
+      );
+      await expectHint(page, defaultLabel);
+      assert.deepEqual((await r8Snapshot(page)).values[target], {
+        version: 1,
+        value: 1,
+      });
+    }
+    for (const [value, label] of [
+      ["0.25", "刻み幅：0.25 時間"],
+      ["1", "刻み幅：1 時間"],
+      ["0.5", halfHourLabel],
+    ]) {
+      await editor.input.fill(value);
+      await editor.save.click();
+      await saved(editor.p);
+      await expectHint(page, label);
+    }
+    assert.deepEqual((await r8Snapshot(page)).values[target], {
+      version: 1,
+      value: 30,
+    });
+    await editor.p.locator("summary").click();
+    await expectHint(page, halfHourLabel);
+    await step(page, 1).click();
+    await verifyMinutes(page, 61);
+    await step(page, -1).press("Enter");
+    await verifyMinutes(page, 31);
+    await r8FileEntry(page, urls[0], "payroll", "給与計算", proof, "A:reload");
+    await expectHint(page, halfHourLabel);
+    await verifyMinutes(page, 31);
+    await close(runtime);
+    runtime = undefined;
+    runtime = await open();
+
+    page = await entry(0);
+    await expectHint(page, halfHourLabel);
+    await verifyMinutes(page, 31);
+    await step(page, 1).click();
+    await verifyMinutes(page, 61);
+    await step(page, -1).click();
+    await verifyMinutes(page, 31);
+    const separate = await entry(1);
+    await expectHint(separate, defaultLabel);
+    await separate.close();
+
+    await expectRoute(page, urls[0], "settings", "設定", { create: false });
+    await page.locator(".settings-step-group > summary").click();
+    const common = page.locator('[data-step-unit="時間／月"]');
+    await common.locator("summary").click();
+    const commonSave = common.getByRole("button", {
+      name: "刻み幅を確定",
+      exact: true,
+    });
+    await commonSave.and(common.locator('[aria-disabled="false"]')).waitFor();
+    await common.locator("input").fill("0.5");
+    await common.locator('[data-step-direction="1"]').press("Enter");
+    await commonSave.click();
+    await saved(common);
+    const commonTarget = JSON.stringify([r8Route(urls[0]), "unit:時間／月"]);
+    assert.deepEqual((await r8Snapshot(page)).values[commonTarget], {
+      version: 1,
+      value: 31,
+    });
+    await r8FileEntry(page, urls[0], "payroll", "給与計算", proof, "A:common");
+    await expectHint(page, halfHourLabel);
+    editor = await r8Field(page, key);
+    await editor.reset.click();
+    await saved(editor.p);
+    await expectHint(page, inheritedLabel);
+    assert.equal((await r8Snapshot(page)).values[target], undefined);
+    await editor.save.click();
+    await saved(editor.p);
+    assert.deepEqual((await r8Snapshot(page)).values[target], {
+      version: 1,
+      value: 31,
+    });
+    await editor.p.locator("summary").click();
+    await step(page, 1).click();
+    await verifyMinutes(page, 62);
+    await step(page, -1).click();
+    await verifyMinutes(page, 31);
+    assert.deepEqual(r8Financial(await r8Snapshot(page)), finance);
+  } finally {
+    await close(runtime);
+  }
+  console.log(
+    "TASK-062 overtime settings passed: " +
+      JSON.stringify({ channel, ...proof }),
+  );
+}
+
 if (process.argv.includes("--task-056-r8")) {
   await runR8Formal();
   process.exit(0);
@@ -3933,6 +4123,11 @@ try {
       unexpectedRequests.push(`${request.resourceType()} ${request.url()}`);
     });
   };
+  await testPayrollOvertimeSettings(
+    temporaryDirectory,
+    launched.channel,
+    observeRuntimePage,
+  );
   await observeRuntimePage(page);
   const expandedKeys = new Set();
 
@@ -4411,6 +4606,46 @@ try {
   for (const width of [320, 360, 375, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     await assertPortableHitArea(overtimePlus, "payroll-overtime-plus", width);
+    const fields = await page
+      .locator(".payroll-form > .payroll-field")
+      .evaluateAll((nodes) =>
+        nodes.map((field) => {
+          const { left, right, top, bottom } = field.getBoundingClientRect();
+          return {
+            id: field.querySelector("label").htmlFor,
+            left,
+            right,
+            top,
+            bottom,
+          };
+        }),
+      );
+    assert.deepEqual(
+      fields.map(({ id }) => id),
+      [
+        "payroll-base",
+        "payroll-allowance",
+        "payroll-overtime",
+        "payroll-annual-bonus",
+        "payroll-car-commute",
+        "payroll-workdays",
+      ],
+    );
+    if (width === 1280) {
+      for (let row = 0; row < 3; row++) {
+        const [left, right] = fields.slice(row * 2, row * 2 + 2);
+        assert.ok(left.right <= right.left && left.top === right.top);
+        if (row > 0) assert.ok(fields[row * 2 - 2].bottom <= left.top);
+      }
+    } else {
+      for (const [i, field] of fields.entries()) {
+        assert.equal(field.left, fields[0].left);
+        if (i > 0) assert.ok(fields[i - 1].bottom <= field.top);
+      }
+    }
+    console.log(
+      "TASK-062 payroll grid " + width + " CSS px: " + JSON.stringify(fields),
+    );
     assert.equal(
       await page.evaluate(
         () =>

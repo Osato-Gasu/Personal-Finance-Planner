@@ -133,6 +133,22 @@ export function configuredStep(document: Document, key: NumericKey) {
   return effective(key, contextByDocument.get(document)).step;
 }
 
+export function formatHourlyStep(minutes: number) {
+  const remainder = minutes % 60;
+  const hours = String((minutes - remainder) / 60);
+  // Cancelling the factor of 3 in 60 leaves a terminating decimal.
+  if (remainder % 3 === 0)
+    return hours + String(remainder / 60).slice(1) + " 時間";
+  return (
+    "約" +
+    hours +
+    (remainder / 60).toFixed(4).slice(1) +
+    " 時間（" +
+    String(minutes) +
+    "分）"
+  );
+}
+
 export function onStepSettingsChanged(
   element: HTMLElement,
   update: () => void,
@@ -173,6 +189,7 @@ function editor(
   d: NumericDefinition,
   getUnit: () => string,
   common: boolean,
+  showHourlyStep = false,
 ) {
   const prefs = contextByDocument.get(document);
   const panel = document.createElement("details");
@@ -197,7 +214,7 @@ function editor(
     "step-" + encodeURIComponent(JSON.stringify([common, key, identity]));
   const caption = document.createElement("label");
   caption.htmlFor = input.id;
-  caption.textContent = label + "の刻み幅";
+  caption.textContent = label + "の刻み幅" + (showHourlyStep ? "（時間）" : "");
   const save = document.createElement("button");
   const reset = document.createElement("button");
   save.type = reset.type = "button";
@@ -241,10 +258,12 @@ function editor(
       : effective(key, prefs);
     info.textContent = [
       "実効刻み：" +
-        String(step / d.scale) +
-        " " +
-        getUnit() +
-        (d.scale === 60 ? "（" + String(step) + "分）" : "") +
+        (showHourlyStep
+          ? formatHourlyStep(step)
+          : String(step / d.scale) +
+            " " +
+            getUnit() +
+            (d.scale === 60 ? "（" + String(step) + "分）" : "")) +
         "（" +
         source +
         "）",
@@ -312,6 +331,7 @@ export function attachStepEditor(
   label: string,
   getUnit: () => string,
   unitSource?: HTMLElement,
+  showHourlyStep = false,
 ) {
   const panel = editor(
     document,
@@ -319,8 +339,9 @@ export function attachStepEditor(
     identity,
     label,
     numericFields[key],
-    getUnit,
+    showHourlyStep ? () => "時間" : getUnit,
     false,
+    showHourlyStep,
   );
   group.append(panel);
   unitSource?.addEventListener("change", () =>
