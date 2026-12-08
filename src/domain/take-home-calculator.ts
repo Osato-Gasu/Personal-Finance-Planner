@@ -1,3 +1,7 @@
+import {
+  needsSocialInsuranceRepair,
+  SOCIAL_INSURANCE_PAIR_ERROR,
+} from "./take-home-plan";
 import type { HouseholdMember } from "./state";
 import type {
   AppliedBonusBasis,
@@ -666,6 +670,8 @@ export function calculateTakeHome(
         assumptions: ["legacy-manual"],
       };
     }
+    if (needsSocialInsuranceRepair(plan))
+      return emptyResult(plan, "incomplete", SOCIAL_INSURANCE_PAIR_ERROR);
     let annualIdecoContributionYen = plan.deductions.annualIdecoContributionYen;
     if (plan.deductions.idecoContributionMode === "linked") {
       if (!linkedIdeco)

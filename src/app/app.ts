@@ -1,3 +1,5 @@
+import { createSocialInsuranceRepairForm } from "../modules/take-home/social-insurance-repair";
+import { needsSocialInsuranceRepair } from "../domain/take-home-plan";
 import "./numeric-fields.css";
 import { connectNumericSteps } from "./numeric-step-view";
 import {
@@ -208,6 +210,45 @@ export function startApp(
       const cancel = element(document, "button", "引き継ぎをキャンセル");
       const skip = element(document, "button", "旧データを使わずに始める");
       const status = element(document, "p");
+      const repairPanel = element(document, "section");
+      let repair:
+        ReturnType<typeof createSocialInsuranceRepairForm> | undefined;
+      const showRepair = (): void => {
+        repair = undefined;
+        repairPanel.replaceChildren();
+        confirm.disabled = false;
+        skip.disabled = false;
+        const offer = offers[Number(source.value)];
+        if (!offer) return;
+        try {
+          const saved = portable.inspectLegacyHandoffForRepair(offer);
+          if (!saved.takeHomePlans.some(needsSocialInsuranceRepair)) return;
+          repair = createSocialInsuranceRepairForm(
+            document,
+            saved.takeHomePlans,
+            (id) =>
+              saved.members.find((member) => member.id === id)?.displayName ??
+              id,
+          );
+          repair.form.addEventListener("submit", (event) => {
+            event.preventDefault();
+            confirm.click();
+          });
+          repairPanel.append(
+            element(
+              document,
+              "p",
+              "旧保存は変更していません。組合せを修復してからこの場所に引き継げます。",
+            ),
+            repair.form,
+          );
+          skip.disabled = true;
+        } catch {
+          // Other errors are handled by the existing strict handoff path.
+        }
+      };
+      source.addEventListener("change", showRepair);
+      showRepair();
       const report = (message: string, failure = false): void => {
         status.setAttribute("role", failure ? "alert" : "status");
         status.textContent = message;
@@ -215,13 +256,15 @@ export function startApp(
       confirm.addEventListener("click", () => {
         const offer = offers[Number(source.value)];
         if (!offer) return;
+        if (repair && !repair.form.reportValidity()) return;
+        const repairs = repair?.read();
         confirm.disabled =
           cancel.disabled =
           skip.disabled =
           source.disabled =
             true;
         report("退避JSONを検証して引き継いでいます。");
-        void portable.inherit(offer).then(
+        void portable.inherit(offer, repairs).then(
           () => mountReady(portable),
           (error: unknown) => {
             report(
@@ -237,7 +280,7 @@ export function startApp(
         report("引き継ぎをキャンセルしました。データは変更していません。"),
       );
       skip.addEventListener("click", () => mountReady(portable));
-      main.append(confirm, cancel, skip, status);
+      main.append(repairPanel, confirm, cancel, skip, status);
       shell.append(main);
       root.replaceChildren(shell);
       return;
@@ -280,6 +323,7 @@ function mountApplication(
     getNow,
     persistence.write,
     persistence instanceof PortablePersistence,
+    true,
   );
   const download =
     options.downloadBackup ?? browserDownload(browserWindow, document);
@@ -447,6 +491,8 @@ function mountApplication(
     createId: options.createId ?? defaultIdFactory(browserWindow),
     requestRender: () => render(currentRoute),
     getReferenceDate,
+    requiresLegacyTakeHomeRepair: () =>
+      repository.requiresLegacyTakeHomeRepair(),
   });
   const payrollRenderer = createPayrollRenderer({
     document,

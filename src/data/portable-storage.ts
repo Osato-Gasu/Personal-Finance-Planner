@@ -1,3 +1,4 @@
+import type { SocialInsurancePairRepair } from "../domain/take-home-plan";
 import {
   comparableJson,
   fileLocation,
@@ -754,7 +755,14 @@ export class PortablePersistence implements StorageLike {
       ? this.snapshot.receipt.backupJson
       : null;
   }
-  async inherit(offer: LegacySnapshot): Promise<void> {
+  inspectLegacyHandoffForRepair(offer: LegacySnapshot) {
+    return repository.inspectLegacyHandoffForRepair(offer.bytes);
+  }
+
+  async inherit(
+    offer: LegacySnapshot,
+    repairs?: readonly SocialInsurancePairRepair[],
+  ): Promise<void> {
     await this.#gate(async () => {
       this.snapshot = await ledgerTransaction(this.db, true, (root) => {
         this.#assertExpected(root);
@@ -767,7 +775,10 @@ export class PortablePersistence implements StorageLike {
           this.#difference(root)
         )
           throw new Error("旧データが変更されました。再読込してください。");
-        const backup = repository.normalizeLegacyHandoffJson(offer.bytes);
+        const backup = repository.normalizeLegacyHandoffJson(
+          offer.bytes,
+          repairs,
+        );
         const verified = repository.normalizeLegacyHandoffJson(
           new TextEncoder().encode(backup),
         );

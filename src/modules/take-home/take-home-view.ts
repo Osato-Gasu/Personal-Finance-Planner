@@ -1,3 +1,4 @@
+import { createSocialInsuranceRepairForm } from "./social-insurance-repair";
 import {
   numericControl,
   numericFields,
@@ -10,6 +11,7 @@ import {
 } from "../../domain/take-home-current-context";
 import { calculateTakeHomeFromState } from "../../domain/take-home-linked-calculator";
 import {
+  needsSocialInsuranceRepair,
   type CalculatedTakeHomePlan,
   type TakeHomeResult,
 } from "../../domain/take-home-plan";
@@ -28,6 +30,7 @@ interface Options {
   requestRender: () => void;
   announceNumeric: (message: string) => void;
   getReferenceDate: () => string;
+  requiresLegacyTakeHomeRepair?: () => boolean;
 }
 
 function node<K extends keyof HTMLElementTagNameMap>(
@@ -352,6 +355,46 @@ export function createTakeHomeRenderer(
     );
     intro.className = "take-home-intro";
     main.append(intro);
+    const repairPlans = state.takeHomePlans.filter(needsSocialInsuranceRepair);
+    const legacyRepair = options.requiresLegacyTakeHomeRepair?.() ?? false;
+    if (repairPlans.length) {
+      const section = node(document, "section");
+      section.className = "dashboard-card";
+      section.append(node(document, "h3", "社会保険の組合せの修復"));
+      if (legacyRepair)
+        section.append(
+          node(
+            document,
+            "p",
+            "旧保存は変更していません。全プランの組合せを選んで修復すると、現在の保存先へ移せます。",
+          ),
+        );
+      const memberName = (id: string) =>
+        state.members.find((candidate) => candidate.id === id)?.displayName ??
+        id;
+      for (const group of legacyRepair
+        ? [repairPlans]
+        : repairPlans.map((plan) => [plan])) {
+        const { form, read } = createSocialInsuranceRepairForm(
+          document,
+          group,
+          memberName,
+        );
+        const save = node(document, "button", "選択した組合せを保存して修復");
+        save.type = "submit";
+        form.append(save);
+        form.addEventListener("submit", (event) => {
+          event.preventDefault();
+          if (!form.reportValidity()) return;
+          dispatch({
+            type: "repair-take-home-social-insurance",
+            repairs: read(),
+          });
+        });
+        section.append(form);
+      }
+      main.append(section);
+    }
     const member = state.members.find(
       (item) => item.active && item.role === "self",
     );
@@ -660,6 +703,15 @@ export function createTakeHomeRenderer(
         );
         legacyDetails.append(disableLegacy);
         card.append(legacyDetails);
+        continue;
+      }
+      if (needsSocialInsuranceRepair(plan)) {
+        output.append(
+          resultTable(
+            document,
+            calculateTakeHomeFromState(state, plan, member, referenceDate),
+          ),
+        );
         continue;
       }
       if ("message" in context) {
@@ -1365,6 +1417,13 @@ export function createTakeHomeRenderer(
           "li",
           `${plan.mode === "legacy-manual" ? "移行済み手入力" : "計算プラン"} / 対象年 ${plan.targetYear === null ? "未設定" : String(plan.targetYear)} / ${plan.active ? "有効" : "無効"}（保持中） `,
         );
+        if (needsSocialInsuranceRepair(plan)) {
+          item.append(
+            node(document, "span", "要修復（このプランの手取りは未計算）"),
+          );
+          list.append(item);
+          continue;
+        }
         const toggle = node(
           document,
           "button",
