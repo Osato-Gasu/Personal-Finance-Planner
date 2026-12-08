@@ -3,7 +3,7 @@ schema: 1
 id: TASK-064
 title: "負の法定控除後手取りを連携しない"
 kind: fix
-status: DRAFT
+status: READY
 mode: strict
 risk: high
 owner:
@@ -12,7 +12,7 @@ touches_paths: ["src/domain/take-home-calculator.ts","src/domain/take-home-curre
 verification: NOT_RUN
 runtime: NOT_RUN
 ci: NOT_REQUESTED
-next_action: "設計レビュー待ち、実装GOなし"
+next_action: "設計確定。運航が着手条件と本人の実装GOを照合（未着手）"
 shared:
 ---
 

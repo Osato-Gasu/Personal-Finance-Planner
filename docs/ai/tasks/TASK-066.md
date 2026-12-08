@@ -3,7 +3,7 @@ schema: 1
 id: TASK-066
 title: "標準JSONを保存・書き出し・復元で同じ容量境界にする"
 kind: fix
-status: DRAFT
+status: READY
 mode: strict
 risk: high
 owner:
@@ -12,7 +12,7 @@ touches_paths: ["src/data/storage-repository.ts","src/data/portable-storage.ts",
 verification: NOT_RUN
 runtime: NOT_RUN
 ci: NOT_REQUESTED
-next_action: "設計レビュー待ち、実装GOなし"
+next_action: "設計確定。運航が着手条件と本人の実装GOを照合（未着手）"
 shared:
 ---
 

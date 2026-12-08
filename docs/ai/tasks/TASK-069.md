@@ -3,7 +3,7 @@ schema: 1
 id: TASK-069
 title: "家計按分の整数円境界を正確にする"
 kind: fix
-status: DRAFT
+status: READY
 mode: strict
 risk: high
 owner:
@@ -12,7 +12,7 @@ touches_paths: ["src/domain/checked-arithmetic.ts","src/domain/budget.ts","tests
 verification: NOT_RUN
 runtime: NOT_RUN
 ci: NOT_REQUESTED
-next_action: "設計レビュー待ち、実装GOなし"
+next_action: "設計確定。運航が着手条件と本人の実装GOを照合（未着手）"
 shared:
 ---
 

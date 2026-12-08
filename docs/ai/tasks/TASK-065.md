@@ -3,7 +3,7 @@ schema: 1
 id: TASK-065
 title: "移行保存に失敗しても検証済み旧保存を読めるようにする"
 kind: fix
-status: DRAFT
+status: READY
 mode: strict
 risk: high
 owner:
@@ -12,7 +12,7 @@ touches_paths: ["src/data/storage-repository.ts","tests/migration-repository.tes
 verification: NOT_RUN
 runtime: NOT_RUN
 ci: NOT_REQUESTED
-next_action: "設計レビュー待ち、実装GOなし"
+next_action: "設計確定。運航が着手条件と本人の実装GOを照合（未着手）"
 shared:
 ---
 

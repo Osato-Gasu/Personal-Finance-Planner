@@ -3,7 +3,7 @@ schema: 1
 id: TASK-070
 title: "旧形式の入力検証と読込処理を安定させる"
 kind: fix
-status: DRAFT
+status: READY
 mode: strict
 risk: high
 owner:
@@ -12,7 +12,7 @@ touches_paths: ["src/domain/state.ts","src/domain/migration.ts","src/data/storag
 verification: NOT_RUN
 runtime: NOT_RUN
 ci: NOT_REQUESTED
-next_action: "設計レビュー待ち、実装GOなし"
+next_action: "設計確定。運航が着手条件と本人の実装GOを照合（未着手）"
 shared:
 ---
 
