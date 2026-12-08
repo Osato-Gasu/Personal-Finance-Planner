@@ -569,4 +569,20 @@ describe("exact integer-yen share allocation boundaries (TASK-069)", () => {
     expect(catA.householdSharePercent).toBeCloseTo(50.019, 2);
     expect(catB.householdSharePercent).toBeCloseTo(49.981, 2);
   });
+
+  it("matches single-item monthlyExpenseYen rounding with aggregate summary at 7.5 yen (18 yen x 5 / year)", () => {
+    const item = expense({
+      id: "annual-18x5",
+      amountYen: 18,
+      cycleValue: 1,
+      cycleUnit: "year",
+      occurrencesPerCycle: 5,
+    });
+    expect(monthlyExpenseYen(item)).toBe(7.5);
+    expect(Math.round(monthlyExpenseYen(item))).toBe(8);
+    const state = stateWith([item]);
+    const summary = calculateBudgetSummary(state);
+    expect(summary.householdExpenseYen).toBe(8);
+    expect(summary.categories[0]?.householdExpenseYen).toBe(8);
+  });
 });

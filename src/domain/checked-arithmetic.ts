@@ -1,4 +1,4 @@
-import type { CycleUnit, ExpenseItem } from "./state";
+import type { ExpenseItem } from "./state";
 
 export const AVERAGE_YEAR_DAYS = 365.2425;
 
@@ -229,33 +229,9 @@ export function monthlyExpenseRational(
 }
 
 export function monthlyExpenseYen(item: Readonly<ExpenseItem>): number {
-  if (
-    !Number.isSafeInteger(item.amountYen) ||
-    item.amountYen < 0 ||
-    !Number.isSafeInteger(item.cycleValue) ||
-    item.cycleValue < 1 ||
-    !Number.isSafeInteger(item.occurrencesPerCycle) ||
-    item.occurrencesPerCycle < 1 ||
-    !["day", "week", "month", "year"].includes(item.cycleUnit)
-  ) {
-    throw new CalculationRangeError("monthly expense input");
-  }
-  const monthlyPeriods: Record<CycleUnit, number> = {
-    day: AVERAGE_YEAR_DAYS / 12 / item.cycleValue,
-    week: AVERAGE_YEAR_DAYS / 84 / item.cycleValue,
-    month: 1 / item.cycleValue,
-    year: 1 / 12 / item.cycleValue,
-  };
-  const multiplier = item.occurrencesPerCycle * monthlyPeriods[item.cycleUnit];
-  if (
-    !Number.isFinite(multiplier) ||
-    (item.amountYen !== 0 &&
-      multiplier > Number.MAX_SAFE_INTEGER / item.amountYen)
-  ) {
-    throw new CalculationRangeError("monthly expense");
-  }
+  const rational = monthlyExpenseRational(item);
   return checkedNonNegativeAmount(
-    item.amountYen * multiplier,
+    Number(rational.num) / Number(rational.den),
     "monthly expense",
   );
 }
