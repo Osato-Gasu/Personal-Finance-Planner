@@ -171,6 +171,58 @@ describe("TASK-019 current Take-home domain", () => {
     expect(JSON.stringify(disabled)).toBe(disabledBefore);
   });
 
+  it.each([false, true])(
+    "keeps disabled and active current-year plan resolution order-independent (reversed: %s)",
+    (reverse) => {
+      const state = stateWithPayroll();
+      const referenceDate = "2026-08-25";
+      const preview = resolveCurrentTakeHomeContext(state, referenceDate);
+      if (preview.status !== "transient-preview")
+        throw new Error("fixture preview is unavailable");
+      const a = { ...preview.plan, id: "disabled-a", active: false };
+      const b = { ...preview.plan, id: "disabled-b", active: false };
+      const others = [
+        { ...a, id: "old", targetYear: 2025, active: true },
+        { ...a, id: "partner", memberId: "member-partner", active: true },
+      ];
+      state.takeHomePlans = [a, ...others];
+      expect(resolveCurrentTakeHomeContext(state, referenceDate)).toMatchObject(
+        {
+          status: "disabled",
+          plan: { id: a.id },
+        },
+      );
+
+      state.takeHomePlans = [...(reverse ? [b, a] : [a, b]), ...others];
+      const before = JSON.stringify(state);
+      expect(resolveCurrentTakeHomeContext(state, referenceDate)).toMatchObject(
+        {
+          status: "disabled",
+          plan: null,
+          result: null,
+          message: expect.stringContaining("無効な手取り計算プランが複数"),
+        },
+      );
+      expect(JSON.stringify(state)).toBe(before);
+
+      a.active = true;
+      expect(resolveCurrentTakeHomeContext(state, referenceDate)).toMatchObject(
+        {
+          status: "persisted",
+          plan: { id: a.id },
+        },
+      );
+      b.active = true;
+      expect(resolveCurrentTakeHomeContext(state, referenceDate)).toMatchObject(
+        {
+          status: "integrity-error",
+          plan: null,
+          result: null,
+        },
+      );
+    },
+  );
+
   it("keeps preview employment and residence fallbacks transient and visible", () => {
     const state = stateWithPayroll();
     const resolution = resolveCurrentTakeHomeContext(state, "2026-08-25");
