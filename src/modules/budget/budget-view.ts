@@ -1,9 +1,9 @@
 import { numericField, type NumericKey } from "../../app/numeric-input";
 import type { Store } from "../../app/store";
 import {
+  compareMonthlyExpense,
   formatFrequency,
   monthlyExpenseRoundedYenOrNull,
-  monthlyExpenseYenOrNull,
   tryCalculateBudgetSummary,
 } from "../../domain/budget";
 import { resolveIncomeTarget } from "../../domain/linked-value";
@@ -949,11 +949,7 @@ export function createBudgetRenderer(options: {
     });
     items = [...items].sort((left, right) => {
       if (ui.sort === "monthly") {
-        const leftMonthly = monthlyExpenseYenOrNull(left);
-        const rightMonthly = monthlyExpenseYenOrNull(right);
-        if (leftMonthly === null) return rightMonthly === null ? 0 : 1;
-        if (rightMonthly === null) return -1;
-        return leftMonthly - rightMonthly;
+        return compareMonthlyExpense(left, right);
       }
       if (ui.sort === "category")
         return (categories.get(left.categoryId)?.name ?? "").localeCompare(

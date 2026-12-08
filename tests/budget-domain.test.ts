@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   calculateBudgetSummary,
+  compareMonthlyExpense,
   effectiveSelfShareBasisPoints,
   monthlyExpenseRoundedYenOrNull,
   monthlyExpenseYen,
@@ -618,5 +619,26 @@ describe("exact integer-yen share allocation boundaries (TASK-069)", () => {
     expect(monthlyExpenseRoundedYenOrNull(item)).toBe(Number.MAX_SAFE_INTEGER);
     const summary = calculateBudgetSummary(state);
     expect(summary.householdExpenseYen).toBe(Number.MAX_SAFE_INTEGER);
+  });
+
+  it("sorts monthly expenses by exact unrounded rational values near MAX_SAFE_INTEGER", () => {
+    const itemA = expense({
+      id: "A",
+      amountYen: 7_505_999_378_950_686,
+      cycleValue: 5,
+      cycleUnit: "month",
+      occurrencesPerCycle: 3,
+    });
+    const itemB = expense({
+      id: "B",
+      amountYen: 4_503_599_627_370_411,
+      cycleValue: 1,
+      cycleUnit: "month",
+      occurrencesPerCycle: 1,
+    });
+    expect(monthlyExpenseRoundedYenOrNull(itemA)).toBe(4_503_599_627_370_412);
+    expect(monthlyExpenseRoundedYenOrNull(itemB)).toBe(4_503_599_627_370_411);
+    const sorted = [itemA, itemB].sort(compareMonthlyExpense);
+    expect(sorted.map((item) => item.id)).toEqual(["B", "A"]);
   });
 });

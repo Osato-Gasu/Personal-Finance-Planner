@@ -248,6 +248,32 @@ export function monthlyExpenseYenOrNull(
   }
 }
 
+export function monthlyExpenseRationalOrNull(
+  item: Readonly<ExpenseItem>,
+): RationalAmount | null {
+  try {
+    return monthlyExpenseRational(item);
+  } catch (error) {
+    if (error instanceof CalculationRangeError) return null;
+    throw error;
+  }
+}
+
+export function compareMonthlyExpense(
+  left: Readonly<ExpenseItem>,
+  right: Readonly<ExpenseItem>,
+): number {
+  const leftMonthly = monthlyExpenseRationalOrNull(left);
+  const rightMonthly = monthlyExpenseRationalOrNull(right);
+  if (leftMonthly === null) return rightMonthly === null ? 0 : 1;
+  if (rightMonthly === null) return -1;
+  const lhs = leftMonthly.num * rightMonthly.den;
+  const rhs = rightMonthly.num * leftMonthly.den;
+  if (lhs < rhs) return -1;
+  if (lhs > rhs) return 1;
+  return 0;
+}
+
 export function monthlyExpenseRoundedYenOrNull(
   item: Readonly<ExpenseItem>,
 ): number | null {
