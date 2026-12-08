@@ -3,16 +3,16 @@ schema: 1
 id: TASK-066
 title: "標準JSONを保存・書き出し・復元で同じ容量境界にする"
 kind: fix
-status: IN_REVIEW
+status: VERIFIED_UNPUSHED
 mode: strict
 risk: high
 owner: Gemini 4 Neon (Low)
 branch: work/TASK-066
-touches_paths: ["src/data/storage-repository.ts","src/data/portable-storage.ts","src/modules/settings/settings-view.ts","tests/storage-repository.test.ts","tests/backup.test.ts","tests/portable-storage.test.ts","Personal-Finance-Planner.html","docs/ai/tasks/TASK-066.md"]
+touches_paths: ["src/data/storage-repository.ts","src/data/file-storage.ts","src/data/portable-storage.ts","src/modules/settings/settings-view.ts","tests/storage-repository.test.ts","tests/backup.test.ts","tests/file-storage.test.ts","tests/portable-storage.test.ts","tools/test-portable-build.mjs","Personal-Finance-Planner.html","docs/ai/tasks/TASK-066.md"]
 verification: PASS
-runtime: NOT_RUN
+runtime: PASS
 ci: NOT_REQUESTED
-next_action: "独立実装レビュー（Astra/Medium）および Windows Edge ポータブル確認を実施中"
+next_action: "ノートPC側の未push確認完了。自宅PC側の開発版（未push）確認が揃った後に push、main 統合は本人の別途許可待ち"
 shared:
 ---
 
@@ -48,4 +48,4 @@ shared:
 - 候補履歴（DEV-03／DEV-05）：
   - 候補1 `99b5f6261513c1e76311a1a58fdcf827daf1e7a3`｜担当：Gemini 4 Neon (Low)｜独立レビュー R1（Astra/Medium）：FAIL（必須3件：既存引き継ぎ記録の `validatedReceipt` 失敗、旧スキーマ超過データの `load()` 書き戻し失敗、境界ちょうど初回 `saveBackup()` の履歴保存失敗）｜次：担当セッション自力修正（1/1回）
   - 候補2 `1aab59b315c01ce7d1f0c6a4d436257087eb2b29`｜担当：Gemini 4 Neon (Low)｜独立レビュー R2（Astra/Medium）：FAIL（必須1件：未引き継ぎの旧共有データの初回引き継ぎ `inherit()` が整形後超過で失敗）｜次：支援1枠目（Codex GPT-6.2 Sol／High）
-  - 候補3（本コミット）｜担当：支援1枠目（Codex GPT-6.2 Sol／High）修正案を初回実装担当（Gemini 4 Neon (Low)）が取り込み・検証｜`StorageRepository.normalizeLegacyHandoffJson()` を追加し、`FileStorage.inherit()`・`PortablePersistence.inherit()` で入力と compact 退避JSONの実バイト検査・内容照合を維持、標準の保存・書出し・明示復元は整形後上限を維持。`tests/file-storage.test.ts`・`tools/test-portable-build.mjs` に回帰試験追加、全自動検証 PASS（36 files / 742 tests、`verify:launcher` 416,032 bytes）｜残り自力修正枠：0/1、残り支援枠：4/5｜次：独立実装再レビュー R3（Astra/Medium）および Windows Edge ポータブル確認
+  - 候補3 `4de226d032b1abd40da42da05daee01fb38cd61e`｜担当：支援1枠目（Codex GPT-6.2 Sol／High）修正案を初回実装担当（Gemini 4 Neon (Low)）が取り込み・検証｜独立レビュー R3（Astra/Medium）：**PASS**（必須0件・任意0件）、全自動検証 PASS（36 files / 742 tests、`verify:launcher` 416,032 bytes）、Windows 標準 Edge 158.0.4370.45 隔離プロファイル `npm run test:portable`：**PASS**（`runtimeRequests=0, consoleErrors=0, pageErrors=0`）｜残り自力修正枠：0/1、残り支援枠：4/5｜次：自宅PC側の未push確認待ち（両機揃うまで未push、main統合は本人別途許可待ち）
