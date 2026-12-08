@@ -285,10 +285,11 @@ function overviewForMember(
         : calculateTakeHomeFromState(state, plan, member, referenceDate);
     takeHomeStatus = result.status;
     grossMonthlyYen =
-      result.annualGrossYen === null
-        ? null
-        : Math.floor(result.annualGrossYen / 12);
-    takeHomeMonthlyYen = result.averageMonthlyTakeHomeYen;
+      result.status === "complete" && result.annualGrossYen !== null
+        ? Math.floor(result.annualGrossYen / 12)
+        : null;
+    takeHomeMonthlyYen =
+      result.status === "complete" ? result.averageMonthlyTakeHomeYen : null;
     rules.push(...result.appliedRules.map(appliedRule));
     result.warnings.forEach((message) =>
       warnings.push(

@@ -17,7 +17,7 @@ profiles: {"saving": {"roles": {}, "loop_on": ""}, "normal": {"roles": {}, "loop
 
 ## 新規開発（ai-dev-workflow）
 
-この節の Main 統合後、固定された適用経路がない新規開発には、[入口](../../AGENTS.md) が同一 SHA で確認した共通 AGENTS.md・RULES.md を直接適用する。委任／単独・役割・調査・修正枠・独立レビュー・終了報告（DEV-05）・予約の適用対象（DEV-06）は共通規定を正本とし、ここに複製しない。
+この節の Main 統合後、固定された適用経路がない新規開発には共通規定を直接適用する。共通規定の参照には固定版を置かない（本人決定 2026-12-08）。開始・再開・引継ぎの都度、GitHub `Osato-Gasu/ai-dev-workflow` のリモート `main` の現在のコミット SHA を確定し、その同じ SHA でルートの `AGENTS.md` と `RULES.md` を読む（[入口](../../AGENTS.md) の「共通規定の読取」と同じ手順）。読み取った SHA とファイル名は作業記録に残す。すでに適用版を記録した作業では最新の読取と適用版を区別し、記録済みの版・条件を新しい版の内容で上書きしない。委任／単独・役割・調査・修正枠・独立レビュー・終了報告（DEV-05）・予約の適用対象（DEV-06）は共通規定を正本とし、ここに複製しない。
 
 このProjectの TASK 形式、必須の `merge_check`、`risk_paths` と `strict_when`、Windows の `file://` 実機条件、本人操作・試用の区分、公開禁止、CI の記録と実行条件、製品不変条件は維持する。新方式で旧 Shared の `task start`・完了補助・自動claimは使わない。担当・再開用セッションIDは認められた手配経路で管理し、公開記録に識別情報を載せない。経路や許可が未確認なら影響する操作だけ止め、別環境や別手順へ自動で切り替えない。
 
@@ -29,7 +29,7 @@ profiles: {"saving": {"roles": {}, "loop_on": ""}, "normal": {"roles": {}, "loop
 
 **当時の適用範囲。** TASK-023の移行後、この新しい共通規定への切替前に旧ローカルCodex経路で固定・着手・記録した作業に適用する。既存の別経路や合意済みflow・例外には遡及しない。
 
-**参照版。** 共通規定は `Osato-Gasu/ai-dev-workflow` の同一コミット `02ea87a2ebfe6aab812b0ed8c5593dcca4e7af5f` にある [AGENTS.md](https://github.com/Osato-Gasu/ai-dev-workflow/blob/02ea87a2ebfe6aab812b0ed8c5593dcca4e7af5f/AGENTS.md) と [RULES.md](https://github.com/Osato-Gasu/ai-dev-workflow/blob/02ea87a2ebfe6aab812b0ed8c5593dcca4e7af5f/RULES.md) を参照し、複製しない。ローカルCodexにこの共通規定を直接適用せず、DEV-06の予約も対象外。Codexの役割・工程はこの節、個別の受入条件は対象TASKが正本。参照先のMainが進んでも、調査だけで適用版を差し替えない。
+**参照版。** 共通規定の固定参照（旧版 `02ea87a2ebfe6aab812b0ed8c5593dcca4e7af5f` の指定）は本人決定（2026-12-08）で廃止し、[新規開発（ai-dev-workflow）](#新規開発ai-dev-workflow) と同じ動的参照に従う。着手・再開・引継ぎの都度、`Osato-Gasu/ai-dev-workflow` のリモート `main` の現在のコミット SHA を確定し、その同じ SHA でルートの `AGENTS.md` と `RULES.md` を読み、複製しない。この切替の前に適用版を記録した作業では、その記録済みの版・条件を正本とし、この変更で遡って変えない。ローカルCodexにこの共通規定を直接適用せず、DEV-06の予約も対象外。Codexの役割・工程はこの節、個別の受入条件は対象TASKが正本。
 
 ### 担当と許可
 
@@ -100,6 +100,7 @@ profiles: {"saving": {"roles": {}, "loop_on": ""}, "normal": {"roles": {}, "loop
 5. 2026-11-29: TASK-021をユーザー指示でWindowsローカル（Claudeセッション）が単独実施し、cloud欄のコマンド群と `shared.ps1 check` をローカルで実測した（結果表・警告一覧は `docs/ai/reports/TASK-021/CLOUD_SETUP.md`）。`verify:launcher` は `tools/sync-root-launcher.mjs --check` の読み取り専用バイト比較でブラウザ不要、ローカルではPASS・root HTML不変だった。ただし **Cloud側の実測（許可ホスト・pwsh導入・Node版・浅いcloneでのcheck・cloud欄の全コマンド）は依然未実施** で、上の「ローカルでの検査結果をCloudの結果にはしない」は有効のまま。Cloud環境固有の確認は、ユーザー決定（2026-11-29）によりTASK-021の対象外とした。実際にその環境を使う作業が生じた時点で、その環境上の新規の確認として CLOUD_SETUP.md を参照する。
 
 ## 決定（日付つき）
+- 2026-12-08（本人決定 11:06 JST）: PROJECT.md の共通規定の固定参照版の指定（旧版 `02ea87a2ebfe6aab812b0ed8c5593dcca4e7af5f`）をやめ、工程管理・FF14・7dtdwiki・7dtdmods と同じ動的参照へ変えた。着手・再開・引継ぎの都度、`Osato-Gasu/ai-dev-workflow` のリモート `main` の現在のコミット SHA を確定し、その同じ SHA でルートの `AGENTS.md` と `RULES.md` を読む。同日 11:05 JST の本人指示（固定参照版をその時点の現行版へ更新）は、この決定で動的参照への変更に置き換えた。この変更は今後の新規作業に適用する参照方式の変更で、開始済み TASK（TASK-062 を含む）の適用版・候補・確認作業は遡って変えず、製品コードには触れない。記録時に共通 `79e2878ca74b3a555bcfcf2167eba7cee79b6b03` の `AGENTS.md`・`RULES.md` と Project Main `3d3092dee295436e0caa8bb39b414cf441fc1a1f` の `AGENTS.md`・`docs/ai/PROJECT.md`・`docs/ai/BACKLOG.md` を照合した。
 - 2026-11-29: TASK-021を、ユーザー指示（「そのままローカルでMain統合まで」）によりローカルのClaudeセッションが単独で実施しMain統合まで行った。規定のCodex Cloudはその実行から確認できず、Cloud実測（許可ホスト・pwsh導入・Node版・cloud欄全コマンドのCloud側実測）は未実施のまま残す。Sharedのclaimは作らない（Cloudのclaim条件が未成立のため）。作業枝は `local/TASK-021`（基準 1597b529）。残工程（Cloud環境固有の確認）は、同日のユーザー決定により本TASKの対象外とし、Codex Cloudを次の担当として指定しない。TASKはローカル実測の範囲で完了（`status: DONE`）。実際にそのCloud環境を使う作業が生じた時点で、その環境上の新規の確認として行う。
 - 2026-11-29: TASK-023で新規経路をローカルCodexへ分離。以下の従来の決定は既存経路・履歴として維持し、新規経路の担当・環境・許可には使わない。
 - 2026-11-29: CIの起動条件を `workflow_dispatch` のみにし（`push`／`pull_request` を外した）、生成物の一覧 `docs/ai/TASKS.html` を、その生成器・試験・CI step・検査・adapter項目とともに削除した（TASK-022）。
