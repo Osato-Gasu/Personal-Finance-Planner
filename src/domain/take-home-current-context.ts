@@ -772,12 +772,32 @@ export function calculateIdecoTaxBenefitComparison(
       "連携手取り計算プランを解決できないため、税負担軽減額は未算出です。",
     ]);
   }
-  const takeHomeResult = calculateTakeHomeFromState(
+  const hasManualResidentTax =
+    linkedTakeHome.residentTax.mode === "manual-annual" &&
+    (linkedTakeHome.residentTax.annualResidentTaxYen !== null ||
+      linkedTakeHome.residentTax.zeroYenConfirmed);
+  let takeHomeResult = calculateTakeHomeFromState(
     state,
     linkedTakeHome,
     member,
     referenceDate,
   );
+  if (!hasManualResidentTax && takeHomeResult.status === "incomplete") {
+    const zeroResidentPlan = structuredClone(linkedTakeHome);
+    zeroResidentPlan.residentTax = {
+      ...zeroResidentPlan.residentTax,
+      mode: "manual-annual",
+      assessmentYear: taxYear,
+      annualResidentTaxYen: 0,
+      zeroYenConfirmed: true,
+    };
+    takeHomeResult = calculateTakeHomeFromState(
+      state,
+      zeroResidentPlan,
+      member,
+      referenceDate,
+    );
+  }
   if (
     takeHomeResult.status !== "complete" ||
     takeHomeResult.incomeTaxBenefitFromIdecoYen === null ||

@@ -172,9 +172,13 @@ function resultView(
   return section;
 }
 
+export interface IdecoRenderOptions {
+  resetTransientState?: boolean;
+}
+
 export function createIdecoRenderer(
   options: Options,
-): (main: HTMLElement) => void {
+): (main: HTMLElement, renderOptions?: IdecoRenderOptions) => void {
   const { document, store } = options;
   let selectedMemberId: string | null = null;
   let lastError: string | null = null;
@@ -301,7 +305,10 @@ export function createIdecoRenderer(
       });
     });
 
-  return (main: HTMLElement): void => {
+  return (main: HTMLElement, renderOptions?: IdecoRenderOptions): void => {
+    if (renderOptions?.resetTransientState) {
+      residentTaxEstimateOptInKey = null;
+    }
     const state = store.getState();
     const container = node(document, "section");
     container.className = "ideco-section";
@@ -345,12 +352,26 @@ export function createIdecoRenderer(
 
     const member = state.members.find((item) => item.id === selectedMemberId);
     if (!member) {
+      residentTaxEstimateOptInKey = null;
       main.append(container);
       return;
     }
     const plans = state.idecoPlans.filter(
       (plan) => plan.memberId === member.id,
     );
+    const referenceDateForContext = options.getReferenceDate();
+    const taxYearForContext = Number(referenceDateForContext.slice(0, 4));
+    const currentKeys = new Set(
+      plans.map(
+        (plan) => `${member.id}:${plan.id}:${String(taxYearForContext)}`,
+      ),
+    );
+    if (
+      residentTaxEstimateOptInKey !== null &&
+      !currentKeys.has(residentTaxEstimateOptInKey)
+    ) {
+      residentTaxEstimateOptInKey = null;
+    }
     if (plans.length === 0 || !plans.some((plan) => plan.active)) {
       const create = node(document, "button", "iDeCo計画を作成");
       create.type = "button";

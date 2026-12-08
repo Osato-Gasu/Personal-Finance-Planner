@@ -260,6 +260,50 @@ describe("TASK-067 (#5): iDeCo tax benefit comparison and opt-in resident tax es
     expect(afterOptInDifferentManual.residentTaxBenefitYen).toBe(
       afterOptIn.residentTaxBenefitYen,
     );
+
+    const unenteredResident = buildLinkedFixture({
+      manualResidentTaxYen: null,
+      otherStatutoryDeductionYen: 50_000,
+    });
+    const regularTakeHome = calculateTakeHomeFromState(
+      unenteredResident.state,
+      required(
+        unenteredResident.state.takeHomePlans[0],
+        "unentered take-home plan",
+      ),
+      unenteredResident.member,
+      "2026-06-01",
+    );
+    expect(regularTakeHome.status).toBe("incomplete");
+
+    const unenteredBefore = calculateIdecoTaxBenefitComparison(
+      unenteredResident.state,
+      unenteredResident.idecoPlan,
+      unenteredResident.member,
+      "2026-06-01",
+      { includeResidentTaxEstimate: false },
+    );
+    expect(unenteredBefore.incomeTaxBenefitYen).toBe(
+      beforeOptIn.incomeTaxBenefitYen,
+    );
+    expect(unenteredBefore.residentTaxBenefitYen).toBeNull();
+    expect(unenteredBefore.totalTaxBenefitYen).toBeNull();
+
+    const unenteredAfter = calculateIdecoTaxBenefitComparison(
+      unenteredResident.state,
+      unenteredResident.idecoPlan,
+      unenteredResident.member,
+      "2026-06-01",
+      { includeResidentTaxEstimate: true },
+    );
+    expect(unenteredAfter.incomeTaxBenefitYen).toBe(
+      afterOptIn.incomeTaxBenefitYen,
+    );
+    expect(unenteredAfter.residentTaxBenefitYen).toBe(22_000);
+    expect(unenteredAfter.totalTaxBenefitYen).toBe(
+      required(unenteredAfter.incomeTaxBenefitYen, "unentered incomeTax") +
+        22_000,
+    );
   });
 
   it("returns uncomputed with reasons for unsupported year, missing snapshot, ambiguous linkage, and TASK-064 incomplete take-home", () => {
@@ -413,7 +457,7 @@ describe("TASK-067 (#5): iDeCo tax benefit comparison and opt-in resident tax es
       const main = makeEl("main");
       let currentRefDate = "2026-06-01";
       let idSeq = 1;
-      let renderer = createIdecoRenderer({
+      const renderer = createIdecoRenderer({
         document: fakeDoc,
         store,
         createId: () => `id-${String(idSeq++)}`,
@@ -470,7 +514,7 @@ describe("TASK-067 (#5): iDeCo tax benefit comparison and opt-in resident tax es
       toggle.dispatchChange();
       expect(readDl().get("住民税軽減額")).toBe("未計算");
 
-      // Re-check, then change taxYear -> resets
+      // Re-check, then change taxYear 2026 -> 2027 -> 2026 on same renderer -> stays unchecked
       toggle = findByTestId(main, "ideco-resident-tax-estimate-toggle");
       toggle.checked = true;
       toggle.dispatchChange();
@@ -482,20 +526,34 @@ describe("TASK-067 (#5): iDeCo tax benefit comparison and opt-in resident tax es
       expect(toggle.checked).toBe(false);
       expect(readDl().get("住民税軽減額")).toBe("未計算");
 
-      // Reopen view -> resets
       currentRefDate = "2026-06-01";
-      renderer = createIdecoRenderer({
-        document: fakeDoc,
-        store,
-        createId: () => `id-${String(idSeq++)}`,
-        requestRender: () => {
-          main.replaceChildren();
-          renderer(main as unknown as HTMLElement);
-        },
-        announceNumeric: () => {},
-        getReferenceDate: () => currentRefDate,
-      });
       render();
+      toggle = findByTestId(main, "ideco-resident-tax-estimate-toggle");
+      expect(toggle.checked).toBe(false);
+      expect(readDl().get("住民税軽減額")).toBe("未計算");
+
+      // Re-check, then switch member self -> partner -> self on same renderer -> stays unchecked
+      toggle.checked = true;
+      toggle.dispatchChange();
+      expect(readDl().get("住民税軽減額")).toBe("22,000円");
+      const memberSelect = findByTestId(main, "ideco-member-select");
+      const partner = required(store.getState().members[1], "partner member");
+      const selfMember = required(store.getState().members[0], "self member");
+      memberSelect.value = partner.id;
+      memberSelect.dispatchChange();
+      const memberSelectAfter = findByTestId(main, "ideco-member-select");
+      memberSelectAfter.value = selfMember.id;
+      memberSelectAfter.dispatchChange();
+      toggle = findByTestId(main, "ideco-resident-tax-estimate-toggle");
+      expect(toggle.checked).toBe(false);
+      expect(readDl().get("住民税軽減額")).toBe("未計算");
+
+      // Re-check, then simulate route leave & re-entry on same renderer -> stays unchecked
+      toggle.checked = true;
+      toggle.dispatchChange();
+      expect(readDl().get("住民税軽減額")).toBe("22,000円");
+      main.replaceChildren();
+      renderer(main as unknown as HTMLElement, { resetTransientState: true });
       toggle = findByTestId(main, "ideco-resident-tax-estimate-toggle");
       expect(toggle.checked).toBe(false);
       expect(readDl().get("住民税軽減額")).toBe("未計算");

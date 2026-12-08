@@ -10,7 +10,7 @@ import {
 } from "../../domain/nisa";
 import { selectInvestmentFundingContext } from "../../domain/investment-funding";
 import { nisaRuleSources } from "../../rules/jp/nisa/rules-2024";
-import { createIdecoRenderer } from "./ideco-view";
+import { createIdecoRenderer, type IdecoRenderOptions } from "./ideco-view";
 
 interface Options {
   browserWindow: Window;
@@ -144,7 +144,7 @@ function resultView(
 
 export function createInvestmentsRenderer(
   options: Options,
-): (main: HTMLElement) => void {
+): (main: HTMLElement, renderOptions?: IdecoRenderOptions) => void {
   const { document, store } = options;
   let lastError: string | null = null;
   let selectedMemberId: string | null = null;
@@ -283,7 +283,7 @@ export function createInvestmentsRenderer(
       });
     });
 
-  return (main: HTMLElement): void => {
+  return (main: HTMLElement, renderOptions?: IdecoRenderOptions): void => {
     const state = store.getState();
     if (lastError) {
       const alert = node(document, "p", `保存できませんでした: ${lastError}`);
@@ -812,6 +812,6 @@ export function createInvestmentsRenderer(
       official.append(paragraph);
     }
     main.append(official);
-    idecoRenderer(main);
+    idecoRenderer(main, renderOptions);
   };
 }
