@@ -20,6 +20,7 @@ import {
   DEFAULT_TAKE_HOME_SUPPORTED_YEAR,
   isTakeHomeSupportedYear,
 } from "../../domain/take-home-support";
+import { fuelMissingGuidance } from "./fuel-guidance";
 
 interface Options {
   document: Document;
@@ -832,6 +833,17 @@ export function createPayrollRenderer(
           }),
         );
         output.append(grid);
+        const fuelMissing = practical.fuelEstimateMissingFields ?? [];
+        if (fuelMissing.length > 0) {
+          const guidance = node(
+            document,
+            "p",
+            fuelMissingGuidance(fuelMissing),
+          );
+          guidance.setAttribute("role", "status");
+          guidance.dataset.testid = "payroll-fuel-missing";
+          output.append(guidance);
+        }
         const note = node(
           document,
           "p",

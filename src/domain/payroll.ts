@@ -57,6 +57,15 @@ export interface PayrollResult {
   annualGrossYen: number;
 }
 
+export const COMMUTING_FUEL_FIELDS = [
+  "averageWorkdaysPerMonthTenths",
+  "roundTripDistanceKmTenths",
+  "fuelEfficiencyKmPerLiterTenths",
+  "gasolinePriceYenPerLiter",
+] as const;
+
+export type CommutingFuelMissingField = (typeof COMMUTING_FUEL_FIELDS)[number];
+
 export interface PayrollPracticalResult {
   monthlyIncomeYen: number;
   estimatedGasolineYen: number | null;
@@ -64,6 +73,8 @@ export interface PayrollPracticalResult {
   practicalMonthlyIncomeYen: number | null;
   annualBonusYen: number;
   practicalAnnualIncomeYen: number | null;
+  /** 燃料の推定が未計算のときだけ付く、空欄の入力項目（任意の診断）。 */
+  fuelEstimateMissingFields?: readonly CommutingFuelMissingField[];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -144,6 +155,23 @@ const BONUS_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const INVALID_BONUS_DATE =
   "賞与の支給日は YYYY-MM-DD 形式の実在する日付を指定してください。";
 
+function isRealBonusDate(value: string): boolean {
+  const date = BONUS_DATE_PATTERN.exec(value);
+  if (!date) return false;
+  const year = Number(date[1]);
+  const month = Number(date[2]);
+  const day = Number(date[3]);
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return (
+    year !== 0 &&
+    month >= 1 &&
+    month <= 12 &&
+    day >= 1 &&
+    day <= (days[month - 1] ?? 0)
+  );
+}
+
 function parseBonus(value: unknown): BonusPayment {
   if (!isRecord(value)) throw new Error("payroll bonus must be an object");
   const paymentDate = value.paymentDate;
@@ -219,22 +247,9 @@ function validatePayrollPlanFields(plan: Readonly<PayrollPlan>): void {
       throw new Error(
         "payroll bonus grossYen must be a non-negative safe integer",
       );
-    const date = BONUS_DATE_PATTERN.exec(bonus.paymentDate);
-    const year = Number(date?.[1]);
-    const month = Number(date?.[2]);
-    const day = Number(date?.[3]);
-    const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-    const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-    if (
-      !date ||
-      year === 0 ||
-      month < 1 ||
-      month > 12 ||
-      day < 1 ||
-      day > (days[month - 1] ?? 0)
-    )
+    if (!isRealBonusDate(bonus.paymentDate))
       throw new Error(INVALID_BONUS_DATE);
-    if (year !== plan.targetYear)
+    if (Number(bonus.paymentDate.slice(0, 4)) !== plan.targetYear)
       throw new Error("賞与の支給年は給与の対象年と一致させてください。");
     if (
       typeof bonus.socialInsuranceEligible !== "boolean" ||
@@ -392,6 +407,12 @@ export function validateCommutingFuelEstimate(
     throw new Error("fuelEfficiencyKmPerLiterTenths must be positive when set");
 }
 
+export function commutingFuelMissingFields(
+  input: Readonly<CommutingFuelEstimateInput>,
+): CommutingFuelMissingField[] {
+  return COMMUTING_FUEL_FIELDS.filter((field) => input[field] === null);
+}
+
 export function calculateEstimatedGasolineYen(
   input: Readonly<CommutingFuelEstimateInput>,
 ): number | null {
@@ -453,6 +474,8 @@ export function adaptAnnualBonuses(options: {
     return [{ ...structuredClone(existing), grossYen: options.annualBonusYen }];
   }
   if (options.annualBonusYen === 0) return [];
+  if (!isRealBonusDate(options.referenceDate))
+    throw new Error(INVALID_BONUS_DATE);
   return [
     {
       id: options.createId(),
@@ -511,6 +534,9 @@ export function calculatePayrollPracticalResult(
       practicalMonthlyIncomeYen: null,
       annualBonusYen: bonuses,
       practicalAnnualIncomeYen: null,
+      fuelEstimateMissingFields: commutingFuelMissingFields(
+        plan.commutingFuelEstimate,
+      ),
     };
   }
   const practicalMonthly =
