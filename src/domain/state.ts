@@ -2242,9 +2242,19 @@ export function reduceState(state: AppState, action: AppAction): AppState {
   for (const plan of next.takeHomePlans) {
     if (plan.mode !== "calculated" || !plan.bonusInsuranceConfirmation)
       continue;
+    if (action.type === "confirm-bonus-insurance" && action.planId === plan.id)
+      continue;
+    const previous = state.takeHomePlans.find((item) => item.id === plan.id);
     const input = bonusInsuranceInputFromState(next, plan);
     const confirmation = plan.bonusInsuranceConfirmation;
-    if (confirmation.scope !== input?.scope) {
+    // A stale imported record is already ignored by the calculator. Keep it
+    // untouched on unrelated actions such as navigation; invalidate it only
+    // when the binding / inputs change, or on first insertion with a bad scope.
+    if (
+      previous?.mode === "calculated"
+        ? bonusInsuranceInputFromState(state, previous)?.scope !== input?.scope
+        : confirmation.scope !== input?.scope
+    ) {
       if (confirmation.treatment === "ordinary")
         delete plan.bonusInsuranceConfirmation;
       else confirmation.scope = "invalidated";

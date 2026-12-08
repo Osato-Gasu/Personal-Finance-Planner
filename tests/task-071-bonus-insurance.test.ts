@@ -277,6 +277,41 @@ describe("TASK-071 bonus social insurance", () => {
     }
   });
 
+  it("does not remove stale imported confirmation metadata on navigation or revive it after an edit", () => {
+    const { state, plan, member } = fixture([row("05")]);
+    ordinary(plan, member);
+    const stale = {
+      ...plan,
+      socialInsurance: {
+        ...plan.socialInsurance,
+        employerPrefecture: "JP-14" as const,
+      },
+    };
+    state.takeHomePlans = [stale];
+    const navigated = reduceState(state, {
+      type: "navigate",
+      route: "take-home",
+    });
+    expect(navigated.takeHomePlans[0]).toHaveProperty(
+      "bonusInsuranceConfirmation",
+      plan.bonusInsuranceConfirmation,
+    );
+    expect(resolveCurrentTakeHomeContext(navigated, date).result?.status).toBe(
+      "incomplete",
+    );
+    const edited = reduceState(navigated, {
+      type: "update-take-home-plan",
+      planId: plan.id,
+      plan,
+    });
+    expect(edited.takeHomePlans[0]).not.toHaveProperty(
+      "bonusInsuranceConfirmation",
+    );
+    expect(resolveCurrentTakeHomeContext(edited, date).result?.status).toBe(
+      "incomplete",
+    );
+  });
+
   it("does not transfer a confirmation between people or target years", () => {
     const { member, plan } = fixture([row("05")]);
     ordinary(plan, member);
