@@ -100,64 +100,90 @@ const LEGACY_STORAGE_KEYS = [
 function assertNoDangerousKeys(value: unknown): void {
   if (typeof value !== "object" || value === null) return;
   const ancestors = new Set<object>();
-  const visited = new WeakSet();
+  const verifiedSubtreeHeight = new WeakMap<object, number>();
   const stack: Array<{
     node: object;
     depth: number;
-    phase: "enter" | "exit";
-  }> = [{ node: value, depth: 0, phase: "enter" }];
+    keys: string[] | null;
+    index: number;
+    maxChildHeight: number;
+  }> = [];
 
-  while (stack.length > 0) {
-    const frame = stack.pop();
-    if (!frame) break;
-    const { node, depth, phase } = frame;
-
-    if (phase === "exit") {
-      ancestors.delete(node);
-      visited.add(node);
-      continue;
-    }
-
+  const enterNode = (
+    node: object,
+    depth: number,
+    parent: (typeof stack)[number] | undefined,
+  ): void => {
     if (ancestors.has(node)) {
       throw new Error("invalid JSON structure: circular reference");
     }
-    if (visited.has(node)) continue;
     if (depth > MAX_IMPORT_NESTING_DEPTH) {
       throw new Error("invalid JSON structure: nesting depth exceeds limit");
     }
-
+    const cachedHeight = verifiedSubtreeHeight.get(node);
+    if (cachedHeight !== undefined) {
+      if (depth + cachedHeight > MAX_IMPORT_NESTING_DEPTH) {
+        throw new Error("invalid JSON structure: nesting depth exceeds limit");
+      }
+      if (parent && cachedHeight + 1 > parent.maxChildHeight) {
+        parent.maxChildHeight = cachedHeight + 1;
+      }
+      return;
+    }
     ancestors.add(node);
-    stack.push({ node, depth, phase: "exit" });
+    stack.push({
+      node,
+      depth,
+      keys: Array.isArray(node) ? null : Object.keys(node),
+      index: 0,
+      maxChildHeight: 0,
+    });
+  };
 
-    if (Array.isArray(node)) {
-      for (let i = node.length - 1; i >= 0; i -= 1) {
-        const item: unknown = node[i];
-        if (typeof item === "object" && item !== null) {
-          stack.push({ node: item, depth: depth + 1, phase: "enter" });
+  enterNode(value, 0, undefined);
+
+  while (stack.length > 0) {
+    const top = stack[stack.length - 1];
+    if (!top) break;
+
+    if (top.keys === null) {
+      const items = top.node as unknown[];
+      if (top.index >= items.length) {
+        stack.pop();
+        ancestors.delete(top.node);
+        verifiedSubtreeHeight.set(top.node, top.maxChildHeight);
+        const parent = stack[stack.length - 1];
+        if (parent && top.maxChildHeight + 1 > parent.maxChildHeight) {
+          parent.maxChildHeight = top.maxChildHeight + 1;
         }
+        continue;
+      }
+      const item = items[top.index++];
+      if (typeof item === "object" && item !== null) {
+        enterNode(item, top.depth + 1, top);
       }
       continue;
     }
 
-    const keys = Object.keys(node);
-    const record = node as Record<string, unknown>;
-    const childFrames: Array<{
-      node: object;
-      depth: number;
-      phase: "enter";
-    }> = [];
-    for (const key of keys) {
-      if (key === "__proto__" || key === "constructor" || key === "prototype") {
-        throw new Error(`unsafe import key: ${key}`);
+    if (top.index >= top.keys.length) {
+      stack.pop();
+      ancestors.delete(top.node);
+      verifiedSubtreeHeight.set(top.node, top.maxChildHeight);
+      const parent = stack[stack.length - 1];
+      if (parent && top.maxChildHeight + 1 > parent.maxChildHeight) {
+        parent.maxChildHeight = top.maxChildHeight + 1;
       }
-      const child = record[key];
-      if (typeof child === "object" && child !== null) {
-        childFrames.push({ node: child, depth: depth + 1, phase: "enter" });
-      }
+      continue;
     }
-    for (let i = childFrames.length - 1; i >= 0; i -= 1) {
-      const childFrame = childFrames[i];
-      if (childFrame) stack.push(childFrame);
+
+    const key = top.keys[top.index++];
+    if (key === undefined) continue;
+    if (key === "__proto__" || key === "constructor" || key === "prototype") {
+      throw new Error(`unsafe import key: ${key}`);
+    }
+    const child = (top.node as Record<string, unknown>)[key];
+    if (typeof child === "object" && child !== null) {
+      enterNode(child, top.depth + 1, top);
     }
   }
 }

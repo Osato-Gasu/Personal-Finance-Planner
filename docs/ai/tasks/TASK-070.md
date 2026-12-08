@@ -42,9 +42,11 @@ shared:
   - `src/domain/state.ts`：`parseSchemaVersion9AppState` / `parseSchemaVersion8AppState` / `parseSchemaVersion7AppState` / `parseSchemaVersion6AppState` / `parseSchemaVersion5AppState` で既に独立して解析済みの `parsed` に対する `structuredClone(parsed)`、`parseSchemaVersion9AppState` / `parseSchemaVersion8AppState` の `currentLike` 構築時の `structuredClone(plan)` / `structuredClone(EMPTY_COMMUTING_FUEL_ESTIMATE)`、`parseSchemaVersion4AppState` / `parseSchemaVersion3AppState` で読み取り専用 `validateAppState` 呼び出し時の `structuredClone(state)` を除去。
   - `src/domain/migration.ts`：`migrateToCurrentState` の内部連鎖を `migrateV2Owned`〜`migrateV9Owned` に分離し、既に独立して解析済みの状態に対する各世代の `structuredClone(previous)` / `structuredClone(plan)` / `structuredClone(plan.deductions)` / `structuredClone(previous.budget)` を除去。直接呼出可能な `export function migrateV6`〜`migrateV9` は入口で `structuredClone(previous)` を維持し入力非変更・参照独立性を保全。
 - 外部JSON構造検証の安定化（#21）：
-  - `src/data/storage-repository.ts`：`assertNoDangerousKeys` を明示スタックによる反復DFSへ置換し、`MAX_IMPORT_NESTING_DEPTH = 64` による深さ制限と `ancestors`/`visited` による循環参照検出・共有非循環参照の安全なスキップを追加。禁止キー（`__proto__`/`constructor`/`prototype`）・検証順・移行フック前後（`parsed` および `prepared`）の両方での検査・復元取消時の書込0を維持。
-- 検証（合成データのみ）：
-  - `npm run build` / `npm run verify:launcher`：PASS（`Personal-Finance-Planner.html` 417,562 bytes、`dist/index.html` と一致）
+  - `src/data/storage-repository.ts`：`assertNoDangerousKeys` を明示スタックによる反復DFSへ置換し、`MAX_IMPORT_NESTING_DEPTH = 64` による深さ制限と `ancestors` / `verifiedSubtreeHeight`（部分木高さキャッシュ）による循環参照検出・共有非循環参照のプロパティ順非依存な深さ判定を追加。禁止キー（`__proto__`/`constructor`/`prototype`）・深さ優先の検証順（先行プロパティの子孫→後続兄弟）・移行フック前後（`parsed` および `prepared`）の両方での検査・復元取消時の書込0を維持。
+- 候補履歴：
+  - 候補1 `d8b79113fcd48196cfafda3e49dcb7f609a0d7b6`｜Gemini 4 Neon｜R1 独立レビュー（GPT-6.2 Astra/Medium）FAIL（#21 必須2件：共有参照の深さ判定のプロパティ順依存、複数禁止キーの報告順）｜次：自力修正1/1
+- 検証（合成データのみ、最新候補）：
+  - `npm run build` / `npm run verify:launcher`：PASS（`Personal-Finance-Planner.html` 417,946 bytes、`dist/index.html` と一致）
   - `npm run typecheck` / `npm run lint` / `npm run format:check` / `git diff --check`：PASS
-  - `npm test`：PASS（37 files, 761 tests）
+  - `npm test`：PASS（37 files, 763 tests）
   - `npm run test:portable`（ノートPC Windows 標準 Edge 158.0.4370.45 隔離プロファイル）：PASS（`runtimeRequests=0`, `consoleErrors=0`, `pageErrors=0`）

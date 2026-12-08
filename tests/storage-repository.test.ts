@@ -445,4 +445,45 @@ describe("StorageRepository structural JSON validation (#21)", () => {
     );
     expect(prepared.preview.schemaVersion).toBe(10);
   });
+
+  it("enforces nesting depth on shared subtrees regardless of property order", () => {
+    const storage = new MemoryStorage();
+    const buildChain = (levels: number, leaf: object): object => {
+      let current: object = leaf;
+      for (let i = 0; i < levels; i += 1) {
+        current = { next: current };
+      }
+      return current;
+    };
+    const sharedSubtree = buildChain(5, { leaf: 1 });
+    const deepWrapper = buildChain(MAX_IMPORT_NESTING_DEPTH - 3, sharedSubtree);
+
+    const shallowFirstRepo = new StorageRepository(storage, (value) => ({
+      ...(value as Record<string, unknown>),
+      shallow: sharedSubtree,
+      deep: deepWrapper,
+    }));
+    const deepFirstRepo = new StorageRepository(storage, (value) => ({
+      ...(value as Record<string, unknown>),
+      deep: deepWrapper,
+      shallow: sharedSubtree,
+    }));
+
+    const raw = JSON.stringify(createFixtureState());
+    expect(() => shallowFirstRepo.prepareImport(raw)).toThrow(
+      "invalid JSON structure: nesting depth exceeds limit",
+    );
+    expect(() => deepFirstRepo.prepareImport(raw)).toThrow(
+      "invalid JSON structure: nesting depth exceeds limit",
+    );
+  });
+
+  it("preserves depth-first dangerous key reporting order (descendant before later sibling)", () => {
+    const repository = new StorageRepository(new MemoryStorage());
+    const payload =
+      '{"schemaVersion":10,"first":{"nested":{"prototype":1}},"constructor":2}';
+    expect(() => repository.prepareImport(payload)).toThrow(
+      "unsafe import key: prototype",
+    );
+  });
 });
