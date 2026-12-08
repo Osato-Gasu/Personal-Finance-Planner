@@ -49,47 +49,61 @@ export function migrateToCurrentState(value: unknown): AppState {
   )
     throw new Error("旧形式に月末実績を含めることはできません。");
   if (value.schemaVersion === 9)
-    return migrateV9(parseSchemaVersion9AppState(value));
+    return migrateV9Owned(parseSchemaVersion9AppState(value));
   if (value.schemaVersion === 8)
-    return migrateV9(migrateV8(parseSchemaVersion8AppState(value)));
+    return migrateV9Owned(migrateV8Owned(parseSchemaVersion8AppState(value)));
   if (value.schemaVersion === 7)
-    return migrateV9(migrateV8(migrateV7(parseSchemaVersion7AppState(value))));
+    return migrateV9Owned(
+      migrateV8Owned(migrateV7Owned(parseSchemaVersion7AppState(value))),
+    );
   if (value.schemaVersion === 6)
-    return migrateV9(
-      migrateV8(migrateV7(migrateV6(parseSchemaVersion6AppState(value)))),
+    return migrateV9Owned(
+      migrateV8Owned(
+        migrateV7Owned(migrateV6Owned(parseSchemaVersion6AppState(value))),
+      ),
     );
   if (value.schemaVersion === 5)
-    return migrateV9(
-      migrateV8(
-        migrateV7(migrateV6(migrateV5(parseSchemaVersion5AppState(value)))),
+    return migrateV9Owned(
+      migrateV8Owned(
+        migrateV7Owned(
+          migrateV6Owned(migrateV5Owned(parseSchemaVersion5AppState(value))),
+        ),
       ),
     );
   if (value.schemaVersion === 4)
-    return migrateV9(
-      migrateV8(
-        migrateV7(
-          migrateV6(migrateV5(migrateV4(parseSchemaVersion4AppState(value)))),
+    return migrateV9Owned(
+      migrateV8Owned(
+        migrateV7Owned(
+          migrateV6Owned(
+            migrateV5Owned(migrateV4Owned(parseSchemaVersion4AppState(value))),
+          ),
         ),
       ),
     );
   if (value.schemaVersion === 3)
-    return migrateV9(
-      migrateV8(
-        migrateV7(
-          migrateV6(
-            migrateV5(migrateV4(migrateV3(parseSchemaVersion3AppState(value)))),
+    return migrateV9Owned(
+      migrateV8Owned(
+        migrateV7Owned(
+          migrateV6Owned(
+            migrateV5Owned(
+              migrateV4Owned(
+                migrateV3Owned(parseSchemaVersion3AppState(value)),
+              ),
+            ),
           ),
         ),
       ),
     );
   if (value.schemaVersion === 2)
-    return migrateV9(
-      migrateV8(
-        migrateV7(
-          migrateV6(
-            migrateV5(
-              migrateV4(
-                migrateV3(migrateV2(parseSchemaVersion2AppState(value))),
+    return migrateV9Owned(
+      migrateV8Owned(
+        migrateV7Owned(
+          migrateV6Owned(
+            migrateV5Owned(
+              migrateV4Owned(
+                migrateV3Owned(
+                  migrateV2Owned(parseSchemaVersion2AppState(value)),
+                ),
               ),
             ),
           ),
@@ -180,20 +194,26 @@ export function migrateToCurrentState(value: unknown): AppState {
       ...source,
     })),
   };
-  return migrateV9(
-    migrateV8(
-      migrateV7(
-        migrateV6(migrateV5(migrateV4(migrateV3(migrateV2(migrated))))),
+  return migrateV9Owned(
+    migrateV8Owned(
+      migrateV7Owned(
+        migrateV6Owned(
+          migrateV5Owned(
+            migrateV4Owned(migrateV3Owned(migrateV2Owned(migrated))),
+          ),
+        ),
       ),
     ),
   );
 }
 
-function migrateV2(previous: SchemaVersion2AppState): SchemaVersion3AppState {
-  const migrated: SchemaVersion3AppState = {
+function migrateV2Owned(
+  previous: SchemaVersion2AppState,
+): SchemaVersion3AppState {
+  return {
     schemaVersion: 3,
     activeRoute: previous.activeRoute,
-    members: previous.members.map((member) => ({ ...member })),
+    members: previous.members,
     takeHomePlans: previous.takeHomeInputs.map((input) => ({
       id: input.id,
       memberId: input.memberId,
@@ -202,71 +222,77 @@ function migrateV2(previous: SchemaVersion2AppState): SchemaVersion3AppState {
       manualAverageMonthlyTakeHomeYen: input.fixtureMonthlyTakeHomeYen,
       active: true,
     })),
-    incomeTargets: previous.incomeTargets.map((target) => ({ ...target })),
-    links: previous.links.map((link) => ({ ...link })),
-    budget: structuredClone(previous.budget),
-    contributionSources: previous.contributionSources.map((source) => ({
-      ...source,
-    })),
+    incomeTargets: previous.incomeTargets,
+    links: previous.links,
+    budget: previous.budget,
+    contributionSources: previous.contributionSources,
   };
-  return migrated;
 }
 
-function migrateV3(previous: SchemaVersion3AppState): SchemaVersion4AppState {
-  const migrated: SchemaVersion4AppState = {
-    ...structuredClone(previous),
+function migrateV3Owned(
+  previous: SchemaVersion3AppState,
+): SchemaVersion4AppState {
+  return {
+    ...previous,
     schemaVersion: 4,
     nisaPlans: [],
     investmentScenarios: [],
   };
-  return migrated;
 }
 
-function migrateV4(previous: SchemaVersion4AppState): SchemaVersion5AppState {
-  const migrated: SchemaVersion5AppState = {
-    ...structuredClone(previous),
+function migrateV4Owned(
+  previous: SchemaVersion4AppState,
+): SchemaVersion5AppState {
+  return {
+    ...previous,
     schemaVersion: 5,
     takeHomePlans: previous.takeHomePlans.map((plan) =>
       plan.mode === "calculated"
         ? {
-            ...structuredClone(plan),
+            ...plan,
             deductions: {
-              ...structuredClone(plan.deductions),
+              ...plan.deductions,
               idecoContributionMode: "manual" as const,
               linkedIdecoPlanId: null,
             },
           }
-        : structuredClone(plan),
+        : plan,
     ),
     idecoPlans: [],
   };
-  return migrated;
 }
 
-function migrateV5(previous: SchemaVersion5AppState): SchemaVersion6AppState {
-  const migrated: SchemaVersion6AppState = {
-    ...structuredClone(previous),
+function migrateV5Owned(
+  previous: SchemaVersion5AppState,
+): SchemaVersion6AppState {
+  return {
+    ...previous,
     schemaVersion: 6,
     backup: defaultBackupMetadata(),
   };
-  return migrated;
 }
 
-export function migrateV6(
+function migrateV6Owned(
   previous: SchemaVersion6AppState,
 ): SchemaVersion7AppState {
   return {
-    ...structuredClone(previous),
+    ...previous,
     schemaVersion: 7,
     lifePlan: defaultLifePlanState(),
   };
 }
 
-export function migrateV7(
+export function migrateV6(
+  previous: SchemaVersion6AppState,
+): SchemaVersion7AppState {
+  return migrateV6Owned(structuredClone(previous));
+}
+
+function migrateV7Owned(
   previous: SchemaVersion7AppState,
 ): SchemaVersion8AppState {
   return {
-    ...structuredClone(previous),
+    ...previous,
     schemaVersion: 8,
     activeRoute:
       previous.activeRoute === "life-plan" ? "overview" : previous.activeRoute,
@@ -276,14 +302,20 @@ export function migrateV7(
   };
 }
 
-export function migrateV8(
+export function migrateV7(
+  previous: SchemaVersion7AppState,
+): SchemaVersion8AppState {
+  return migrateV7Owned(structuredClone(previous));
+}
+
+function migrateV8Owned(
   previous: SchemaVersion8AppState,
 ): SchemaVersion9AppState {
   return parseSchemaVersion9AppState({
-    ...structuredClone(previous),
+    ...previous,
     schemaVersion: 9,
     payrollPlans: previous.payrollPlans.map((plan) => ({
-      ...structuredClone(plan),
+      ...plan,
       commutingFuelEstimate: {
         averageWorkdaysPerMonthTenths: null,
         roundTripDistanceKmTenths: null,
@@ -294,17 +326,27 @@ export function migrateV8(
   });
 }
 
-export function migrateV9(previous: SchemaVersion9AppState): AppState {
+export function migrateV8(
+  previous: SchemaVersion8AppState,
+): SchemaVersion9AppState {
+  return migrateV8Owned(structuredClone(previous));
+}
+
+function migrateV9Owned(previous: SchemaVersion9AppState): AppState {
   const migrated: AppState = {
-    ...structuredClone(previous),
+    ...previous,
     schemaVersion: 10,
     monthEnds: [],
     payrollPlans: previous.payrollPlans.map((plan) => ({
-      ...structuredClone(plan),
+      ...plan,
       commutingAllowanceMode: "legacy-monthly",
       nonTaxableCommutingAllowanceYenPerWorkday: 800,
     })),
   };
   validateAppState(migrated);
   return migrated;
+}
+
+export function migrateV9(previous: SchemaVersion9AppState): AppState {
+  return migrateV9Owned(structuredClone(previous));
 }

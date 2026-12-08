@@ -763,4 +763,21 @@ describe("versioned repository migration and active link integrity", () => {
     expect(storage.getItem(LEGACY_STORAGE_KEY)).toBe(legacyBytes);
     expect(storage.getItem(STORAGE_KEY)).not.toBeNull();
   });
+
+  it("keeps input immutability and reference independence across v1 migration without redundant clones", () => {
+    const legacy = createLegacyFixtureState();
+    const snapshot = structuredClone(legacy);
+    const migrated = migrateToCurrentState(legacy);
+
+    expect(legacy).toEqual(snapshot);
+
+    const firstMember = required(migrated.members[0], "migrated member");
+    firstMember.displayName = "変更後";
+    expect(legacy).toEqual(snapshot);
+
+    const reMigrated = migrateToCurrentState(legacy);
+    expect(
+      required(reMigrated.members[0], "re-migrated member").displayName,
+    ).toBe(required(snapshot.members[0], "snapshot member").displayName);
+  });
 });
