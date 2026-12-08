@@ -4,6 +4,7 @@ import { selectBackupReminder } from "../src/domain/backup";
 import { migrateToCurrentState } from "../src/domain/migration";
 import { reduceState } from "../src/domain/state";
 import {
+  MAX_IMPORT_BYTES,
   StorageRepository,
   type StorageLike,
 } from "../src/data/storage-repository";
@@ -116,6 +117,59 @@ describe("schema v6 backup metadata", () => {
       "2026-08-13T00:00:00.000Z",
     );
     expect(download).toHaveBeenCalledOnce();
+  });
+
+  it("refuses oversized standard backup export without downloading or recording export history", async () => {
+    const storage = new MemoryStorage();
+    const repository = new StorageRepository(storage);
+    const state = createFixtureState();
+    const self = state.members[0];
+    if (!self) throw new Error("fixture self is missing");
+    self.displayName = "あ".repeat(340_000);
+    const store = new Store(
+      state,
+      repository,
+      () => "2026-08-13T00:00:00.000Z",
+    );
+    const download = vi.fn();
+    await expect(
+      saveBackup(repository, store, download, () => "2026-08-13T00:00:00.000Z"),
+    ).rejects.toThrow("標準形式では");
+    expect(download).not.toHaveBeenCalled();
+    expect(store.getState().backup.lastExportedAt).toBeNull();
+  });
+
+  it("succeeds download at exact 1,000,000-byte boundary and skips history save when timestamp would exceed limit", async () => {
+    const storage = new MemoryStorage();
+    const repository = new StorageRepository(storage);
+    const state = createFixtureState();
+    const self = state.members[0];
+    if (!self) throw new Error("fixture self is missing");
+    self.displayName = "X";
+    const baseBytes = new TextEncoder().encode(
+      JSON.stringify(state, null, 2),
+    ).byteLength;
+    self.displayName = "X" + "a".repeat(MAX_IMPORT_BYTES - baseBytes);
+    expect(
+      new TextEncoder().encode(JSON.stringify(state, null, 2)).byteLength,
+    ).toBe(MAX_IMPORT_BYTES);
+    repository.save(state);
+
+    const store = new Store(
+      state,
+      repository,
+      () => "2026-08-13T00:00:00.000Z",
+    );
+    const download = vi.fn();
+    const result = await saveBackup(
+      repository,
+      store,
+      download,
+      () => "2026-08-13T00:00:00.000Z",
+    );
+    expect(result).toEqual({ historyRecorded: false });
+    expect(download).toHaveBeenCalledOnce();
+    expect(store.getState().backup.lastExportedAt).toBeNull();
   });
 
   it("records successful saves without mutating the caller state", () => {

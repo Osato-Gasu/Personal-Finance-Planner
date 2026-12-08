@@ -12,6 +12,27 @@ export const SCHEMA_VERSION_3_STORAGE_KEY = "personal-finance-planner:state:v3";
 export const PREVIOUS_STORAGE_KEY = "personal-finance-planner:state:v2";
 export const LEGACY_STORAGE_KEY = "personal-finance-planner:state:v1";
 export const MAX_IMPORT_BYTES = 1_000_000;
+export const STANDARD_JSON_SIZE_LIMIT_ERROR =
+  "復元可能なバックアップの容量上限を超えています。標準形式では保存・書き出し・復元できません。";
+
+function utf8ByteLength(value: string): number {
+  return new TextEncoder().encode(value).byteLength;
+}
+
+function serializeStandardJsonUnchecked(state: AppState): string {
+  const normalized =
+    state.monthEnds === undefined ? { ...state, monthEnds: [] } : state;
+  return JSON.stringify(normalized, null, 2);
+}
+
+function serializeStandardJson(state: AppState): string {
+  validateAppState(state);
+  const serialized = serializeStandardJsonUnchecked(state);
+  if (utf8ByteLength(serialized) > MAX_IMPORT_BYTES) {
+    throw new Error(STANDARD_JSON_SIZE_LIMIT_ERROR);
+  }
+  return serialized;
+}
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -26,6 +47,54 @@ export interface PreparedImport {
 }
 
 export type MigrationHook = (value: unknown) => unknown;
+
+export type MigrationSaveFailureReason = "rejected" | "write-failed";
+export type CurrentKeyStateAfterFailure = "unchanged" | "unknown";
+
+export interface MigrationSaveFailure {
+  readonly reason: MigrationSaveFailureReason;
+  readonly error: unknown;
+  readonly currentKeyState: CurrentKeyStateAfterFailure;
+}
+
+export type LoadResult =
+  | {
+      readonly status: "empty";
+      readonly state: null;
+      readonly sourceKey: null;
+      readonly persisted: false;
+    }
+  | {
+      readonly status: "current";
+      readonly state: AppState;
+      readonly sourceKey: typeof STORAGE_KEY;
+      readonly persisted: true;
+    }
+  | {
+      readonly status: "migrated";
+      readonly state: AppState;
+      readonly sourceKey: string;
+      readonly persisted: true;
+    }
+  | {
+      readonly status: "migrated-unsaved";
+      readonly state: AppState;
+      readonly sourceKey: string;
+      readonly persisted: false;
+      readonly saveFailure: MigrationSaveFailure;
+    };
+
+const LEGACY_STORAGE_KEYS = [
+  SCHEMA_VERSION_9_STORAGE_KEY,
+  SCHEMA_VERSION_8_STORAGE_KEY,
+  SCHEMA_VERSION_7_STORAGE_KEY,
+  SCHEMA_VERSION_6_STORAGE_KEY,
+  SCHEMA_VERSION_5_STORAGE_KEY,
+  SCHEMA_VERSION_4_STORAGE_KEY,
+  SCHEMA_VERSION_3_STORAGE_KEY,
+  PREVIOUS_STORAGE_KEY,
+  LEGACY_STORAGE_KEY,
+] as const;
 
 function assertNoDangerousKeys(value: unknown): void {
   if (Array.isArray(value)) {
@@ -69,91 +138,121 @@ export class StorageRepository {
   }
 
   load(): AppState | null {
+    return this.loadWithStatus().state;
+  }
+
+  loadWithStatus(): LoadResult {
     const current = this.#storage.getItem(STORAGE_KEY);
-    if (current !== null) return this.#parseAndValidate(current);
-    const version9 = this.#storage.getItem(SCHEMA_VERSION_9_STORAGE_KEY);
-    if (version9 !== null) {
-      const migrated = this.#parseAndValidate(version9);
-      this.save(migrated);
-      return cloneState(migrated);
+    if (current !== null) {
+      return {
+        status: "current",
+        state: this.#parseAndValidate(current),
+        sourceKey: STORAGE_KEY,
+        persisted: true,
+      };
     }
-    const version8 = this.#storage.getItem(SCHEMA_VERSION_8_STORAGE_KEY);
-    if (version8 !== null) {
-      const migrated = this.#parseAndValidate(version8);
-      this.save(migrated);
-      return cloneState(migrated);
+    for (const key of LEGACY_STORAGE_KEYS) {
+      const legacy = this.#storage.getItem(key);
+      if (legacy === null) continue;
+      const migrated = this.#parseAndValidate(legacy);
+      const saveFailure = this.#tryPersistMigrated(migrated);
+      if (saveFailure === null) {
+        return {
+          status: "migrated",
+          state: cloneState(migrated),
+          sourceKey: key,
+          persisted: true,
+        };
+      }
+      return {
+        status: "migrated-unsaved",
+        state: cloneState(migrated),
+        sourceKey: key,
+        persisted: false,
+        saveFailure,
+      };
     }
-    const version7 = this.#storage.getItem(SCHEMA_VERSION_7_STORAGE_KEY);
-    if (version7 !== null) {
-      const migrated = this.#parseAndValidate(version7);
-      this.save(migrated);
-      return cloneState(migrated);
-    }
-    const version6 = this.#storage.getItem(SCHEMA_VERSION_6_STORAGE_KEY);
-    if (version6 !== null) {
-      const migrated = this.#parseAndValidate(version6);
-      this.save(migrated);
-      return cloneState(migrated);
-    }
-    const version5 = this.#storage.getItem(SCHEMA_VERSION_5_STORAGE_KEY);
-    if (version5 !== null) {
-      const migrated = this.#parseAndValidate(version5);
-      this.save(migrated);
-      return cloneState(migrated);
-    }
-    const version4 = this.#storage.getItem(SCHEMA_VERSION_4_STORAGE_KEY);
-    if (version4 !== null) {
-      const migrated = this.#parseAndValidate(version4);
-      this.save(migrated);
-      return cloneState(migrated);
-    }
-    const version3 = this.#storage.getItem(SCHEMA_VERSION_3_STORAGE_KEY);
-    if (version3 !== null) {
-      const migrated = this.#parseAndValidate(version3);
-      this.save(migrated);
-      return cloneState(migrated);
-    }
-    const previous = this.#storage.getItem(PREVIOUS_STORAGE_KEY);
-    if (previous !== null) {
-      const migrated = this.#parseAndValidate(previous);
-      this.save(migrated);
-      return cloneState(migrated);
-    }
-    const legacy = this.#storage.getItem(LEGACY_STORAGE_KEY);
-    if (legacy === null) return null;
-    const migrated = this.#parseAndValidate(legacy);
-    this.save(migrated);
-    return cloneState(migrated);
+    return {
+      status: "empty",
+      state: null,
+      sourceKey: null,
+      persisted: false,
+    };
   }
 
   save(state: AppState): void {
-    validateAppState(state);
-    if (
-      (state.monthEnds?.length ?? 0) > 0 &&
-      new TextEncoder().encode(JSON.stringify(state, null, 2)).byteLength >
-        MAX_IMPORT_BYTES
-    )
-      throw new Error("復元可能なバックアップの容量上限を超えています。");
-    this.#setAtomically(STORAGE_KEY, JSON.stringify(state));
+    const serialized = this.#assertSavable(state);
+    this.#setAtomically(STORAGE_KEY, serialized);
+  }
+
+  #assertSavable(state: AppState): string {
+    serializeStandardJson(state);
+    return JSON.stringify(state);
+  }
+
+  #tryPersistMigrated(state: AppState): MigrationSaveFailure | null {
+    let serialized: string;
+    try {
+      serialized = this.#assertSavable(state);
+    } catch (error) {
+      return {
+        reason: "rejected",
+        error,
+        currentKeyState: this.#checkCurrentKeyState(null),
+      };
+    }
+    let before: string | null;
+    try {
+      before = this.#storage.getItem(STORAGE_KEY);
+    } catch (error) {
+      return {
+        reason: "write-failed",
+        error,
+        currentKeyState: "unknown",
+      };
+    }
+    if (before !== null) {
+      return {
+        reason: "rejected",
+        error: new Error("current storage key appeared before migration save"),
+        currentKeyState: "unknown",
+      };
+    }
+    try {
+      this.#storage.setItem(STORAGE_KEY, serialized);
+      return null;
+    } catch (error) {
+      // Matching bytes cannot distinguish this write from a concurrent writer.
+      return {
+        reason: "write-failed",
+        error,
+        currentKeyState: this.#checkCurrentKeyState(null),
+      };
+    }
+  }
+
+  #checkCurrentKeyState(expected: string | null): CurrentKeyStateAfterFailure {
+    try {
+      return this.#storage.getItem(STORAGE_KEY) === expected
+        ? "unchanged"
+        : "unknown";
+    } catch {
+      return "unknown";
+    }
   }
 
   export(state: AppState): string {
-    validateAppState(state);
-    return JSON.stringify(state, null, 2);
+    return serializeStandardJson(state);
+  }
+
+  // Legacy handoff checks the actual input and compact backup, not pretty JSON.
+  normalizeLegacyHandoffJson(bytes: string | Uint8Array): string {
+    return JSON.stringify(this.#parseImportBytes(bytes));
   }
 
   prepareImport(bytes: string | Uint8Array): PreparedImport {
-    const byteLength =
-      typeof bytes === "string"
-        ? new TextEncoder().encode(bytes).byteLength
-        : bytes.byteLength;
-    if (byteLength > MAX_IMPORT_BYTES)
-      throw new Error("import exceeds size limit");
-    const serialized =
-      typeof bytes === "string"
-        ? bytes
-        : new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    const state = this.#parseAndValidate(serialized);
+    const state = this.#parseImportBytes(bytes);
+    serializeStandardJson(state);
     const prepared = Object.freeze({
       preview: Object.freeze(cloneState(state)),
       serialized: JSON.stringify(state),
@@ -161,6 +260,18 @@ export class StorageRepository {
     if (this.#storage.revision)
       this.#previews.set(prepared, this.#storage.revision());
     return prepared;
+  }
+
+  #parseImportBytes(bytes: string | Uint8Array): AppState {
+    const byteLength =
+      typeof bytes === "string" ? utf8ByteLength(bytes) : bytes.byteLength;
+    if (byteLength > MAX_IMPORT_BYTES)
+      throw new Error("import exceeds size limit");
+    const serialized =
+      typeof bytes === "string"
+        ? bytes
+        : new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return this.#parseAndValidate(serialized);
   }
 
   commitImport(prepared: PreparedImport): AppState {
