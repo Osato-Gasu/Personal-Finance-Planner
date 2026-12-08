@@ -3,7 +3,7 @@ schema: 1
 id: TASK-062
 title: "給与条件入力の並べ替えと残業刻み幅の時間表示"
 kind: feature
-status: DRAFT
+status: READY
 mode: strict
 risk: high
 owner:
@@ -12,7 +12,7 @@ touches_paths: ["src/modules/payroll/payroll-view.ts","src/app/numeric-input.ts"
 verification: NOT_RUN
 runtime: NOT_RUN
 ci: NOT_REQUESTED
-next_action: "独立設計レビュー、設計確定後は本人GOを運航が確認"
+next_action: "設計確定。本人の実装GOを運航が確認（未着手）"
 shared:
 ---
 
@@ -41,3 +41,4 @@ shared:
 ## 独立設計レビューの採否
 
 - R1 `3adbccfdfc67ad2092915d1ebf932f838d364f99`：GPT-6.2 Astra／Medium、読み取り専用。必須0件、任意1件。任意を採用し、近似値による値の変化を禁止する一方、既存の同値の明示保存と継承値の項目設定化は維持すると明記。条件・保存方式の追加なし。
+- R2 `cc4d045abde7878166ee356b453604060f8a2a1c`：同じ指定モデル・負荷で差分再レビュー合格（必須0件・任意0件）。設計確定。READYは設計の引き渡し可を示すだけで、実装GO・正式試験合格・操作許可を兼ねない。
