@@ -1,12 +1,15 @@
 import { resolveIncomeTarget } from "./linked-value";
 import {
   CalculationRangeError,
+  type ShareAccumulator,
   checkedAmountSum,
   checkedIntegerDifference,
   checkedIntegerSum,
   checkedNonNegativeAmount,
   checkedRound,
-  checkedShare,
+  checkedRoundShare,
+  checkedShareAccumulatorAdd,
+  createShareAccumulator,
   monthlyExpenseYen,
 } from "./checked-arithmetic";
 import {
@@ -102,7 +105,7 @@ function incomeForMember(
 
 interface UnroundedAllocation {
   total: number;
-  self: number;
+  selfBasisPoints: number;
 }
 
 function allocate(
@@ -112,11 +115,15 @@ function allocate(
   partnerActive: boolean,
 ): UnroundedAllocation | null {
   if (!partnerActive && scope === "partner") return null;
-  if (!partnerActive || scope === "self") return { total, self: total };
-  if (scope === "partner") return { total, self: 0 };
+  if (!partnerActive || scope === "self") {
+    return { total, selfBasisPoints: 10_000 };
+  }
+  if (scope === "partner") {
+    return { total, selfBasisPoints: 0 };
+  }
   return {
     total,
-    self: checkedShare(total, selfShareBasisPoints, "self expense"),
+    selfBasisPoints: selfShareBasisPoints,
   };
 }
 
@@ -133,10 +140,14 @@ export function calculateBudgetSummary(
   const partnerActive = partnerMember.active;
   const categoryAllocations = new Map<
     string,
-    { category: Readonly<BudgetCategory>; total: number; self: number }
+    {
+      category: Readonly<BudgetCategory>;
+      total: number;
+      self: ShareAccumulator;
+    }
   >();
   let householdUnrounded = 0;
-  let selfUnrounded = 0;
+  let selfUnrounded = createShareAccumulator();
 
   if (state.budget.mode === "simple") {
     const total = state.budget.simpleMonthlyExpenseYen;
@@ -147,8 +158,16 @@ export function calculateBudgetSummary(
       partnerActive,
     );
     if (!allocation) throw new Error("simple shared allocation is unavailable");
-    householdUnrounded = allocation.total;
-    selfUnrounded = allocation.self;
+    householdUnrounded = checkedNonNegativeAmount(
+      allocation.total,
+      "household expense",
+    );
+    selfUnrounded = checkedShareAccumulatorAdd(
+      selfUnrounded,
+      allocation.total,
+      allocation.selfBasisPoints,
+      "self expense",
+    );
   } else {
     const categories = new Map(
       state.budget.categories.map((category) => [category.id, category]),
@@ -169,24 +188,26 @@ export function calculateBudgetSummary(
         allocation.total,
         "household expense",
       );
-      selfUnrounded = checkedAmountSum(
+      selfUnrounded = checkedShareAccumulatorAdd(
         selfUnrounded,
-        allocation.self,
+        allocation.total,
+        allocation.selfBasisPoints,
         "self expense",
       );
       const current = categoryAllocations.get(category.id) ?? {
         category,
         total: 0,
-        self: 0,
+        self: createShareAccumulator(),
       };
       current.total = checkedAmountSum(
         current.total,
         allocation.total,
         "category expense",
       );
-      current.self = checkedAmountSum(
+      current.self = checkedShareAccumulatorAdd(
         current.self,
-        allocation.self,
+        allocation.total,
+        allocation.selfBasisPoints,
         "category self expense",
       );
       categoryAllocations.set(category.id, current);
@@ -194,13 +215,12 @@ export function calculateBudgetSummary(
   }
 
   checkedNonNegativeAmount(householdUnrounded, "household expense");
-  checkedNonNegativeAmount(selfUnrounded, "self expense");
   const householdExpenseYen = checkedRound(
     householdUnrounded,
     "household expense",
   );
   const selfExpenseYen = partnerActive
-    ? checkedRound(selfUnrounded, "self expense")
+    ? checkedRoundShare(selfUnrounded, "self expense")
     : householdExpenseYen;
   const partnerExpenseYen = checkedIntegerDifference(
     householdExpenseYen,
@@ -237,7 +257,7 @@ export function calculateBudgetSummary(
     .map((entry) => {
       const total = checkedRound(entry.total, "category expense");
       const self = partnerActive
-        ? checkedRound(entry.self, "category self expense")
+        ? checkedRoundShare(entry.self, "category self expense")
         : total;
       return {
         categoryId: entry.category.id,

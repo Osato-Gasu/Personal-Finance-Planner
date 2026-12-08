@@ -292,3 +292,159 @@ describe("share allocation and budget summary", () => {
     );
   });
 });
+
+function exactRationalRoundedShare(
+  amountYen: number,
+  basisPoints: number,
+): number {
+  const numerator = BigInt(amountYen) * BigInt(basisPoints);
+  const quotient = numerator / 10_000n;
+  const remainder = numerator % 10_000n;
+  return Number(remainder >= 5_000n ? quotient + 1n : quotient);
+}
+
+describe("exact integer-yen share allocation boundaries (TASK-069)", () => {
+  it("matches exact rational rounding at MAX_SAFE_INTEGER x 227bp in detailed and simple modes", () => {
+    const expectedSelf = exactRationalRoundedShare(
+      Number.MAX_SAFE_INTEGER,
+      227,
+    );
+    expect(expectedSelf).toBe(204_463_423_082_620);
+    const expectedPartner = Number.MAX_SAFE_INTEGER - expectedSelf;
+
+    const detailedState = stateWith([
+      expense({ amountYen: Number.MAX_SAFE_INTEGER }),
+    ]);
+    detailedState.budget.globalSelfShareBasisPoints = 227;
+    const detailed = calculateBudgetSummary(detailedState);
+    expect(detailed.householdExpenseYen).toBe(Number.MAX_SAFE_INTEGER);
+    expect(detailed.self.expenseYen).toBe(expectedSelf);
+    expect(detailed.partner.expenseYen).toBe(expectedPartner);
+    expect(detailed.self.expenseYen + detailed.partner.expenseYen).toBe(
+      detailed.householdExpenseYen,
+    );
+    expect(detailed.categories[0]).toMatchObject({
+      householdExpenseYen: Number.MAX_SAFE_INTEGER,
+      selfExpenseYen: expectedSelf,
+      partnerExpenseYen: expectedPartner,
+    });
+
+    const simpleState = stateWith([]);
+    simpleState.budget.mode = "simple";
+    simpleState.budget.simpleMonthlyExpenseYen = Number.MAX_SAFE_INTEGER;
+    simpleState.budget.globalSelfShareBasisPoints = 227;
+    const simple = calculateBudgetSummary(simpleState);
+    expect(simple.householdExpenseYen).toBe(Number.MAX_SAFE_INTEGER);
+    expect(simple.self.expenseYen).toBe(expectedSelf);
+    expect(simple.partner.expenseYen).toBe(expectedPartner);
+    expect(simple.self.expenseYen + simple.partner.expenseYen).toBe(
+      simple.householdExpenseYen,
+    );
+  });
+
+  it.each([
+    [Number.MAX_SAFE_INTEGER, 0],
+    [Number.MAX_SAFE_INTEGER, 1],
+    [Number.MAX_SAFE_INTEGER, 227],
+    [Number.MAX_SAFE_INTEGER, 5_000],
+    [Number.MAX_SAFE_INTEGER, 9_999],
+    [Number.MAX_SAFE_INTEGER, 10_000],
+    [1, 4_999],
+    [1, 5_000],
+    [1, 5_001],
+    [3, 5_000],
+    [0, 5_000],
+  ])(
+    "matches independent rational expectation for %s yen x %s bp",
+    (amountYen, basisPoints) => {
+      const expectedSelf = exactRationalRoundedShare(amountYen, basisPoints);
+      const expectedPartner = amountYen - expectedSelf;
+      const state = stateWith([expense({ amountYen })]);
+      state.budget.globalSelfShareBasisPoints = basisPoints;
+      const summary = calculateBudgetSummary(state);
+      expect(summary.self.expenseYen).toBe(expectedSelf);
+      expect(summary.partner.expenseYen).toBe(expectedPartner);
+      expect(summary.self.expenseYen + summary.partner.expenseYen).toBe(
+        summary.householdExpenseYen,
+      );
+      expect(summary.categories[0]).toMatchObject({
+        householdExpenseYen: amountYen,
+        selfExpenseYen: expectedSelf,
+        partnerExpenseYen: expectedPartner,
+      });
+    },
+  );
+
+  it("aggregates multiple integer items before rounding to yen", () => {
+    const state = stateWith([
+      expense({
+        id: "a",
+        amountYen: 1,
+        shareMode: "custom",
+        selfShareBasisPoints: 2_500,
+      }),
+      expense({
+        id: "b",
+        amountYen: 1,
+        shareMode: "custom",
+        selfShareBasisPoints: 2_500,
+      }),
+    ]);
+    const summary = calculateBudgetSummary(state);
+    expect(summary.householdExpenseYen).toBe(2);
+    expect(summary.self.expenseYen).toBe(1);
+    expect(summary.partner.expenseYen).toBe(1);
+    expect(summary.categories[0]).toMatchObject({
+      householdExpenseYen: 2,
+      selfExpenseYen: 1,
+      partnerExpenseYen: 1,
+    });
+  });
+
+  it("does not prematurely round fractional monthly conversions combined with integer items", () => {
+    const state = stateWith([
+      expense({ id: "int", amountYen: 1, cycleUnit: "month" }),
+      expense({ id: "yr", amountYen: 6, cycleUnit: "year" }),
+    ]);
+    state.budget.globalSelfShareBasisPoints = 5_000;
+    // monthly = 1 + 0.5 = 1.5 -> household rounds to 2
+    // self = 0.5 + 0.25 = 0.75 -> self rounds to 1, partner = 1
+    const summary = calculateBudgetSummary(state);
+    expect(summary.householdExpenseYen).toBe(2);
+    expect(summary.self.expenseYen).toBe(1);
+    expect(summary.partner.expenseYen).toBe(1);
+    expect(summary.categories[0]).toMatchObject({
+      householdExpenseYen: 2,
+      selfExpenseYen: 1,
+      partnerExpenseYen: 1,
+    });
+  });
+
+  it("rejects out-of-range amounts and basis points without clamping or zeroing", () => {
+    const negativeSimple = stateWith([]);
+    negativeSimple.budget.mode = "simple";
+    negativeSimple.budget.simpleMonthlyExpenseYen = -1;
+    expect(tryCalculateBudgetSummary(negativeSimple)).toMatchObject({
+      status: "out-of-range",
+    });
+
+    const overMaxSimple = stateWith([]);
+    overMaxSimple.budget.mode = "simple";
+    overMaxSimple.budget.simpleMonthlyExpenseYen = Number.MAX_SAFE_INTEGER + 1;
+    expect(tryCalculateBudgetSummary(overMaxSimple)).toMatchObject({
+      status: "out-of-range",
+    });
+
+    const overBp = stateWith([expense({ amountYen: 10_000 })]);
+    overBp.budget.globalSelfShareBasisPoints = 10_001;
+    expect(tryCalculateBudgetSummary(overBp)).toMatchObject({
+      status: "out-of-range",
+    });
+
+    const negativeBp = stateWith([expense({ amountYen: 10_000 })]);
+    negativeBp.budget.globalSelfShareBasisPoints = -1;
+    expect(tryCalculateBudgetSummary(negativeBp)).toMatchObject({
+      status: "out-of-range",
+    });
+  });
+});
