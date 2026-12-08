@@ -195,13 +195,14 @@ describe("TASK-019 current Take-home domain", () => {
 
       state.takeHomePlans = [...(reverse ? [b, a] : [a, b]), ...others];
       const before = JSON.stringify(state);
-      expect(resolveCurrentTakeHomeContext(state, referenceDate)).toMatchObject(
-        {
-          status: "disabled",
-          plan: null,
-          result: null,
-          message: expect.stringContaining("無効な手取り計算プランが複数"),
-        },
+      const disabled = resolveCurrentTakeHomeContext(state, referenceDate);
+      expect(disabled).toMatchObject({
+        status: "disabled",
+        plan: null,
+        result: null,
+      });
+      expect(disabled.status === "disabled" && disabled.message).toContain(
+        "無効な手取り計算プランが複数",
       );
       expect(JSON.stringify(state)).toBe(before);
 
