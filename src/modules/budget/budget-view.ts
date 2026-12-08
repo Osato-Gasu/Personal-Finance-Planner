@@ -51,6 +51,7 @@ function labeledInput(
   options: {
     type?: string;
     value?: string;
+    placeholder?: string | undefined;
     min?: string;
     max?: string;
     step?: string;
@@ -71,6 +72,8 @@ function labeledInput(
   input.name = options.name;
   input.type = options.type ?? "text";
   input.value = options.value ?? "";
+  if (options.placeholder !== undefined)
+    input.placeholder = options.placeholder;
   if (options.min !== undefined) input.min = options.min;
   if (options.max !== undefined) input.max = options.max;
   if (options.step !== undefined) input.step = options.step;
@@ -451,14 +454,16 @@ export function createBudgetRenderer(options: {
       name: "self-income",
       numeric: { key: "budget-self-income", instance: selfTarget.id, isLocked },
       type: "number",
-      value: String(
+      value:
         selfResolved.status === "selected"
-          ? selfResolved.valueYen
-          : selfTarget.manualYen,
-      ),
+          ? String(selfResolved.valueYen)
+          : selfResolved.status === "broken-link"
+            ? ""
+            : String(selfTarget.manualYen),
+      placeholder: selfResolved.status === "broken-link" ? "未算出" : undefined,
       min: "0",
       step: "1",
-      required: true,
+      required: selfResolved.status !== "broken-link",
       readOnly: selfLinked,
     });
     const partnerMode = node(options.document, "label");
@@ -499,14 +504,17 @@ export function createBudgetRenderer(options: {
         isLocked,
       },
       type: "number",
-      value: String(
+      value:
         partnerResolved.status === "selected"
-          ? partnerResolved.valueYen
-          : partnerTarget.manualYen,
-      ),
+          ? String(partnerResolved.valueYen)
+          : partnerResolved.status === "broken-link"
+            ? ""
+            : String(partnerTarget.manualYen),
+      placeholder:
+        partnerResolved.status === "broken-link" ? "未算出" : undefined,
       min: "0",
       step: "1",
-      required: true,
+      required: partnerResolved.status !== "broken-link",
       readOnly: partnerLinked,
     });
     const globalShare = labeledInput(

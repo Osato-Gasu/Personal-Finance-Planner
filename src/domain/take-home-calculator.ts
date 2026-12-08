@@ -819,6 +819,13 @@ export function calculateTakeHome(
       annualGross - deductions,
       "annual take-home",
     );
+    if (annualTakeHome < 0) {
+      return emptyResult(
+        plan,
+        "incomplete",
+        "法定控除合計が年間総支給額を上回るため手取りを計算できません",
+      );
+    }
     const rules = [
       salaryIncomeDeduction2026,
       basicDeduction2026,
