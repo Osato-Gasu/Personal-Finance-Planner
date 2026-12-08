@@ -49,3 +49,13 @@ shared:
 - 仕様の正本は設計SHA `9ae96dc6eac2835a4c349c354431a1822d32a9c2`。基準・着手時読取のProject Mainは `3d3092dee295436e0caa8bb39b414cf441fc1a1f`（ルートAGENTS.md、PROJECT.md、BACKLOG.mdを照合）。適用版・着手時読取版の共通Mainはともに `79e2878ca74b3a555bcfcf2167eba7cee79b6b03`（AGENTS.md／RULES.md）。作業枝・PR・稼働の競合なし。
 - ノートPCの登録ルート配下のTASK専用checkout（独立したGitメタデータ）・tmp（npm／Nodeキャッシュと隔離プロファイルを含む）・evidenceを使用。実機は標準Windows Edgeの合成データ専用プロファイル。本人用Mainのパス・プロファイルは変更しない。専用資源は統合後確認・証拠保全まで保持する。
 - バッジの3段階（未push・push済み・Main統合済み）では端末ごとに、成果物、画面、保存領域と代表操作を照合する。最初はノートPC担当分のみ。相手機は運航が別途手配し、両機の未push確認なしには送信しない。Main管理とマージ担当はノートPCで、本人による統合判断は別途。
+- 2026-12-08 16:20 JST 本人判断：ガバナンス検証4項目（validate-task-001-boundary／validate-ai-governance／test-governance-contract／test-shared2-bootstrap-smoke）は、Main `2662dcd` 自体でも落ちる既存不合格として扱い、この記録に明記する。TASK-062 はこの件で止めずに進める。候補 `46a34f2` は動かさない。
+  - 確認：同4項目は候補 `7b700d5`（merge 前）と Main `2662dcd` の両方で、PowerShell 7・5.1 とも終了1。証跡は作業領域の evidence（gov-at-7b700d5-*.log、gov-main2662-*.log、merge-pre-*-ps7.log など）。
+  - 検証の出力による理由：TASK-062・063・064 の runtime／status 欄の判定、および Shared ロック形式（future 形式）の検査。
+  - 今回の merge による増加はない。この4項目を合格とする記録は作らない。
+- 候補の経過：`7b700d5`（push 済み・PR #76 初版）→ `46a34f2`（Main `2662dcd` を取り込み、単一HTMLを正規手順で再生成した後継。製品ツリー `e3af407e5746cd63082499f2dbad1377eb361545`）。修正枠は消費していない（Main の取り込みで、製品不具合の修正ではない）。
+- `46a34f2` の確認：npm の typecheck・lint・format:check・test（37ファイル・737件）・test:rules（69件）・test:nisa（68件）・test:ideco（86件）・test:overview（28件）・build:app・sync-root-launcher --check が終了0。完了自動化（PowerShell 7・5.1）と shared-sync-step-exit が終了0。push 済み版のポータブル試験（標準 Edge・隔離プロファイル、残業設定の検証を含む）は終了0。独立実装レビュー（読み取り専用 GPT-6.2 Astra／Medium）は合格（必須0件・任意0件）。
+- 共通規定：適用版 `79e2878ca74b3a555bcfcf2167eba7cee79b6b03` を維持。今回の最新読取版は `540798c9a37a3f90b84d4185ff47b8e04d1cde0e`（差分は DEV-01・DEV-02・DEV-05 の文言中心）。
+- 本記録の追加は docs 専用コミット。製品ツリーは `46a34f2` と同一。PR #76 の head はこの記録コミットになる。
+- 未了：開発PCの push 済み段階の確認（運航が手配）、本人の Main 統合許可、Main 未統合の PR #75（TASK-065）との単一HTML競合の可能性。
+- 注記：この記録の frontmatter（status・verification・runtime・next_action）は設計時点の値のまま。更新は運航の判断。
