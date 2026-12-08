@@ -4,6 +4,7 @@ import { commitPreparedImport } from "../src/data/import-coordinator";
 import {
   LEGACY_STORAGE_KEY,
   MAX_IMPORT_BYTES,
+  MAX_IMPORT_NESTING_DEPTH,
   STORAGE_KEY,
   StorageRepository,
   type StorageLike,
@@ -369,5 +370,120 @@ describe("TASK-066 unified standard JSON byte limit", () => {
       "この環境では月末実績を含む保存を復元できません。",
     );
     expect(storage.getItem(STORAGE_KEY)).toBeNull();
+  });
+});
+
+describe("StorageRepository structural JSON validation (#21)", () => {
+  it("rejects deeply nested external JSON without stack overflow and leaves existing storage untouched", () => {
+    const storage = new MemoryStorage();
+    const repository = new StorageRepository(storage);
+    const current = createFixtureState();
+    repository.save(current);
+    const before = storage.getItem(STORAGE_KEY);
+
+    const depth = MAX_IMPORT_NESTING_DEPTH + 10;
+    const deeplyNested = `${'{"a":'.repeat(depth)}1${"}".repeat(depth)}`;
+    expect(() => repository.prepareImport(deeplyNested)).toThrow(
+      "invalid JSON structure: nesting depth exceeds limit",
+    );
+    expect(storage.getItem(STORAGE_KEY)).toBe(before);
+  });
+
+  it("rejects deeply nested and circular structures returned by migrationHook without mutating storage", () => {
+    const storage = new MemoryStorage();
+    const current = createFixtureState();
+    new StorageRepository(storage).save(current);
+    const before = storage.getItem(STORAGE_KEY);
+
+    const deepRepo = new StorageRepository(storage, (value) => {
+      let nested: Record<string, unknown> = { leaf: true };
+      for (let i = 0; i <= MAX_IMPORT_NESTING_DEPTH + 5; i += 1) {
+        nested = { next: nested };
+      }
+      return { ...(value as Record<string, unknown>), extra: nested };
+    });
+    expect(() =>
+      deepRepo.prepareImport(JSON.stringify(createFixtureState())),
+    ).toThrow("invalid JSON structure: nesting depth exceeds limit");
+    expect(storage.getItem(STORAGE_KEY)).toBe(before);
+
+    const cyclicRepo = new StorageRepository(storage, (value) => {
+      const record = { ...(value as Record<string, unknown>) };
+      record.self = record;
+      return record;
+    });
+    expect(() =>
+      cyclicRepo.prepareImport(JSON.stringify(createFixtureState())),
+    ).toThrow("invalid JSON structure: circular reference");
+    expect(storage.getItem(STORAGE_KEY)).toBe(before);
+  });
+
+  it("rejects dangerous keys returned by migrationHook while accepting valid shared non-cyclic references", () => {
+    const storage = new MemoryStorage();
+    const dangerousRepo = new StorageRepository(storage, (value) => {
+      const record = { ...(value as Record<string, unknown>) };
+      record.extra = JSON.parse('{"__proto__": {"polluted": true}}') as unknown;
+      return record;
+    });
+    expect(() =>
+      dangerousRepo.prepareImport(JSON.stringify(createFixtureState())),
+    ).toThrow("unsafe import key: __proto__");
+
+    const sharedMeta = {
+      lastSuccessfulSaveAt: null,
+      lastExportedAt: null,
+      reminderIntervalDays: 30,
+      reminderDismissedUntil: null,
+    };
+    const dagRepo = new StorageRepository(storage, (value) => ({
+      ...(value as Record<string, unknown>),
+      backup: sharedMeta,
+      ignoredDuplicateRef: sharedMeta,
+    }));
+    const prepared = dagRepo.prepareImport(
+      JSON.stringify(createFixtureState()),
+    );
+    expect(prepared.preview.schemaVersion).toBe(10);
+  });
+
+  it("enforces nesting depth on shared subtrees regardless of property order", () => {
+    const storage = new MemoryStorage();
+    const buildChain = (levels: number, leaf: object): object => {
+      let current: object = leaf;
+      for (let i = 0; i < levels; i += 1) {
+        current = { next: current };
+      }
+      return current;
+    };
+    const sharedSubtree = buildChain(5, { leaf: 1 });
+    const deepWrapper = buildChain(MAX_IMPORT_NESTING_DEPTH - 3, sharedSubtree);
+
+    const shallowFirstRepo = new StorageRepository(storage, (value) => ({
+      ...(value as Record<string, unknown>),
+      shallow: sharedSubtree,
+      deep: deepWrapper,
+    }));
+    const deepFirstRepo = new StorageRepository(storage, (value) => ({
+      ...(value as Record<string, unknown>),
+      deep: deepWrapper,
+      shallow: sharedSubtree,
+    }));
+
+    const raw = JSON.stringify(createFixtureState());
+    expect(() => shallowFirstRepo.prepareImport(raw)).toThrow(
+      "invalid JSON structure: nesting depth exceeds limit",
+    );
+    expect(() => deepFirstRepo.prepareImport(raw)).toThrow(
+      "invalid JSON structure: nesting depth exceeds limit",
+    );
+  });
+
+  it("preserves depth-first dangerous key reporting order (descendant before later sibling)", () => {
+    const repository = new StorageRepository(new MemoryStorage());
+    const payload =
+      '{"schemaVersion":10,"first":{"nested":{"prototype":1}},"constructor":2}';
+    expect(() => repository.prepareImport(payload)).toThrow(
+      "unsafe import key: prototype",
+    );
   });
 });

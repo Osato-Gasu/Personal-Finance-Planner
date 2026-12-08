@@ -12,6 +12,7 @@ export const SCHEMA_VERSION_3_STORAGE_KEY = "personal-finance-planner:state:v3";
 export const PREVIOUS_STORAGE_KEY = "personal-finance-planner:state:v2";
 export const LEGACY_STORAGE_KEY = "personal-finance-planner:state:v1";
 export const MAX_IMPORT_BYTES = 1_000_000;
+export const MAX_IMPORT_NESTING_DEPTH = 64;
 export const STANDARD_JSON_SIZE_LIMIT_ERROR =
   "復元可能なバックアップの容量上限を超えています。標準形式では保存・書き出し・復元できません。";
 
@@ -97,16 +98,93 @@ const LEGACY_STORAGE_KEYS = [
 ] as const;
 
 function assertNoDangerousKeys(value: unknown): void {
-  if (Array.isArray(value)) {
-    for (const item of value) assertNoDangerousKeys(item);
-    return;
-  }
   if (typeof value !== "object" || value === null) return;
-  for (const key of Object.keys(value)) {
+  const ancestors = new Set<object>();
+  const verifiedSubtreeHeight = new WeakMap<object, number>();
+  const stack: Array<{
+    node: object;
+    depth: number;
+    keys: string[] | null;
+    index: number;
+    maxChildHeight: number;
+  }> = [];
+
+  const enterNode = (
+    node: object,
+    depth: number,
+    parent: (typeof stack)[number] | undefined,
+  ): void => {
+    if (ancestors.has(node)) {
+      throw new Error("invalid JSON structure: circular reference");
+    }
+    if (depth > MAX_IMPORT_NESTING_DEPTH) {
+      throw new Error("invalid JSON structure: nesting depth exceeds limit");
+    }
+    const cachedHeight = verifiedSubtreeHeight.get(node);
+    if (cachedHeight !== undefined) {
+      if (depth + cachedHeight > MAX_IMPORT_NESTING_DEPTH) {
+        throw new Error("invalid JSON structure: nesting depth exceeds limit");
+      }
+      if (parent && cachedHeight + 1 > parent.maxChildHeight) {
+        parent.maxChildHeight = cachedHeight + 1;
+      }
+      return;
+    }
+    ancestors.add(node);
+    stack.push({
+      node,
+      depth,
+      keys: Array.isArray(node) ? null : Object.keys(node),
+      index: 0,
+      maxChildHeight: 0,
+    });
+  };
+
+  enterNode(value, 0, undefined);
+
+  while (stack.length > 0) {
+    const top = stack[stack.length - 1];
+    if (!top) break;
+
+    if (top.keys === null) {
+      const items = top.node as unknown[];
+      if (top.index >= items.length) {
+        stack.pop();
+        ancestors.delete(top.node);
+        verifiedSubtreeHeight.set(top.node, top.maxChildHeight);
+        const parent = stack[stack.length - 1];
+        if (parent && top.maxChildHeight + 1 > parent.maxChildHeight) {
+          parent.maxChildHeight = top.maxChildHeight + 1;
+        }
+        continue;
+      }
+      const item = items[top.index++];
+      if (typeof item === "object" && item !== null) {
+        enterNode(item, top.depth + 1, top);
+      }
+      continue;
+    }
+
+    if (top.index >= top.keys.length) {
+      stack.pop();
+      ancestors.delete(top.node);
+      verifiedSubtreeHeight.set(top.node, top.maxChildHeight);
+      const parent = stack[stack.length - 1];
+      if (parent && top.maxChildHeight + 1 > parent.maxChildHeight) {
+        parent.maxChildHeight = top.maxChildHeight + 1;
+      }
+      continue;
+    }
+
+    const key = top.keys[top.index++];
+    if (key === undefined) continue;
     if (key === "__proto__" || key === "constructor" || key === "prototype") {
       throw new Error(`unsafe import key: ${key}`);
     }
-    assertNoDangerousKeys((value as Record<string, unknown>)[key]);
+    const child = (top.node as Record<string, unknown>)[key];
+    if (typeof child === "object" && child !== null) {
+      enterNode(child, top.depth + 1, top);
+    }
   }
 }
 
