@@ -371,7 +371,7 @@ describe("TASK-067 (#5): iDeCo tax benefit comparison and opt-in resident tax es
     expect(negResult.residentTaxBenefitYen).toBeNull();
   });
 
-  it("resets transient opt-in on uncheck, member switch, tax-year change, and view reopen without mutating AppState", () => {
+  it("resets transient opt-in on uncheck, member switch, tax-year change, view reopen, and plan switch without mutating AppState", () => {
     interface FakeEl {
       tagName: string;
       textContent: string;
@@ -430,7 +430,7 @@ describe("TASK-067 (#5): iDeCo tax benefit comparison and opt-in resident tax es
       let found: FakeEl | undefined;
       walk(root, (el) => {
         const dataset = (el as { dataset?: Record<string, string> }).dataset;
-        if (dataset?.testid === testId) found = el;
+        if (!found && dataset?.testid === testId) found = el;
       });
       if (!found) throw new Error(`missing testid: ${testId}`);
       return found;
@@ -451,7 +451,9 @@ describe("TASK-067 (#5): iDeCo tax benefit comparison and opt-in resident tax es
         createDocumentFragment: () => makeEl("fragment"),
       } as unknown as Document;
 
-      const { state } = buildLinkedFixture({ manualResidentTaxYen: 250_000 });
+      const { state, idecoPlan } = buildLinkedFixture({
+        manualResidentTaxYen: 250_000,
+      });
       const beforeStateJson = JSON.stringify(state);
       const store = new Store(state);
       const main = makeEl("main");
@@ -477,7 +479,7 @@ describe("TASK-067 (#5): iDeCo tax benefit comparison and opt-in resident tax es
         const entries = new Map<string, string>();
         const dts: FakeEl[] = [];
         const dds: FakeEl[] = [];
-        walk(main, (el) => {
+        walk(findByTestId(main, "ideco-result"), (el) => {
           if (el.tagName === "dt") dts.push(el);
           if (el.tagName === "dd") dds.push(el);
         });
@@ -557,6 +559,36 @@ describe("TASK-067 (#5): iDeCo tax benefit comparison and opt-in resident tax es
       toggle = findByTestId(main, "ideco-resident-tax-estimate-toggle");
       expect(toggle.checked).toBe(false);
       expect(readDl().get("住民税軽減額")).toBe("未計算");
+
+      // Re-check, then switch the active plan from A to B and back to A.
+      toggle.checked = true;
+      toggle.dispatchChange();
+      expect(readDl().get("住民税軽減額")).toBe("22,000円");
+
+      const setPlanActive = (plan: IdecoPlan, active: boolean) => {
+        store.dispatch({
+          type: "update-ideco-plan",
+          planId: plan.id,
+          plan: { ...plan, active },
+        });
+        render();
+      };
+      setPlanActive(idecoPlan, false);
+      const otherPlan = createIdecoPlan({
+        id: "ideco-self-2",
+        memberId: idecoPlan.memberId,
+        activeScenarioId: idecoPlan.activeScenarioId,
+      });
+      store.dispatch({ type: "add-ideco-plan", plan: otherPlan });
+      render();
+      setPlanActive(otherPlan, false);
+      setPlanActive(idecoPlan, true);
+
+      // A is the first result card. B remains in the view, but is inactive.
+      toggle = findByTestId(main, "ideco-resident-tax-estimate-toggle");
+      expect(toggle.checked).toBe(false);
+      expect(readDl().get("住民税軽減額")).toBe("未計算");
+      expect(readDl().get("総税軽減額")).toBe("未計算");
     } finally {
       if (prevOption === undefined) {
         delete (globalThis as { Option?: unknown }).Option;

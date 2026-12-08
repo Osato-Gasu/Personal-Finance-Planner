@@ -74,6 +74,7 @@ function resultView(
   taxComparison: IdecoTaxBenefitComparison,
   referenceDate: string,
   includeResidentTaxEstimate: boolean,
+  residentTaxEstimateEnabled: boolean,
   onToggleResidentTaxEstimate: (checked: boolean) => void,
 ): HTMLElement {
   const section = node(document, "section");
@@ -89,6 +90,7 @@ function resultView(
   const residentTaxToggle = node(document, "input");
   residentTaxToggle.type = "checkbox";
   residentTaxToggle.checked = includeResidentTaxEstimate;
+  residentTaxToggle.disabled = !residentTaxEstimateEnabled;
   residentTaxToggle.dataset.testid = "ideco-resident-tax-estimate-toggle";
   residentTaxToggle.addEventListener("change", () =>
     onToggleResidentTaxEstimate(residentTaxToggle.checked),
@@ -362,9 +364,9 @@ export function createIdecoRenderer(
     const referenceDateForContext = options.getReferenceDate();
     const taxYearForContext = Number(referenceDateForContext.slice(0, 4));
     const currentKeys = new Set(
-      plans.map(
-        (plan) => `${member.id}:${plan.id}:${String(taxYearForContext)}`,
-      ),
+      plans
+        .filter((plan) => plan.active)
+        .map((plan) => `${member.id}:${plan.id}:${String(taxYearForContext)}`),
     );
     if (
       residentTaxEstimateOptInKey !== null &&
@@ -886,8 +888,10 @@ export function createIdecoRenderer(
           taxComparison,
           referenceDate,
           includeResidentTaxEstimate,
+          plan.active,
           (checked) => {
-            residentTaxEstimateOptInKey = checked ? residentTaxOptInKey : null;
+            residentTaxEstimateOptInKey =
+              checked && plan.active ? residentTaxOptInKey : null;
             options.requestRender();
           },
         ),
