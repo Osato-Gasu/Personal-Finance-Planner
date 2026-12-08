@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { Store } from "../src/app/store";
 import { fileStateKey } from "../src/data/file-storage";
-import { oldBackup, prepareCutover } from "../src/data/portable-storage";
+import {
+  oldBackup,
+  prepareCutover,
+  validateLedger,
+} from "../src/data/portable-storage";
 import {
   LEGACY_TAKE_HOME_REPAIR_REQUIRED,
   SCHEMA_VERSION_9_STORAGE_KEY,
@@ -443,6 +447,22 @@ describe("TASK-073 social-insurance pair contract", () => {
     );
     expect(ledger.paths[entry]?.state).toBe(raw);
     expect(ledger.source[entry]).toBe(raw);
+    expect(validateLedger(ledger).paths[entry]?.state).toBe(raw);
+
+    // Older ledgers normalized the path on cutover, while retaining source.
+    const previousCanonical = JSON.stringify(
+      memory(STORAGE_KEY, raw).repository.load(),
+    );
+    const legacyLedger = {
+      ...ledger,
+      paths: {
+        ...ledger.paths,
+        [entry]: { generation: 1, state: previousCanonical },
+      },
+    };
+    expect(validateLedger(legacyLedger).paths[entry]?.state).toBe(
+      previousCanonical,
+    );
   });
 
   it("does not let a profile edit change an unrepaired plan via reload-time fallback", () => {
