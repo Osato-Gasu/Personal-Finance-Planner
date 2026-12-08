@@ -166,7 +166,16 @@ describe("schema version 3 migration and storage", () => {
     const v2Bytes = JSON.stringify(v2Fixture());
     storage.values.set(PREVIOUS_STORAGE_KEY, v2Bytes);
     const before = [...storage.values.entries()];
-    expect(() => new StorageRepository(storage).load()).toThrow(
+    const result = new StorageRepository(storage).loadWithStatus();
+    if (result.status !== "migrated-unsaved") {
+      throw new Error(`expected migrated-unsaved, got ${result.status}`);
+    }
+    expect(result.persisted).toBe(false);
+    expect(result.state.schemaVersion).toBe(10);
+    expect(result.saveFailure.reason).toBe("write-failed");
+    expect(result.saveFailure.currentKeyState).toBe("unchanged");
+    expect(result.saveFailure.error).toBeInstanceOf(Error);
+    expect((result.saveFailure.error as Error).message).toBe(
       "simulated v3 write failure",
     );
     expect([...storage.values.entries()]).toEqual(before);
