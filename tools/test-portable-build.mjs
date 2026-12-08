@@ -3918,6 +3918,9 @@ async function testPayrollOvertimeSettings(root, channel, observe) {
     await verifyMinutes(page, 31);
     await page.getByRole("button", { name: "給与計画を保存" }).click();
     await page.getByRole("button", { name: "給与計画を更新" }).waitFor();
+    // Register both disposable launch routes before taking the no-write
+    // baseline. The first launch of B legitimately creates its ledger entry.
+    await (await entry(1)).close();
     const finance = r8Financial(await r8Snapshot(page));
 
     let editor = await r8Field(page, key);
