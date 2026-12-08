@@ -960,6 +960,71 @@ async function testFileHandoff(browser, directory, observe, channel) {
   };
 
   await withContext(async (newPage) => {
+    const page = await newPage(aUrl);
+    const inherited = JSON.parse(legacyBytes);
+    inherited.activeRoute = "settings";
+    const self = inherited.members.find((member) => member.role === "self");
+    assert.ok(self);
+    const base = Buffer.byteLength(JSON.stringify(inherited, null, 2));
+    self.displayName += "a".repeat(1_000_001 - base);
+    const compact = JSON.stringify(inherited);
+    assert.ok(Buffer.byteLength(compact) <= 1_000_000);
+    assert.equal(
+      Buffer.byteLength(JSON.stringify(inherited, null, 2)),
+      1_000_001,
+    );
+
+    await page.goto(aUrl + "#/settings", { waitUntil: "load" });
+    assert.deepEqual(await snapshot(page), [null, null, null, null]);
+    await page.evaluate(
+      ([key, bytes]) => globalThis.localStorage.setItem(key, bytes),
+      [oldCurrentKey, compact],
+    );
+    await page.reload({ waitUntil: "load" });
+    await authorizePortable(page, "migrate");
+    await confirmHandoff(page);
+
+    const settings = page.getByRole("heading", { name: "設定", level: 2 });
+    await settings.waitFor();
+    await page.reload();
+    await settings.waitFor();
+    assert.equal(await confirm(page).count(), 0);
+    const saved = await snapshot(page);
+    assert.equal(saved[0], compact);
+    assert.equal(saved[2], null);
+    assert.ok(saved[3]);
+    const receipt = JSON.parse(saved[3]);
+    assert.equal(receipt.destination, aDestination);
+    assert.ok(Buffer.byteLength(receipt.backupJson) <= 1_000_000);
+    assert.deepEqual(JSON.parse(receipt.backupJson), inherited);
+    assert.deepEqual(JSON.parse(await readEffective(page, aKey)), inherited);
+
+    let downloads = 0;
+    page.on("download", () => {
+      downloads++;
+    });
+    const limit = "復元可能なバックアップの容量上限を超えています。";
+    await page
+      .getByRole("button", { name: "JSONバックアップを保存", exact: true })
+      .click();
+    await assertContains(page.getByRole("alert"), limit);
+    assert.deepEqual(await snapshot(page), saved);
+
+    // Clear the export error before checking the independent restore error.
+    await page.reload();
+    await settings.waitFor();
+    await page.locator('input[name="backup-import"]').setInputFiles({
+      name: "synthetic-handoff.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(receipt.backupJson),
+    });
+    await assertContains(page.getByRole("alert"), limit);
+    assert.equal(await page.locator(".import-preview").count(), 0);
+    assert.equal(downloads, 0);
+    assert.deepEqual(await snapshot(page), saved);
+  });
+
+  await withContext(async (newPage) => {
     const a = await newPage(aUrl);
     const b = await newPage(bUrl);
     assert.equal(a.context(), b.context());

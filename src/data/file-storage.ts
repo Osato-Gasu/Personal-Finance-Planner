@@ -126,14 +126,11 @@ export class FileStorage implements StorageLike {
     )
       throw new Error("旧データが変更されました。再読込して確認してください。");
 
-    const prepared = repository.prepareImport(snapshot.bytes);
-    const backupJson = prepared.serialized;
-    if (
-      comparableJson(
-        repository.prepareImport(new TextEncoder().encode(backupJson))
-          .serialized,
-      ) !== comparableJson(prepared.serialized)
-    )
+    const backupJson = repository.normalizeLegacyHandoffJson(snapshot.bytes);
+    const verified = repository.normalizeLegacyHandoffJson(
+      new TextEncoder().encode(backupJson),
+    );
+    if (comparableJson(verified) !== comparableJson(backupJson))
       throw new Error("退避JSONから同じ内容を復元できません。");
 
     // Old HTML does not participate in the lock. The verified snapshot, not a

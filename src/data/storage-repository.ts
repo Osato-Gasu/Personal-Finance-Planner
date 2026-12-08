@@ -130,16 +130,13 @@ export class StorageRepository {
     return serializeStandardJson(state);
   }
 
+  // Legacy handoff checks the actual input and compact backup, not pretty JSON.
+  normalizeLegacyHandoffJson(bytes: string | Uint8Array): string {
+    return JSON.stringify(this.#parseImportBytes(bytes));
+  }
+
   prepareImport(bytes: string | Uint8Array): PreparedImport {
-    const byteLength =
-      typeof bytes === "string" ? utf8ByteLength(bytes) : bytes.byteLength;
-    if (byteLength > MAX_IMPORT_BYTES)
-      throw new Error("import exceeds size limit");
-    const serialized =
-      typeof bytes === "string"
-        ? bytes
-        : new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    const state = this.#parseAndValidate(serialized);
+    const state = this.#parseImportBytes(bytes);
     serializeStandardJson(state);
     const prepared = Object.freeze({
       preview: Object.freeze(cloneState(state)),
@@ -148,6 +145,18 @@ export class StorageRepository {
     if (this.#storage.revision)
       this.#previews.set(prepared, this.#storage.revision());
     return prepared;
+  }
+
+  #parseImportBytes(bytes: string | Uint8Array): AppState {
+    const byteLength =
+      typeof bytes === "string" ? utf8ByteLength(bytes) : bytes.byteLength;
+    if (byteLength > MAX_IMPORT_BYTES)
+      throw new Error("import exceeds size limit");
+    const serialized =
+      typeof bytes === "string"
+        ? bytes
+        : new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return this.#parseAndValidate(serialized);
   }
 
   commitImport(prepared: PreparedImport): AppState {
