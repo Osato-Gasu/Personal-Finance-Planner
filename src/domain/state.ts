@@ -2237,6 +2237,14 @@ export function reduceState(state: AppState, action: AppAction): AppState {
       );
       break;
   }
+  for (const plan of next.takeHomePlans) {
+    const previous = state.takeHomePlans.find((item) => item.id === plan.id);
+    if (plan.mode === "calculated" && previous?.mode === "calculated")
+      retainBonusPaymentDetails(
+        previous.compensation.bonuses,
+        plan.compensation.bonuses,
+      );
+  }
   // Invalidate in the same action that changes an input/source. Do not revive
   // an old confirmation if the user changes inputs and then changes them back.
   for (const plan of next.takeHomePlans) {
@@ -2261,6 +2269,35 @@ export function reduceState(state: AppState, action: AppAction): AppState {
     }
   }
   return next;
+}
+
+/**
+ * A lone positive bonus row without payment details (an old save, possibly an
+ * annual payroll snapshot) must be re-entered before automatic bonus insurance.
+ * That inference depends on the other rows, so the first edit of the bonus rows
+ * records it on that row; editing other rows, a stale row copy or reloading
+ * must not release it. Only explicit actual details ("entered") may. Viewing
+ * an old save never reaches here, so it stays byte-for-byte unchanged.
+ */
+function retainBonusPaymentDetails(
+  previous: readonly BonusPayment[],
+  bonuses: BonusPayment[],
+): void {
+  if (JSON.stringify(previous) === JSON.stringify(bonuses)) return;
+  for (const bonus of bonuses) {
+    const before = previous.find((item) => item.id === bonus.id);
+    if (bonus.paymentDetails === undefined && before?.paymentDetails)
+      bonus.paymentDetails = before.paymentDetails;
+  }
+  const legacy = previous.filter(
+    (item) => item.grossYen > 0 && item.paymentDetails === undefined,
+  );
+  const target =
+    legacy.length === 1
+      ? bonuses.find((item) => item.id === legacy[0]?.id)
+      : undefined;
+  if (target?.paymentDetails === undefined && target)
+    target.paymentDetails = "unverified";
 }
 
 function hasActiveLink(state: AppState, targetId: string): boolean {
