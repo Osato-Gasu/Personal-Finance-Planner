@@ -687,7 +687,7 @@ describe("schema version 3 migration and storage", () => {
     },
   );
 
-  it("allows a safe negative take-home result instead of treating it as overflow", () => {
+  it("treats a negative take-home result as incomplete instead of overflow", () => {
     const plan = createCalculatedTakeHomePlan({
       id: "negative",
       memberId: "self",
@@ -709,8 +709,9 @@ describe("schema version 3 migration and storage", () => {
     const member = createFixtureState().members[0];
     if (!member) throw new Error("fixture member is missing");
     const result = calculateTakeHome(plan, member);
-    expect(result.status).toBe("complete");
-    expect(result.annualTakeHomeYen).toBe(-100_000);
+    expect(result.status).toBe("incomplete");
+    expect(result.annualTakeHomeYen).toBeNull();
+    expect(result.averageMonthlyTakeHomeYen).toBeNull();
   });
 
   it("rejects two active calculated plans for the same member and year", () => {
