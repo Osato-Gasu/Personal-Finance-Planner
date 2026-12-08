@@ -1,0 +1,31 @@
+---
+schema: 1
+id: TASK-073
+title: "手取りの社会保険モードの組合せを検証する"
+kind: fix
+status: DRAFT
+mode: strict
+risk: high
+branch: work/TASK-073
+touches_paths: ["src/domain/take-home-plan.ts","src/domain/take-home-calculator.ts","src/domain/take-home-current-context.ts","src/domain/state.ts","src/domain/migration.ts","src/modules/take-home/take-home-view.ts","src/data/import-coordinator.ts","src/data/storage-repository.ts","docs/product/CALCULATIONS.md","tests/*","Personal-Finance-Planner.html","docs/ai/tasks/TASK-073.md"]
+verification: NOT_RUN
+runtime: NOT_RUN
+ci: NOT_REQUESTED
+next_action: "運航が本人の実装GO・適用版・作業先を照合"
+---
+
+# TASK-073｜手取りの社会保険モードの組合せを検証する
+
+基点 `3fcdeaef867e30e20588d57ab1650ef98e25399f`、共通最新読取 `540798c9a37a3f90b84d4185ff47b8e04d1cde0e`。 [全体裁定](../drafts/remaining-findings-20261209.md)。実装・起動・実データの読書きは未着手。合成試験を隔離領域で行い、`npm test`、`npm run lint`、`npm run build`、Project正規の `merge_check` と Windows Edge の `npm run test:portable` を同じ候補証拠に紐付ける。生成HTMLは正規ビルドから同期。実機はまずノートPCの許可済み隔離入口、登録済みならProject／DEV-05に従い自宅PCの対象工程も照合。設計担当は発注しない。独立検証・レビューは固定する着手経路に記録する。正規引継ぎで担当・方式の変更可。
+
+**独立実装レビュー：要。** 復元・読込・手取り連携に影響。Astra／Medium が同一候補の許可表、互換例外、無変更対照と拒否後の修復を読む。
+
+| 社会保険モード | 合法な標準報酬入力モード |
+| --- | --- |
+| kyokai-auto | exact-standard-remuneration / estimate-from-remuneration |
+| manual | manual-total |
+| unsupported-uncomputed | unsupported-uncomputed |
+
+- 既存UIが発行する4ペアを正規仕様とし、一つの判定で calculated の直接parse・新規／該当編集・外部JSON取込（旧版は既存のメモリ内移行後、preview／確定より前）・計算を守る。残り8ペアを合法にしない。不整合はフィールド名と直す経路を案内し、入力元データを改変せず、書込・置換0件。不正ペアを自動解釈・正規化・0円扱いしない。合法ペアの項目不足はペア不一致と別。legacy-manual の枝はこの表の外。
+- 起動時に既存の保存正本に既知のenum同士の不整合がある場合だけ、構造・他の不変条件を通常どおり検査したうえで、該当プランだけ要修復として読み取り・表示し、手取り・月額・概要・連携等の算出は不成立。他のプランや保存領域ごと初期化せず、既存データを書き直さない。通常の外部取込へこの互換経路を流用しない。状態を失わせないために、無関係な編集の保存時は、同じIDの不整合プランを直前の読取済みデータから内容不変で持ち越す場合のみ可。該当プランのモードを利用者が明示選択し正規ペアを保存すれば再計算できる。現用領域を読めない場合に別領域へ自動保存しない。通常exportが復元できない形式のバックアップを新たに成功扱いしない。修復を案内し、必要なら既存正本の非改変保全・復旧判断へ戻す。解析怪しい他エラーや未知enumに例外を広げない。
+- 合成対照：3×4の全組合せ、直接作成・変更、現行／旧形式のimport拒否と書込0、既存保存の起動・未算出・他プラン保持・無関係編集・同一プランの明示修正・再読込・復元可能な再export。strict／互換の使い分けは実際のHTTPとWindows単一HTMLの正規入口で確認し、TASK-057の保存契約、TASK-063/065/066/070のエラー・復旧・容量・旧形式の回帰を維持。エラーの全体例外で正本を失わせない。
