@@ -1,4 +1,4 @@
-import { monthlyExpenseYen } from "./checked-arithmetic";
+import { monthlyExpenseRational } from "./checked-arithmetic";
 import {
   parseTakeHomePlan,
   validateTakeHomePlan,
@@ -2852,7 +2852,7 @@ function assertExpenseDestination(state: AppState, item: ExpenseItem): void {
     item.occurrencesPerCycle,
     "expense occurrencesPerCycle",
   );
-  monthlyExpenseYen(item);
+  monthlyExpenseRational(item);
   const category = state.budget.categories.find(
     (c) => c.id === item.categoryId,
   );
