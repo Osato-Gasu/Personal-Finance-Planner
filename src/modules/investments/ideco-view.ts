@@ -8,7 +8,10 @@ import {
   type IdecoProjectionResult,
 } from "../../domain/ideco";
 import type { InvestmentScenario, ScenarioKind } from "../../domain/nisa";
-import { calculateTakeHomeFromState } from "../../domain/take-home-linked-calculator";
+import {
+  calculateIdecoTaxBenefitComparison,
+  type IdecoTaxBenefitComparison,
+} from "../../domain/take-home-current-context";
 
 interface Options {
   document: Document;
@@ -68,8 +71,10 @@ function nullableBoolean(
 function resultView(
   document: Document,
   result: IdecoProjectionResult,
-  incomeTaxBenefitYen: number | null,
+  taxComparison: IdecoTaxBenefitComparison,
   referenceDate: string,
+  includeResidentTaxEstimate: boolean,
+  onToggleResidentTaxEstimate: (checked: boolean) => void,
 ): HTMLElement {
   const section = node(document, "section");
   section.className = `ideco-result status-${result.status}`;
@@ -77,6 +82,31 @@ function resultView(
   section.dataset.testid = "ideco-result";
   section.append(node(document, "h4", `iDeCo試算状態: ${result.status}`));
   section.append(node(document, "p", `税計算基準日: ${referenceDate}`));
+
+  const residentTaxOption = node(document, "div");
+  residentTaxOption.className = "ideco-resident-tax-option";
+  const residentTaxToggleLabel = node(document, "label");
+  const residentTaxToggle = node(document, "input");
+  residentTaxToggle.type = "checkbox";
+  residentTaxToggle.checked = includeResidentTaxEstimate;
+  residentTaxToggle.dataset.testid = "ideco-resident-tax-estimate-toggle";
+  residentTaxToggle.addEventListener("change", () =>
+    onToggleResidentTaxEstimate(residentTaxToggle.checked),
+  );
+  residentTaxToggleLabel.append(
+    residentTaxToggle,
+    document.createTextNode("住民税の軽減額も概算する"),
+  );
+  residentTaxOption.append(
+    residentTaxToggleLabel,
+    node(
+      document,
+      "p",
+      "表示専用（保存されません）。前年情報不足のため当年の給与・社会保険・他の法定控除・iDeCo掛金で簡易仮定した概算であり、手入力の住民税額や実際の税額とは別です（均等割等・税額控除・扶養等・その他所得控除は未反映）。",
+    ),
+  );
+  section.append(residentTaxOption);
+
   const dl = node(document, "dl");
   for (const [label, value] of [
     ["実効月額上限", result.allowedContributionYen],
@@ -87,9 +117,9 @@ function resultView(
     ["想定残高", result.projectedBalanceYen],
     ["想定損益", result.projectedGainYen],
     ["実質価値", result.realValueYen],
-    ["所得税軽減額", incomeTaxBenefitYen],
-    ["住民税軽減額", result.residentTaxBenefitFromIdecoYen],
-    ["総税軽減額", result.totalTaxBenefitYen],
+    ["所得税軽減額", taxComparison.incomeTaxBenefitYen],
+    ["住民税軽減額", taxComparison.residentTaxBenefitYen],
+    ["総税軽減額", taxComparison.totalTaxBenefitYen],
     ["実質年間iDeCo費用", result.effectiveAnnualIdecoCostYen],
   ] as const)
     dl.append(node(document, "dt", label), node(document, "dd", yen(value)));
@@ -120,10 +150,22 @@ function resultView(
     }
     section.append(details);
   }
-  if (result.messages.length || result.assumptions.length) {
+  const baseMessages =
+    taxComparison.residentTaxBenefitYen !== null
+      ? result.messages.filter(
+          (message) => message !== "iDeCoによる住民税軽減額は未計算です。",
+        )
+      : result.messages;
+  const allMessages = [
+    ...baseMessages,
+    ...taxComparison.messages,
+    ...result.assumptions,
+    ...taxComparison.assumptions,
+  ];
+  if (allMessages.length) {
     const alert = node(document, "ul");
     alert.setAttribute("role", "alert");
-    for (const message of [...result.messages, ...result.assumptions])
+    for (const message of allMessages)
       alert.append(node(document, "li", message));
     section.append(alert);
   }
@@ -136,6 +178,7 @@ export function createIdecoRenderer(
   const { document, store } = options;
   let selectedMemberId: string | null = null;
   let lastError: string | null = null;
+  let residentTaxEstimateOptInKey: string | null = null;
 
   const write = (
     operation: () => void,
@@ -294,6 +337,7 @@ export function createIdecoRenderer(
     memberSelect.value = selectedMemberId ?? "";
     memberSelect.addEventListener("change", () => {
       selectedMemberId = memberSelect.value;
+      residentTaxEstimateOptInKey = null;
       options.requestRender();
     });
     memberLabel.append(memberSelect);
@@ -795,28 +839,37 @@ export function createIdecoRenderer(
         );
       conditions.append(scenarioSection);
       const referenceDate = options.getReferenceDate();
+      const taxYear = Number(referenceDate.slice(0, 4));
       const result = calculateIdecoPlan(plan, selectedScenario, member, {
-        taxYear: Number(referenceDate.slice(0, 4)),
+        taxYear,
         referenceDate,
       });
-      const linkedTakeHome = state.takeHomePlans.find(
-        (candidate) =>
-          candidate.mode === "calculated" &&
-          candidate.memberId === plan.memberId &&
-          candidate.deductions.idecoContributionMode === "linked" &&
-          candidate.deductions.linkedIdecoPlanId === plan.id,
+      const residentTaxOptInKey = `${member.id}:${plan.id}:${String(taxYear)}`;
+      const includeResidentTaxEstimate =
+        residentTaxEstimateOptInKey === residentTaxOptInKey;
+      const taxComparison = calculateIdecoTaxBenefitComparison(
+        state,
+        plan,
+        member,
+        referenceDate,
+        {
+          includeResidentTaxEstimate,
+          taxYear,
+        },
       );
-      const incomeTaxBenefit = linkedTakeHome
-        ? calculateTakeHomeFromState(
-            state,
-            linkedTakeHome,
-            member,
-            referenceDate,
-          ).incomeTaxBenefitFromIdecoYen
-        : null;
       layout.append(
         conditions,
-        resultView(document, result, incomeTaxBenefit, referenceDate),
+        resultView(
+          document,
+          result,
+          taxComparison,
+          referenceDate,
+          includeResidentTaxEstimate,
+          (checked) => {
+            residentTaxEstimateOptInKey = checked ? residentTaxOptInKey : null;
+            options.requestRender();
+          },
+        ),
       );
       card.append(layout);
       const actions = node(document, "div");

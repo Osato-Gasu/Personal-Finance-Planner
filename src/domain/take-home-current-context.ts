@@ -11,7 +11,7 @@ import {
 import type { PrefectureCode } from "../rules/jp/take-home/social-insurance/rules-2026";
 import { calculateTakeHomeFromState } from "./take-home-linked-calculator";
 import { createUnavailableTakeHomeResult } from "./take-home-calculator";
-import { calculateIdecoPlan } from "./ideco";
+import { calculateIdecoPlan, type IdecoPlan } from "./ideco";
 import { calculatePayroll } from "./payroll";
 import { isTakeHomeSupportedYear } from "./take-home-support";
 import { salaryIncomeYen2025ForResidentTax } from "../rules/jp/take-home/resident-tax-salary-income-2025";
@@ -116,22 +116,32 @@ function residentTaxFallbackWarning(
 export function estimateCurrentYearResidentTaxYen(options: {
   annualTaxableSalaryYen: number;
   annualSocialInsuranceYen: number;
+  annualOtherStatutoryDeductionYen?: number;
   annualIdecoContributionYen: number;
 }): number {
-  for (const [field, value] of Object.entries(options)) {
+  const annualOtherStatutoryDeductionYen =
+    options.annualOtherStatutoryDeductionYen ?? 0;
+  for (const [field, value] of Object.entries({
+    annualTaxableSalaryYen: options.annualTaxableSalaryYen,
+    annualSocialInsuranceYen: options.annualSocialInsuranceYen,
+    annualOtherStatutoryDeductionYen,
+    annualIdecoContributionYen: options.annualIdecoContributionYen,
+  })) {
     if (!Number.isSafeInteger(value) || value < 0)
       throw new Error(`${field} must be a non-negative safe integer`);
   }
   const salaryIncome = salaryIncomeForResidentTax(
     options.annualTaxableSalaryYen,
   );
-  const taxableBase = Math.max(
-    0,
-    salaryIncome -
-      options.annualSocialInsuranceYen -
-      options.annualIdecoContributionYen -
-      430_000,
-  );
+  const totalDeductions =
+    BigInt(options.annualSocialInsuranceYen) +
+    BigInt(annualOtherStatutoryDeductionYen) +
+    BigInt(options.annualIdecoContributionYen) +
+    430_000n;
+  const taxableBase =
+    BigInt(salaryIncome) > totalDeductions
+      ? Number(BigInt(salaryIncome) - totalDeductions)
+      : 0;
   return Math.floor(taxableBase / 1_000) * 100;
 }
 
@@ -288,6 +298,8 @@ function calculatePlanWithResidentTaxEstimate(
     baseResult.pensionYen,
     baseResult.employmentInsuranceYen,
   ].reduce<number>((sum, value) => sum + (value ?? 0), 0);
+  const annualOtherStatutoryDeductionYen =
+    baseResult.otherStatutoryDeductionYen;
   const annualIdecoContributionYen = linkedIdecoContribution(
     state,
     workingPlan,
@@ -298,6 +310,7 @@ function calculatePlanWithResidentTaxEstimate(
   const residentTax = estimateCurrentYearResidentTaxYen({
     annualTaxableSalaryYen,
     annualSocialInsuranceYen,
+    annualOtherStatutoryDeductionYen,
     annualIdecoContributionYen,
   });
   const estimatedPlan = structuredClone(workingPlan);
@@ -645,5 +658,197 @@ export function createTakeHomePreviewPersistenceAction(
     type: "add-take-home-plan-with-payroll-binding",
     plan: structuredClone(resolution.plan),
     payrollPlanId: resolution.payrollPlanId,
+  };
+}
+
+export interface IdecoTaxBenefitComparison {
+  taxYear: number | null;
+  incomeTaxBenefitYen: number | null;
+  residentTaxBeforeIdecoYen: number | null;
+  residentTaxAfterIdecoYen: number | null;
+  residentTaxBenefitYen: number | null;
+  totalTaxBenefitYen: number | null;
+  residentTaxEstimateSelected: boolean;
+  messages: string[];
+  assumptions: string[];
+}
+
+function emptyIdecoTaxBenefitComparison(
+  taxYear: number | null,
+  residentTaxEstimateSelected: boolean,
+  messages: string[],
+): IdecoTaxBenefitComparison {
+  return {
+    taxYear,
+    incomeTaxBenefitYen: null,
+    residentTaxBeforeIdecoYen: null,
+    residentTaxAfterIdecoYen: null,
+    residentTaxBenefitYen: null,
+    totalTaxBenefitYen: null,
+    residentTaxEstimateSelected,
+    messages,
+    assumptions: [],
+  };
+}
+
+/**
+ * Calculate the display-only iDeCo tax benefit comparison (CALCULATIONS §5).
+ * Resident tax benefit is computed only when explicitly opted in by the user
+ * in the iDeCo view; it never mutates AppState or uses manual resident tax
+ * entries to infer a difference.
+ */
+export function calculateIdecoTaxBenefitComparison(
+  state: Readonly<AppState>,
+  plan: Readonly<IdecoPlan>,
+  member: Readonly<HouseholdMember>,
+  referenceDate: string | null,
+  options: {
+    includeResidentTaxEstimate: boolean;
+    taxYear?: number;
+  },
+): IdecoTaxBenefitComparison {
+  const taxYear =
+    options.taxYear ?? currentYearFromReferenceDate(referenceDate);
+  const selected = options.includeResidentTaxEstimate;
+  if (
+    referenceDate === null ||
+    taxYear === null ||
+    !Number.isSafeInteger(taxYear)
+  ) {
+    return emptyIdecoTaxBenefitComparison(taxYear, selected, [
+      "税計算の基準日が未設定または不正のため、税負担軽減額は未算出です。",
+    ]);
+  }
+  if (!isTakeHomeSupportedYear(taxYear)) {
+    return emptyIdecoTaxBenefitComparison(taxYear, selected, [
+      `${String(taxYear)}年の手取り計算ルールは未登録のため、税負担軽減額は未算出です。`,
+    ]);
+  }
+  if (!member.active || plan.memberId !== member.id || !plan.active) {
+    return emptyIdecoTaxBenefitComparison(taxYear, selected, [
+      "有効な対象人物・iDeCo計画でないため、税負担軽減額は未算出です。",
+    ]);
+  }
+  const scenario = state.investmentScenarios.find(
+    (candidate) => candidate.id === plan.activeScenarioId,
+  );
+  const idecoResult = calculateIdecoPlan(plan, scenario, member, {
+    taxYear,
+    referenceDate,
+  });
+  if (
+    idecoResult.status !== "complete" ||
+    idecoResult.annualPaidContributionYen === null
+  ) {
+    return emptyIdecoTaxBenefitComparison(taxYear, selected, [
+      "iDeCoの税年掛金根拠が確定していないため、税負担軽減額は未算出です。",
+    ]);
+  }
+  const activeCalculatedPlans = state.takeHomePlans.filter(
+    (candidate): candidate is CalculatedTakeHomePlan =>
+      candidate.mode === "calculated" &&
+      candidate.active &&
+      candidate.memberId === plan.memberId &&
+      candidate.targetYear === taxYear,
+  );
+  if (activeCalculatedPlans.length > 1) {
+    return emptyIdecoTaxBenefitComparison(taxYear, selected, [
+      "同じ人物・対象年の有効な手取り計算プランが複数あり一意に特定できないため、税負担軽減額は未算出です。",
+    ]);
+  }
+  const linkedPlans = activeCalculatedPlans.filter(
+    (candidate) =>
+      candidate.deductions.idecoContributionMode === "linked" &&
+      candidate.deductions.linkedIdecoPlanId === plan.id,
+  );
+  if (linkedPlans.length !== 1) {
+    return emptyIdecoTaxBenefitComparison(taxYear, selected, [
+      "同一人物・対象年の有効な手取り計算プランと一意に連携されていないため、税負担軽減額は未算出です。",
+    ]);
+  }
+  const linkedTakeHome = linkedPlans[0];
+  if (!linkedTakeHome) {
+    return emptyIdecoTaxBenefitComparison(taxYear, selected, [
+      "連携手取り計算プランを解決できないため、税負担軽減額は未算出です。",
+    ]);
+  }
+  const takeHomeResult = calculateTakeHomeFromState(
+    state,
+    linkedTakeHome,
+    member,
+    referenceDate,
+  );
+  if (
+    takeHomeResult.status !== "complete" ||
+    takeHomeResult.incomeTaxBenefitFromIdecoYen === null ||
+    takeHomeResult.annualTaxableSalaryYen === null
+  ) {
+    return emptyIdecoTaxBenefitComparison(taxYear, selected, [
+      takeHomeResult.warnings[0] ??
+        "連携手取り計算が未完了のため、税負担軽減額は未算出です。",
+    ]);
+  }
+  const incomeTaxBenefitYen = takeHomeResult.incomeTaxBenefitFromIdecoYen;
+  if (!selected) {
+    return {
+      taxYear,
+      incomeTaxBenefitYen,
+      residentTaxBeforeIdecoYen: null,
+      residentTaxAfterIdecoYen: null,
+      residentTaxBenefitYen: null,
+      totalTaxBenefitYen: null,
+      residentTaxEstimateSelected: false,
+      messages: [
+        "住民税の軽減額は未選択のため未算出です。前年情報不足の簡易仮定に同意する場合のみ「住民税の軽減額も概算する」を選択してください。",
+      ],
+      assumptions: [],
+    };
+  }
+  const annualSocialInsuranceYen = [
+    takeHomeResult.healthInsuranceYen,
+    takeHomeResult.careInsuranceYen,
+    takeHomeResult.additionalInsuranceYen,
+    takeHomeResult.pensionYen,
+    takeHomeResult.employmentInsuranceYen,
+  ].reduce<number>((sum, value) => sum + (value ?? 0), 0);
+  const annualOtherStatutoryDeductionYen =
+    takeHomeResult.otherStatutoryDeductionYen;
+  const residentTaxBeforeIdecoYen = estimateCurrentYearResidentTaxYen({
+    annualTaxableSalaryYen: takeHomeResult.annualTaxableSalaryYen,
+    annualSocialInsuranceYen,
+    annualOtherStatutoryDeductionYen,
+    annualIdecoContributionYen: 0,
+  });
+  const residentTaxAfterIdecoYen = estimateCurrentYearResidentTaxYen({
+    annualTaxableSalaryYen: takeHomeResult.annualTaxableSalaryYen,
+    annualSocialInsuranceYen,
+    annualOtherStatutoryDeductionYen,
+    annualIdecoContributionYen: idecoResult.annualPaidContributionYen,
+  });
+  const residentTaxBenefitYen = Math.max(
+    0,
+    residentTaxBeforeIdecoYen - residentTaxAfterIdecoYen,
+  );
+  const totalTaxBenefitYen = incomeTaxBenefitYen + residentTaxBenefitYen;
+  if (!Number.isSafeInteger(totalTaxBenefitYen)) {
+    return emptyIdecoTaxBenefitComparison(taxYear, selected, [
+      "総税軽減額が安全整数範囲を超えたため未算出です。",
+    ]);
+  }
+  return {
+    taxYear,
+    incomeTaxBenefitYen,
+    residentTaxBeforeIdecoYen,
+    residentTaxAfterIdecoYen,
+    residentTaxBenefitYen,
+    totalTaxBenefitYen,
+    residentTaxEstimateSelected: true,
+    messages: [
+      "住民税軽減額は前年情報不足の簡易仮定（当年の給与・社会保険・他の法定控除・iDeCo掛金を使用）による概算です。手入力の住民税額や実際の決定通知額とは別であり、差が生じます。",
+      "住民税概算には均等割等・税額控除・扶養等・その他所得控除は含まれていません。",
+    ],
+    assumptions: [
+      `住民税軽減額の概算: ${String(taxYear)}年の給与・社会保険・他の法定控除・確定iDeCo掛金で掛金なし／ありの差額を算出（表示専用・非永続）`,
+    ],
   };
 }
