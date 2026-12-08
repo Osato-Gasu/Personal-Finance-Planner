@@ -511,6 +511,8 @@ function mountApplication(
         if (planId !== undefined) openTakeHomePlanIds.add(planId);
       }
     }
+    const isEnteringInvestments =
+      currentRoute !== "investments" && route === "investments";
     currentRoute = route;
     numericStatus.textContent = "";
     root.replaceChildren();
@@ -563,7 +565,9 @@ function mountApplication(
     } else if (route === "take-home") {
       takeHomeRenderer(main, openTakeHomePlanIds);
     } else if (route === "investments") {
-      investmentsRenderer(main);
+      investmentsRenderer(main, {
+        resetTransientState: isEnteringInvestments,
+      });
     } else {
       settingsRenderer(main);
       if (persistence instanceof PortablePersistence) {
