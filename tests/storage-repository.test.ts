@@ -34,7 +34,23 @@ describe("StorageRepository export/import transaction", () => {
     repository.save(state);
     expect(STORAGE_KEY).toContain(":v10");
     expect(repository.load()).toEqual(state);
+    expect(repository.loadWithStatus()).toEqual({
+      status: "current",
+      state,
+      sourceKey: STORAGE_KEY,
+      persisted: true,
+    });
     expect(JSON.parse(repository.export(state))).toEqual(state);
+  });
+
+  it("reports empty status when no persisted state exists", () => {
+    const repository = new StorageRepository(new MemoryStorage());
+    expect(repository.loadWithStatus()).toEqual({
+      status: "empty",
+      state: null,
+      sourceKey: null,
+      persisted: false,
+    });
   });
 
   it("prepares without changing current state or persistence", () => {
