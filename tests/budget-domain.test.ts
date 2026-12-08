@@ -602,4 +602,21 @@ describe("exact integer-yen share allocation boundaries (TASK-069)", () => {
     expect(summary.householdExpenseYen).toBe(expected);
     expect(summary.categories[0]?.householdExpenseYen).toBe(expected);
   });
+
+  it("accepts in-range daily expense whose float approximation rounds to 2^53", () => {
+    const item = expense({
+      id: "in-range-near-max",
+      amountYen: Number.MAX_SAFE_INTEGER,
+      cycleValue: 9_007_199_254_690_366,
+      cycleUnit: "day",
+      occurrencesPerCycle: 295_930_487_433_101,
+    });
+    const state = stateWith([item]);
+    expect(monthlyExpenseYen(item)).toBeLessThanOrEqual(
+      Number.MAX_SAFE_INTEGER,
+    );
+    expect(monthlyExpenseRoundedYenOrNull(item)).toBe(Number.MAX_SAFE_INTEGER);
+    const summary = calculateBudgetSummary(state);
+    expect(summary.householdExpenseYen).toBe(Number.MAX_SAFE_INTEGER);
+  });
 });

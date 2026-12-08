@@ -230,10 +230,11 @@ export function monthlyExpenseRational(
 
 export function monthlyExpenseYen(item: Readonly<ExpenseItem>): number {
   const rational = monthlyExpenseRational(item);
-  return checkedNonNegativeAmount(
-    Number(rational.num) / Number(rational.den),
-    "monthly expense",
-  );
+  const approx = Number(rational.num) / Number(rational.den);
+  if (!Number.isFinite(approx) || approx < 0) {
+    throw new CalculationRangeError("monthly expense");
+  }
+  return approx > Number.MAX_SAFE_INTEGER ? Number.MAX_SAFE_INTEGER : approx;
 }
 
 export function monthlyExpenseYenOrNull(
