@@ -1,4 +1,7 @@
-import type { SocialInsurancePairRepair } from "../domain/take-home-plan";
+import {
+  needsSocialInsuranceRepair,
+  type SocialInsurancePairRepair,
+} from "../domain/take-home-plan";
 import {
   comparableJson,
   fileLocation,
@@ -154,6 +157,12 @@ function normalizeState(raw: string): string {
     },
   }).load();
   if (!state) invalid();
+  // A current-version cutover is a relocation, not a repair. Keep the
+  // original bytes if re-encoding could change an unresolved plan.
+  if (state.takeHomePlans.some(needsSocialInsuranceRepair)) {
+    const source = object(JSON.parse(raw));
+    if (source.schemaVersion === state.schemaVersion) return raw;
+  }
   return JSON.stringify(state);
 }
 function validatedReceipt(value: unknown): Receipt {

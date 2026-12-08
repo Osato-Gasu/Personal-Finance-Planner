@@ -1915,7 +1915,10 @@ async function testSocialInsurancePairRepair(browser, url, observe) {
       links: [],
       takeHomeCompensationBindings: [],
     });
-    const current = JSON.stringify(state);
+    const current = JSON.stringify({
+      ...state,
+      takeHomePlans: [{ ...plan, futureField: "exact-token" }, other],
+    }).replace('"exact-token"', "9007199254740993");
     const old = JSON.stringify({ ...state, schemaVersion: 9 });
     const legacyKey = "personal-finance-planner:state:v9";
     const httpKey = "personal-finance-planner:monthly:v1";
@@ -2042,10 +2045,12 @@ async function testSocialInsurancePairRepair(browser, url, observe) {
             await page
               .getByText("人物設定を保存しました。", { exact: true })
               .waitFor();
-            assert.deepEqual(
-              JSON.parse(JSON.parse(await raw()).state).takeHomePlans,
-              [plan, other],
-            );
+            const carried = JSON.parse(await raw()).state;
+            assert.match(carried, /"futureField":9007199254740993/u);
+            const [unrepaired, retained] = JSON.parse(carried).takeHomePlans;
+            const { futureField, ...unchanged } = unrepaired;
+            assert.equal(typeof futureField, "number");
+            assert.deepEqual([unchanged, retained], [plan, other]);
           }
           await page
             .getByRole("link", { name: "手取り計算", exact: true })

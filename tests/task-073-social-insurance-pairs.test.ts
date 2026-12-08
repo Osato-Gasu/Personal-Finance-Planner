@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Store } from "../src/app/store";
+import { fileStateKey } from "../src/data/file-storage";
+import { oldBackup, prepareCutover } from "../src/data/portable-storage";
 import {
   LEGACY_TAKE_HOME_REPAIR_REQUIRED,
   SCHEMA_VERSION_9_STORAGE_KEY,
@@ -374,6 +376,118 @@ describe("TASK-073 social-insurance pair contract", () => {
         needsSocialInsuranceRepair,
       ),
     ).toBe(false);
+  });
+
+  it("preserves the actual invalid plan token text in unrelated saves", () => {
+    const { state, plan, member } = fixture();
+    plan.socialInsurance.standardRemunerationMode =
+      "estimate-from-remuneration";
+    const rawPlan = JSON.stringify(
+      {
+        ...plan,
+        unknown: {
+          tokens: ["[{takeHomePlans}]", 'a quoted "value"', "lossless-number"],
+        },
+      },
+      null,
+      2,
+    ).replace('"lossless-number"', "9007199254740993");
+    const raw = JSON.stringify({ ...state, takeHomePlans: ["raw-plan"] })
+      .replace('"raw-plan"', () => rawPlan)
+      .replace('"takeHomePlans"', '"takeHomePl\\u0061ns"');
+    const { repository, values, writes } = memory(STORAGE_KEY, raw);
+    const store = new Store(
+      required(repository.load()),
+      repository,
+      undefined,
+      undefined,
+      false,
+      true,
+    );
+    for (const displayName of ["合成の改名1", "合成の改名2"]) {
+      store.dispatch({
+        type: "rename-member",
+        memberId: member.id,
+        displayName,
+      });
+      expect(required(values.get(STORAGE_KEY))).toContain(rawPlan);
+      expect(store.getState().members[0]?.displayName).toBe(displayName);
+    }
+    expect(writes()).toBe(2);
+  });
+
+  it("keeps an existing version 10 file path exact during authorized cutover", async () => {
+    const { state, plan } = fixture();
+    plan.socialInsurance.standardRemunerationMode =
+      "exact-standard-remuneration";
+    const raw = JSON.stringify({
+      ...state,
+      takeHomePlans: [{ ...plan, futureField: "exact-token" }],
+    }).replace('"exact-token"', "9007199254740993");
+    const entry = fileStateKey("file:///C:/synthetic/task-073.html");
+    const source = { [entry]: raw };
+    const backup = await oldBackup(crypto, source, entry);
+    expect(backup.state).toBe(raw);
+    const ledger = await prepareCutover(
+      crypto,
+      {
+        format: "personal-finance-planner:cutover-record:v1",
+        mode: "migrate",
+        region: "synthetic-task073",
+        entry,
+        issuedAt: "2026-12-06T01:00:00Z",
+        sha256: backup.sha256,
+        challenge: "synthetic-task073-cutover",
+      },
+      source,
+    );
+    expect(ledger.paths[entry]?.state).toBe(raw);
+    expect(ledger.source[entry]).toBe(raw);
+  });
+
+  it("does not let a profile edit change an unrepaired plan via reload-time fallback", () => {
+    const { state, plan, member } = fixture();
+    member.birthDate = "1990-01-01";
+    member.residencePrefecture = "JP-13";
+    plan.socialInsurance.standardRemunerationMode =
+      "estimate-from-remuneration";
+    const raw = JSON.stringify({
+      ...state,
+      takeHomePlans: [
+        { ...plan, birthDate: undefined, residencePrefecture: undefined },
+      ],
+    });
+    const { repository, values, writes } = memory(STORAGE_KEY, raw);
+    const store = new Store(
+      required(repository.load()),
+      repository,
+      undefined,
+      undefined,
+      false,
+      true,
+    );
+    const editProfile = {
+      type: "update-member-profile" as const,
+      memberId: member.id,
+      birthDate: "1960-01-01",
+      residencePrefecture: "JP-27",
+    };
+    expect(() => store.dispatch(editProfile)).toThrow(
+      SOCIAL_INSURANCE_PAIR_ERROR,
+    );
+    expect(writes()).toBe(0);
+    expect(values.get(STORAGE_KEY)).toBe(raw);
+    store.dispatch(repair(plan));
+    store.dispatch(editProfile);
+    const reloaded = required(repository.load());
+    expect(reloaded.takeHomePlans[0]).toMatchObject({
+      birthDate: "1990-01-01",
+      residencePrefecture: "JP-13",
+    });
+    expect(reloaded.members[0]).toMatchObject({
+      birthDate: "1960-01-01",
+      residencePrefecture: "JP-27",
+    });
   });
 
   it("never grants the compatibility exception to unknown enums, malformed fields, or unobserved data", () => {

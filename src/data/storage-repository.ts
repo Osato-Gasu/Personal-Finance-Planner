@@ -53,6 +53,57 @@ function serializeStandardJson(state: AppState): string {
 export const LEGACY_TAKE_HOME_REPAIR_REQUIRED =
   "旧保存は変更していません。手取り画面で不整合のある全プランを明示修復するか、確認済みバックアップから復旧してください。";
 
+/**
+ * The input has already passed JSON.parse and saved-state validation. Walk
+ * complete values to retain exact plan slices, including JSON numbers the
+ * application does not understand and cannot re-serialize without rounding.
+ */
+function savedTakeHomePlanSources(bytes: string): Map<string, string> {
+  const tokens = bytes.matchAll(/"(?:[^"\\]|\\.)*"|[{}[\]:,]|[^\s{}[\]:,"]+/gu);
+  const next = (): RegExpExecArray => {
+    const token = tokens.next().value;
+    if (!token) throw new Error(SOCIAL_INSURANCE_PAIR_ERROR);
+    return token;
+  };
+  const valueEnd = (start: RegExpExecArray): number => {
+    let token = start;
+    let depth = 0;
+    do {
+      if (token[0] === "[" || token[0] === "{") depth += 1;
+      if (token[0] === "]" || token[0] === "}") depth -= 1;
+      if (depth > 0) token = next();
+    } while (depth > 0);
+    return token.index + token[0].length;
+  };
+  const expectToken = (value: string): void => {
+    if (next()[0] !== value) throw new Error(SOCIAL_INSURANCE_PAIR_ERROR);
+  };
+  let plans = new Map<string, string>();
+  expectToken("{");
+  let key = next();
+  while (key[0] !== "}") {
+    expectToken(":");
+    const start = next();
+    if (JSON.parse(key[0]) === "takeHomePlans") {
+      if (start[0] !== "[") throw new Error(SOCIAL_INSURANCE_PAIR_ERROR);
+      plans = new Map();
+      let item = next();
+      while (item[0] !== "]") {
+        const raw = bytes.slice(item.index, valueEnd(item));
+        const plan = JSON.parse(raw) as { id: string };
+        plans.set(plan.id, raw);
+        item = next();
+        if (item[0] === ",") item = next();
+      }
+    } else {
+      valueEnd(start);
+    }
+    key = next();
+    if (key[0] === ",") key = next();
+  }
+  return plans;
+}
+
 export interface StorageLike {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -337,26 +388,29 @@ export class StorageRepository {
     if (hasUnrepaired) {
       if (!previous) throw new Error(SOCIAL_INSURANCE_PAIR_ERROR);
       validateAppState(state, "preserve-saved-pair");
-      // Carry forward the actual saved objects, including fields the reader
-      // does not use. The candidate's parsed versions were compared above.
-      const raw = JSON.parse(previous.bytes) as {
-        takeHomePlans: { id: string }[];
-      };
-      const plansById = new Map(
-        raw.takeHomePlans.map((plan) => [plan.id, plan]),
-      );
-      const payload = {
-        ...state,
-        monthEnds: state.monthEnds ?? [],
-        takeHomePlans: state.takeHomePlans.map((plan) => {
-          if (!needsSocialInsuranceRepair(plan)) return plan;
-          const original = plansById.get(plan.id);
-          if (!original) throw new Error(SOCIAL_INSURANCE_PAIR_ERROR);
-          return original;
-        }),
-      };
-      assertStandardSize(JSON.stringify(payload, null, 2));
-      serialized = JSON.stringify(payload);
+      const savedPlans = savedTakeHomePlanSources(previous.bytes);
+      const { takeHomePlans, ...rest } = state;
+      const plans = takeHomePlans.map((plan) => {
+        if (!needsSocialInsuranceRepair(plan)) return JSON.stringify(plan);
+        const original = savedPlans.get(plan.id);
+        if (original === undefined)
+          throw new Error(SOCIAL_INSURANCE_PAIR_ERROR);
+        return original;
+      });
+      const payload = { ...rest, monthEnds: state.monthEnds ?? [] };
+      serialized =
+        JSON.stringify(payload).slice(0, -1) +
+        ',"takeHomePlans":[' +
+        plans.join(",") +
+        "]}";
+      assertStandardSize(serialized);
+      assertStandardSize(serializeStandardJsonUnchecked(state));
+
+      // A historical raw plan can omit identity fields and read them from
+      // its member. Refuse a save if replay with the new member would change
+      // that plan. The person may repair the plan before editing the profile.
+      const replay = this.#parseAndValidate(serialized, "preserve-saved-pair");
+      assertUnchangedUnrepairedPlans(state, replay);
     } else {
       serialized = this.#assertSavable(state);
     }
