@@ -156,7 +156,11 @@ export function resolveIncomeTarget(
     member,
     referenceDate,
   );
-  if (!result || result.averageMonthlyTakeHomeYen === null) {
+  if (
+    !result ||
+    result.status !== "complete" ||
+    result.averageMonthlyTakeHomeYen === null
+  ) {
     return {
       status: "broken-link",
       warning: `uncomputed-link:${result?.status ?? "unavailable"}:${source.id}`,

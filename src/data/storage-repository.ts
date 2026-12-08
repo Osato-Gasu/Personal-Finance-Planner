@@ -48,6 +48,54 @@ export interface PreparedImport {
 
 export type MigrationHook = (value: unknown) => unknown;
 
+export type MigrationSaveFailureReason = "rejected" | "write-failed";
+export type CurrentKeyStateAfterFailure = "unchanged" | "unknown";
+
+export interface MigrationSaveFailure {
+  readonly reason: MigrationSaveFailureReason;
+  readonly error: unknown;
+  readonly currentKeyState: CurrentKeyStateAfterFailure;
+}
+
+export type LoadResult =
+  | {
+      readonly status: "empty";
+      readonly state: null;
+      readonly sourceKey: null;
+      readonly persisted: false;
+    }
+  | {
+      readonly status: "current";
+      readonly state: AppState;
+      readonly sourceKey: typeof STORAGE_KEY;
+      readonly persisted: true;
+    }
+  | {
+      readonly status: "migrated";
+      readonly state: AppState;
+      readonly sourceKey: string;
+      readonly persisted: true;
+    }
+  | {
+      readonly status: "migrated-unsaved";
+      readonly state: AppState;
+      readonly sourceKey: string;
+      readonly persisted: false;
+      readonly saveFailure: MigrationSaveFailure;
+    };
+
+const LEGACY_STORAGE_KEYS = [
+  SCHEMA_VERSION_9_STORAGE_KEY,
+  SCHEMA_VERSION_8_STORAGE_KEY,
+  SCHEMA_VERSION_7_STORAGE_KEY,
+  SCHEMA_VERSION_6_STORAGE_KEY,
+  SCHEMA_VERSION_5_STORAGE_KEY,
+  SCHEMA_VERSION_4_STORAGE_KEY,
+  SCHEMA_VERSION_3_STORAGE_KEY,
+  PREVIOUS_STORAGE_KEY,
+  LEGACY_STORAGE_KEY,
+] as const;
+
 function assertNoDangerousKeys(value: unknown): void {
   if (Array.isArray(value)) {
     for (const item of value) assertNoDangerousKeys(item);
@@ -90,40 +138,107 @@ export class StorageRepository {
   }
 
   load(): AppState | null {
-    const current = this.#storage.getItem(STORAGE_KEY);
-    if (current !== null) return this.#parseAndValidate(current);
-    const legacyKeys = [
-      SCHEMA_VERSION_9_STORAGE_KEY,
-      SCHEMA_VERSION_8_STORAGE_KEY,
-      SCHEMA_VERSION_7_STORAGE_KEY,
-      SCHEMA_VERSION_6_STORAGE_KEY,
-      SCHEMA_VERSION_5_STORAGE_KEY,
-      SCHEMA_VERSION_4_STORAGE_KEY,
-      SCHEMA_VERSION_3_STORAGE_KEY,
-      PREVIOUS_STORAGE_KEY,
-      LEGACY_STORAGE_KEY,
-    ];
-    for (const key of legacyKeys) {
-      const raw = this.#storage.getItem(key);
-      if (raw !== null) return this.#loadLegacy(raw);
-    }
-    return null;
+    return this.loadWithStatus().state;
   }
 
-  #loadLegacy(raw: string): AppState {
-    const migrated = this.#parseAndValidate(raw);
-    if (
-      utf8ByteLength(serializeStandardJsonUnchecked(migrated)) <=
-      MAX_IMPORT_BYTES
-    ) {
-      this.save(migrated);
+  loadWithStatus(): LoadResult {
+    const current = this.#storage.getItem(STORAGE_KEY);
+    if (current !== null) {
+      return {
+        status: "current",
+        state: this.#parseAndValidate(current),
+        sourceKey: STORAGE_KEY,
+        persisted: true,
+      };
     }
-    return cloneState(migrated);
+    for (const key of LEGACY_STORAGE_KEYS) {
+      const legacy = this.#storage.getItem(key);
+      if (legacy === null) continue;
+      const migrated = this.#parseAndValidate(legacy);
+      const saveFailure = this.#tryPersistMigrated(migrated);
+      if (saveFailure === null) {
+        return {
+          status: "migrated",
+          state: cloneState(migrated),
+          sourceKey: key,
+          persisted: true,
+        };
+      }
+      return {
+        status: "migrated-unsaved",
+        state: cloneState(migrated),
+        sourceKey: key,
+        persisted: false,
+        saveFailure,
+      };
+    }
+    return {
+      status: "empty",
+      state: null,
+      sourceKey: null,
+      persisted: false,
+    };
   }
 
   save(state: AppState): void {
+    const serialized = this.#assertSavable(state);
+    this.#setAtomically(STORAGE_KEY, serialized);
+  }
+
+  #assertSavable(state: AppState): string {
     serializeStandardJson(state);
-    this.#setAtomically(STORAGE_KEY, JSON.stringify(state));
+    return JSON.stringify(state);
+  }
+
+  #tryPersistMigrated(state: AppState): MigrationSaveFailure | null {
+    let serialized: string;
+    try {
+      serialized = this.#assertSavable(state);
+    } catch (error) {
+      return {
+        reason: "rejected",
+        error,
+        currentKeyState: this.#checkCurrentKeyState(null),
+      };
+    }
+    let before: string | null;
+    try {
+      before = this.#storage.getItem(STORAGE_KEY);
+    } catch (error) {
+      return {
+        reason: "write-failed",
+        error,
+        currentKeyState: "unknown",
+      };
+    }
+    if (before !== null) {
+      return {
+        reason: "rejected",
+        error: new Error("current storage key appeared before migration save"),
+        currentKeyState: "unknown",
+      };
+    }
+    try {
+      this.#storage.setItem(STORAGE_KEY, serialized);
+      return null;
+    } catch (error) {
+      // Matching bytes cannot distinguish this write from a concurrent writer.
+      return {
+        reason: "write-failed",
+        error,
+        currentKeyState: this.#checkCurrentKeyState(null),
+      };
+    }
+  }
+
+  #checkCurrentKeyState(expected: string | null): CurrentKeyStateAfterFailure {
+    try {
+      return this.#storage.getItem(STORAGE_KEY) === expected
+        ? "unchanged"
+        : "unknown";
+    } catch {
+      return "unknown";
+    }
   }
 
   export(state: AppState): string {
