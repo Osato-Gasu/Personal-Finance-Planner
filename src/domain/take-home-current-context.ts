@@ -1,5 +1,11 @@
 import type { AppAction, AppState, HouseholdMember } from "./state";
+import {
+  bonusInsuranceInput,
+  bonusInsuranceInputFromState,
+  type BonusInsuranceInput,
+} from "./take-home-bonus-insurance";
 import type {
+  BonusInsuranceConfirmation,
   CalculatedTakeHomePlan,
   TakeHomePlan,
   TakeHomeResult,
@@ -41,6 +47,7 @@ export type CurrentTakeHomeContextResolution =
       currentYear: number;
       member: Readonly<HouseholdMember>;
       payrollPlanId: string;
+      bonusInput: BonusInsuranceInput;
       plan: CalculatedTakeHomePlan;
       result: TakeHomeResult;
       provenance: TakeHomeEstimateProvenance;
@@ -180,6 +187,7 @@ function calculatePlanWithResidentTaxEstimate(
   referenceDate: string | null,
   currentYear: number,
   allowTransientAssumptions: boolean,
+  bonusInput = bonusInsuranceInputFromState(state, plan, member) ?? undefined,
 ): {
   result: TakeHomeResult;
   plan: CalculatedTakeHomePlan;
@@ -232,6 +240,7 @@ function calculatePlanWithResidentTaxEstimate(
       workingPlan,
       member,
       referenceDate,
+      bonusInput,
     );
     residentTaxMode = "current-year-manual";
     assumptions.push(`住民税:手入力（${String(currentYear)}年度）`);
@@ -257,6 +266,7 @@ function calculatePlanWithResidentTaxEstimate(
       zeroResidentPlan,
       member,
       referenceDate,
+      bonusInput,
     );
     residentTaxMode = staleManualYear
       ? "stale-manual-estimate"
@@ -326,6 +336,7 @@ function calculatePlanWithResidentTaxEstimate(
     estimatedPlan,
     member,
     referenceDate,
+    bonusInput,
   );
   const fallbackWarning = residentTaxFallbackWarning(
     currentYear,
@@ -434,7 +445,10 @@ function blockedResolution(
 export function resolveCurrentTakeHomeContext(
   state: Readonly<AppState>,
   referenceDate: string | null,
-  options: { transientEmployerPrefecture?: PrefectureCode | null } = {},
+  options: {
+    transientEmployerPrefecture?: PrefectureCode | null;
+    transientBonusInsuranceConfirmation?: BonusInsuranceConfirmation;
+  } = {},
 ): CurrentTakeHomeContextResolution {
   const currentYear = currentYearFromReferenceDate(referenceDate);
   if (currentYear === null)
@@ -631,6 +645,10 @@ export function resolveCurrentTakeHomeContext(
       `給与計算結果を利用できません。${error instanceof Error ? ` ${error.message}` : ""}`,
     );
   }
+  const bonusInput = bonusInsuranceInput(previewPlan, member, payrollPlan);
+  if (options.transientBonusInsuranceConfirmation?.scope === bonusInput.scope)
+    previewPlan.bonusInsuranceConfirmation =
+      options.transientBonusInsuranceConfirmation;
   const resolved = calculatePlanWithResidentTaxEstimate(
     state,
     previewPlan,
@@ -638,12 +656,14 @@ export function resolveCurrentTakeHomeContext(
     referenceDate,
     currentYear,
     true,
+    bonusInput,
   );
   return {
     status: "transient-preview",
     currentYear,
     member,
     payrollPlanId: payrollPlan.id,
+    bonusInput,
     plan: previewPlan,
     result: resolved.result,
     provenance: {

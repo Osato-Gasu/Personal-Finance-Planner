@@ -1,0 +1,381 @@
+import { describe, expect, it } from "vitest";
+import {
+  createInitialState,
+  parseAppState,
+  reduceState,
+} from "../src/domain/state";
+import { calculateTakeHome } from "../src/domain/take-home-calculator";
+import {
+  createCalculatedTakeHomePlan,
+  type BonusPayment,
+  type CalculatedTakeHomePlan,
+} from "../src/domain/take-home-plan";
+import {
+  bonusInsuranceInput,
+  bonusInsuranceInputFromState,
+} from "../src/domain/take-home-bonus-insurance";
+import {
+  createTakeHomePreviewPersistenceAction,
+  resolveCurrentTakeHomeContext,
+} from "../src/domain/take-home-current-context";
+import { calculateTakeHomeFromState } from "../src/domain/take-home-linked-calculator";
+import {
+  EMPTY_COMMUTING_FUEL_ESTIMATE,
+  type PayrollPlan,
+} from "../src/domain/payroll";
+import { resolveIncomeTarget } from "../src/domain/linked-value";
+import { selectOverview } from "../src/domain/overview";
+
+const date = "2026-06-01";
+function required<T>(value: T | null | undefined): T {
+  if (value === null || value === undefined)
+    throw new Error("fixture data missing");
+  return value;
+}
+
+function row(month: string, id = month, grossYen = 100_600): BonusPayment {
+  return {
+    id,
+    paymentDate: `2026-${month}-20`,
+    grossYen,
+    socialInsuranceEligible: true,
+    employmentInsuranceEligible: true,
+  };
+}
+
+function fixture(bonuses: BonusPayment[] = []) {
+  const state = createInitialState();
+  const member = required(state.members[0]);
+  member.birthDate = "1990-01-01";
+  member.residencePrefecture = "JP-13";
+  const plan = createCalculatedTakeHomePlan({
+    id: "test-th",
+    memberId: member.id,
+    targetYear: 2026,
+    birthDate: member.birthDate,
+    residencePrefecture: "JP-13",
+  });
+  plan.inputMode = "monthly";
+  plan.employment.oneEmployerFullYearConfirmed = true;
+  plan.employment.salaryIncomeOnlyConfirmed = true;
+  plan.socialInsurance.employerPrefecture = "JP-13";
+  plan.compensation.monthlyTaxableSalaryYen = 320_000;
+  plan.compensation.monthlyNonTaxableCommutingYen = 10_000;
+  plan.compensation.bonuses = bonuses;
+  plan.residentTax = {
+    mode: "manual-annual",
+    assessmentYear: 2026,
+    annualResidentTaxYen: 230_000,
+    zeroYenConfirmed: false,
+    municipalityNote: "",
+  };
+  state.takeHomePlans = [plan];
+  return { state, member, plan };
+}
+
+function payroll(bonuses: BonusPayment[], id = "test-payroll"): PayrollPlan {
+  return {
+    id,
+    memberId: "member-self",
+    targetYear: 2026,
+    active: true,
+    baseMonthlyYen: 320_000,
+    taxableAllowanceMonthlyYen: 0,
+    averageMonthlyOvertimeMinutes: 0,
+    scheduledMonthlyMinutes: 9_600,
+    overtimeRateBasisPoints: 12_500,
+    monthlyNonTaxableCommutingYen: 10_000,
+    commutingFuelEstimate: { ...EMPTY_COMMUTING_FUEL_ESTIMATE },
+    commutingAllowanceMode: "legacy-monthly",
+    nonTaxableCommutingAllowanceYenPerWorkday: 0,
+    bonuses,
+  };
+}
+
+function ordinary(
+  plan: CalculatedTakeHomePlan,
+  member: ReturnType<typeof fixture>["member"],
+) {
+  plan.bonusInsuranceConfirmation = {
+    treatment: "ordinary",
+    scope: bonusInsuranceInput(plan, member).scope,
+  };
+}
+
+describe("TASK-071 bonus social insurance", () => {
+  it.each([
+    ["02", "07"],
+    ["02", "07", "11"],
+    ["02", "05", "08", "11"],
+  ])(
+    "needs workplace confirmation independent of the row count (%s, %s)",
+    (...months) => {
+      const { plan, member } = fixture(months.map((month) => row(month)));
+      expect(calculateTakeHome(plan, member)).toMatchObject({
+        status: "incomplete",
+        annualTakeHomeYen: null,
+      });
+      plan.bonusInsuranceConfirmation = {
+        treatment: "included-in-monthly",
+        scope: bonusInsuranceInput(plan, member).scope,
+      };
+      expect(calculateTakeHome(plan, member).warnings[0]).toContain(
+        "組入れ額・適用月",
+      );
+      ordinary(plan, member);
+      const calculated = calculateTakeHome(plan, member);
+      expect(calculated.status).toBe("complete");
+      expect(calculated.annualGrossYen).toBe(
+        330_000 * 12 + 100_600 * months.length,
+      );
+      expect(calculated.annualNonTaxableCommutingYen).toBe(120_000);
+      expect(
+        calculated.socialInsuranceBasis.bonuses.map(
+          (item) => item.healthStandardBonusYen,
+        ),
+      ).toEqual(months.map(() => 100_000));
+      expect(
+        calculated.socialInsuranceBasis.bonuses.map(
+          (item) => item.pensionStandardBonusYen,
+        ),
+      ).toEqual(months.map(() => 100_000));
+    },
+  );
+
+  it.each([
+    [[row("06", "June-1"), row("06", "June-2")], "月内合算"],
+    [
+      [row("03"), { ...row("09"), socialInsuranceEligible: false }],
+      "入力フラグだけでは",
+    ],
+    [[{ ...row("02"), paymentDate: "2026-02-30" }], "支給日"],
+    [[{ ...row("02"), paymentDate: "2025-02-20" }], "支給日"],
+  ] as const)(
+    "fails closed with out-of-model bonus details",
+    (rows, reason) => {
+      const { plan, member } = fixture([...rows]);
+      ordinary(plan, member);
+      expect(calculateTakeHome(plan, member)).toMatchObject({
+        status: "incomplete",
+        pensionYen: null,
+        incomeTaxBenefitFromIdecoYen: null,
+        annualTakeHomeYen: null,
+        warnings: [expect.stringContaining(reason)],
+      });
+    },
+  );
+
+  it("keeps the no-bonus path and manual amounts, but does not ignore a zero-row declaration", () => {
+    const { plan, member } = fixture();
+    expect(calculateTakeHome(plan, member).status).toBe("complete");
+    const scope = bonusInsuranceInput(plan, member).scope;
+    for (const treatment of [
+      "unknown-or-mixed",
+      "included-in-monthly",
+    ] as const) {
+      plan.bonusInsuranceConfirmation = { treatment, scope };
+      expect(calculateTakeHome(plan, member)).toMatchObject({
+        status: "incomplete",
+        annualTakeHomeYen: null,
+      });
+    }
+    plan.socialInsurance.mode = "manual";
+    plan.socialInsurance.standardRemunerationMode = "manual-total";
+    plan.socialInsurance.manual = {
+      annualHealthInsuranceYen: 200_000,
+      annualCareInsuranceYen: 0,
+      annualAdditionalInsuranceYen: 3_000,
+      annualPensionYen: 340_000,
+      annualEmploymentInsuranceYen: 14_000,
+      annualOtherStatutoryDeductionYen: 0,
+    };
+    expect(calculateTakeHome(plan, member)).toMatchObject({
+      status: "complete",
+      healthInsuranceYen: 200_000,
+      pensionYen: 340_000,
+    });
+  });
+
+  it("does not infer legacy confirmations or expose amounts to Overview or budget links", () => {
+    const { state, member, plan } = fixture([row("05"), row("10")]);
+    const old = parseAppState(JSON.parse(JSON.stringify(state)));
+    const before = JSON.stringify(old);
+    const legacy = required(old.takeHomePlans[0]);
+    expect(legacy).not.toHaveProperty("bonusInsuranceConfirmation");
+    expect(calculateTakeHomeFromState(old, legacy, member, date).status).toBe(
+      "incomplete",
+    );
+    expect(resolveIncomeTarget(old, "budget-income-self", date).status).toBe(
+      "broken-link",
+    );
+    expect(
+      selectOverview(old, date).members.find((item) => item.role === "self")
+        ?.takeHomeMonthlyYen,
+    ).toBeNull();
+    expect(JSON.stringify(old)).toBe(before);
+    ordinary(plan, member);
+    const restored = parseAppState(JSON.parse(JSON.stringify(state)));
+    expect(restored.takeHomePlans[0]).toHaveProperty(
+      "bonusInsuranceConfirmation",
+      plan.bonusInsuranceConfirmation,
+    );
+    expect(
+      resolveIncomeTarget(restored, "budget-income-self", date).status,
+    ).toBe("selected");
+  });
+
+  it("requires a new confirmation after amount, date, flag, row or workplace/mode edits, even if reverted", () => {
+    const edits: ((draft: CalculatedTakeHomePlan) => void)[] = [
+      (draft) => {
+        required(draft.compensation.bonuses[0]).grossYen += 1;
+      },
+      (draft) => {
+        required(draft.compensation.bonuses[0]).paymentDate = "2026-05-21";
+      },
+      (draft) => {
+        required(draft.compensation.bonuses[0]).employmentInsuranceEligible =
+          false;
+      },
+      (draft) => {
+        draft.compensation.bonuses.push(row("08"));
+      },
+      (draft) => {
+        draft.socialInsurance.employerPrefecture = "JP-14";
+      },
+      (draft) => {
+        draft.socialInsurance.mode = "manual";
+        draft.socialInsurance.standardRemunerationMode = "manual-total";
+      },
+      (draft) => {
+        draft.socialInsurance.standardRemunerationMode =
+          "exact-standard-remuneration";
+      },
+    ];
+    for (const edit of edits) {
+      const { state, member, plan } = fixture([row("05"), row("10")]);
+      ordinary(plan, member);
+      const changed = structuredClone(plan);
+      edit(changed);
+      const after = reduceState(state, {
+        type: "update-take-home-plan",
+        planId: plan.id,
+        plan: changed,
+      });
+      expect(after.takeHomePlans[0]).not.toHaveProperty(
+        "bonusInsuranceConfirmation",
+      );
+      const reverted = structuredClone(plan);
+      // A delayed editor may still carry the old affirmative confirmation.
+      const final = reduceState(after, {
+        type: "update-take-home-plan",
+        planId: plan.id,
+        plan: reverted,
+      });
+      expect(resolveCurrentTakeHomeContext(final, date).result?.status).toBe(
+        "incomplete",
+      );
+    }
+  });
+
+  it("does not transfer a confirmation between people or target years", () => {
+    const { member, plan } = fixture([row("05")]);
+    ordinary(plan, member);
+    const other = { ...member, id: "different-person" };
+    expect(
+      calculateTakeHome({ ...plan, memberId: other.id }, other).status,
+    ).toBe("incomplete");
+    expect(
+      calculateTakeHome({ ...plan, targetYear: 2027 }, member).status,
+    ).not.toBe("complete");
+  });
+
+  it("does not infer payment detail from a linked annual row, even after confirmation", () => {
+    const { state, member } = fixture();
+    state.takeHomePlans = [];
+    state.payrollPlans = [payroll([row("06")])];
+    const before = JSON.stringify(state);
+    const first = resolveCurrentTakeHomeContext(state, date);
+    if (first.status !== "transient-preview")
+      throw new Error("preview required");
+    const checked = resolveCurrentTakeHomeContext(state, date, {
+      transientBonusInsuranceConfirmation: {
+        treatment: "ordinary",
+        scope: first.bonusInput.scope,
+      },
+    });
+    expect(checked.result).toMatchObject({
+      status: "incomplete",
+      averageMonthlyTakeHomeYen: null,
+    });
+    expect(checked.result?.warnings.join(" ")).toContain("年額1行");
+    expect(JSON.stringify(state)).toBe(before);
+    const manual = structuredClone(first.plan);
+    manual.socialInsurance.mode = "manual";
+    manual.socialInsurance.standardRemunerationMode = "manual-total";
+    const linked = reduceState(
+      state,
+      createTakeHomePreviewPersistenceAction({ ...first, plan: manual }),
+    );
+    expect(
+      calculateTakeHomeFromState(
+        linked,
+        required(linked.takeHomePlans[0]),
+        member,
+        date,
+      ).warnings[0],
+    ).toContain("手入力の社会保険料");
+  });
+
+  it("invalidates a linked confirmation on replacement and unlink, even for identical bonus rows", () => {
+    const { state, member, plan } = fixture([row("05"), row("10")]);
+    const source = payroll([row("05"), row("10")]);
+    state.payrollPlans = [source];
+    const action = {
+      type: "set-take-home-compensation-binding",
+      takeHomePlanId: plan.id,
+      payrollPlanId: source.id,
+    } as const;
+    const bound = reduceState(state, action);
+    const saved = required(bound.takeHomePlans[0]);
+    if (saved.mode !== "calculated")
+      throw new Error("calculated plan required");
+    const input = required(bonusInsuranceInputFromState(bound, saved, member));
+    const confirmation = { treatment: "ordinary", scope: input.scope } as const;
+    const confirmed = reduceState(bound, {
+      type: "confirm-bonus-insurance",
+      planId: plan.id,
+      confirmation,
+    });
+    expect(resolveCurrentTakeHomeContext(confirmed, date).result?.status).toBe(
+      "complete",
+    );
+    const unlinked = reduceState(confirmed, { ...action, payrollPlanId: null });
+    expect(resolveCurrentTakeHomeContext(unlinked, date).result?.status).toBe(
+      "incomplete",
+    );
+    const replaced = reduceState(confirmed, {
+      type: "set-payroll-plan-active",
+      planId: source.id,
+      active: false,
+    });
+    const replacement = payroll(source.bonuses, "another-payroll");
+    const available = reduceState(replaced, {
+      type: "add-payroll-plan",
+      plan: replacement,
+    });
+    const rebound = reduceState(available, {
+      ...action,
+      payrollPlanId: replacement.id,
+    });
+    expect(resolveCurrentTakeHomeContext(rebound, date).result?.status).toBe(
+      "incomplete",
+    );
+    expect(() =>
+      reduceState(rebound, {
+        type: "confirm-bonus-insurance",
+        planId: plan.id,
+        confirmation,
+      }),
+    ).toThrow("確認対象が変わりました");
+  });
+});

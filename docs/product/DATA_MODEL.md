@@ -85,6 +85,10 @@ interface BudgetIncomePolicy {
 
 `monthlyNonTaxableCommutingYen`は`legacy-monthly`でだけauthorityとし、`car-daily`と`none`では互換bytesとして保持する。`car-daily`は非nullの平均出勤日数を必須とし、`none`と`legacy-monthly`はnullの燃料詳細を保持できる。新規給与planは`none`、日額800円、旧月額0円、燃料4項目nullとする。通常UIは明示checkbox操作なしに`legacy-monthly`を離れず、OFFでもcar関連値を削除しない。
 
+### 2.2 賞与の社会保険区分（TASK-071）
+
+計算用手取りプランにだけ任意の `bonusInsuranceConfirmation`（区分と確認対象の照合キー）を保存できる。旧データに項目がなければ未確認。区分確認を支給行のフラグから復元せず、閲覧・試算のみでは書き込まない。入力や勤務先前提、連携元が変わったら確認済みとして扱わない。社会保険料の年額手入力・移行済み手取りの手入力値は従来どおり保持する。schemaVersion と既存の移行条件は変更しない。
+
 ## 3. ライフプラン
 
 ```ts

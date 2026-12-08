@@ -1,4 +1,8 @@
 import type { AppState, HouseholdMember } from "./state";
+import {
+  bonusInsuranceInputFromState,
+  type BonusInsuranceInput,
+} from "./take-home-bonus-insurance";
 import { legacyEmploymentInsuranceWageField } from "./take-home-plan";
 import type {
   CalculatedTakeHomePlan,
@@ -94,31 +98,50 @@ export function calculateTakeHomeFromState(
   plan: Readonly<TakeHomePlan>,
   member: Readonly<HouseholdMember>,
   referenceDate: string | null,
+  bonusInput?: BonusInsuranceInput,
 ): TakeHomeResult {
   const resolved = resolveEffectiveTakeHomePlan(state, plan);
   if (resolved.status === "unavailable")
     return createUnavailableTakeHomeResult(plan, resolved.message);
   const effectivePlan = resolved.plan;
-  if (
-    effectivePlan.mode !== "calculated" ||
-    effectivePlan.deductions.idecoContributionMode !== "linked"
-  )
+  if (effectivePlan.mode !== "calculated")
     return calculateTakeHome(effectivePlan, member);
+  bonusInput ??=
+    plan.mode === "calculated"
+      ? (bonusInsuranceInputFromState(state, plan, member) ?? undefined)
+      : undefined;
+  if (!bonusInput)
+    return createUnavailableTakeHomeResult(
+      plan,
+      "賞与の給与連携元が確認できません。",
+    );
+  if (effectivePlan.deductions.idecoContributionMode !== "linked")
+    return calculateTakeHome(effectivePlan, member, undefined, bonusInput);
   const idecoPlan = state.idecoPlans.find(
     (candidate) => candidate.id === effectivePlan.deductions.linkedIdecoPlanId,
   );
   if (!idecoPlan || idecoPlan.memberId !== effectivePlan.memberId)
-    return calculateTakeHome(effectivePlan, member, {
-      status: "incomplete",
-      annualContributionYen: null,
-      message: "連携iDeCo計画が見つからないか人物が一致しません。",
-    });
+    return calculateTakeHome(
+      effectivePlan,
+      member,
+      {
+        status: "incomplete",
+        annualContributionYen: null,
+        message: "連携iDeCo計画が見つからないか人物が一致しません。",
+      },
+      bonusInput,
+    );
   if (!idecoPlan.active)
-    return calculateTakeHome(effectivePlan, member, {
-      status: "incomplete",
-      annualContributionYen: null,
-      message: "連携iDeCo計画が無効のため控除額を計算できません。",
-    });
+    return calculateTakeHome(
+      effectivePlan,
+      member,
+      {
+        status: "incomplete",
+        annualContributionYen: null,
+        message: "連携iDeCo計画が無効のため控除額を計算できません。",
+      },
+      bonusInput,
+    );
   const scenario = state.investmentScenarios.find(
     (candidate) => candidate.id === idecoPlan.activeScenarioId,
   );
@@ -126,11 +149,16 @@ export function calculateTakeHomeFromState(
     taxYear: effectivePlan.targetYear,
     referenceDate,
   });
-  return calculateTakeHome(effectivePlan, member, {
-    status: result.status,
-    annualContributionYen: result.annualPaidContributionYen,
-    message:
-      result.messages.join(" ") ||
-      `連携iDeCo計画は${result.status}のため控除額を計算できません。`,
-  });
+  return calculateTakeHome(
+    effectivePlan,
+    member,
+    {
+      status: result.status,
+      annualContributionYen: result.annualPaidContributionYen,
+      message:
+        result.messages.join(" ") ||
+        `連携iDeCo計画は${result.status}のため控除額を計算できません。`,
+    },
+    bonusInput,
+  );
 }

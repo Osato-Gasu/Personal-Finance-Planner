@@ -79,7 +79,32 @@ export interface DeductionSettings {
   otherIncomeDeductionsNote: string;
 }
 
+export type BonusInsuranceTreatment =
+  "ordinary" | "included-in-monthly" | "unknown-or-mixed";
+
+export interface BonusInsuranceConfirmation {
+  treatment: BonusInsuranceTreatment;
+  scope: string;
+}
+
+function parseBonusInsuranceConfirmation(
+  value: unknown,
+): BonusInsuranceConfirmation {
+  if (
+    !isRecord(value) ||
+    (value.treatment !== "ordinary" &&
+      value.treatment !== "included-in-monthly" &&
+      value.treatment !== "unknown-or-mixed")
+  )
+    throw new Error("bonus insurance confirmation is invalid");
+  return {
+    treatment: value.treatment,
+    scope: string(value.scope, "bonus insurance confirmation scope"),
+  };
+}
+
 export interface CalculatedTakeHomePlan {
+  bonusInsuranceConfirmation?: BonusInsuranceConfirmation;
   id: string;
   memberId: string;
   targetYear: number;
@@ -515,6 +540,13 @@ function parseCalculatedPlan(
       employmentInsuranceCategory: employment.employmentInsuranceCategory,
       note: string(employment.note, "employment note", true),
     },
+    ...(value.bonusInsuranceConfirmation === undefined
+      ? {}
+      : {
+          bonusInsuranceConfirmation: parseBonusInsuranceConfirmation(
+            value.bonusInsuranceConfirmation,
+          ),
+        }),
     socialInsurance: {
       mode: social.mode,
       standardRemunerationMode: social.standardRemunerationMode,

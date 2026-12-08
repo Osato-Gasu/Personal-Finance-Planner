@@ -1,8 +1,10 @@
 import { monthlyExpenseRational } from "./checked-arithmetic";
+import { bonusInsuranceInputFromState } from "./take-home-bonus-insurance";
 import {
   parseTakeHomePlan,
   validateTakeHomePlan,
   type BonusPayment,
+  type BonusInsuranceConfirmation,
   type CalculatedTakeHomePlan,
   type TakeHomePlan,
 } from "./take-home-plan";
@@ -309,6 +311,11 @@ export interface LegacyAppState {
 }
 
 export type AppAction =
+  | {
+      type: "confirm-bonus-insurance";
+      planId: string;
+      confirmation: BonusInsuranceConfirmation;
+    }
   | { type: "change-month-end"; change: MonthEndChange }
   | { type: "navigate"; route: RouteId }
   | { type: "record-export-success"; at: string }
@@ -1919,11 +1926,33 @@ export function reduceState(state: AppState, action: AppAction): AppState {
         }
       }
       break;
-    case "update-take-home-plan":
-      next.takeHomePlans[
-        next.takeHomePlans.findIndex((plan) => plan.id === action.planId)
-      ] = structuredClone(action.plan);
+    case "confirm-bonus-insurance": {
+      const plan = next.takeHomePlans.find((item) => item.id === action.planId);
+      if (plan?.mode !== "calculated")
+        throw new Error("take-home plan is missing");
+      plan.bonusInsuranceConfirmation = structuredClone(action.confirmation);
       break;
+    }
+    case "update-take-home-plan": {
+      const index = next.takeHomePlans.findIndex(
+        (plan) => plan.id === action.planId,
+      );
+      const previous = next.takeHomePlans[index];
+      const updated = structuredClone(action.plan);
+      if (updated.mode === "calculated") {
+        // Only an explicit confirmation action may introduce a confirmation.
+        // A delayed ordinary edit may carry an obsolete copy of the plan.
+        if (
+          previous?.mode === "calculated" &&
+          previous.bonusInsuranceConfirmation
+        )
+          updated.bonusInsuranceConfirmation =
+            previous.bonusInsuranceConfirmation;
+        else delete updated.bonusInsuranceConfirmation;
+      }
+      next.takeHomePlans[index] = updated;
+      break;
+    }
     case "set-take-home-plan-active":
       requirePresent(
         next.takeHomePlans.find((plan) => plan.id === action.planId),
@@ -2208,6 +2237,19 @@ export function reduceState(state: AppState, action: AppAction): AppState {
       );
       break;
   }
+  // Invalidate in the same action that changes an input/source. Do not revive
+  // an old confirmation if the user changes inputs and then changes them back.
+  for (const plan of next.takeHomePlans) {
+    if (plan.mode !== "calculated" || !plan.bonusInsuranceConfirmation)
+      continue;
+    const input = bonusInsuranceInputFromState(next, plan);
+    const confirmation = plan.bonusInsuranceConfirmation;
+    if (confirmation.scope !== input?.scope) {
+      if (confirmation.treatment === "ordinary")
+        delete plan.bonusInsuranceConfirmation;
+      else confirmation.scope = "invalidated";
+    }
+  }
   return next;
 }
 
@@ -2377,6 +2419,25 @@ function assertActionApplicable(state: AppState, action: AppAction): void {
           throw new Error("take-home plan exceeds the supported range");
       }
       return;
+    case "confirm-bonus-insurance": {
+      const plan = state.takeHomePlans.find(
+        (item) => item.id === action.planId,
+      );
+      if (
+        plan?.mode !== "calculated" ||
+        plan.socialInsurance.mode !== "kyokai-auto" ||
+        bonusInsuranceInputFromState(state, plan)?.scope !==
+          action.confirmation.scope
+      )
+        throw new Error(
+          "賞与の確認対象が変わりました。最新の入力を確認してから選び直してください。",
+        );
+      validateTakeHomePlan({
+        ...plan,
+        bonusInsuranceConfirmation: action.confirmation,
+      });
+      return;
+    }
     case "update-take-home-plan":
       if (!state.takeHomePlans.some((plan) => plan.id === action.planId))
         throw new Error("take-home plan is missing");

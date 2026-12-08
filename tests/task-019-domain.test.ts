@@ -34,7 +34,14 @@ function payroll(overrides: Partial<AppState["payrollPlans"][number]> = {}) {
       {
         id: "bonus-2026",
         paymentDate: "2026-06-30",
-        grossYen: 100_000,
+        grossYen: 50_000,
+        socialInsuranceEligible: true,
+        employmentInsuranceEligible: true,
+      },
+      {
+        id: "bonus-2026-winter",
+        paymentDate: "2026-12-15",
+        grossYen: 50_000,
         socialInsuranceEligible: true,
         employmentInsuranceEligible: true,
       },
@@ -53,11 +60,27 @@ function stateWithPayroll(): AppState {
   return state;
 }
 
+function confirmedPreview(state: AppState, employerPrefecture?: "JP-13") {
+  const options = employerPrefecture
+    ? { transientEmployerPrefecture: employerPrefecture }
+    : {};
+  const preview = resolveCurrentTakeHomeContext(state, "2026-08-25", options);
+  if (preview.status !== "transient-preview")
+    throw new Error("fixture preview is unavailable");
+  return resolveCurrentTakeHomeContext(state, "2026-08-25", {
+    ...options,
+    transientBonusInsuranceConfirmation: {
+      treatment: "ordinary",
+      scope: preview.bonusInput.scope,
+    },
+  });
+}
+
 describe("TASK-019 current Take-home domain", () => {
   it("resolves a Payroll-backed current-year preview without writing state", () => {
     const state = stateWithPayroll();
     const before = JSON.stringify(state);
-    const resolution = resolveCurrentTakeHomeContext(state, "2026-08-25");
+    const resolution = confirmedPreview(state);
 
     expect(resolution.status).toBe("transient-preview");
     if (resolution.status !== "transient-preview") return;
@@ -104,7 +127,7 @@ describe("TASK-019 current Take-home domain", () => {
   it("keeps repeated previews and Payroll practical inputs out of persisted/statutory state", () => {
     const state = stateWithPayroll();
     const before = JSON.stringify(state);
-    const first = resolveCurrentTakeHomeContext(state, "2026-08-25");
+    const first = confirmedPreview(state);
     const annualTakeHome = first.result?.annualTakeHomeYen;
     const source = state.payrollPlans[0];
     if (!source) throw new Error("fixture payroll is missing");
@@ -114,7 +137,7 @@ describe("TASK-019 current Take-home domain", () => {
       fuelEfficiencyKmPerLiterTenths: 100,
       gasolinePriceYenPerLiter: 200,
     };
-    const second = resolveCurrentTakeHomeContext(state, "2026-08-25");
+    const second = confirmedPreview(state);
     expect(second.result?.annualTakeHomeYen).toBe(annualTakeHome);
     expect(state.takeHomePlans).toHaveLength(0);
     expect(state.takeHomeCompensationBindings).toHaveLength(0);
@@ -226,7 +249,7 @@ describe("TASK-019 current Take-home domain", () => {
 
   it("keeps preview employment and residence fallbacks transient and visible", () => {
     const state = stateWithPayroll();
-    const resolution = resolveCurrentTakeHomeContext(state, "2026-08-25");
+    const resolution = confirmedPreview(state);
     if (resolution.status !== "transient-preview")
       throw new Error("fixture preview is unavailable");
     expect(resolution.plan.employment).toMatchObject({
@@ -247,9 +270,7 @@ describe("TASK-019 current Take-home domain", () => {
     expect(resolution.result.warnings.join(" ")).toContain("保存されません");
     expect(state.takeHomePlans).toHaveLength(0);
 
-    const explicit = resolveCurrentTakeHomeContext(state, "2026-08-25", {
-      transientEmployerPrefecture: "JP-13",
-    });
+    const explicit = confirmedPreview(state, "JP-13");
     expect(explicit.status).toBe("transient-preview");
     if (explicit.status === "transient-preview") {
       expect(explicit.plan.socialInsurance.employerPrefecture).toBe("JP-13");
@@ -270,7 +291,7 @@ describe("TASK-019 current Take-home domain", () => {
 
   it("persists the first preview as one plan-plus-binding transition", () => {
     const state = stateWithPayroll();
-    const preview = resolveCurrentTakeHomeContext(state, "2026-08-25");
+    const preview = confirmedPreview(state);
     expect(preview.status).toBe("transient-preview");
     if (preview.status !== "transient-preview") return;
     const store = new Store(state);
@@ -299,7 +320,7 @@ describe("TASK-019 current Take-home domain", () => {
 
   it("applies only a matching resident-tax manual year and preserves false conditions", () => {
     const state = stateWithPayroll();
-    const preview = resolveCurrentTakeHomeContext(state, "2026-08-25");
+    const preview = confirmedPreview(state);
     expect(preview.status).toBe("transient-preview");
     if (preview.status !== "transient-preview") return;
     const plan = structuredClone(preview.plan);
@@ -390,7 +411,7 @@ describe("TASK-019 current Take-home domain", () => {
     ).toThrow("non-negative safe integer");
 
     const state = stateWithPayroll();
-    const preview = resolveCurrentTakeHomeContext(state, "2026-08-25");
+    const preview = confirmedPreview(state);
     if (preview.status !== "transient-preview")
       throw new Error("fixture preview is unavailable");
     expect(preview.result.annualTakeHomeYen).not.toBeNull();

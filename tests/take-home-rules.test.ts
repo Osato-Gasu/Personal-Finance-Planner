@@ -1,3 +1,4 @@
+import { bonusInsuranceInput } from "../src/domain/take-home-bonus-insurance";
 import { describe, expect, it } from "vitest";
 import {
   basicDeductionYen2026,
@@ -354,17 +355,21 @@ describe("2026 fixed rule package", () => {
         id: "eligible",
         paymentDate: "2026-01-31",
         grossYen: 100_000,
-        socialInsuranceEligible: false,
+        socialInsuranceEligible: true,
         employmentInsuranceEligible: true,
       },
       {
         id: "not-eligible",
         paymentDate: "2026-04-30",
         grossYen: 100_000,
-        socialInsuranceEligible: false,
+        socialInsuranceEligible: true,
         employmentInsuranceEligible: false,
       },
     ];
+    plan.bonusInsuranceConfirmation = {
+      treatment: "ordinary",
+      scope: bonusInsuranceInput(plan, member).scope,
+    };
     expect(calculateTakeHome(plan, member).employmentInsuranceYen).toBe(11_200);
   });
 
@@ -396,6 +401,10 @@ describe("2026 fixed rule package", () => {
         employmentInsuranceEligible: true,
       },
     ];
+    plan.bonusInsuranceConfirmation = {
+      treatment: "ordinary",
+      scope: bonusInsuranceInput(plan, member).scope,
+    };
     const result = calculateTakeHome(plan, member);
     expect(result.status).toBe("complete");
     expect(result.socialInsuranceBasis.bonuses).toEqual([
@@ -439,6 +448,10 @@ describe("2026 fixed rule package", () => {
       },
     ];
     plan.birthDate = "1986-06-02";
+    plan.bonusInsuranceConfirmation = {
+      treatment: "ordinary",
+      scope: bonusInsuranceInput(plan, member).scope,
+    };
     const result = calculateTakeHome(plan, member);
     expect(result.careInsuranceYen).toBe(17_820);
   });
@@ -484,6 +497,10 @@ describe("2026 fixed rule package", () => {
         employmentInsuranceEligible: false,
       },
     ];
+    plan.bonusInsuranceConfirmation = {
+      treatment: "ordinary",
+      scope: bonusInsuranceInput(plan, member).scope,
+    };
     expect(calculateTakeHome(plan, member)).toMatchObject({
       status: "unsupported",
       pensionYen: null,
@@ -520,6 +537,10 @@ describe("2026 fixed rule package", () => {
         employmentInsuranceEligible: false,
       },
     ];
+    plan.bonusInsuranceConfirmation = {
+      treatment: "ordinary",
+      scope: bonusInsuranceInput(plan, member).scope,
+    };
     expect(calculateTakeHome(plan, member)).toMatchObject({
       status: "unsupported",
       annualTakeHomeYen: null,
@@ -600,6 +621,10 @@ describe("2026 fixed rule package", () => {
       },
     ];
     plan.birthDate = "1961-06-02";
+    plan.bonusInsuranceConfirmation = {
+      treatment: "ordinary",
+      scope: bonusInsuranceInput(plan, member).scope,
+    };
     expect(calculateTakeHome(plan, member)).toMatchObject({
       status: "unsupported",
       annualTakeHomeYen: null,
