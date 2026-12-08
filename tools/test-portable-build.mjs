@@ -1804,7 +1804,29 @@ async function testTransactionalFile(directory, channel, observe, legacyBytes) {
   );
 }
 
-async function testSocialInsurancePairRepair(browser, url, observe, base) {
+async function readTask073DefaultFixture(browser, web) {
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    await page.goto(web + "#/settings");
+    await page
+      .getByLabel("本人の表示名", { exact: true })
+      .fill("TASK-073 synthetic fixture");
+    await page.getByRole("button", { name: "表示名を保存" }).first().click();
+    await page.getByText("人物設定を保存しました。", { exact: true }).waitFor();
+    return await page.evaluate(() => {
+      const raw = globalThis.localStorage.getItem(
+        "personal-finance-planner:monthly:v1",
+      );
+      if (!raw) throw new Error("TASK-073 synthetic fixture was not saved");
+      return JSON.parse(JSON.parse(raw).state);
+    });
+  } finally {
+    await context.close();
+  }
+}
+
+async function testSocialInsurancePairRepair(browser, url, observe) {
   const html = await readFile(builtHtml);
   assertPinnedBytes(html, "TASK-073 HTTP response");
   const server = createServer((_request, response) => {
@@ -1814,97 +1836,102 @@ async function testSocialInsurancePairRepair(browser, url, observe, base) {
   server.listen({ host: "127.0.0.1", port: 0 });
   await once(server, "listening");
   const web = "http://127.0.0.1:" + server.address().port + "/";
-  const state = globalThis.structuredClone(base);
-  const owner = state.members.find((member) => member.role === "self");
-  const plan = {
-    id: "task073-synthetic",
-    memberId: owner.id,
-    targetYear: 2026,
-    mode: "calculated",
-    inputMode: "annual",
-    active: true,
-    birthDate: "1990-01-01",
-    residencePrefecture: "JP-13",
-    compensation: {
-      annualTaxableSalaryYen: 6_000_000,
-      annualNonTaxableCommutingYen: 0,
-      monthlyTaxableSalaryYen: 0,
-      monthlyNonTaxableCommutingYen: 0,
-      annualOtherTaxableSalaryYen: 0,
-      bonuses: [],
-      monthlyEmploymentInsuranceWagesYen: null,
-      employmentInsuranceWageOverrideYen: null,
-    },
-    employment: {
-      employmentType: "employee",
-      oneEmployerFullYearConfirmed: true,
-      salaryIncomeOnlyConfirmed: true,
-      employmentInsuranceCategory: "general",
-      note: "",
-    },
-    socialInsurance: {
-      mode: "manual",
-      standardRemunerationMode: "estimate-from-remuneration",
-      employerPrefecture: null,
-      standardMonthlyRemunerationYen: null,
-      monthlyRemunerationYen: null,
-      healthBonusPriorFiscalYearCumulativeYen: 0,
-      manual: {
-        annualHealthInsuranceYen: 90_000,
-        annualCareInsuranceYen: 0,
-        annualAdditionalInsuranceYen: 0,
-        annualPensionYen: 0,
-        annualEmploymentInsuranceYen: 0,
-        annualOtherStatutoryDeductionYen: 0,
-      },
-    },
-    residentTax: {
-      mode: "manual-annual",
-      assessmentYear: 2026,
-      annualResidentTaxYen: 100_000,
-      zeroYenConfirmed: false,
-      municipalityNote: "",
-    },
-    deductions: {
-      annualIdecoContributionYen: 0,
-      idecoContributionMode: "manual",
-      linkedIdecoPlanId: null,
-      annualOtherIncomeDeductionsYen: 0,
-      otherIncomeDeductionsNote: "",
-    },
-  };
-  const other = {
-    id: "task073-unrelated",
-    memberId: owner.id,
-    targetYear: 2025,
-    mode: "legacy-manual",
-    manualAverageMonthlyTakeHomeYen: 234567,
-    active: true,
-  };
-  Object.assign(state, {
-    schemaVersion: 10,
-    monthEnds: [],
-    activeRoute: "take-home",
-    payrollPlans: [],
-    takeHomePlans: [plan, other],
-    links: [],
-    takeHomeCompensationBindings: [],
-  });
-  const current = JSON.stringify(state);
-  const old = JSON.stringify({ ...state, schemaVersion: 9 });
-  const legacyKey = "personal-finance-planner:state:v9";
-  const httpKey = "personal-finance-planner:monthly:v1";
-  const names = Array.from(
-    { length: 10 },
-    (_, index) => "personal-finance-planner:state:v" + String(10 - index),
-  );
+  // Do not inherit the intentionally overflowing budget fixture from the
+  // preceding regression. Use a fresh context with only synthetic defaults.
   try {
+    const state = await readTask073DefaultFixture(browser, web);
+    const owner = state.members.find((member) => member.role === "self");
+    const plan = {
+      id: "task073-synthetic",
+      memberId: owner.id,
+      targetYear: 2026,
+      mode: "calculated",
+      inputMode: "annual",
+      active: true,
+      birthDate: "1990-01-01",
+      residencePrefecture: "JP-13",
+      compensation: {
+        annualTaxableSalaryYen: 6_000_000,
+        annualNonTaxableCommutingYen: 0,
+        monthlyTaxableSalaryYen: 0,
+        monthlyNonTaxableCommutingYen: 0,
+        annualOtherTaxableSalaryYen: 0,
+        bonuses: [],
+        monthlyEmploymentInsuranceWagesYen: null,
+        employmentInsuranceWageOverrideYen: null,
+      },
+      employment: {
+        employmentType: "employee",
+        oneEmployerFullYearConfirmed: true,
+        salaryIncomeOnlyConfirmed: true,
+        employmentInsuranceCategory: "general",
+        note: "",
+      },
+      socialInsurance: {
+        mode: "manual",
+        standardRemunerationMode: "estimate-from-remuneration",
+        employerPrefecture: null,
+        standardMonthlyRemunerationYen: null,
+        monthlyRemunerationYen: null,
+        healthBonusPriorFiscalYearCumulativeYen: 0,
+        manual: {
+          annualHealthInsuranceYen: 90_000,
+          annualCareInsuranceYen: 0,
+          annualAdditionalInsuranceYen: 0,
+          annualPensionYen: 0,
+          annualEmploymentInsuranceYen: 0,
+          annualOtherStatutoryDeductionYen: 0,
+        },
+      },
+      residentTax: {
+        mode: "manual-annual",
+        assessmentYear: 2026,
+        annualResidentTaxYen: 100_000,
+        zeroYenConfirmed: false,
+        municipalityNote: "",
+      },
+      deductions: {
+        annualIdecoContributionYen: 0,
+        idecoContributionMode: "manual",
+        linkedIdecoPlanId: null,
+        annualOtherIncomeDeductionsYen: 0,
+        otherIncomeDeductionsNote: "",
+      },
+    };
+    const other = {
+      id: "task073-unrelated",
+      memberId: owner.id,
+      targetYear: 2025,
+      mode: "legacy-manual",
+      manualAverageMonthlyTakeHomeYen: 234567,
+      active: true,
+    };
+    Object.assign(state, {
+      schemaVersion: 10,
+      monthEnds: [],
+      activeRoute: "take-home",
+      payrollPlans: [],
+      takeHomePlans: [plan, other],
+      links: [],
+      takeHomeCompensationBindings: [],
+    });
+    const current = JSON.stringify(state);
+    const old = JSON.stringify({ ...state, schemaVersion: 9 });
+    const legacyKey = "personal-finance-planner:state:v9";
+    const httpKey = "personal-finance-planner:monthly:v1";
+    const names = Array.from(
+      { length: 10 },
+      (_, index) => "personal-finance-planner:state:v" + String(10 - index),
+    );
     for (const [file, legacy] of [
       [false, false],
       [false, true],
       [true, false],
       [true, true],
     ]) {
+      const caseName =
+        (file ? "file" : "HTTP") + " / " + (legacy ? "legacy" : "current");
+      console.log("TASK-073 pair repair start: " + caseName);
       const context = await browser.newContext({ acceptDownloads: true });
       try {
         const page = await context.newPage();
@@ -2034,7 +2061,16 @@ async function testSocialInsurancePairRepair(browser, url, observe, base) {
             exact: true,
           })
           .click();
-        await pair.waitFor({ state: "detached" });
+        try {
+          await pair.waitFor({ state: "detached" });
+        } catch (error) {
+          console.log(
+            "TASK-073 pair repair alerts",
+            caseName,
+            await page.getByRole("alert").allTextContents(),
+          );
+          throw error;
+        }
         await page.reload();
         await page
           .getByRole("heading", { name: "概算結果", exact: true })
@@ -2078,12 +2114,7 @@ async function testSocialInsurancePairRepair(browser, url, observe, base) {
           JSON.parse(JSON.parse(await raw()).state).takeHomePlans,
           repaired.takeHomePlans,
         );
-        console.log(
-          "TASK-073 pair repair PASS: " +
-            (file ? "file" : "HTTP") +
-            " / " +
-            (legacy ? "legacy" : "current"),
-        );
+        console.log("TASK-073 pair repair PASS: " + caseName);
       } finally {
         await context.close();
       }
@@ -7578,18 +7609,10 @@ try {
   );
   await testWebAndPortableBoundary(browser, standaloneUrl, observeRuntimePage);
   await testMonthEndNumericLedger(browser, standaloneUrl, observeRuntimePage);
-  const pairFixture = JSON.parse(
-    await evaluateAfterWrites(
-      page,
-      (key) => globalThis.portableStateBytes(key),
-      storageKey,
-    ),
-  );
   await testSocialInsurancePairRepair(
     browser,
     standaloneUrl,
     observeRuntimePage,
-    pairFixture,
   );
   assert.deepEqual(consoleErrors, []);
   assert.deepEqual(pageErrors, []);
