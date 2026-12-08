@@ -3,7 +3,7 @@ schema: 1
 id: TASK-065
 title: "移行保存に失敗しても検証済み旧保存を読めるようにする"
 kind: fix
-status: IN_REVIEW
+status: MERGED
 mode: strict
 risk: high
 owner: Gemini 4 Neon (Low)
@@ -12,7 +12,7 @@ touches_paths: ["src/data/storage-repository.ts","tests/migration-repository.tes
 verification: PASS
 runtime: PASS
 ci: NOT_REQUESTED
-next_action: "独立実装レビュー（Astra/Medium）を実施中"
+next_action: "Main 統合済み（39854d5f）。ノートPC Main 確認 PASS。開発PC側の Main 段階確認待ち"
 shared:
 ---
 
@@ -47,9 +47,10 @@ shared:
 - 候補履歴（DEV-03／DEV-05）：
   - 候補1 `753f0edb3f55293bb7a816feade078ef5f577d7b`｜担当：Gemini 4 Neon (Low)｜独立レビュー R1（Astra/Medium）：FAIL（必須2件：移行保存直前の競合現行キー上書き、書込み失敗時の別書き手データ削除と `unchanged` 誤報告）｜次：担当セッション自力修正（1/1回）
   - 候補2 `0fec8f04f21951e6b1b77ffcaf202f42346ccbce`｜担当：Gemini 4 Neon (Low)｜独立レビュー R2（Astra/Medium）：FAIL（必須1件：書込み失敗後に現行値が移行結果と一致しても書込み元を区別できないため削除せず保持し `unknown` を返すこと）｜次：支援1枠目（Codex GPT-6.2 Sol／High）
-  - 候補3（本コミット）｜担当：支援1枠目（Codex GPT-6.2 Sol／High）差分を初回実装担当（Gemini 4 Neon (Low)）が取り込み・検証｜書込み失敗後に現行キーを削除せず保持し、空と確認できた場合のみ `unchanged`・それ以外は `unknown` を返すよう修正、同一内容競合の回帰試験追加、全自動検証 PASS（35 files / 726 tests）｜残り支援枠：4枠｜次：独立実装再レビュー R3（Astra/Medium）
-- 検証結果（候補3）：
-  - `build` + `sync-root-launcher`: PASS（416,228 bytes）
-  - `typecheck` / `lint` / `format:check` / `verify:launcher` / `git diff --check`: PASS
-  - `vitest run`: PASS（35 files / 726 tests）
-  - `test-portable-build.mjs`（Windows 標準 Edge 158.0.4370.45・隔離プロファイル）: 候補1で PASS、候補3でも並行実行中。
+  - 候補3 `87ed761861858400226f611f612a3a0eb9b7abd3`｜担当：支援1枠目（Codex GPT-6.2 Sol／High）差分を初回実装担当（Gemini 4 Neon (Low)）が取り込み・検証｜独立レビュー R3（Astra/Medium）：PASS（必須0・任意0）｜未push両機確認 PASS（ノートPC＋自宅PC）後に origin/work/TASK-065 へ push、PR #75 作成。origin/main（`2662dcd0`、TASK-064 統合済み）との競合検出により停止。
+  - 候補4 `c20c4a0cd92501149cd24af9ce03084f9ab44e43`｜担当：Gemini 4 Neon (Low)｜`origin/main`（`2662dcd0`）取り込み・`Personal-Finance-Planner.html` 正規再ビルド（416,713 bytes、SHA-256 `0443B25A181D4A182893258E2C3A454BFBAD7DF4C669E2E5D0608FB37C73124C`）｜全自動検証 PASS（37 files / 736 tests）・独立レビュー R4（Astra/Medium）PASS（必須0・任意0）・未push段階両機確認 PASS（ノートPC＋開発PC）・push済み段階両機確認 PASS（ノートPCリモート新規取得スロット＋開発PC）｜残り支援枠：4枠
+- 統合・統合後確認（DEV-05）：
+  - 本人統合許可（2026-12-08）に基づき、PR #75（`https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/75`）を期待 head `c20c4a0cd92501149cd24af9ce03084f9ab44e43` 拘束で `main` へマージ。
+  - 統合後 `main` SHA：`39854d5f339e3d10784e7a9b1eaa2c0a6bea72a0`（`Personal-Finance-Planner.html` 416,713 bytes、SHA-256 `0443B25A181D4A182893258E2C3A454BFBAD7DF4C669E2E5D0608FB37C73124C` 一致、`verify:launcher` PASS）。
+  - ノートPC（PCN-HN2402）Main 確認：`test-portable-build.mjs`（Windows 標準 Edge 158.0.4370.45 隔離プロファイル）PASS（起動・6画面・保存先分離・代表操作・`runtimeRequests=0, consoleErrors=0, pageErrors=0`）。
+  - 開発PC側の Main 段階バッジ確認は運航側手配。
