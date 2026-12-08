@@ -3993,8 +3993,12 @@ async function testPayrollOvertimeSettings(root, channel, observe) {
     const separate = await entry(1);
     await expectHint(separate, defaultLabel);
     await separate.close();
+    assert.deepEqual(r8Financial(await r8Snapshot(page)), finance);
 
+    // Route navigation itself persists activeRoute. Measure each sequence of
+    // settings and step operations without including these navigation writes.
     await expectRoute(page, urls[0], "settings", "設定", { create: false });
+    const settingsFinance = r8Financial(await r8Snapshot(page));
     await page.locator(".settings-step-group > summary").click();
     const common = page.locator('[data-step-unit="時間／月"]');
     await common.locator("summary").click();
@@ -4012,7 +4016,9 @@ async function testPayrollOvertimeSettings(root, channel, observe) {
       version: 1,
       value: 31,
     });
+    assert.deepEqual(r8Financial(await r8Snapshot(page)), settingsFinance);
     await r8FileEntry(page, urls[0], "payroll", "給与計算", proof, "A:common");
+    const inheritedFinance = r8Financial(await r8Snapshot(page));
     await expectHint(page, halfHourLabel);
     editor = await r8Field(page, key);
     await editor.reset.click();
@@ -4030,14 +4036,18 @@ async function testPayrollOvertimeSettings(root, channel, observe) {
     await verifyMinutes(page, 62);
     await step(page, -1).click();
     await verifyMinutes(page, 31);
-    assert.deepEqual(r8Financial(await r8Snapshot(page)), finance);
+    assert.deepEqual(r8Financial(await r8Snapshot(page)), inheritedFinance);
   } finally {
-    await close(runtime);
+    try {
+      await close(runtime);
+    } finally {
+      console.log(
+        "TASK-062 overtime settings evidence: " +
+          JSON.stringify({ channel, ...proof }),
+      );
+    }
   }
-  console.log(
-    "TASK-062 overtime settings passed: " +
-      JSON.stringify({ channel, ...proof }),
-  );
+  console.log("TASK-062 overtime settings passed");
 }
 
 if (process.argv.includes("--task-056-r8")) {
