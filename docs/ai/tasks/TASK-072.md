@@ -5,7 +5,7 @@ title: "給与の賞与基準日を検証し、燃料の未入力項目を表示
 kind: fix
 status: DRAFT
 mode: strict
-risk: medium
+risk: normal
 branch: work/TASK-072
 touches_paths: ["src/domain/payroll.ts","src/modules/payroll/payroll-view.ts","tests/*","Personal-Finance-Planner.html","docs/ai/tasks/TASK-072.md"]
 verification: NOT_RUN
