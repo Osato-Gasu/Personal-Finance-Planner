@@ -12,6 +12,7 @@ export const SCHEMA_VERSION_3_STORAGE_KEY = "personal-finance-planner:state:v3";
 export const PREVIOUS_STORAGE_KEY = "personal-finance-planner:state:v2";
 export const LEGACY_STORAGE_KEY = "personal-finance-planner:state:v1";
 export const MAX_IMPORT_BYTES = 1_000_000;
+export const MAX_IMPORT_NESTING_DEPTH = 64;
 export const STANDARD_JSON_SIZE_LIMIT_ERROR =
   "復元可能なバックアップの容量上限を超えています。標準形式では保存・書き出し・復元できません。";
 
@@ -97,16 +98,67 @@ const LEGACY_STORAGE_KEYS = [
 ] as const;
 
 function assertNoDangerousKeys(value: unknown): void {
-  if (Array.isArray(value)) {
-    for (const item of value) assertNoDangerousKeys(item);
-    return;
-  }
   if (typeof value !== "object" || value === null) return;
-  for (const key of Object.keys(value)) {
-    if (key === "__proto__" || key === "constructor" || key === "prototype") {
-      throw new Error(`unsafe import key: ${key}`);
+  const ancestors = new Set<object>();
+  const visited = new WeakSet();
+  const stack: Array<{
+    node: object;
+    depth: number;
+    phase: "enter" | "exit";
+  }> = [{ node: value, depth: 0, phase: "enter" }];
+
+  while (stack.length > 0) {
+    const frame = stack.pop();
+    if (!frame) break;
+    const { node, depth, phase } = frame;
+
+    if (phase === "exit") {
+      ancestors.delete(node);
+      visited.add(node);
+      continue;
     }
-    assertNoDangerousKeys((value as Record<string, unknown>)[key]);
+
+    if (ancestors.has(node)) {
+      throw new Error("invalid JSON structure: circular reference");
+    }
+    if (visited.has(node)) continue;
+    if (depth > MAX_IMPORT_NESTING_DEPTH) {
+      throw new Error("invalid JSON structure: nesting depth exceeds limit");
+    }
+
+    ancestors.add(node);
+    stack.push({ node, depth, phase: "exit" });
+
+    if (Array.isArray(node)) {
+      for (let i = node.length - 1; i >= 0; i -= 1) {
+        const item: unknown = node[i];
+        if (typeof item === "object" && item !== null) {
+          stack.push({ node: item, depth: depth + 1, phase: "enter" });
+        }
+      }
+      continue;
+    }
+
+    const keys = Object.keys(node);
+    const record = node as Record<string, unknown>;
+    const childFrames: Array<{
+      node: object;
+      depth: number;
+      phase: "enter";
+    }> = [];
+    for (const key of keys) {
+      if (key === "__proto__" || key === "constructor" || key === "prototype") {
+        throw new Error(`unsafe import key: ${key}`);
+      }
+      const child = record[key];
+      if (typeof child === "object" && child !== null) {
+        childFrames.push({ node: child, depth: depth + 1, phase: "enter" });
+      }
+    }
+    for (let i = childFrames.length - 1; i >= 0; i -= 1) {
+      const childFrame = childFrames[i];
+      if (childFrame) stack.push(childFrame);
+    }
   }
 }
 

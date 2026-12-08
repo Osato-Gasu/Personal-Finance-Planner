@@ -1452,14 +1452,14 @@ export function parseSchemaVersion9AppState(
     ...value,
     schemaVersion: 10,
     payrollPlans: payrollPlans.map((plan) => ({
-      ...structuredClone(plan),
+      ...plan,
       commutingAllowanceMode: "legacy-monthly" as const,
       nonTaxableCommutingAllowanceYenPerWorkday: 800,
     })),
   };
   const parsed = parseAppState(currentLike);
   return {
-    ...structuredClone(parsed),
+    ...parsed,
     schemaVersion: 9,
     payrollPlans,
   };
@@ -1477,15 +1477,15 @@ export function parseSchemaVersion8AppState(
     ...value,
     schemaVersion: 10,
     payrollPlans: payrollPlans.map((plan) => ({
-      ...structuredClone(plan),
-      commutingFuelEstimate: structuredClone(EMPTY_COMMUTING_FUEL_ESTIMATE),
+      ...plan,
+      commutingFuelEstimate: EMPTY_COMMUTING_FUEL_ESTIMATE,
       commutingAllowanceMode: "legacy-monthly" as const,
       nonTaxableCommutingAllowanceYenPerWorkday: 800,
     })),
   };
   const parsed = parseAppState(currentLike);
   return {
-    ...structuredClone(parsed),
+    ...parsed,
     schemaVersion: 8,
     payrollPlans,
   };
@@ -1510,8 +1510,8 @@ export function parseSchemaVersion7AppState(
     takeHomeCompensationBindings: [],
     budgetIncomePolicies: [],
   };
-  const parsed = parseSchemaVersion8AppState(currentLike);
-  const previous = structuredClone(parsed) as Partial<SchemaVersion8AppState>;
+  const previous: Partial<SchemaVersion8AppState> =
+    parseSchemaVersion8AppState(currentLike);
   Reflect.deleteProperty(previous, "payrollPlans");
   Reflect.deleteProperty(previous, "takeHomeCompensationBindings");
   Reflect.deleteProperty(previous, "budgetIncomePolicies");
@@ -1588,10 +1588,14 @@ export function parseSchemaVersion6AppState(
     schemaVersion: 7,
     lifePlan: defaultLifePlanState(),
   };
-  const parsed = parseSchemaVersion7AppState(currentLike);
-  const previous = structuredClone(parsed) as Partial<SchemaVersion7AppState>;
+  const previous: Partial<SchemaVersion7AppState> =
+    parseSchemaVersion7AppState(currentLike);
   Reflect.deleteProperty(previous, "lifePlan");
-  return { ...previous, schemaVersion: 6 } as SchemaVersion6AppState;
+  return {
+    ...previous,
+    schemaVersion: 6,
+    activeRoute: value.activeRoute as LegacyRouteIdV1ToV6,
+  } as SchemaVersion6AppState;
 }
 
 export function parseSchemaVersion5AppState(
@@ -1609,8 +1613,8 @@ export function parseSchemaVersion5AppState(
       reminderDismissedUntil: null,
     },
   };
-  const parsed = parseSchemaVersion6AppState(currentLike);
-  const previous = structuredClone(parsed) as Partial<SchemaVersion6AppState>;
+  const previous: Partial<SchemaVersion6AppState> =
+    parseSchemaVersion6AppState(currentLike);
   Reflect.deleteProperty(previous, "backup");
   return { ...previous, schemaVersion: 5 } as SchemaVersion5AppState;
 }
@@ -1650,7 +1654,7 @@ export function parseSchemaVersion4AppState(
     ),
   };
   validateAppState({
-    ...structuredClone(state),
+    ...state,
     schemaVersion: 10,
     payrollPlans: [],
     takeHomeCompensationBindings: [],
@@ -1693,7 +1697,7 @@ export function parseSchemaVersion3AppState(
     budget: parseBudget(value.budget),
   };
   validateAppState({
-    ...structuredClone(state),
+    ...state,
     schemaVersion: 10,
     payrollPlans: [],
     takeHomeCompensationBindings: [],
