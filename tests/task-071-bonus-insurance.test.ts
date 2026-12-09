@@ -104,6 +104,51 @@ function ordinary(
 }
 
 describe("TASK-071 bonus social insurance", () => {
+  it("keeps an unresolved insurance pair unchanged until repair, then requires fresh bonus confirmation", () => {
+    const { state, member, plan } = fixture([row("05"), row("10")]);
+    plan.socialInsurance.standardRemunerationMode = "manual-total";
+    const source = payroll([row("05"), row("10")]);
+    state.payrollPlans = [source];
+    state.takeHomeCompensationBindings = [
+      {
+        takeHomePlanId: plan.id,
+        payrollPlanId: source.id,
+        active: true,
+      },
+    ];
+    const input = required(bonusInsuranceInputFromState(state, plan, member));
+    plan.bonusInsuranceConfirmation = {
+      treatment: "ordinary",
+      scope: input.scope,
+    };
+    const prior = JSON.stringify(plan);
+    const updated = reduceState(state, {
+      type: "update-payroll-plan",
+      planId: source.id,
+      plan: { ...source, baseMonthlyYen: source.baseMonthlyYen + 1000 },
+    });
+    expect(JSON.stringify(updated.takeHomePlans[0])).toBe(prior);
+    expect(
+      resolveCurrentTakeHomeContext(updated, date).result?.annualTakeHomeYen,
+    ).toBeNull();
+    const repaired = reduceState(updated, {
+      type: "repair-take-home-social-insurance",
+      repairs: [
+        {
+          planId: plan.id,
+          mode: "kyokai-auto",
+          standardRemunerationMode: "estimate-from-remuneration",
+        },
+      ],
+    });
+    expect(repaired.takeHomePlans[0]).not.toHaveProperty(
+      "bonusInsuranceConfirmation",
+    );
+    const result = resolveCurrentTakeHomeContext(repaired, date).result;
+    expect(result?.status).toBe("incomplete");
+    expect(result?.warnings[0]).toContain("賞与の社会保険区分");
+  });
+
   it.each([
     ["02", "07"],
     ["02", "07", "11"],

@@ -332,6 +332,8 @@ describe("2026 fixed rule package", () => {
   it("requires actual monthly employment-insurance wages in annual mode", () => {
     const plan = manualPlan(6_000_000);
     plan.socialInsurance.mode = "kyokai-auto";
+    plan.socialInsurance.standardRemunerationMode =
+      "estimate-from-remuneration";
     plan.socialInsurance.employerPrefecture = "JP-13";
     plan.socialInsurance.monthlyRemunerationYen = 300_000;
     expect(calculateTakeHome(plan, member)).toMatchObject({
@@ -343,6 +345,8 @@ describe("2026 fixed rule package", () => {
   it("uses month-specific employment wages, eligible bonuses, and statutory rounding", () => {
     const plan = manualPlan(2_300_000);
     plan.socialInsurance.mode = "kyokai-auto";
+    plan.socialInsurance.standardRemunerationMode =
+      "estimate-from-remuneration";
     plan.socialInsurance.employerPrefecture = "JP-13";
     plan.socialInsurance.monthlyRemunerationYen = 200_000;
     plan.compensation.annualOtherTaxableSalaryYen = 100_000;
@@ -424,6 +428,8 @@ describe("2026 fixed rule package", () => {
   it("starts care insurance in the month containing the day before age 40", () => {
     const plan = manualPlan(6_000_000);
     plan.socialInsurance.mode = "kyokai-auto";
+    plan.socialInsurance.standardRemunerationMode =
+      "estimate-from-remuneration";
     plan.socialInsurance.employerPrefecture = "JP-13";
     plan.socialInsurance.monthlyRemunerationYen = 300_000;
     plan.compensation.monthlyTaxableSalaryYen = 500_000;
@@ -475,6 +481,8 @@ describe("2026 fixed rule package", () => {
     const plan = manualPlan(6_000_000);
     plan.birthDate = "1956-06-02";
     plan.socialInsurance.mode = "kyokai-auto";
+    plan.socialInsurance.standardRemunerationMode =
+      "estimate-from-remuneration";
     plan.socialInsurance.employerPrefecture = "JP-13";
     plan.socialInsurance.monthlyRemunerationYen = 300_000;
     plan.compensation.monthlyEmploymentInsuranceWagesYen = Array.from(
@@ -515,6 +523,8 @@ describe("2026 fixed rule package", () => {
     const plan = manualPlan(6_000_000);
     plan.birthDate = "1951-06-02";
     plan.socialInsurance.mode = "kyokai-auto";
+    plan.socialInsurance.standardRemunerationMode =
+      "estimate-from-remuneration";
     plan.socialInsurance.employerPrefecture = "JP-13";
     plan.socialInsurance.monthlyRemunerationYen = 300_000;
     plan.compensation.monthlyEmploymentInsuranceWagesYen = Array.from(
@@ -564,6 +574,8 @@ describe("2026 fixed rule package", () => {
     const age70 = manualPlan(6_000_000);
     age70.birthDate = "1955-12-31";
     age70.socialInsurance.mode = "kyokai-auto";
+    age70.socialInsurance.standardRemunerationMode =
+      "estimate-from-remuneration";
     age70.socialInsurance.employerPrefecture = "JP-13";
     age70.socialInsurance.monthlyRemunerationYen = 300_000;
     age70.compensation.monthlyEmploymentInsuranceWagesYen = Array.from(
@@ -598,6 +610,8 @@ describe("2026 fixed rule package", () => {
   it("does not complete the age-65 transition year without later care premiums", () => {
     const plan = manualPlan(6_000_000);
     plan.socialInsurance.mode = "kyokai-auto";
+    plan.socialInsurance.standardRemunerationMode =
+      "estimate-from-remuneration";
     plan.socialInsurance.employerPrefecture = "JP-13";
     plan.socialInsurance.monthlyRemunerationYen = 300_000;
     plan.compensation.monthlyEmploymentInsuranceWagesYen = Array.from(
@@ -657,6 +671,8 @@ describe("2026 fixed rule package", () => {
     const plan = manualPlan(6_000_000);
     plan.birthDate = birthDate;
     plan.socialInsurance.mode = "kyokai-auto";
+    plan.socialInsurance.standardRemunerationMode =
+      "estimate-from-remuneration";
     plan.socialInsurance.employerPrefecture = "JP-13";
     plan.socialInsurance.monthlyRemunerationYen = 300_000;
     plan.compensation.monthlyEmploymentInsuranceWagesYen = Array.from(
@@ -688,6 +704,8 @@ describe("2026 fixed rule package", () => {
     const plan = manualPlan(6_000_000);
     plan.birthDate = "1962-01-02";
     plan.socialInsurance.mode = "kyokai-auto";
+    plan.socialInsurance.standardRemunerationMode =
+      "estimate-from-remuneration";
     plan.socialInsurance.employerPrefecture = "JP-13";
     plan.socialInsurance.monthlyRemunerationYen = 300_000;
     plan.compensation.monthlyEmploymentInsuranceWagesYen = Array.from(
@@ -764,6 +782,7 @@ describe("2026 fixed rule package", () => {
   it("keeps unsupported social insurance distinct with a concrete condition", () => {
     const plan = manualPlan(6_000_000);
     plan.socialInsurance.mode = "unsupported-uncomputed";
+    plan.socialInsurance.standardRemunerationMode = "unsupported-uncomputed";
     const result = calculateTakeHome(plan, member);
     expect(result.status).toBe("unsupported");
     expect(result.unsupportedConditions).toEqual([

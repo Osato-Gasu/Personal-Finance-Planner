@@ -1804,6 +1804,333 @@ async function testTransactionalFile(directory, channel, observe, legacyBytes) {
   );
 }
 
+async function readTask073DefaultFixture(browser, web) {
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    await page.goto(web + "#/settings");
+    await page
+      .getByLabel("本人の表示名", { exact: true })
+      .fill("TASK-073 synthetic fixture");
+    await page.getByRole("button", { name: "表示名を保存" }).first().click();
+    await page.getByText("人物設定を保存しました。", { exact: true }).waitFor();
+    return await page.evaluate(() => {
+      const raw = globalThis.localStorage.getItem(
+        "personal-finance-planner:monthly:v1",
+      );
+      if (!raw) throw new Error("TASK-073 synthetic fixture was not saved");
+      return JSON.parse(JSON.parse(raw).state);
+    });
+  } finally {
+    await context.close();
+  }
+}
+
+async function testSocialInsurancePairRepair(browser, url, observe) {
+  const html = await readFile(builtHtml);
+  assertPinnedBytes(html, "TASK-073 HTTP response");
+  const server = createServer((_request, response) => {
+    response.setHeader("Content-Type", "text/html; charset=utf-8");
+    response.end(html);
+  });
+  server.listen({ host: "127.0.0.1", port: 0 });
+  await once(server, "listening");
+  const web = "http://127.0.0.1:" + server.address().port + "/";
+  // Do not inherit the intentionally overflowing budget fixture from the
+  // preceding regression. Use a fresh context with only synthetic defaults.
+  try {
+    const state = await readTask073DefaultFixture(browser, web);
+    const owner = state.members.find((member) => member.role === "self");
+    const plan = {
+      id: "task073-synthetic",
+      memberId: owner.id,
+      targetYear: 2026,
+      mode: "calculated",
+      inputMode: "annual",
+      active: true,
+      birthDate: "1990-01-01",
+      residencePrefecture: "JP-13",
+      compensation: {
+        annualTaxableSalaryYen: 6_000_000,
+        annualNonTaxableCommutingYen: 0,
+        monthlyTaxableSalaryYen: 0,
+        monthlyNonTaxableCommutingYen: 0,
+        annualOtherTaxableSalaryYen: 0,
+        bonuses: [],
+        monthlyEmploymentInsuranceWagesYen: null,
+        employmentInsuranceWageOverrideYen: null,
+      },
+      employment: {
+        employmentType: "employee",
+        oneEmployerFullYearConfirmed: true,
+        salaryIncomeOnlyConfirmed: true,
+        employmentInsuranceCategory: "general",
+        note: "",
+      },
+      socialInsurance: {
+        mode: "manual",
+        standardRemunerationMode: "estimate-from-remuneration",
+        employerPrefecture: null,
+        standardMonthlyRemunerationYen: null,
+        monthlyRemunerationYen: null,
+        healthBonusPriorFiscalYearCumulativeYen: 0,
+        manual: {
+          annualHealthInsuranceYen: 90_000,
+          annualCareInsuranceYen: 0,
+          annualAdditionalInsuranceYen: 0,
+          annualPensionYen: 0,
+          annualEmploymentInsuranceYen: 0,
+          annualOtherStatutoryDeductionYen: 0,
+        },
+      },
+      residentTax: {
+        mode: "manual-annual",
+        assessmentYear: 2026,
+        annualResidentTaxYen: 100_000,
+        zeroYenConfirmed: false,
+        municipalityNote: "",
+      },
+      deductions: {
+        annualIdecoContributionYen: 0,
+        idecoContributionMode: "manual",
+        linkedIdecoPlanId: null,
+        annualOtherIncomeDeductionsYen: 0,
+        otherIncomeDeductionsNote: "",
+      },
+    };
+    const other = {
+      id: "task073-unrelated",
+      memberId: owner.id,
+      targetYear: 2025,
+      mode: "legacy-manual",
+      manualAverageMonthlyTakeHomeYen: 234567,
+      active: true,
+    };
+    Object.assign(state, {
+      schemaVersion: 10,
+      monthEnds: [],
+      activeRoute: "take-home",
+      payrollPlans: [],
+      takeHomePlans: [plan, other],
+      links: [],
+      takeHomeCompensationBindings: [],
+    });
+    const current = JSON.stringify({
+      ...state,
+      takeHomePlans: [{ ...plan, futureField: "exact-token" }, other],
+    }).replace('"exact-token"', "9007199254740993");
+    const old = JSON.stringify({ ...state, schemaVersion: 9 });
+    const legacyKey = "personal-finance-planner:state:v9";
+    const httpKey = "personal-finance-planner:monthly:v1";
+    const names = Array.from(
+      { length: 10 },
+      (_, index) => "personal-finance-planner:state:v" + String(10 - index),
+    );
+    for (const [file, legacy] of [
+      [false, false],
+      [false, true],
+      [true, false],
+      [true, true],
+    ]) {
+      const caseName =
+        (file ? "file" : "HTTP") + " / " + (legacy ? "legacy" : "current");
+      console.log("TASK-073 pair repair start: " + caseName);
+      const context = await browser.newContext({ acceptDownloads: true });
+      try {
+        const page = await context.newPage();
+        const location = file ? url : web;
+        if (file) await observe(page, url);
+        else await page.addInitScript(installStateReader);
+        await page.clock.setFixedTime(new Date("2026-08-13T03:00:00.000Z"));
+        const key = file ? currentStateKey(location) : httpKey;
+        const route = location + "#/take-home";
+        if (file && legacy) {
+          await page.goto(new globalThis.URL("fixture.html", url).href);
+          await page.evaluate(
+            ({ legacyKey, old }) =>
+              globalThis.localStorage.setItem(legacyKey, old),
+            { legacyKey, old },
+          );
+          await page.goto(route);
+          await authorizePortable(page, "migrate");
+        } else if (file) {
+          await page.goto(route);
+          await authorizePortable(page, "create");
+          await evaluateAfterWrites(
+            page,
+            ({ key, current }) => globalThis.seedPortableState(key, current),
+            { key, current },
+          );
+          await page.reload();
+        } else {
+          await page.addInitScript(
+            ({ httpKey, names, legacy, legacyKey, old, current }) => {
+              if (globalThis.sessionStorage.getItem("task073-seeded")) return;
+              globalThis.sessionStorage.setItem("task073-seeded", "yes");
+              if (legacy) globalThis.localStorage.setItem(legacyKey, old);
+              else
+                globalThis.localStorage.setItem(
+                  httpKey,
+                  JSON.stringify({
+                    generation: 1,
+                    state: current,
+                    legacy: names.map(() => null),
+                  }),
+                );
+            },
+            { httpKey, names, legacy, legacyKey, old, current },
+          );
+          await page.goto(route);
+        }
+        const raw = () => readRaw(page, key);
+        const assertOldUnchanged = async () =>
+          assert.equal(
+            await page.evaluate(
+              (key) => globalThis.localStorage.getItem(key),
+              legacyKey,
+            ),
+            old,
+          );
+        const pair = page.getByLabel(/修復する組合せ/);
+        await pair.waitFor();
+        assert.equal(await pair.inputValue(), "");
+        if (legacy) {
+          assert.equal(await raw(), null);
+          await assertOldUnchanged();
+        }
+        if (!(file && legacy)) {
+          const before = await raw();
+          await page
+            .getByRole("heading", { name: "概算結果: incomplete", exact: true })
+            .waitFor();
+          await assertContains(
+            page.getByTestId("take-home-result-average-monthly"),
+            "未計算",
+          );
+          await page.getByRole("link", { name: "設定", exact: true }).click();
+          await page
+            .getByRole("heading", { name: "設定", exact: true })
+            .waitFor();
+          for (const invalid of [current, old]) {
+            await page.locator('input[name="backup-import"]').setInputFiles({
+              name: "synthetic-task073.json",
+              mimeType: "application/json",
+              buffer: Buffer.from(invalid),
+            });
+            await page
+              .getByRole("alert")
+              .filter({ hasText: "組合せが不整合" })
+              .waitFor();
+            assert.equal(
+              await page.getByRole("button", { name: "確認して復元" }).count(),
+              0,
+            );
+          }
+          await page
+            .getByRole("button", { name: "JSONバックアップを保存" })
+            .click();
+          await page
+            .getByRole("alert")
+            .filter({ hasText: "組合せが不整合" })
+            .waitFor();
+          assert.equal(await raw(), before);
+          if (!legacy) {
+            await page
+              .getByLabel("本人の表示名", { exact: true })
+              .fill("TASK-073 synthetic rename");
+            await page
+              .getByRole("button", { name: "表示名を保存" })
+              .first()
+              .click();
+            await page
+              .getByText("人物設定を保存しました。", { exact: true })
+              .waitFor();
+            const carried = JSON.parse(await raw()).state;
+            assert.match(carried, /"futureField":9007199254740993/u);
+            const [unrepaired, retained] = JSON.parse(carried).takeHomePlans;
+            const { futureField, ...unchanged } = unrepaired;
+            assert.equal(typeof futureField, "number");
+            assert.deepEqual([unchanged, retained], [plan, other]);
+          }
+          await page
+            .getByRole("link", { name: "手取り計算", exact: true })
+            .click();
+        }
+        await pair.selectOption({ label: "年額を手入力" });
+        await page
+          .getByRole("button", {
+            name:
+              file && legacy
+                ? "この場所に引き継ぐ"
+                : "選択した組合せを保存して修復",
+            exact: true,
+          })
+          .click();
+        try {
+          await pair.waitFor({ state: "detached" });
+        } catch (error) {
+          console.log(
+            "TASK-073 pair repair alerts",
+            caseName,
+            await page.getByRole("alert").allTextContents(),
+          );
+          throw error;
+        }
+        await page.reload();
+        await page
+          .getByRole("heading", { name: "概算結果", exact: true })
+          .waitFor();
+        assert.equal(await pair.count(), 0);
+        const repaired = JSON.parse(JSON.parse(await raw()).state);
+        assert.deepEqual(repaired.takeHomePlans, [
+          {
+            ...plan,
+            socialInsurance: {
+              ...plan.socialInsurance,
+              standardRemunerationMode: "manual-total",
+            },
+          },
+          other,
+        ]);
+        if (legacy) await assertOldUnchanged();
+        await page.getByRole("link", { name: "設定", exact: true }).click();
+        const downloadPromise = page.waitForEvent("download");
+        await page
+          .getByRole("button", { name: "JSONバックアップを保存" })
+          .click();
+        const backup = await downloadPromise;
+        const bytes = await readFile(await backup.path());
+        assert.deepEqual(
+          JSON.parse(bytes).takeHomePlans,
+          repaired.takeHomePlans,
+        );
+        await page.locator('input[name="backup-import"]').setInputFiles({
+          name: "repaired-task073.json",
+          mimeType: "application/json",
+          buffer: bytes,
+        });
+        await page
+          .getByRole("button", { name: "確認して復元", exact: true })
+          .click();
+        await page
+          .getByText("バックアップを復元しました。", { exact: true })
+          .waitFor();
+        assert.deepEqual(
+          JSON.parse(JSON.parse(await raw()).state).takeHomePlans,
+          repaired.takeHomePlans,
+        );
+        console.log("TASK-073 pair repair PASS: " + caseName);
+      } finally {
+        await context.close();
+      }
+    }
+  } finally {
+    await new Promise((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
+}
+
 async function testWebAndPortableBoundary(browser, url, observe) {
   const buffer = await readFile(builtHtml);
   assertPinnedBytes(buffer, "web/portable boundary response");
@@ -7466,6 +7793,11 @@ try {
   );
   await testWebAndPortableBoundary(browser, standaloneUrl, observeRuntimePage);
   await testMonthEndNumericLedger(browser, standaloneUrl, observeRuntimePage);
+  await testSocialInsurancePairRepair(
+    browser,
+    standaloneUrl,
+    observeRuntimePage,
+  );
   assert.deepEqual(consoleErrors, []);
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(unexpectedRequests, []);

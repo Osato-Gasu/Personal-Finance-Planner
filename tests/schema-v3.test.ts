@@ -565,6 +565,8 @@ describe("schema version 3 migration and storage", () => {
       "unsupported",
       (plan: ReturnType<typeof completeCalculatedSelfPlan>) => {
         plan.socialInsurance.mode = "unsupported-uncomputed";
+        plan.socialInsurance.standardRemunerationMode =
+          "unsupported-uncomputed";
       },
     ],
     [

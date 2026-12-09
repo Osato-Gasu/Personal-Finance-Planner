@@ -3,7 +3,11 @@ import {
   bonusInsuranceInputFromState,
   type BonusInsuranceInput,
 } from "./take-home-bonus-insurance";
-import { legacyEmploymentInsuranceWageField } from "./take-home-plan";
+import {
+  legacyEmploymentInsuranceWageField,
+  needsSocialInsuranceRepair,
+  SOCIAL_INSURANCE_PAIR_ERROR,
+} from "./take-home-plan";
 import type {
   CalculatedTakeHomePlan,
   TakeHomePlan,
@@ -27,6 +31,8 @@ export function resolveEffectiveTakeHomePlan(
   plan: Readonly<TakeHomePlan>,
 ): EffectiveTakeHomePlanResolution {
   if (plan.mode !== "calculated") return { status: "direct", plan };
+  if (needsSocialInsuranceRepair(plan))
+    return { status: "unavailable", message: SOCIAL_INSURANCE_PAIR_ERROR };
   const bindings = state.takeHomeCompensationBindings.filter(
     (binding) => binding.active && binding.takeHomePlanId === plan.id,
   );

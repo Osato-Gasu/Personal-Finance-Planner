@@ -1,4 +1,9 @@
 import {
+  needsSocialInsuranceRepair,
+  SOCIAL_INSURANCE_PAIR_ERROR,
+  type TakeHomePairPolicy,
+} from "./take-home-plan";
+import {
   SCHEMA_VERSION,
   parseAppState,
   parseSchemaVersion9AppState,
@@ -40,33 +45,65 @@ function uniqueId(preferred: string, used: Set<string>): string {
   return candidate;
 }
 
-export function migrateToCurrentState(value: unknown): AppState {
+export function migrateToCurrentState(
+  value: unknown,
+  pairPolicy: TakeHomePairPolicy = "strict",
+): AppState {
+  if (isRecord(value) && value.schemaVersion === SCHEMA_VERSION)
+    return parseAppState(value, pairPolicy);
+  const state = migrateState(value);
+  if (
+    pairPolicy === "strict" &&
+    state.takeHomePlans.some(needsSocialInsuranceRepair)
+  )
+    throw new Error(SOCIAL_INSURANCE_PAIR_ERROR);
+  return state;
+}
+
+// Historical shapes are validated and migrated without interpreting the pair.
+// The caller decides whether to enforce it on the migrated v10 state.
+function migrateState(value: unknown): AppState {
   if (!isRecord(value)) throw new Error("state must be an object");
-  if (value.schemaVersion === SCHEMA_VERSION) return parseAppState(value);
   if (
     Object.hasOwn(value, "monthEnds") &&
     (!Array.isArray(value.monthEnds) || value.monthEnds.length !== 0)
   )
     throw new Error("旧形式に月末実績を含めることはできません。");
   if (value.schemaVersion === 9)
-    return migrateV9Owned(parseSchemaVersion9AppState(value));
+    return migrateV9Owned(
+      parseSchemaVersion9AppState(value, "preserve-saved-pair"),
+    );
   if (value.schemaVersion === 8)
-    return migrateV9Owned(migrateV8Owned(parseSchemaVersion8AppState(value)));
+    return migrateV9Owned(
+      migrateV8Owned(parseSchemaVersion8AppState(value, "preserve-saved-pair")),
+    );
   if (value.schemaVersion === 7)
     return migrateV9Owned(
-      migrateV8Owned(migrateV7Owned(parseSchemaVersion7AppState(value))),
+      migrateV8Owned(
+        migrateV7Owned(
+          parseSchemaVersion7AppState(value, "preserve-saved-pair"),
+        ),
+      ),
     );
   if (value.schemaVersion === 6)
     return migrateV9Owned(
       migrateV8Owned(
-        migrateV7Owned(migrateV6Owned(parseSchemaVersion6AppState(value))),
+        migrateV7Owned(
+          migrateV6Owned(
+            parseSchemaVersion6AppState(value, "preserve-saved-pair"),
+          ),
+        ),
       ),
     );
   if (value.schemaVersion === 5)
     return migrateV9Owned(
       migrateV8Owned(
         migrateV7Owned(
-          migrateV6Owned(migrateV5Owned(parseSchemaVersion5AppState(value))),
+          migrateV6Owned(
+            migrateV5Owned(
+              parseSchemaVersion5AppState(value, "preserve-saved-pair"),
+            ),
+          ),
         ),
       ),
     );
@@ -75,7 +112,11 @@ export function migrateToCurrentState(value: unknown): AppState {
       migrateV8Owned(
         migrateV7Owned(
           migrateV6Owned(
-            migrateV5Owned(migrateV4Owned(parseSchemaVersion4AppState(value))),
+            migrateV5Owned(
+              migrateV4Owned(
+                parseSchemaVersion4AppState(value, "preserve-saved-pair"),
+              ),
+            ),
           ),
         ),
       ),
@@ -87,7 +128,9 @@ export function migrateToCurrentState(value: unknown): AppState {
           migrateV6Owned(
             migrateV5Owned(
               migrateV4Owned(
-                migrateV3Owned(parseSchemaVersion3AppState(value)),
+                migrateV3Owned(
+                  parseSchemaVersion3AppState(value, "preserve-saved-pair"),
+                ),
               ),
             ),
           ),
@@ -310,29 +353,36 @@ export function migrateV7(
 
 function migrateV8Owned(
   previous: SchemaVersion8AppState,
+  pairPolicy: TakeHomePairPolicy = "preserve-saved-pair",
 ): SchemaVersion9AppState {
-  return parseSchemaVersion9AppState({
-    ...previous,
-    schemaVersion: 9,
-    payrollPlans: previous.payrollPlans.map((plan) => ({
-      ...plan,
-      commutingFuelEstimate: {
-        averageWorkdaysPerMonthTenths: null,
-        roundTripDistanceKmTenths: null,
-        fuelEfficiencyKmPerLiterTenths: null,
-        gasolinePriceYenPerLiter: null,
-      },
-    })),
-  });
+  return parseSchemaVersion9AppState(
+    {
+      ...previous,
+      schemaVersion: 9,
+      payrollPlans: previous.payrollPlans.map((plan) => ({
+        ...plan,
+        commutingFuelEstimate: {
+          averageWorkdaysPerMonthTenths: null,
+          roundTripDistanceKmTenths: null,
+          fuelEfficiencyKmPerLiterTenths: null,
+          gasolinePriceYenPerLiter: null,
+        },
+      })),
+    },
+    pairPolicy,
+  );
 }
 
 export function migrateV8(
   previous: SchemaVersion8AppState,
 ): SchemaVersion9AppState {
-  return migrateV8Owned(structuredClone(previous));
+  return migrateV8Owned(structuredClone(previous), "strict");
 }
 
-function migrateV9Owned(previous: SchemaVersion9AppState): AppState {
+function migrateV9Owned(
+  previous: SchemaVersion9AppState,
+  pairPolicy: TakeHomePairPolicy = "preserve-saved-pair",
+): AppState {
   const migrated: AppState = {
     ...previous,
     schemaVersion: 10,
@@ -343,10 +393,10 @@ function migrateV9Owned(previous: SchemaVersion9AppState): AppState {
       nonTaxableCommutingAllowanceYenPerWorkday: 800,
     })),
   };
-  validateAppState(migrated);
+  validateAppState(migrated, pairPolicy);
   return migrated;
 }
 
 export function migrateV9(previous: SchemaVersion9AppState): AppState {
-  return migrateV9Owned(structuredClone(previous));
+  return migrateV9Owned(structuredClone(previous), "strict");
 }

@@ -1,7 +1,12 @@
 import { monthlyExpenseRational } from "./checked-arithmetic";
 import { bonusInsuranceInputFromState } from "./take-home-bonus-insurance";
 import {
+  needsSocialInsuranceRepair,
+  repairSocialInsurancePairs,
+  SOCIAL_INSURANCE_PAIR_ERROR,
   parseTakeHomePlan,
+  type SocialInsurancePairRepair,
+  type TakeHomePairPolicy,
   validateTakeHomePlan,
   type BonusPayment,
   type BonusInsuranceConfirmation,
@@ -351,6 +356,10 @@ export type AppAction =
   | { type: "update-take-home"; sourceId: string; amountYen: number }
   | { type: "add-take-home-plan"; plan: TakeHomePlan }
   | { type: "update-take-home-plan"; planId: string; plan: TakeHomePlan }
+  | {
+      type: "repair-take-home-social-insurance";
+      repairs: readonly SocialInsurancePairRepair[];
+    }
   | { type: "set-take-home-plan-active"; planId: string; active: boolean }
   | { type: "delete-take-home-plan"; planId: string }
   | { type: "add-take-home-bonus"; planId: string; bonus: BonusPayment }
@@ -771,6 +780,7 @@ function validateLegacyMembersAndIncome(
 
 function validateCurrentMembersAndIncome(
   state: AppState | SchemaVersion7AppState | SchemaVersion3AppState,
+  pairPolicy: TakeHomePairPolicy = "strict",
 ): void {
   uniqueIds(state.members, "member");
   uniqueIds(state.takeHomePlans, "take-home plan");
@@ -806,7 +816,7 @@ function validateCurrentMembersAndIncome(
       throw new Error("member residencePrefecture is invalid");
   }
   for (const plan of state.takeHomePlans) {
-    validateTakeHomePlan(plan);
+    validateTakeHomePlan(plan, pairPolicy);
     if (!memberIds.has(plan.memberId))
       throw new Error("take-home plan member is missing");
   }
@@ -942,14 +952,17 @@ function validateCurrentRelationships(state: AppState): void {
   }
 }
 
-export function validateAppState(state: AppState): void {
+export function validateAppState(
+  state: AppState,
+  pairPolicy: TakeHomePairPolicy = "strict",
+): void {
   if (opaque(state.schemaVersion) !== SCHEMA_VERSION)
     throw new Error("unsupported schema version");
   if (!routeIds.includes(state.activeRoute))
     throw new Error("activeRoute is invalid");
   validateLifePlanState(state.lifePlan);
   validateBackupMetadata(state.backup);
-  validateCurrentMembersAndIncome(state);
+  validateCurrentMembersAndIncome(state, pairPolicy);
   if (state.monthEnds !== undefined)
     validateMonthEnds(
       state.monthEnds,
@@ -1367,7 +1380,10 @@ function parseBudget(value: unknown): BudgetState {
   };
 }
 
-export function parseAppState(value: unknown): AppState {
+export function parseAppState(
+  value: unknown,
+  pairPolicy: TakeHomePairPolicy = "strict",
+): AppState {
   if (!isRecord(value) || value.schemaVersion !== SCHEMA_VERSION)
     throw new Error("unsupported schema version");
   const members = parseMembers(value, true);
@@ -1405,7 +1421,7 @@ export function parseAppState(value: unknown): AppState {
         isRecord(plan) && typeof plan.memberId === "string"
           ? plan.memberId
           : "";
-      return parseTakeHomePlan(plan, memberProfiles.get(memberId));
+      return parseTakeHomePlan(plan, memberProfiles.get(memberId), pairPolicy);
     }),
     takeHomeCompensationBindings: requireArray(
       value,
@@ -1443,12 +1459,13 @@ export function parseAppState(value: unknown): AppState {
     backup: parseBackupMetadata(value.backup),
     lifePlan: parseLifePlanState(value.lifePlan),
   };
-  validateAppState(state);
+  validateAppState(state, pairPolicy);
   return state;
 }
 
 export function parseSchemaVersion9AppState(
   value: unknown,
+  pairPolicy: TakeHomePairPolicy = "strict",
 ): SchemaVersion9AppState {
   if (!isRecord(value) || value.schemaVersion !== PREVIOUS_SCHEMA_VERSION)
     throw new Error("unsupported schema version");
@@ -1464,7 +1481,7 @@ export function parseSchemaVersion9AppState(
       nonTaxableCommutingAllowanceYenPerWorkday: 800,
     })),
   };
-  const parsed = parseAppState(currentLike);
+  const parsed = parseAppState(currentLike, pairPolicy);
   return {
     ...parsed,
     schemaVersion: 9,
@@ -1474,6 +1491,7 @@ export function parseSchemaVersion9AppState(
 
 export function parseSchemaVersion8AppState(
   value: unknown,
+  pairPolicy: TakeHomePairPolicy = "strict",
 ): SchemaVersion8AppState {
   if (!isRecord(value) || value.schemaVersion !== SCHEMA_VERSION_8)
     throw new Error("unsupported schema version");
@@ -1490,7 +1508,7 @@ export function parseSchemaVersion8AppState(
       nonTaxableCommutingAllowanceYenPerWorkday: 800,
     })),
   };
-  const parsed = parseAppState(currentLike);
+  const parsed = parseAppState(currentLike, pairPolicy);
   return {
     ...parsed,
     schemaVersion: 8,
@@ -1500,6 +1518,7 @@ export function parseSchemaVersion8AppState(
 
 export function parseSchemaVersion7AppState(
   value: unknown,
+  pairPolicy: TakeHomePairPolicy = "strict",
 ): SchemaVersion7AppState {
   if (!isRecord(value) || value.schemaVersion !== SCHEMA_VERSION_7)
     throw new Error("unsupported schema version");
@@ -1517,8 +1536,10 @@ export function parseSchemaVersion7AppState(
     takeHomeCompensationBindings: [],
     budgetIncomePolicies: [],
   };
-  const previous: Partial<SchemaVersion8AppState> =
-    parseSchemaVersion8AppState(currentLike);
+  const previous: Partial<SchemaVersion8AppState> = parseSchemaVersion8AppState(
+    currentLike,
+    pairPolicy,
+  );
   Reflect.deleteProperty(previous, "payrollPlans");
   Reflect.deleteProperty(previous, "takeHomeCompensationBindings");
   Reflect.deleteProperty(previous, "budgetIncomePolicies");
@@ -1582,6 +1603,7 @@ function parseLifePlanState(value: unknown): LifePlanState {
 
 export function parseSchemaVersion6AppState(
   value: unknown,
+  pairPolicy: TakeHomePairPolicy = "strict",
 ): SchemaVersion6AppState {
   if (!isRecord(value) || value.schemaVersion !== SCHEMA_VERSION_6)
     throw new Error("unsupported schema version");
@@ -1595,8 +1617,10 @@ export function parseSchemaVersion6AppState(
     schemaVersion: 7,
     lifePlan: defaultLifePlanState(),
   };
-  const previous: Partial<SchemaVersion7AppState> =
-    parseSchemaVersion7AppState(currentLike);
+  const previous: Partial<SchemaVersion7AppState> = parseSchemaVersion7AppState(
+    currentLike,
+    pairPolicy,
+  );
   Reflect.deleteProperty(previous, "lifePlan");
   return {
     ...previous,
@@ -1607,6 +1631,7 @@ export function parseSchemaVersion6AppState(
 
 export function parseSchemaVersion5AppState(
   value: unknown,
+  pairPolicy: TakeHomePairPolicy = "strict",
 ): SchemaVersion5AppState {
   if (!isRecord(value) || value.schemaVersion !== SCHEMA_VERSION_5)
     throw new Error("unsupported schema version");
@@ -1620,14 +1645,17 @@ export function parseSchemaVersion5AppState(
       reminderDismissedUntil: null,
     },
   };
-  const previous: Partial<SchemaVersion6AppState> =
-    parseSchemaVersion6AppState(currentLike);
+  const previous: Partial<SchemaVersion6AppState> = parseSchemaVersion6AppState(
+    currentLike,
+    pairPolicy,
+  );
   Reflect.deleteProperty(previous, "backup");
   return { ...previous, schemaVersion: 5 } as SchemaVersion5AppState;
 }
 
 export function parseSchemaVersion4AppState(
   value: unknown,
+  pairPolicy: TakeHomePairPolicy = "strict",
 ): SchemaVersion4AppState {
   if (!isRecord(value) || value.schemaVersion !== SCHEMA_VERSION_4)
     throw new Error("unsupported schema version");
@@ -1649,7 +1677,7 @@ export function parseSchemaVersion4AppState(
         isRecord(plan) && typeof plan.memberId === "string"
           ? plan.memberId
           : "";
-      return parseTakeHomePlan(plan, memberProfiles.get(memberId));
+      return parseTakeHomePlan(plan, memberProfiles.get(memberId), pairPolicy);
     }),
     incomeTargets: parseIncomeTargets(value),
     links: parseLinks(value),
@@ -1660,21 +1688,25 @@ export function parseSchemaVersion4AppState(
       parseInvestmentScenario,
     ),
   };
-  validateAppState({
-    ...state,
-    schemaVersion: 10,
-    payrollPlans: [],
-    takeHomeCompensationBindings: [],
-    budgetIncomePolicies: [],
-    idecoPlans: [],
-    backup: defaultBackupMetadata(),
-    lifePlan: defaultLifePlanState(),
-  });
+  validateAppState(
+    {
+      ...state,
+      schemaVersion: 10,
+      payrollPlans: [],
+      takeHomeCompensationBindings: [],
+      budgetIncomePolicies: [],
+      idecoPlans: [],
+      backup: defaultBackupMetadata(),
+      lifePlan: defaultLifePlanState(),
+    },
+    pairPolicy,
+  );
   return state;
 }
 
 export function parseSchemaVersion3AppState(
   value: unknown,
+  pairPolicy: TakeHomePairPolicy = "strict",
 ): SchemaVersion3AppState {
   if (!isRecord(value) || value.schemaVersion !== SCHEMA_VERSION_3)
     throw new Error("unsupported schema version");
@@ -1696,25 +1728,28 @@ export function parseSchemaVersion3AppState(
         isRecord(plan) && typeof plan.memberId === "string"
           ? plan.memberId
           : "";
-      return parseTakeHomePlan(plan, memberProfiles.get(memberId));
+      return parseTakeHomePlan(plan, memberProfiles.get(memberId), pairPolicy);
     }),
     incomeTargets: parseIncomeTargets(value),
     links: parseLinks(value),
     contributionSources: parseContributions(value),
     budget: parseBudget(value.budget),
   };
-  validateAppState({
-    ...state,
-    schemaVersion: 10,
-    payrollPlans: [],
-    takeHomeCompensationBindings: [],
-    budgetIncomePolicies: [],
-    nisaPlans: [],
-    investmentScenarios: [],
-    idecoPlans: [],
-    backup: defaultBackupMetadata(),
-    lifePlan: defaultLifePlanState(),
-  });
+  validateAppState(
+    {
+      ...state,
+      schemaVersion: 10,
+      payrollPlans: [],
+      takeHomeCompensationBindings: [],
+      budgetIncomePolicies: [],
+      nisaPlans: [],
+      investmentScenarios: [],
+      idecoPlans: [],
+      backup: defaultBackupMetadata(),
+      lifePlan: defaultLifePlanState(),
+    },
+    pairPolicy,
+  );
   return state;
 }
 
@@ -1953,6 +1988,12 @@ export function reduceState(state: AppState, action: AppAction): AppState {
       next.takeHomePlans[index] = updated;
       break;
     }
+    case "repair-take-home-social-insurance":
+      next.takeHomePlans = repairSocialInsurancePairs(
+        next.takeHomePlans,
+        action.repairs,
+      );
+      break;
     case "set-take-home-plan-active":
       requirePresent(
         next.takeHomePlans.find((plan) => plan.id === action.planId),
@@ -2239,7 +2280,11 @@ export function reduceState(state: AppState, action: AppAction): AppState {
   }
   for (const plan of next.takeHomePlans) {
     const previous = state.takeHomePlans.find((item) => item.id === plan.id);
-    if (plan.mode === "calculated" && previous?.mode === "calculated")
+    if (
+      plan.mode === "calculated" &&
+      previous?.mode === "calculated" &&
+      !needsSocialInsuranceRepair(plan)
+    )
       retainBonusPaymentDetails(
         previous.compensation.bonuses,
         plan.compensation.bonuses,
@@ -2248,7 +2293,11 @@ export function reduceState(state: AppState, action: AppAction): AppState {
   // Invalidate in the same action that changes an input/source. Do not revive
   // an old confirmation if the user changes inputs and then changes them back.
   for (const plan of next.takeHomePlans) {
-    if (plan.mode !== "calculated" || !plan.bonusInsuranceConfirmation)
+    if (
+      plan.mode !== "calculated" ||
+      !plan.bonusInsuranceConfirmation ||
+      needsSocialInsuranceRepair(plan)
+    )
       continue;
     if (action.type === "confirm-bonus-insurance" && action.planId === plan.id)
       continue;
@@ -2268,6 +2317,7 @@ export function reduceState(state: AppState, action: AppAction): AppState {
       else confirmation.scope = "invalidated";
     }
   }
+  assertUnchangedUnrepairedPlans(state, next);
   return next;
 }
 
@@ -2300,8 +2350,38 @@ function retainBonusPaymentDetails(
     target.paymentDetails = "unverified";
 }
 
+// A repair must keep the plan and end in a legal pair. An unrelated action
+// may carry it only as-is, never edit or remove an invalid plan.
+export function assertUnchangedUnrepairedPlans(
+  previous: Readonly<AppState>,
+  next: Readonly<AppState>,
+): void {
+  const before = new Map(
+    previous.takeHomePlans
+      .filter(needsSocialInsuranceRepair)
+      .map((plan) => [plan.id, plan]),
+  );
+  for (const plan of next.takeHomePlans.filter(needsSocialInsuranceRepair)) {
+    if (JSON.stringify(plan) !== JSON.stringify(before.get(plan.id)))
+      throw new Error(SOCIAL_INSURANCE_PAIR_ERROR);
+    before.delete(plan.id);
+  }
+  for (const id of before.keys()) {
+    if (
+      !next.takeHomePlans.some(
+        (plan) => plan.id === id && plan.mode === "calculated",
+      )
+    )
+      throw new Error(SOCIAL_INSURANCE_PAIR_ERROR);
+  }
+}
+
 function hasActiveLink(state: AppState, targetId: string): boolean {
   return state.links.some((link) => link.active && link.targetId === targetId);
+}
+
+function validateStateWithSavedPairs(state: AppState): void {
+  validateAppState(state, "preserve-saved-pair");
 }
 
 function assertActionApplicable(state: AppState, action: AppAction): void {
@@ -2316,7 +2396,7 @@ function assertActionApplicable(state: AppState, action: AppAction): void {
     case "update-member-profile": {
       const member = state.members.find((item) => item.id === action.memberId);
       if (!member) throw new Error("member is missing");
-      validateAppState({
+      validateStateWithSavedPairs({
         ...cloneState(state),
         members: state.members.map((item) =>
           item.id === action.memberId
@@ -2343,7 +2423,7 @@ function assertActionApplicable(state: AppState, action: AppAction): void {
     case "add-payroll-plan":
       if (state.payrollPlans.some((plan) => plan.id === action.plan.id))
         throw new Error("payroll plan ID is already in use");
-      validateAppState({
+      validateStateWithSavedPairs({
         ...cloneState(state),
         payrollPlans: [...state.payrollPlans, structuredClone(action.plan)],
       });
@@ -2353,7 +2433,7 @@ function assertActionApplicable(state: AppState, action: AppAction): void {
         throw new Error("payroll plan is missing");
       if (action.plan.id !== action.planId)
         throw new Error("payroll plan ID cannot change");
-      validateAppState({
+      validateStateWithSavedPairs({
         ...cloneState(state),
         payrollPlans: state.payrollPlans.map((plan) =>
           plan.id === action.planId ? structuredClone(action.plan) : plan,
@@ -2363,7 +2443,7 @@ function assertActionApplicable(state: AppState, action: AppAction): void {
     case "set-payroll-plan-active":
       if (!state.payrollPlans.some((plan) => plan.id === action.planId))
         throw new Error("payroll plan is missing");
-      validateAppState({
+      validateStateWithSavedPairs({
         ...cloneState(state),
         payrollPlans: state.payrollPlans.map((plan) =>
           plan.id === action.planId ? { ...plan, active: action.active } : plan,
@@ -2390,7 +2470,7 @@ function assertActionApplicable(state: AppState, action: AppAction): void {
           payrollPlanId: action.payrollPlanId,
           active: true,
         });
-      validateAppState({
+      validateStateWithSavedPairs({
         ...cloneState(state),
         takeHomeCompensationBindings: bindings,
       });
@@ -2429,7 +2509,7 @@ function assertActionApplicable(state: AppState, action: AppAction): void {
         );
       // Validate the complete candidate before reducing either side.  The
       // Store then writes/publishes this single candidate atomically.
-      validateAppState({
+      validateStateWithSavedPairs({
         ...cloneState(state),
         takeHomePlans: [...state.takeHomePlans, structuredClone(action.plan)],
         takeHomeCompensationBindings: [
@@ -2518,6 +2598,8 @@ function assertActionApplicable(state: AppState, action: AppAction): void {
       )
         throw new Error("payroll binding must be removed before deletion");
       return;
+    case "repair-take-home-social-insurance":
+      return;
     case "set-take-home-plan-active":
       if (!state.takeHomePlans.some((plan) => plan.id === action.planId))
         throw new Error("take-home plan is missing");
@@ -2530,7 +2612,7 @@ function assertActionApplicable(state: AppState, action: AppAction): void {
         throw new Error(
           "linked take-home plan must be unlinked before deactivation",
         );
-      validateAppState({
+      validateStateWithSavedPairs({
         ...cloneState(state),
         takeHomePlans: state.takeHomePlans.map((plan) =>
           plan.id === action.planId ? { ...plan, active: action.active } : plan,
@@ -2705,7 +2787,7 @@ function assertActionApplicable(state: AppState, action: AppAction): void {
     case "add-category":
       if (state.budget.categories.some((c) => c.id === action.category.id))
         throw new Error("category ID is already in use");
-      validateAppState({
+      validateStateWithSavedPairs({
         ...cloneState(state),
         budget: {
           ...state.budget,
@@ -2941,7 +3023,7 @@ function assertActionApplicable(state: AppState, action: AppAction): void {
 }
 
 function assertNisaStateChange(candidate: AppState): void {
-  validateAppState(candidate);
+  validateStateWithSavedPairs(candidate);
   for (const plan of candidate.nisaPlans) {
     const member = candidate.members.find((item) => item.id === plan.memberId);
     const scenario = candidate.investmentScenarios.find(
