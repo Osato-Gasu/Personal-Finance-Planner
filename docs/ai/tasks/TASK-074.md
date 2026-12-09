@@ -5,7 +5,7 @@ title: "総合サマリーの月末編集が320pxで横にはみ出す問題を�
 kind: fix
 mode: strict
 risk: low
-status: IN_REVIEW
+status: MERGED
 branch: work/TASK-074
 base: 6df6eee750ff860f3212cae7d2d128b43a163dc6
 device: true
@@ -13,7 +13,7 @@ touches_paths: ["src/styles.css", "src/modules/month-end/month-end-view.ts", "to
 verification: PASS
 runtime: PASS
 ci: NOT_REQUESTED
-next_action: "push と PR の段取り済み後、main 統合は本人の GO を待つ（統合前に候補 SHA と本人の承認を照合）"
+next_action: "Main 統合済み（PR #84、merge 1e05d583）。統合後確認 PASS。残りの金額欄の見切れと訂正理由の縦折れは TASK-075 で扱う。本記録の更新は別PRで運航の確認待ち"
 ---
 
 # TASK-074｜総合サマリーの月末編集の横はみ出しを直す
@@ -73,3 +73,16 @@ Projectの [現行規定](https://github.com/Osato-Gasu/Personal-Finance-Planner
 
 - 320px で借入の元本金額欄（幅 166px）の末尾が見切れる（値 1001 で末尾の 1 が見えない）。金額欄の幅の扱いは本 TASK で変えていない。
 - 320px で「訂正理由」の見出しが縦に折れる。
+
+この2件は別 TASK（TASK-075）として確定済み。本 TASK では変更していない。
+
+## 統合・統合後確認（DEV-05）
+
+- 本人の統合許可（2026-12-09、統合後の確認まで）に基づき、PR #84（https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/84）を期待 head `550c35669dc9dff0c4bd79fbb10b3660781a010e` に拘束して `main` へマージ。
+- merge commit `1e05d583bca0f1d9edd5b00e18a6dbef2e219027`（2026-12-09T06:18:27Z）。統合後の `main` の木は候補 `550c356` と差分なし。
+- 統合後確認（`main` 1e05d58、作業領域は clean）：
+  - `npm run build` 成功。生成 `Personal-Finance-Planner.html` の SHA-256 は `d40f6c466892e2efe47754125783e8445a9b800f11da57dadd32e93e1144d8ed` で候補と一致。
+  - `npm run test:portable`（msedge、`PORTABLE_HTML_SHA256` で上の値に固定）: 成功。狭幅の試験は 320・360・375・1280px すべて合格。
+  - merge_check：`npm run typecheck`、`npm run lint`、`npm run format:check`、`npm test`（39 files、820 tests）、`npm run verify:launcher`、`git diff --check` すべて exit 0。
+- 未確認・残り：ed080d5 で追加した再読込照合は Codex による再レビュー未了（試験のみ）。ノートPC での同等確認は未実施（本 PC のみ）。controlCount の期待ラベル照合は未実装（任意項目）。
+- 作業領域と証跡は片付けず保持する。
