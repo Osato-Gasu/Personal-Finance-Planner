@@ -5,7 +5,7 @@ status: IN_REVIEW
 branch: work/TASK-075
 base: 1e05d583bca0f1d9edd5b00e18a6dbef2e219027
 device: true
-verification: PENDING_VERIFY
+verification: INCONCLUSIVE（EVIDENCE_INSUFFICIENT：ポータブル試験の不安定な失敗が未解決）
 independent_review: NOT_REQUIRED
 browser_check: PASS
 ---
@@ -96,3 +96,11 @@ browser_check: PASS
 - 独立実装レビュー：不要（依頼者の決定）。表示のみの局所変更で、計算・保存・入力型・共通数値部品は変えていない。
 - CI：`ci_recommend_paths` に該当（`src/**`・`tests/**`・`tools/**`・`Personal-Finance-Planner.html`）。CI は未実行。実行は依頼があった時のみ。
 - 未了：main への統合は未実施（承認後）。
+
+### 検証判定（候補コミット `190e8de`、製品 HTML SHA-256 `ea99ed85…`、読み取り専用）
+
+- 判定：INCONCLUSIVE（理由コード EVIDENCE_INSUFFICIENT）。PASS にも FAIL にもしない。
+- 通過（同一コミット）：typecheck・lint・format:check・`sync-root-launcher --check`（PASS）・`git diff --check`（範囲と作業木とも空白エラーなし）・単体試験 39 ファイル・820 件。
+- 未解決：隔離 Edge のポータブル試験（必須）。同じ候補 HTML で 3 回実行し、1 回は `testMonthEndNumericLedger`（2450 行目、「有効版 Rev2」の待機）で TimeoutError（ログ `portable-cand2.log`）、2 回は exit 0（`portable-cand2-rerun.log`、`portable-commit-190e8de.log`）。基準（main、`d40f6c46…`）は 1 回 exit 0（`portable-baseline.log`）。初回失敗は再現の条件を特定できず、候補の変更が原因かどうかは確定していない。不安定な必須検査は PASS に数えないため、この判定とする。
+- 判定の根拠の範囲：候補 2 回の exit 0 は、初回の失敗と同じ試験が通ったことを示すが、原因の切り分けにはならない。
+- 次の手（未決定）：(a) 既存の `testMonthEndNumericLedger` の不安定さを切り分ける（試験の待ちと 2 つ目のページの同期の調査）、(b) 同じ候補で追加の反復を行って発生率を測る。どちらを行うかは依頼者の判断。
