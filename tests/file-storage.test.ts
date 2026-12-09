@@ -7,6 +7,7 @@ import {
 import {
   LEGACY_STORAGE_KEY,
   MAX_IMPORT_BYTES,
+  STANDARD_JSON_SIZE_LIMIT_ERROR,
   STORAGE_KEY,
   StorageRepository,
 } from "../src/data/storage-repository";
@@ -131,4 +132,67 @@ describe("file state and one-time handoff", () => {
       expect(start(storage, a).repository.load()).toBeNull();
     },
   );
+
+  it("inherits compact legacy data that standard JSON export and restore reject", () => {
+    const storage = new Storage();
+    const state = createFixtureState();
+    const member = required(state.members[0]);
+    const utf8 = new TextEncoder();
+    const base = utf8.encode(JSON.stringify(state, null, 2)).byteLength;
+    member.displayName += "a".repeat(MAX_IMPORT_BYTES + 1 - base);
+    const compact = JSON.stringify(state);
+    const formatted = JSON.stringify(state, null, 2);
+    expect(utf8.encode(compact).byteLength).toBeLessThanOrEqual(
+      MAX_IMPORT_BYTES,
+    );
+    expect(utf8.encode(formatted).byteLength).toBe(MAX_IMPORT_BYTES + 1);
+
+    storage.setItem(STORAGE_KEY, compact);
+    const tab = start(storage, a);
+    tab.file.inherit(required(tab.offer), tab.repository);
+
+    const reopened = start(storage, a);
+    const loaded = required(reopened.repository.load());
+    const backup = required(reopened.file.backup());
+    expect(loaded).toEqual(state);
+    expect(JSON.parse(backup)).toEqual(state);
+    expect(utf8.encode(backup).byteLength).toBeLessThanOrEqual(
+      MAX_IMPORT_BYTES,
+    );
+    expect(storage.getItem(STORAGE_KEY)).toBe(compact);
+    expect(reopened.offer).toBeUndefined();
+    expect(start(storage, b).repository.load()).toBeNull();
+
+    const before = [...storage.values];
+    expect(() => reopened.repository.export(loaded)).toThrow(
+      STANDARD_JSON_SIZE_LIMIT_ERROR,
+    );
+    expect(() =>
+      reopened.repository.prepareImport(utf8.encode(backup)),
+    ).toThrow(STANDARD_JSON_SIZE_LIMIT_ERROR);
+    expect([...storage.values]).toEqual(before);
+  });
+
+  it("publishes nothing if migration makes the compact backup exceed the limit", () => {
+    const storage = new Storage();
+    const state = createFixtureState();
+    delete state.monthEnds;
+    const member = required(state.members[0]);
+    const utf8 = new TextEncoder();
+    const base = utf8.encode(JSON.stringify(state)).byteLength;
+    member.displayName += "a".repeat(MAX_IMPORT_BYTES - base);
+    const compact = JSON.stringify(state);
+    expect(utf8.encode(compact).byteLength).toBe(MAX_IMPORT_BYTES);
+    expect(
+      utf8.encode(JSON.stringify({ ...state, monthEnds: [] })).byteLength,
+    ).toBeGreaterThan(MAX_IMPORT_BYTES);
+
+    storage.setItem(STORAGE_KEY, compact);
+    const tab = start(storage, a);
+    expect(() => tab.file.inherit(required(tab.offer), tab.repository)).toThrow(
+      "import exceeds size limit",
+    );
+    expect([...storage.values]).toEqual([[STORAGE_KEY, compact]]);
+    expect(start(storage, a).repository.load()).toBeNull();
+  });
 });

@@ -1,4 +1,8 @@
 import {
+  needsSocialInsuranceRepair,
+  type SocialInsurancePairRepair,
+} from "../domain/take-home-plan";
+import {
   comparableJson,
   fileLocation,
   fileStateKey,
@@ -9,6 +13,7 @@ import {
 } from "./file-storage";
 import type { LegacyChange } from "./month-end-storage";
 import {
+  MAX_IMPORT_BYTES,
   STORAGE_KEY,
   StorageRepository,
   type StorageLike,
@@ -140,7 +145,7 @@ function sha256Hex(value: unknown): string {
   return result;
 }
 
-function normalizeState(raw: string): string {
+function normalizeState(raw: string, preserveUnrepaired = false): string {
   // Validate existing durable state without applying the per-file import byte limit.
   const state = new StorageRepository({
     getItem: (key) => (key === STORAGE_KEY ? raw : null),
@@ -152,12 +157,24 @@ function normalizeState(raw: string): string {
     },
   }).load();
   if (!state) invalid();
+  // A current-version cutover is a relocation, not a repair. Keep the
+  // original bytes if re-encoding could change an unresolved plan.
+  if (
+    preserveUnrepaired &&
+    state.takeHomePlans.some(needsSocialInsuranceRepair)
+  ) {
+    const source = object(JSON.parse(raw));
+    if (source.schemaVersion === state.schemaVersion) return raw;
+  }
   return JSON.stringify(state);
 }
 function validatedReceipt(value: unknown): Receipt {
   const record = object(value);
   const backupJson = string(record.backupJson);
-  repository.prepareImport(backupJson);
+  if (new TextEncoder().encode(backupJson).byteLength > MAX_IMPORT_BYTES) {
+    invalid();
+  }
+  normalizeState(backupJson);
   return { destination: pathKey(string(record.destination)), backupJson };
 }
 function validatedPath(value: unknown): PortableRecord {
@@ -186,7 +203,9 @@ export function validateLedger(value: unknown): Ledger {
   for (const [key, record] of Object.entries(original.paths)) {
     const current = paths[key];
     if (!current || current.generation < record.generation) invalid();
-    // The migrated state is already normalized. A new save advances generation.
+    // Compare the canonical views for compatibility with ledgers created
+    // before cutover preserved unresolved v10 source text. A new save
+    // advances generation.
     if (
       current.generation === record.generation &&
       comparableJson(normalizeState(current.state)) !==
@@ -257,6 +276,7 @@ export function oldPortableBytes(storage: Storage): Bytes {
 
 function migration(
   source: Bytes,
+  preserveUnrepaired = false,
 ): Pick<Ledger, "paths" | "receipt" | "handoffClosed"> {
   const receipt =
     source[HANDOFF_KEY] === undefined
@@ -265,12 +285,15 @@ function migration(
   const paths: Ledger["paths"] = {};
   for (const [key, bytes] of Object.entries(source)) {
     if (key.startsWith(filePrefix))
-      paths[pathKey(key)] = { generation: 1, state: normalizeState(bytes) };
+      paths[pathKey(key)] = {
+        generation: 1,
+        state: normalizeState(bytes, preserveUnrepaired),
+      };
   }
   if (receipt && !Object.hasOwn(paths, receipt.destination)) {
     paths[receipt.destination] = {
       generation: 1,
-      state: normalizeState(receipt.backupJson),
+      state: normalizeState(receipt.backupJson, preserveUnrepaired),
     };
   }
   for (const [key, bytes] of Object.entries(source)) {
@@ -296,7 +319,10 @@ function migration(
       );
     }
     const record = validatedPath(value);
-    paths[path] = { ...record, state: normalizeState(record.state) };
+    paths[path] = {
+      ...record,
+      state: normalizeState(record.state, preserveUnrepaired),
+    };
   }
   for (const key of sharedKeys)
     if (Object.hasOwn(source, key)) normalizeState(string(source[key]));
@@ -341,7 +367,7 @@ export function readCutoverRecord(
 
 export async function oldBackup(crypto: Crypto, source: Bytes, entry: string) {
   const bytes = JSON.stringify(validatedBytes(source));
-  const { paths, handoffClosed } = migration(source);
+  const { paths, handoffClosed } = migration(source, true);
   const shared = handoffClosed
     ? undefined
     : sharedKeys.find((key) => Object.hasOwn(source, key));
@@ -349,7 +375,7 @@ export async function oldBackup(crypto: Crypto, source: Bytes, entry: string) {
     bytes,
     state:
       paths[entry]?.state ??
-      (shared ? normalizeState(string(source[shared])) : null),
+      (shared ? normalizeState(string(source[shared]), true) : null),
     sha256: await digest(crypto, bytes),
   };
 }
@@ -435,7 +461,7 @@ export async function prepareCutover(
     (record.mode === "create") !== (Object.keys(source).length === 0)
   )
     invalid();
-  const ready = migration(source);
+  const ready = migration(source, true);
   if (
     record.mode === "migrate" &&
     Object.keys(ready.paths).length &&
@@ -750,7 +776,14 @@ export class PortablePersistence implements StorageLike {
       ? this.snapshot.receipt.backupJson
       : null;
   }
-  async inherit(offer: LegacySnapshot): Promise<void> {
+  inspectLegacyHandoffForRepair(offer: LegacySnapshot) {
+    return repository.inspectLegacyHandoffForRepair(offer.bytes);
+  }
+
+  async inherit(
+    offer: LegacySnapshot,
+    repairs?: readonly SocialInsurancePairRepair[],
+  ): Promise<void> {
     await this.#gate(async () => {
       this.snapshot = await ledgerTransaction(this.db, true, (root) => {
         this.#assertExpected(root);
@@ -763,18 +796,19 @@ export class PortablePersistence implements StorageLike {
           this.#difference(root)
         )
           throw new Error("旧データが変更されました。再読込してください。");
-        const prepared = repository.prepareImport(offer.bytes);
-        const backup = prepared.serialized;
-        const verified = repository.prepareImport(
+        const backup = repository.normalizeLegacyHandoffJson(
+          offer.bytes,
+          repairs,
+        );
+        const verified = repository.normalizeLegacyHandoffJson(
           new TextEncoder().encode(backup),
         );
         if (
-          comparableJson(verified.serialized) !==
-            comparableJson(prepared.serialized) ||
+          comparableJson(verified) !== comparableJson(backup) ||
           this.#difference(root)
         )
           throw new Error("退避または旧データの照合に失敗しました。");
-        root.paths[this.key] = { state: prepared.serialized, generation: 1 };
+        root.paths[this.key] = { state: backup, generation: 1 };
         root.receipt = { destination: this.key, backupJson: backup };
         root.handoffClosed = true;
         root.revision = advance(root.revision);

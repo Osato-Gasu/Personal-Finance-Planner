@@ -2,8 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 import { Store } from "../src/app/store";
 import { tryCalculateBudgetSummary } from "../src/domain/budget";
 import { migrateToCurrentState } from "../src/domain/migration";
+import { emptyMonthEnd } from "../src/domain/month-end";
 import {
   LEGACY_STORAGE_KEY,
+  MAX_IMPORT_BYTES,
+  SCHEMA_VERSION_9_STORAGE_KEY,
   STORAGE_KEY,
   StorageRepository,
   type StorageLike,
@@ -237,19 +240,230 @@ describe("versioned repository migration and active link integrity", () => {
   });
 
   it.each(["before", "after"] as const)(
-    "preserves v1 and v2 bytes when migration save fails %s mutation",
+    "returns validated state and reports unsaved failure when migration save fails %s mutation",
     (fail) => {
       const storage = new ByteStorage();
       const legacyBytes = JSON.stringify(createLegacyFixtureState());
       storage.values.set(LEGACY_STORAGE_KEY, legacyBytes);
       storage.fail = fail;
-      expect(() => new StorageRepository(storage).load()).toThrow(
-        "write failed",
+      const repository = new StorageRepository(storage);
+
+      const result = repository.loadWithStatus();
+      if (result.status !== "migrated-unsaved") {
+        throw new Error(`expected migrated-unsaved, got ${result.status}`);
+      }
+      expect(result.persisted).toBe(false);
+      expect(result.sourceKey).toBe(LEGACY_STORAGE_KEY);
+      expect(result.state.schemaVersion).toBe(10);
+      expect(result.saveFailure.reason).toBe("write-failed");
+      expect(result.saveFailure.currentKeyState).toBe(
+        fail === "before" ? "unchanged" : "unknown",
       );
+      expect(result.saveFailure.error).toBeInstanceOf(Error);
+      expect((result.saveFailure.error as Error).message).toBe("write failed");
+
       expect(storage.getItem(LEGACY_STORAGE_KEY)).toBe(legacyBytes);
-      expect(storage.getItem(STORAGE_KEY)).toBeNull();
+      expect(storage.getItem(STORAGE_KEY)).toBe(
+        fail === "before" ? null : JSON.stringify(result.state),
+      );
+      expect(repository.load()).toEqual(result.state);
     },
   );
+
+  it("distinguishes save gate rejection from write failure without bypassing save limits", () => {
+    const storage = new ByteStorage();
+    const base = createFixtureState();
+    const oversizedDraft = emptyMonthEnd();
+    oversizedDraft.takeHome = {
+      yen: 300_000,
+      source: "x".repeat(MAX_IMPORT_BYTES + 100),
+      confirmed: true,
+    };
+    const oversizedCurrent: AppState = {
+      ...base,
+      monthEnds: [
+        {
+          memberId: "self",
+          month: "2026-01",
+          closingDate: "2026-01-31",
+          draft: oversizedDraft,
+          revisions: [],
+          activeId: null,
+        },
+      ],
+    };
+    const legacyBytes = JSON.stringify(createLegacyFixtureState());
+    storage.values.set(SCHEMA_VERSION_9_STORAGE_KEY, legacyBytes);
+    const setItemSpy = vi.spyOn(storage, "setItem");
+
+    const repository = new StorageRepository(storage, () => oversizedCurrent);
+    const result = repository.loadWithStatus();
+    if (result.status !== "migrated-unsaved") {
+      throw new Error(`expected migrated-unsaved, got ${result.status}`);
+    }
+    expect(result.persisted).toBe(false);
+    expect(result.sourceKey).toBe(SCHEMA_VERSION_9_STORAGE_KEY);
+    expect(result.state.schemaVersion).toBe(10);
+    expect(result.saveFailure.reason).toBe("rejected");
+    expect(result.saveFailure.currentKeyState).toBe("unchanged");
+    expect(result.saveFailure.error).toBeInstanceOf(Error);
+    expect((result.saveFailure.error as Error).message).toContain("容量上限");
+    expect(setItemSpy).not.toHaveBeenCalled();
+    expect(storage.getItem(SCHEMA_VERSION_9_STORAGE_KEY)).toBe(legacyBytes);
+    expect(storage.getItem(STORAGE_KEY)).toBeNull();
+  });
+
+  it("preserves identical current bytes committed by another writer during a failed migration", () => {
+    const storage = new ByteStorage();
+    const legacyBytes = JSON.stringify(createLegacyFixtureState());
+    storage.values.set(LEGACY_STORAGE_KEY, legacyBytes);
+    const writeError = new Error("write failed during concurrent migration");
+    const concurrentWriter = new StorageRepository(storage);
+    const setItem = vi.fn<StorageLike["setItem"]>(() => {
+      concurrentWriter.loadWithStatus();
+      throw writeError;
+    });
+    const removeItem = vi.spyOn(storage, "removeItem");
+
+    const result = new StorageRepository({
+      getItem: (key) => storage.getItem(key),
+      setItem,
+      removeItem: (key) => storage.removeItem(key),
+    }).loadWithStatus();
+    if (result.status !== "migrated-unsaved") {
+      throw new Error(`expected migrated-unsaved, got ${result.status}`);
+    }
+    expect(result.persisted).toBe(false);
+    expect(result.state.schemaVersion).toBe(10);
+    expect(result.saveFailure).toEqual({
+      reason: "write-failed",
+      error: writeError,
+      currentKeyState: "unknown",
+    });
+    expect(setItem).toHaveBeenCalledTimes(1);
+    expect(removeItem).not.toHaveBeenCalled();
+    expect(storage.getItem(STORAGE_KEY)).toBe(setItem.mock.calls[0]?.[1]);
+    expect(storage.getItem(LEGACY_STORAGE_KEY)).toBe(legacyBytes);
+  });
+
+  it("marks currentKeyState as unknown when post-failure verification read throws", () => {
+    const legacyBytes = JSON.stringify(createLegacyFixtureState());
+    let currentGets = 0;
+    const unreadableAfterFail: StorageLike = {
+      getItem: (key) => {
+        if (key === STORAGE_KEY) {
+          currentGets += 1;
+          if (currentGets >= 3) throw new Error("storage unreadable");
+          return null;
+        }
+        return key === LEGACY_STORAGE_KEY ? legacyBytes : null;
+      },
+      setItem: () => {
+        throw new Error("write failed");
+      },
+      removeItem: () => {},
+    };
+
+    const result = new StorageRepository(unreadableAfterFail).loadWithStatus();
+    if (result.status !== "migrated-unsaved") {
+      throw new Error(`expected migrated-unsaved, got ${result.status}`);
+    }
+    expect(result.persisted).toBe(false);
+    expect(result.saveFailure.reason).toBe("write-failed");
+    expect(result.saveFailure.currentKeyState).toBe("unknown");
+  });
+
+  it("does not overwrite a concurrent current key that appears before migration save", () => {
+    const legacyBytes = JSON.stringify(createLegacyFixtureState());
+    const concurrentState = createFixtureState();
+    concurrentState.activeRoute = "settings";
+    const concurrentBytes = JSON.stringify(concurrentState);
+    const values = new Map<string, string>([[LEGACY_STORAGE_KEY, legacyBytes]]);
+    let currentGets = 0;
+    let setCalls = 0;
+    let removeCalls = 0;
+    const racingStorage: StorageLike = {
+      getItem: (key) => {
+        if (key === STORAGE_KEY) {
+          currentGets += 1;
+          if (currentGets === 1) return null;
+          values.set(STORAGE_KEY, concurrentBytes);
+          return values.get(STORAGE_KEY) ?? null;
+        }
+        return values.get(key) ?? null;
+      },
+      setItem: (key, value) => {
+        setCalls += 1;
+        values.set(key, value);
+      },
+      removeItem: (key) => {
+        removeCalls += 1;
+        values.delete(key);
+      },
+    };
+
+    const result = new StorageRepository(racingStorage).loadWithStatus();
+    if (result.status !== "migrated-unsaved") {
+      throw new Error(`expected migrated-unsaved, got ${result.status}`);
+    }
+    expect(result.persisted).toBe(false);
+    expect(result.state.schemaVersion).toBe(10);
+    expect(result.saveFailure.reason).toBe("rejected");
+    expect(result.saveFailure.currentKeyState).toBe("unknown");
+    expect(setCalls).toBe(0);
+    expect(removeCalls).toBe(0);
+    expect(values.get(STORAGE_KEY)).toBe(concurrentBytes);
+    expect(values.get(LEGACY_STORAGE_KEY)).toBe(legacyBytes);
+  });
+
+  it("preserves a concurrent writer's current key and reports unknown when migration write fails", () => {
+    const legacyBytes = JSON.stringify(createLegacyFixtureState());
+    const concurrentState = createFixtureState();
+    concurrentState.activeRoute = "budget";
+    const concurrentBytes = JSON.stringify(concurrentState);
+    const values = new Map<string, string>([[LEGACY_STORAGE_KEY, legacyBytes]]);
+    let removeCalls = 0;
+    const racingWriteFailStorage: StorageLike = {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key) => {
+        values.set(key, concurrentBytes);
+        throw new Error("write failed during concurrent update");
+      },
+      removeItem: (key) => {
+        removeCalls += 1;
+        values.delete(key);
+      },
+    };
+
+    const result = new StorageRepository(
+      racingWriteFailStorage,
+    ).loadWithStatus();
+    if (result.status !== "migrated-unsaved") {
+      throw new Error(`expected migrated-unsaved, got ${result.status}`);
+    }
+    expect(result.persisted).toBe(false);
+    expect(result.state.schemaVersion).toBe(10);
+    expect(result.saveFailure.reason).toBe("write-failed");
+    expect(result.saveFailure.currentKeyState).toBe("unknown");
+    expect(removeCalls).toBe(0);
+    expect(values.get(STORAGE_KEY)).toBe(concurrentBytes);
+    expect(values.get(LEGACY_STORAGE_KEY)).toBe(legacyBytes);
+  });
+
+  it("reports migrated status with persisted true on successful legacy migration", () => {
+    const storage = new ByteStorage();
+    const legacyBytes = JSON.stringify(createLegacyFixtureState());
+    storage.values.set(LEGACY_STORAGE_KEY, legacyBytes);
+    const result = new StorageRepository(storage).loadWithStatus();
+    if (result.status !== "migrated") {
+      throw new Error(`expected migrated, got ${result.status}`);
+    }
+    expect(result.persisted).toBe(true);
+    expect(result.sourceKey).toBe(LEGACY_STORAGE_KEY);
+    expect(result.state.schemaVersion).toBe(10);
+    expect(storage.getItem(LEGACY_STORAGE_KEY)).toBe(legacyBytes);
+    expect(storage.getItem(STORAGE_KEY)).not.toBeNull();
+  });
 
   it("previews v1 import as v2 without changing persisted bytes", () => {
     const storage = new ByteStorage();
@@ -548,5 +762,22 @@ describe("versioned repository migration and active link integrity", () => {
     expect(tryCalculateBudgetSummary(loaded).status).toBe("out-of-range");
     expect(storage.getItem(LEGACY_STORAGE_KEY)).toBe(legacyBytes);
     expect(storage.getItem(STORAGE_KEY)).not.toBeNull();
+  });
+
+  it("keeps input immutability and reference independence across v1 migration without redundant clones", () => {
+    const legacy = createLegacyFixtureState();
+    const snapshot = structuredClone(legacy);
+    const migrated = migrateToCurrentState(legacy);
+
+    expect(legacy).toEqual(snapshot);
+
+    const firstMember = required(migrated.members[0], "migrated member");
+    firstMember.displayName = "変更後";
+    expect(legacy).toEqual(snapshot);
+
+    const reMigrated = migrateToCurrentState(legacy);
+    expect(
+      required(reMigrated.members[0], "re-migrated member").displayName,
+    ).toBe(required(snapshot.members[0], "snapshot member").displayName);
   });
 });

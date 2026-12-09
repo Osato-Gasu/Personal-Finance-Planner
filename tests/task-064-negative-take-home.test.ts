@@ -52,6 +52,7 @@ function createManualPlan(options: {
   plan.employment.oneEmployerFullYearConfirmed = true;
   plan.employment.salaryIncomeOnlyConfirmed = true;
   plan.socialInsurance.mode = "manual";
+  plan.socialInsurance.standardRemunerationMode = "manual-total";
   plan.socialInsurance.manual = {
     annualHealthInsuranceYen: options.annualHealthInsuranceYen,
     annualCareInsuranceYen: 0,

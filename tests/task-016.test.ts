@@ -226,7 +226,7 @@ describe("TASK-016 payroll arithmetic", () => {
           }),
         ],
       }),
-    ).toThrow("targetYear");
+    ).toThrow("賞与の支給年は給与の対象年と一致させてください。");
     expect(() =>
       calculatePayroll(
         payroll({
@@ -236,6 +236,79 @@ describe("TASK-016 payroll arithmetic", () => {
       ),
     ).toThrow("supported range");
   });
+
+  it("saves a real same-year leap day without changing the existing payroll units", async () => {
+    const plan = payroll({
+      targetYear: 2028,
+      averageMonthlyOvertimeMinutes: 31,
+    });
+    const state = createInitialState();
+    state.payrollPlans = [plan];
+    const store = new Store(state);
+    const bonuses = [
+      {
+        id: "leap-day",
+        paymentDate: "2028-02-29",
+        grossYen: 100_000,
+        socialInsuranceEligible: true,
+        employmentInsuranceEligible: false,
+      },
+    ];
+    await store.dispatchFromUi({
+      type: "update-payroll-plan",
+      planId: plan.id,
+      plan: { ...plan, bonuses },
+    });
+    expect(store.getState().payrollPlans).toEqual([{ ...plan, bonuses }]);
+    expect(parseAppState(store.getState()).payrollPlans[0]?.bonuses).toEqual(
+      bonuses,
+    );
+  });
+
+  it.each([
+    ["2026-02-29", "実在する日付"],
+    ["2026/06/30", "実在する日付"],
+    ["2027-06-30", "給与の対象年"],
+    ["2027-02-29", "実在する日付"],
+  ])(
+    "rejects payroll bonus date %s with the correct reason and no save",
+    async (paymentDate, reason) => {
+      const original = payroll({ averageMonthlyOvertimeMinutes: 31 });
+      const state = createInitialState();
+      state.payrollPlans = [original];
+      const writer = new MemoryStorage();
+      const save = (value: AppState) =>
+        writer.setItem("payroll-test", JSON.stringify(value));
+      save(state);
+      const store = new Store(state, { save });
+      const before = writer.getItem("payroll-test");
+      const attempted = {
+        ...original,
+        bonuses: [
+          {
+            id: "bonus",
+            paymentDate,
+            grossYen: 100_000,
+            socialInsuranceEligible: true,
+            employmentInsuranceEligible: false,
+          },
+        ],
+      };
+      expect(() =>
+        parseAppState({ ...state, payrollPlans: [attempted] }),
+      ).toThrow(reason);
+      await expect(
+        store.dispatchFromUi({
+          type: "update-payroll-plan",
+          planId: original.id,
+          plan: attempted,
+        }),
+      ).rejects.toThrow(reason);
+      expect(store.getSaveGeneration()).toBe(0);
+      expect(store.getState()).toEqual(state);
+      expect(writer.getItem("payroll-test")).toBe(before);
+    },
+  );
 
   it("enforces one active payroll per member and year", () => {
     expect(() =>
