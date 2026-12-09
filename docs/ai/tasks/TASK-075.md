@@ -96,4 +96,3 @@ browser_check: PASS
 - 独立実装レビュー：不要（依頼者の決定）。表示のみの局所変更で、計算・保存・入力型・共通数値部品は変えていない。
 - CI：`ci_recommend_paths` に該当（`src/**`・`tests/**`・`tools/**`・`Personal-Finance-Planner.html`）。CI は未実行。実行は依頼があった時のみ。
 - 未了：main への統合は未実施（承認後）。
-
