@@ -9,6 +9,8 @@ export type TakeHomePlanStatus =
   "complete" | "incomplete" | "unsupported" | "missing-rule" | "out-of-range";
 
 export interface BonusPayment {
+  /** Take-home only. An annual payroll snapshot is not a payment detail. */
+  paymentDetails?: "entered" | "unverified";
   id: string;
   paymentDate: ISODate;
   grossYen: number;
@@ -101,7 +103,7 @@ export function repairSocialInsurancePairs(
     )
       throw new Error(SOCIAL_INSURANCE_PAIR_ERROR);
     byId.delete(plan.id);
-    return {
+    const repaired = {
       ...plan,
       socialInsurance: {
         ...plan.socialInsurance,
@@ -109,6 +111,9 @@ export function repairSocialInsurancePairs(
         standardRemunerationMode: repair.standardRemunerationMode,
       },
     };
+    // An invalid saved pair can carry a scope matching the repaired pair.
+    invalidateBonusInsuranceConfirmation(repaired);
+    return repaired;
   });
   if (byId.size !== 0) throw new Error(SOCIAL_INSURANCE_PAIR_ERROR);
   return next;
@@ -149,7 +154,43 @@ export interface DeductionSettings {
   otherIncomeDeductionsNote: string;
 }
 
+export type BonusInsuranceTreatment =
+  "ordinary" | "included-in-monthly" | "unknown-or-mixed";
+
+export interface BonusInsuranceConfirmation {
+  treatment: BonusInsuranceTreatment;
+  scope: string;
+}
+
+export function invalidateBonusInsuranceConfirmation(
+  plan: CalculatedTakeHomePlan,
+): void {
+  const confirmation = plan.bonusInsuranceConfirmation;
+  if (confirmation?.treatment === "ordinary")
+    delete plan.bonusInsuranceConfirmation;
+  // Keep a negative declaration blocking automatic calculation even with no bonus rows.
+  else if (confirmation)
+    plan.bonusInsuranceConfirmation = { ...confirmation, scope: "invalidated" };
+}
+
+function parseBonusInsuranceConfirmation(
+  value: unknown,
+): BonusInsuranceConfirmation {
+  if (
+    !isRecord(value) ||
+    (value.treatment !== "ordinary" &&
+      value.treatment !== "included-in-monthly" &&
+      value.treatment !== "unknown-or-mixed")
+  )
+    throw new Error("bonus insurance confirmation is invalid");
+  return {
+    treatment: value.treatment,
+    scope: string(value.scope, "bonus insurance confirmation scope"),
+  };
+}
+
 export interface CalculatedTakeHomePlan {
+  bonusInsuranceConfirmation?: BonusInsuranceConfirmation;
   id: string;
   memberId: string;
   targetYear: number;
@@ -326,7 +367,15 @@ function parseBonus(value: unknown, targetYear: number): BonusPayment {
     throw new Error("bonus paymentDate must be within targetYear");
   }
   assertSafeYenValue(value.grossYen, "bonus grossYen");
+  const paymentDetails = value.paymentDetails;
+  if (
+    paymentDetails !== undefined &&
+    paymentDetails !== "entered" &&
+    paymentDetails !== "unverified"
+  )
+    throw new Error("bonus payment details are invalid");
   return {
+    ...(paymentDetails === undefined ? {} : { paymentDetails }),
     id: string(value.id, "bonus id"),
     paymentDate,
     grossYen: value.grossYen,
@@ -596,6 +645,13 @@ function parseCalculatedPlan(
       employmentInsuranceCategory: employment.employmentInsuranceCategory,
       note: string(employment.note, "employment note", true),
     },
+    ...(value.bonusInsuranceConfirmation === undefined
+      ? {}
+      : {
+          bonusInsuranceConfirmation: parseBonusInsuranceConfirmation(
+            value.bonusInsuranceConfirmation,
+          ),
+        }),
     socialInsurance: {
       mode: social.mode,
       standardRemunerationMode: social.standardRemunerationMode,

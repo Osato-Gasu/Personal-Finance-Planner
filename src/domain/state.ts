@@ -1,5 +1,7 @@
 import { monthlyExpenseRational } from "./checked-arithmetic";
+import { bonusInsuranceInputFromState } from "./take-home-bonus-insurance";
 import {
+  invalidateBonusInsuranceConfirmation,
   needsSocialInsuranceRepair,
   repairSocialInsurancePairs,
   SOCIAL_INSURANCE_PAIR_ERROR,
@@ -8,6 +10,7 @@ import {
   type TakeHomePairPolicy,
   validateTakeHomePlan,
   type BonusPayment,
+  type BonusInsuranceConfirmation,
   type CalculatedTakeHomePlan,
   type TakeHomePlan,
 } from "./take-home-plan";
@@ -314,6 +317,11 @@ export interface LegacyAppState {
 }
 
 export type AppAction =
+  | {
+      type: "confirm-bonus-insurance";
+      planId: string;
+      confirmation: BonusInsuranceConfirmation;
+    }
   | { type: "change-month-end"; change: MonthEndChange }
   | { type: "navigate"; route: RouteId }
   | { type: "record-export-success"; at: string }
@@ -1954,11 +1962,33 @@ export function reduceState(state: AppState, action: AppAction): AppState {
         }
       }
       break;
-    case "update-take-home-plan":
-      next.takeHomePlans[
-        next.takeHomePlans.findIndex((plan) => plan.id === action.planId)
-      ] = structuredClone(action.plan);
+    case "confirm-bonus-insurance": {
+      const plan = next.takeHomePlans.find((item) => item.id === action.planId);
+      if (plan?.mode !== "calculated")
+        throw new Error("take-home plan is missing");
+      plan.bonusInsuranceConfirmation = structuredClone(action.confirmation);
       break;
+    }
+    case "update-take-home-plan": {
+      const index = next.takeHomePlans.findIndex(
+        (plan) => plan.id === action.planId,
+      );
+      const previous = next.takeHomePlans[index];
+      const updated = structuredClone(action.plan);
+      if (updated.mode === "calculated") {
+        // Only an explicit confirmation action may introduce a confirmation.
+        // A delayed ordinary edit may carry an obsolete copy of the plan.
+        if (
+          previous?.mode === "calculated" &&
+          previous.bonusInsuranceConfirmation
+        )
+          updated.bonusInsuranceConfirmation =
+            previous.bonusInsuranceConfirmation;
+        else delete updated.bonusInsuranceConfirmation;
+      }
+      next.takeHomePlans[index] = updated;
+      break;
+    }
     case "repair-take-home-social-insurance":
       next.takeHomePlans = repairSocialInsurancePairs(
         next.takeHomePlans,
@@ -2249,8 +2279,73 @@ export function reduceState(state: AppState, action: AppAction): AppState {
       );
       break;
   }
+  for (const plan of next.takeHomePlans) {
+    const previous = state.takeHomePlans.find((item) => item.id === plan.id);
+    if (
+      plan.mode === "calculated" &&
+      previous?.mode === "calculated" &&
+      !needsSocialInsuranceRepair(plan)
+    )
+      retainBonusPaymentDetails(
+        previous.compensation.bonuses,
+        plan.compensation.bonuses,
+      );
+  }
+  // Invalidate in the same action that changes an input/source. Do not revive
+  // an old confirmation if the user changes inputs and then changes them back.
+  for (const plan of next.takeHomePlans) {
+    if (
+      plan.mode !== "calculated" ||
+      !plan.bonusInsuranceConfirmation ||
+      needsSocialInsuranceRepair(plan)
+    )
+      continue;
+    if (action.type === "confirm-bonus-insurance" && action.planId === plan.id)
+      continue;
+    const previous = state.takeHomePlans.find((item) => item.id === plan.id);
+    const input = bonusInsuranceInputFromState(next, plan);
+    const confirmation = plan.bonusInsuranceConfirmation;
+    // A stale imported record is already ignored by the calculator. Keep it
+    // untouched on unrelated actions such as navigation; invalidate it only
+    // when the binding / inputs change, or on first insertion with a bad scope.
+    if (
+      previous?.mode === "calculated"
+        ? bonusInsuranceInputFromState(state, previous)?.scope !== input?.scope
+        : confirmation.scope !== input?.scope
+    )
+      invalidateBonusInsuranceConfirmation(plan);
+  }
   assertUnchangedUnrepairedPlans(state, next);
   return next;
+}
+
+/**
+ * A lone positive bonus row without payment details (an old save, possibly an
+ * annual payroll snapshot) must be re-entered before automatic bonus insurance.
+ * That inference depends on the other rows, so the first edit of the bonus rows
+ * records it on that row; editing other rows, a stale row copy or reloading
+ * must not release it. Only explicit actual details ("entered") may. Viewing
+ * an old save never reaches here, so it stays byte-for-byte unchanged.
+ */
+function retainBonusPaymentDetails(
+  previous: readonly BonusPayment[],
+  bonuses: BonusPayment[],
+): void {
+  if (JSON.stringify(previous) === JSON.stringify(bonuses)) return;
+  for (const bonus of bonuses) {
+    const before = previous.find((item) => item.id === bonus.id);
+    if (bonus.paymentDetails === undefined && before?.paymentDetails)
+      bonus.paymentDetails = before.paymentDetails;
+  }
+  const legacy = previous.filter(
+    (item) => item.grossYen > 0 && item.paymentDetails === undefined,
+  );
+  const target =
+    legacy.length === 1
+      ? bonuses.find((item) => item.id === legacy[0]?.id)
+      : undefined;
+  if (target?.paymentDetails === undefined && target)
+    target.paymentDetails = "unverified";
 }
 
 // A repair must keep the plan and end in a legal pair. An unrelated action
@@ -2449,6 +2544,25 @@ function assertActionApplicable(state: AppState, action: AppAction): void {
           throw new Error("take-home plan exceeds the supported range");
       }
       return;
+    case "confirm-bonus-insurance": {
+      const plan = state.takeHomePlans.find(
+        (item) => item.id === action.planId,
+      );
+      if (
+        plan?.mode !== "calculated" ||
+        plan.socialInsurance.mode !== "kyokai-auto" ||
+        bonusInsuranceInputFromState(state, plan)?.scope !==
+          action.confirmation.scope
+      )
+        throw new Error(
+          "賞与の確認対象が変わりました。最新の入力を確認してから選び直してください。",
+        );
+      validateTakeHomePlan({
+        ...plan,
+        bonusInsuranceConfirmation: action.confirmation,
+      });
+      return;
+    }
     case "update-take-home-plan":
       if (!state.takeHomePlans.some((plan) => plan.id === action.planId))
         throw new Error("take-home plan is missing");

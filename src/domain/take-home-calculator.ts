@@ -3,6 +3,11 @@ import {
   SOCIAL_INSURANCE_PAIR_ERROR,
 } from "./take-home-plan";
 import type { HouseholdMember } from "./state";
+import {
+  bonusInsuranceBlockReason,
+  bonusInsuranceInput,
+  type BonusInsuranceInput,
+} from "./take-home-bonus-insurance";
 import type {
   AppliedBonusBasis,
   AppliedRule,
@@ -319,12 +324,6 @@ function automaticSocial(plan: CalculatedTakeHomePlan): SocialResult | string {
   );
   if (careFirstCategoryStart <= supportYearEnd) {
     return "65～74歳の介護保険第1号被保険者の保険料は自動計算対象外です。第1号介護保険料を0円として扱っていません。社会保険計算方法を年額手入力へ切り替え、項目別に入力してください";
-  }
-  if (
-    plan.compensation.bonuses.filter((bonus) => bonus.socialInsuranceEligible)
-      .length > standardBonusRule2026.value.maximumOrdinaryPaymentsPerYear
-  ) {
-    return "年4回以上の賞与は標準報酬として扱うため自動計算対象外です";
   }
   const remuneration =
     plan.socialInsurance.standardRemunerationMode ===
@@ -652,6 +651,7 @@ export function calculateTakeHome(
     annualContributionYen: number | null;
     message: string;
   }>,
+  bonusInput?: BonusInsuranceInput,
 ): TakeHomeResult {
   try {
     if (plan.memberId !== member.id) {
@@ -721,6 +721,11 @@ export function calculateTakeHome(
         "unsupported",
         "給与収入2000万円超は自動計算対象外です",
       );
+    const bonusBlock = bonusInsuranceBlockReason(
+      plan,
+      bonusInput ?? bonusInsuranceInput(plan, member),
+    );
+    if (bonusBlock) return emptyResult(plan, "incomplete", bonusBlock);
     let social: SocialResult;
     if (plan.socialInsurance.mode === "unsupported-uncomputed") {
       return emptyResult(
