@@ -2706,6 +2706,26 @@ async function testMonthEndNarrowLayout(browser, url, observe) {
         `${width} after draft save`,
         reports,
       );
+      // The saved draft must keep the added loan and its name after a reload.
+      await page.reload({ waitUntil: "load" });
+      await page.getByRole("heading", { name: "世帯サマリー" }).waitFor();
+      await month().fill("2024-02");
+      await page
+        .getByRole("button", { name: "借入を追加", exact: true })
+        .waitFor();
+      assert.equal(
+        await loanGroups().count(),
+        2,
+        "saved draft did not keep the added loan",
+      );
+      assert.equal(
+        await loanGroups()
+          .last()
+          .getByLabel("借入先名", { exact: true })
+          .inputValue(),
+        "合成追加借入",
+        "saved draft did not keep the added loan name",
+      );
       await loanGroups()
         .last()
         .getByRole("button", { name: "この借入を下書きから外す", exact: true })
