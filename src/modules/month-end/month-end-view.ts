@@ -182,6 +182,7 @@ export function createMonthEndRenderer({
         amount.step = "1";
         amount.value = value.yen === null ? "" : String(value.yen);
         const source = make("input");
+        source.className = "month-end-source";
         source.value = value.source;
         const confirmed = make("input");
         confirmed.type = "checkbox";

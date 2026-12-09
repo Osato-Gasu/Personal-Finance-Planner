@@ -1366,6 +1366,17 @@ select {
   max-inline-size: 100%;
 }
 
+/* The 出所 text field keeps its intrinsic width from `fieldset input` (width: auto).
+   Let the label wrap and the field shrink when the editor is narrow; wide layouts do not change. */
+.month-end-editor label:has(> .month-end-source) {
+  flex-wrap: wrap;
+  min-inline-size: 0;
+}
+
+.month-end-editor .month-end-source {
+  min-inline-size: 0;
+}
+
 @media screen and (max-width: 22rem) {
   .month-end-editor label:has(> input[type="number"]),
   .month-end-editor label > input[type="number"] {
