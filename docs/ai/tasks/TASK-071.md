@@ -3,15 +3,15 @@ schema: 1
 id: TASK-071
 title: "賞与の社会保険区分を確認してから概算する"
 kind: fix
-status: IN_PROGRESS
+status: MERGED
 mode: strict
 risk: high
 branch: work/TASK-071
 touches_paths: ["src/domain/take-home-calculator.ts","src/domain/take-home-current-context.ts","src/domain/take-home-plan.ts","src/domain/take-home-bonus-insurance.ts","src/domain/take-home-linked-calculator.ts","src/domain/state.ts","src/modules/take-home/take-home-view.ts","docs/product/CALCULATIONS.md","docs/product/DATA_MODEL.md","tests/*","tools/test-portable-build.mjs","Personal-Finance-Planner.html","docs/ai/tasks/TASK-071.md"]
-verification: NOT_RUN
-runtime: NOT_RUN
+verification: PASS
+runtime: PASS
 ci: NOT_REQUESTED
-next_action: "固定候補の試験・独立レビュー・両機確認を照合"
+next_action: "完了（本人判断 2026-12-09）。実装PR #88をmainへ統合済み。未push版・push済み版の両機確認を統合版の同一HTMLに紐付け、直接確認した統合後の項目と区別して記録。記録用docs PRの統合は別途承認後。"
 ---
 
 # TASK-071｜賞与の社会保険区分を確認してから概算する
@@ -48,3 +48,12 @@ next_action: "固定候補の試験・独立レビュー・両機確認を照合
 - 取り込み候補 `d32451aa87c98b62a4ecccaef478938da86cdb5d` は基点変更の独立照合で必須1件。旧保存を引き継ぐ経路で、社会保険区分の修復後に古い賞与確認が再び有効になり得た。支援3（Codex GPT-6.2 Sol／xHigh）の隔離差分を同じ実装担当が取り込み、通常画面・引継ぎの共通修復で修復対象の賞与確認だけを失効させる。旧保存の原文、実支給明細、額面、手入力保険料、非対象プランを維持し、組入れあり／未確認は賞与0行でも未計算。修正前後の合成3件と、最新main上の正式試験・独立再照合で確認する。共通適用／読取版 `540798c9a37a3f90b84d4185ff47b8e04d1cde0e`。
 
 - 引継ぎ修復の合格候補 `b7f3a72eb853cef0243e9253d53d2fd9cd880127` と、その独立再レビューの判定を保全。TASK-074・075 統合後の main `ea705d2d1efcb8bcce3cb6e8bd2660e918bd70db` を取り込み、生成HTMLのみの競合を正規ビルドで解消。双方の製品ソースと回帰を保持し、後継SHAで正式試験・起動を確認する。共通適用／読取版 `540798c9a37a3f90b84d4185ff47b8e04d1cde0e`（`AGENTS.md`・`RULES.md`）。
+
+## 統合・確認・完了判断（DEV-05）
+
+- 2026-12-09 のユーザー承認に基づき、[実装PR #88](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/88) を候補 `8b3a0a2cf11953f85df9e2d88500859874daca02`、基点 `ea705d2d1efcb8bcce3cb6e8bd2660e918bd70db` で `main` に統合した。統合コミットは `ff46d1465256ea449667579af9d0e723725f3ee7`。統合ツリーは候補と一致し、単一HTMLの SHA-256 は候補・統合版・ノートPCへの配置物ともに `63c17a15709d6ea4d6745d85d464726a555aed551b8f87e6cc5320c79bb4634b`。
+- 候補の確認（`verification: PASS`、`runtime: PASS`）：合成試験40ファイル・845件、関連4スイート（69・68・86・28件）、`merge_check`、Windows Edge の `file://` ポータブル試験はいずれも終了コード0。引継ぎ修復の独立再レビューは必須0件・任意0件。後継候補でもレビュー対象の賞与計算・保存・旧保存修復の差分は同一で、結合後の試験は新しいSHAで再実施した。
+- 候補段階の両機確認：ノートPCと登録済み開発PCで、未pushの開発版とリモート枝から取得したpush済み最新版の双方について、同一候補のバッジ起動と賞与の社会保険区分の表示を確認した。ノートPCでは代表操作として、未確認・組入れありの自動概算が止まり、通常賞与を確認すると概算できることも確認した。プレビューの書込みは0件。
+- 統合後に直接確認した範囲：ノートPCの通常Mainバッジから通常のChromeで統合版を開き、配置先のHTMLと「総合サマリ」の表示を確認した。ブラウザー操作で前面化できなかったため、設定画面の保存先表示と手取り画面の賞与区分表示は統合後には直接確認していない。入力変更・明示保存は行っていない。開発PCの統合後Main確認の結果も、この記録では確認済みに数えない。
+- 完了判断（2026-12-09、ユーザー決定）：両機で未push版・push済み版の賞与区分表示を確認済みで、統合版のHTMLも同一であるため、候補段階の確認で足りるものとして TASK-071 を完了とする。この判断は、統合後に未確認の項目を実測合格に変更するものではない。
+- 原票はリポジトリ外に保全（`8b3a0a2c-results.txt`、`8b3a0a2c-notebook-badge.log`、`8b3a0a2c-notebook-latest-badge.log`、`TASK-071-pr88-main-deployed.txt`）。共通規定の適用・読取版は `540798c9a37a3f90b84d4185ff47b8e04d1cde0e` の `AGENTS.md`・`RULES.md`。この追記は記録に限り、記録用PRの統合は別途ユーザー承認後とする。
