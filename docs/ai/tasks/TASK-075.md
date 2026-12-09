@@ -1,13 +1,14 @@
 ---
 id: TASK-075
 title: "総合サマリーの月末編集で借入元本と訂正理由を読み切れるようにする"
-status: IN_REVIEW
+status: MERGED
 branch: work/TASK-075
 base: 1e05d583bca0f1d9edd5b00e18a6dbef2e219027
 device: true
 verification: INCONCLUSIVE（EVIDENCE_INSUFFICIENT：ポータブル試験の不安定な失敗は既知事項として記録）
 independent_review: NOT_REQUIRED
 browser_check: PASS
+next_action: "Main 統合済み（PR #86、merge 67e71a9）。統合後確認 10/10 PASS（PCN-HN2402、合成データ）。ポータブル試験の不安定さは既知事項として記録（原因未確定、PASS に数えない）。開発PC側の確認は運航が別途手配。本記録の更新は別PR（docs/TASK-075-record）"
 ---
 # TASK-075｜総合サマリーの月末編集で借入元本と訂正理由を読み切れるようにする
 
@@ -117,3 +118,24 @@ browser_check: PASS
 - 判定への扱い：この不安定さは PASS に数えない。判定は INCONCLUSIVE のまま。既知事項として push と PR の用意に進める（依頼者の決定）。main 統合の判断では、この既知事項を材料にする。
 - 未了：(a) 原因の特定、(b) 必須の隔離 Edge ポータブル試験を PASS 扱いにできる状態にすること。CI は未実行。
 - 注意：設計枝 `origin/design/TASK-075-month-end-principal-visibility`（2ba3417）にも同じ TASK-075.md がある。設計枝を main に統合する場合は、この記録と競合する可能性がある。
+
+## 統合・統合後確認（DEV-05）
+
+- 本人の統合許可（2026-12-09、統合後の記録は別PR）に基づき、PR #86（https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/86）を期待 head `09c4073336ea03925899e6552ce827746b7fd94c` に拘束して `main` へマージ（方式 merge、draft を ready にしてから）。
+- merge commit `67e71a9fd46885f38ad6ee83f0d026bc00915842`。統合の内容は PR の 5 ファイル（実装、試験、単一HTML、TASK 記録）。統合後の単一HTML SHA-256 は候補と同じ `ea99ed85…`。
+- 統合前の競合確認：
+  - 設計枝の TASK-075.md（`2ba3417`）と本ファイルは add/add で競合する（merge-tree で確認）。設計枝は main に入っておらず、PR #86 と main の merge-tree は競合なし。
+  - 設計枝の内容は本ファイルに含まれる。違いは front matter の `status: DRAFT` と `verification: NOT_RUN` の 2 行だけで、どちらも本記録で置き換えた。設計枝を main へ統合する場合は、この競合の解消が必要。
+- 統合後確認（PCN-HN2402、隔離 Edge、合成データのみ、`main` 67e71a9）：
+  - 起動：初回は切替記録（合成データで作成）を経て総合サマリに入った。ページエラー・コンソールエラーは 0 件。
+  - 想定画面：総合サマリに月末編集が表示された。
+  - 保存先：設定の「バックアップ」に「このHTMLの保存先はファイルの場所ごとに分かれます」と表示された。隔離プロファイルに portable の保存領域があった。
+  - 代表操作：2024-02 に現預金 1001・出所・確認済みを入れて下書きを保存した。再読込後も 1001 と確認済みが残った。
+  - 狭幅：320 CSS px で 1001 の文字幅が欄内に収まり、scrollLeft は 0。
+  - 結果：10/10 PASS（確認の記録は作業フォルダ内 `postmerge/result.json`、リポジトリ外）。
+- 範囲外の観測：320px の「人物別資産形成」配下の見出し「NISA・iDeCo の既存投影結果」が 1 字ずつ折れる。基準（1e05d58）でも同じ表示で、本 TASK の変更より前からある。本 TASK では対応しない。
+- 未了・残り：
+  - 開発PC側の確認は運航が別途手配する。
+  - ポータブル試験の不安定さは既知事項のまま（原因未確定、PASS に数えない）。
+  - CI は未実行。
+- 作業領域と証跡は片付けず保持する（リポジトリ外の作業フォルダ）。
