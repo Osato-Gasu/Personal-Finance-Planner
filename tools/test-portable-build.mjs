@@ -2589,6 +2589,114 @@ async function assertMonthEndFits(page, width, label, reports) {
   );
 }
 
+// TASK-075: a month-end amount must show its whole value inside the field, right after
+// typing and after focus leaves it. The text advance width is compared with the input's
+// content box; the field's outer size and the DOM value alone are not evidence.
+function measureMonthEndAmount(input) {
+  const style = globalThis.getComputedStyle(input);
+  const probe = globalThis.document.createElement("span");
+  for (const name of [
+    "fontFamily",
+    "fontSize",
+    "fontWeight",
+    "fontStyle",
+    "letterSpacing",
+    "fontVariantNumeric",
+    "fontFeatureSettings",
+    "wordSpacing",
+  ])
+    probe.style[name] = style[name];
+  probe.style.whiteSpace = "pre";
+  probe.style.position = "absolute";
+  probe.style.visibility = "hidden";
+  probe.style.top = "-9999px";
+  probe.textContent = input.value;
+  globalThis.document.body.append(probe);
+  const textWidth = probe.getBoundingClientRect().width;
+  probe.remove();
+  const box = input.getBoundingClientRect();
+  const inset = [
+    "borderLeftWidth",
+    "borderRightWidth",
+    "paddingLeft",
+    "paddingRight",
+  ].reduce((sum, name) => sum + Number.parseFloat(style[name]), 0);
+  return {
+    value: input.value,
+    textWidth: +textWidth.toFixed(2),
+    contentWidth: +(box.width - inset).toFixed(2),
+    scrollLeft: input.scrollLeft,
+  };
+}
+
+async function assertMonthEndAmounts(
+  page,
+  width,
+  kind,
+  group,
+  values,
+  reports,
+) {
+  const input = group.locator('input[type="number"]').first();
+  for (const value of values) {
+    await input.fill(value);
+    for (const phase of ["typed", "blurred"]) {
+      if (phase === "blurred") await input.press("Tab");
+      const measured = await input.evaluate(measureMonthEndAmount);
+      const entry = {
+        width,
+        kind,
+        value,
+        phase,
+        ...measured,
+        fits: measured.textWidth <= measured.contentWidth,
+      };
+      reports.push(entry);
+      console.log("TASK075-AMOUNT " + JSON.stringify(entry));
+      assert.equal(measured.value, value, `${kind} amount changed at ${width}`);
+      assert.ok(
+        entry.fits,
+        `${kind} amount text is clipped at ${width} (${phase}, ${value}): ${JSON.stringify(entry)}`,
+      );
+      assert.equal(
+        measured.scrollLeft,
+        0,
+        `${kind} amount text scrolled inside the field at ${width} (${phase}, ${value})`,
+      );
+    }
+  }
+}
+
+// TASK-075: 訂正理由 keeps its text on one row; only the input may wrap below it.
+async function assertReasonRow(page, width, reports) {
+  const report = await page
+    .getByLabel("訂正理由", { exact: true })
+    .evaluate((input) => {
+      const text = input.closest("label").firstChild;
+      const rows = new Set();
+      for (let i = 0; i < text.textContent.length; i++) {
+        const range = globalThis.document.createRange();
+        range.setStart(text, i);
+        range.setEnd(text, i + 1);
+        rows.add(Math.round(range.getBoundingClientRect().top));
+      }
+      return {
+        label: text.textContent,
+        glyphRows: rows.size,
+        inputWidth: +input.getBoundingClientRect().width.toFixed(2),
+      };
+    });
+  const entry = { width, ...report };
+  reports.push(entry);
+  console.log("TASK075-REASON " + JSON.stringify(entry));
+  assert.equal(report.label, "訂正理由");
+  assert.equal(
+    report.glyphRows,
+    1,
+    `訂正理由 is split across rows at ${width}: ${JSON.stringify(entry)}`,
+  );
+}
+
 async function testMonthEndNarrowLayout(browser, url, observe) {
   const context = await browser.newContext({ offline: true });
   const reports = [];
@@ -2645,6 +2753,12 @@ async function testMonthEndNarrowLayout(browser, url, observe) {
       .getByLabel("出所", { exact: true })
       .first()
       .fill(narrowLongSource);
+    // TASK-075: the saved loan carries principal 1001 (its first 出所 belongs to the principal).
+    await loanGroups()
+      .last()
+      .locator('input[type="number"]')
+      .first()
+      .fill("1001");
     await saveDraft();
     assert.equal(
       await loanGroups().count(),
@@ -2673,12 +2787,30 @@ async function testMonthEndNarrowLayout(browser, url, observe) {
         `${width} initial with saved loan`,
         reports,
       );
+      // TASK-075: the saved loan's principal, typed and after focus leaves, at every width.
+      await assertMonthEndAmounts(
+        page,
+        width,
+        "existing",
+        loanGroups().first(),
+        ["1001", "8888888", "9007199254740991", "1001"],
+        reports,
+      );
+      await assertReasonRow(page, width, reports);
       await page
         .getByRole("button", { name: "借入を追加", exact: true })
         .click();
       assert.equal(await loanGroups().count(), 2, "loan add did not render");
       const added = loanGroups().last();
       await assertMonthEndFits(page, width, `${width} after loan add`, reports);
+      await assertMonthEndAmounts(
+        page,
+        width,
+        "added",
+        added,
+        ["1001", "8888888", "9007199254740991"],
+        reports,
+      );
       await added.getByLabel("借入先名", { exact: true }).fill("合成追加借入");
       await added
         .getByLabel("出所", { exact: true })
