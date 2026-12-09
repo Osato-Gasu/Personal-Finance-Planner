@@ -44,6 +44,76 @@ export type StandardRemunerationMode =
   | "manual-total"
   | "unsupported-uncomputed";
 
+export type TakeHomePairPolicy = "strict" | "preserve-saved-pair";
+
+const standardModesByInsurance: Record<
+  SocialInsuranceMode,
+  readonly StandardRemunerationMode[]
+> = {
+  "kyokai-auto": ["exact-standard-remuneration", "estimate-from-remuneration"],
+  manual: ["manual-total"],
+  "unsupported-uncomputed": ["unsupported-uncomputed"],
+};
+
+export function isSocialInsurancePairValid(
+  social: Pick<SocialInsuranceSettings, "mode" | "standardRemunerationMode">,
+): boolean {
+  return (
+    Object.hasOwn(standardModesByInsurance, social.mode) &&
+    standardModesByInsurance[social.mode].includes(
+      social.standardRemunerationMode,
+    )
+  );
+}
+
+export function needsSocialInsuranceRepair(
+  plan: Readonly<TakeHomePlan>,
+): boolean {
+  return (
+    plan.mode === "calculated" &&
+    !isSocialInsurancePairValid(plan.socialInsurance)
+  );
+}
+
+export const SOCIAL_INSURANCE_PAIR_ERROR =
+  "社会保険計算方法（socialInsurance.mode）と標準報酬の入力方法（socialInsurance.standardRemunerationMode）の組合せが不整合です。手取り画面で対象プランの組合せを明示して修復してください。";
+
+export interface SocialInsurancePairRepair {
+  readonly planId: string;
+  readonly mode: SocialInsuranceMode;
+  readonly standardRemunerationMode: StandardRemunerationMode;
+}
+
+export function repairSocialInsurancePairs(
+  plans: readonly TakeHomePlan[],
+  repairs: readonly SocialInsurancePairRepair[],
+): TakeHomePlan[] {
+  const byId = new Map(repairs.map((repair) => [repair.planId, repair]));
+  if (repairs.length === 0 || byId.size !== repairs.length)
+    throw new Error(SOCIAL_INSURANCE_PAIR_ERROR);
+  const next = plans.map((plan) => {
+    const repair = byId.get(plan.id);
+    if (!repair) return plan;
+    if (
+      plan.mode !== "calculated" ||
+      !needsSocialInsuranceRepair(plan) ||
+      !isSocialInsurancePairValid(repair)
+    )
+      throw new Error(SOCIAL_INSURANCE_PAIR_ERROR);
+    byId.delete(plan.id);
+    return {
+      ...plan,
+      socialInsurance: {
+        ...plan.socialInsurance,
+        mode: repair.mode,
+        standardRemunerationMode: repair.standardRemunerationMode,
+      },
+    };
+  });
+  if (byId.size !== 0) throw new Error(SOCIAL_INSURANCE_PAIR_ERROR);
+  return next;
+}
+
 export interface ManualSocialInsurance {
   annualHealthInsuranceYen: number | null;
   annualCareInsuranceYen: number | null;
@@ -273,10 +343,13 @@ function parseBonus(value: unknown, targetYear: number): BonusPayment {
 
 function parseCalculatedPlan(
   value: Record<string, unknown>,
-  profileFallback?: {
-    birthDate?: string | undefined;
-    residencePrefecture?: string | undefined;
-  },
+  profileFallback:
+    | {
+        birthDate?: string | undefined;
+        residencePrefecture?: string | undefined;
+      }
+    | undefined,
+  pairPolicy: TakeHomePairPolicy,
 ): CalculatedTakeHomePlan {
   if (
     !Number.isSafeInteger(value.targetYear) ||
@@ -386,6 +459,14 @@ function parseCalculatedPlan(
   ) {
     throw new Error("standard remuneration mode is invalid");
   }
+  if (
+    pairPolicy === "strict" &&
+    !isSocialInsurancePairValid({
+      mode: social.mode,
+      standardRemunerationMode: social.standardRemunerationMode,
+    })
+  )
+    throw new Error(SOCIAL_INSURANCE_PAIR_ERROR);
   if (
     social.employerPrefecture !== null &&
     (typeof social.employerPrefecture !== "string" ||
@@ -566,6 +647,7 @@ export function parseTakeHomePlan(
     birthDate?: string | undefined;
     residencePrefecture?: string | undefined;
   },
+  pairPolicy: TakeHomePairPolicy = "strict",
 ): TakeHomePlan {
   if (!isRecord(value)) throw new Error("take-home plan must be an object");
   if (value.mode === "legacy-manual") {
@@ -587,10 +669,13 @@ export function parseTakeHomePlan(
   }
   if (value.mode !== "calculated")
     throw new Error("take-home plan mode is invalid");
-  return parseCalculatedPlan(value, profileFallback);
+  return parseCalculatedPlan(value, profileFallback, pairPolicy);
 }
 
-export function validateTakeHomePlan(plan: TakeHomePlan): void {
+export function validateTakeHomePlan(
+  plan: TakeHomePlan,
+  pairPolicy: TakeHomePairPolicy = "strict",
+): void {
   if (
     plan.mode === "calculated" &&
     (!Object.hasOwn(plan, "birthDate") ||
@@ -599,7 +684,7 @@ export function validateTakeHomePlan(plan: TakeHomePlan): void {
   ) {
     throw new Error("calculated plan identity fields are required");
   }
-  parseTakeHomePlan(plan);
+  parseTakeHomePlan(plan, undefined, pairPolicy);
 }
 
 export function createCalculatedTakeHomePlan(options: {

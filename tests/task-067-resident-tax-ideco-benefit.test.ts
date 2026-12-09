@@ -80,6 +80,7 @@ function buildLinkedFixture(options?: {
   takeHomePlan.employment.oneEmployerFullYearConfirmed = true;
   takeHomePlan.employment.salaryIncomeOnlyConfirmed = true;
   takeHomePlan.socialInsurance.mode = "manual";
+  takeHomePlan.socialInsurance.standardRemunerationMode = "manual-total";
   takeHomePlan.socialInsurance.manual = {
     annualHealthInsuranceYen: 300_000,
     annualCareInsuranceYen: 0,

@@ -7,6 +7,8 @@ import type {
 import {
   createCalculatedTakeHomePlan,
   legacyEmploymentInsuranceWageField,
+  needsSocialInsuranceRepair,
+  SOCIAL_INSURANCE_PAIR_ERROR,
 } from "./take-home-plan";
 import type { PrefectureCode } from "../rules/jp/take-home/social-insurance/rules-2026";
 import { calculateTakeHomeFromState } from "./take-home-linked-calculator";
@@ -481,6 +483,15 @@ export function resolveCurrentTakeHomeContext(
   if (activePlans.length === 1) {
     const plan = activePlans[0];
     if (!plan) throw new Error("active take-home plan resolution failed");
+    if (needsSocialInsuranceRepair(plan)) {
+      return blockedResolution(
+        "blocked",
+        currentYear,
+        member,
+        SOCIAL_INSURANCE_PAIR_ERROR,
+        plan,
+      );
+    }
     const bindings = state.takeHomeCompensationBindings.filter(
       (binding) => binding.active && binding.takeHomePlanId === plan.id,
     );
