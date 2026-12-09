@@ -2609,6 +2609,22 @@ async function testMonthEndNarrowLayout(browser, url, observe) {
     const loanGroups = () => page.locator(".month-end-loan");
     const cashGroup = () =>
       page.getByRole("group", { name: "現預金", exact: true });
+    const saveDraft = async () => {
+      await page
+        .getByRole("button", { name: "下書きを保存", exact: true })
+        .click();
+      await page.waitForFunction(
+        () =>
+          !globalThis.document.querySelector(
+            ".month-end-editor fieldset:disabled",
+          ),
+      );
+      assert.equal(
+        (await page.locator("#month-end-save-status").textContent()).trim(),
+        "",
+        "draft save reported an error",
+      );
+    };
     await month().fill("2024-02");
     await page
       .locator('[data-numeric-key="month-end-cash"]')
@@ -2616,10 +2632,7 @@ async function testMonthEndNarrowLayout(browser, url, observe) {
       .fill("997");
     await cashGroup().getByLabel("出所", { exact: true }).fill("合成月末記録");
     await cashGroup().getByLabel("確認済み", { exact: true }).check();
-    await page
-      .getByRole("button", { name: "下書きを保存", exact: true })
-      .click();
-    await page.getByText("保存済み下書きあり", { exact: true }).waitFor();
+    await saveDraft();
     await page.getByRole("button", { name: "初版を確定", exact: true }).click();
     await page.getByText("有効版 Rev1", { exact: true }).waitFor();
     await page.getByRole("button", { name: "借入を追加", exact: true }).click();
@@ -2632,36 +2645,38 @@ async function testMonthEndNarrowLayout(browser, url, observe) {
       .getByLabel("出所", { exact: true })
       .first()
       .fill(narrowLongSource);
-    await page
-      .getByRole("button", { name: "下書きを保存", exact: true })
-      .click();
-    await page.getByText("保存済み下書きあり", { exact: true }).waitFor();
+    await saveDraft();
     assert.equal(
       await loanGroups().count(),
       1,
       "fixture requires one saved loan",
     );
+    let revision = 1;
     for (const width of [320, 360, 375, 1280]) {
       await page.setViewportSize({ width, height: 900 });
       await page.reload({ waitUntil: "load" });
       await page.getByRole("heading", { name: "世帯サマリー" }).waitFor();
       await month().fill("2024-02");
-      await page.getByText("保存済み下書きあり", { exact: true }).waitFor();
+      await page
+        .getByRole("button", { name: "借入を追加", exact: true })
+        .waitFor();
+      // Every width starts from the same saved state: exactly one loan,
+      // restored from the saved draft or from the active revision.
+      assert.equal(
+        await loanGroups().count(),
+        1,
+        `width ${width} did not restore the one saved loan`,
+      );
       await assertMonthEndFits(
         page,
         width,
         `${width} initial with saved loan`,
         reports,
       );
-      const before = await loanGroups().count();
       await page
         .getByRole("button", { name: "借入を追加", exact: true })
         .click();
-      assert.equal(
-        await loanGroups().count(),
-        before + 1,
-        "loan add did not render",
-      );
+      assert.equal(await loanGroups().count(), 2, "loan add did not render");
       const added = loanGroups().last();
       await assertMonthEndFits(page, width, `${width} after loan add`, reports);
       await added.getByLabel("借入先名", { exact: true }).fill("合成追加借入");
@@ -2684,16 +2699,7 @@ async function testMonthEndNarrowLayout(browser, url, observe) {
         `${width} after edit and step`,
         reports,
       );
-      await page
-        .getByRole("button", { name: "下書きを保存", exact: true })
-        .click();
-      await page.getByText("保存済み下書きあり", { exact: true }).waitFor();
-      await page.waitForFunction(
-        () =>
-          !globalThis.document.querySelector(
-            ".month-end-editor fieldset:disabled",
-          ),
-      );
+      await saveDraft();
       await assertMonthEndFits(
         page,
         width,
@@ -2706,21 +2712,42 @@ async function testMonthEndNarrowLayout(browser, url, observe) {
         .click();
       assert.equal(
         await loanGroups().count(),
-        before,
+        1,
         "remove did not restore loan count",
       );
       await assertMonthEndFits(page, width, `${width} after remove`, reports);
+      // Persist the one-loan state so the next width starts from the same data.
+      await saveDraft();
       await page.getByRole("link", { name: "返済計画", exact: true }).click();
       await page.getByRole("button", { name: "総合サマリーへ戻る" }).click();
       await page.getByRole("link", { name: "返済計画", exact: true }).waitFor();
+      await month().fill("2024-02");
+      // Finalize a corrected revision at this width.
+      const next = revision + 1;
+      await page
+        .getByLabel("訂正理由", { exact: true })
+        .fill(`合成訂正 ${width}`);
+      await page
+        .getByRole("button", { name: "訂正版を確定", exact: true })
+        .click();
+      await page.getByText(`有効版 Rev${next}`, { exact: true }).waitFor();
+      assert.equal(
+        (await page.locator("#month-end-save-status").textContent()).trim(),
+        "",
+        "finalize reported an error",
+      );
+      revision = next;
+      await assertMonthEndFits(
+        page,
+        width,
+        `${width} after finalize Rev${next}`,
+        reports,
+      );
     }
-    await page.getByLabel("訂正理由", { exact: true }).fill("合成訂正");
-    await page
-      .getByRole("button", { name: "訂正版を確定", exact: true })
-      .click();
-    await page.getByText("有効版 Rev2", { exact: true }).waitFor();
     console.log(
-      "TASK-074 month-end narrow layout passed: widths=320,360,375,1280, initial, after loan add, edit, draft save, remove, finalize; checks=" +
+      "TASK-074 month-end narrow layout passed: widths=320,360,375,1280, each with initial, loan add, edit, draft save, remove, corrected finalize to Rev" +
+        revision +
+        "; checks=" +
         reports.length,
     );
   } finally {
