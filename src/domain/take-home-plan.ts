@@ -103,7 +103,7 @@ export function repairSocialInsurancePairs(
     )
       throw new Error(SOCIAL_INSURANCE_PAIR_ERROR);
     byId.delete(plan.id);
-    return {
+    const repaired = {
       ...plan,
       socialInsurance: {
         ...plan.socialInsurance,
@@ -111,6 +111,9 @@ export function repairSocialInsurancePairs(
         standardRemunerationMode: repair.standardRemunerationMode,
       },
     };
+    // An invalid saved pair can carry a scope matching the repaired pair.
+    invalidateBonusInsuranceConfirmation(repaired);
+    return repaired;
   });
   if (byId.size !== 0) throw new Error(SOCIAL_INSURANCE_PAIR_ERROR);
   return next;
@@ -157,6 +160,17 @@ export type BonusInsuranceTreatment =
 export interface BonusInsuranceConfirmation {
   treatment: BonusInsuranceTreatment;
   scope: string;
+}
+
+export function invalidateBonusInsuranceConfirmation(
+  plan: CalculatedTakeHomePlan,
+): void {
+  const confirmation = plan.bonusInsuranceConfirmation;
+  if (confirmation?.treatment === "ordinary")
+    delete plan.bonusInsuranceConfirmation;
+  // Keep a negative declaration blocking automatic calculation even with no bonus rows.
+  else if (confirmation)
+    plan.bonusInsuranceConfirmation = { ...confirmation, scope: "invalidated" };
 }
 
 function parseBonusInsuranceConfirmation(

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { StorageRepository } from "../src/data/storage-repository";
 import {
   createInitialState,
   parseAppState,
@@ -148,6 +149,102 @@ describe("TASK-071 bonus social insurance", () => {
     expect(result?.status).toBe("incomplete");
     expect(result?.warnings[0]).toContain("賞与の社会保険区分");
   });
+
+  it.each(["ordinary", "included-in-monthly", "unknown-or-mixed"] as const)(
+    "invalidates an old confirmation matching the repaired pair during legacy handoff (%s)",
+    (treatment) => {
+      const { state, member, plan } = fixture(
+        treatment === "ordinary"
+          ? [{ ...row("05"), paymentDetails: "entered" }]
+          : [],
+      );
+      plan.socialInsurance.manual.annualHealthInsuranceYen = 200_000;
+      const scope = bonusInsuranceInput(plan, member).scope;
+      plan.bonusInsuranceConfirmation = { treatment, scope };
+      const unaffected = {
+        ...structuredClone(plan),
+        id: "unaffected",
+        active: false,
+      };
+      ordinary(unaffected, member);
+      state.takeHomePlans.push(unaffected);
+
+      const repair = {
+        type: "repair-take-home-social-insurance",
+        repairs: [
+          {
+            planId: plan.id,
+            mode: "kyokai-auto",
+            standardRemunerationMode: "estimate-from-remuneration",
+          },
+        ],
+      } as const;
+      plan.socialInsurance.standardRemunerationMode = "manual-total";
+      const legacy = JSON.stringify({ ...state, schemaVersion: 9 });
+      const bytes = new TextEncoder().encode(legacy);
+      const rejectWrite = () => {
+        throw new Error("handoff normalization must not write to storage");
+      };
+      const repository = new StorageRepository({
+        getItem: () => null,
+        setItem: rejectWrite,
+        removeItem: rejectWrite,
+      });
+      const saved = repository.inspectLegacyHandoffForRepair(bytes);
+      expect(saved.takeHomePlans[0]).toEqual(plan);
+      const backup = repository.normalizeLegacyHandoffJson(
+        bytes,
+        repair.repairs,
+      );
+      const verified = repository.normalizeLegacyHandoffJson(
+        new TextEncoder().encode(backup),
+      );
+      const handoff = repository.prepareImport(verified).preview;
+
+      const repaired = required(handoff.takeHomePlans[0]);
+      if (repaired.mode !== "calculated") throw new Error("expected a repair");
+      const repairedScope = required(
+        bonusInsuranceInputFromState(handoff, repaired),
+      ).scope;
+      expect(repairedScope).toBe(scope);
+      const result = resolveCurrentTakeHomeContext(handoff, date).result;
+      expect(result).toMatchObject({
+        status: "incomplete",
+        annualTakeHomeYen: null,
+      });
+      if (treatment === "ordinary") {
+        expect(repaired).not.toHaveProperty("bonusInsuranceConfirmation");
+        expect(result?.warnings[0]).toContain("賞与の社会保険区分");
+      } else {
+        expect(repaired.bonusInsuranceConfirmation).toEqual({
+          treatment,
+          scope: "invalidated",
+        });
+        expect(result?.warnings[0]).toContain("再確認");
+      }
+      expect(repaired.compensation).toEqual(plan.compensation);
+      expect(repaired.socialInsurance.manual).toEqual(
+        plan.socialInsurance.manual,
+      );
+      expect(handoff.takeHomePlans[1]).toEqual(unaffected);
+      expect(new TextDecoder().decode(bytes)).toBe(legacy);
+      expect(handoff.takeHomePlans).toEqual(
+        reduceState(saved, repair).takeHomePlans,
+      );
+
+      const confirmed = reduceState(handoff, {
+        type: "confirm-bonus-insurance",
+        planId: plan.id,
+        confirmation: { treatment: "ordinary", scope: repairedScope },
+      });
+      expect(
+        resolveCurrentTakeHomeContext(confirmed, date).result,
+      ).toMatchObject({
+        status: "complete",
+        annualGrossYen: treatment === "ordinary" ? 4_060_600 : 3_960_000,
+      });
+    },
+  );
 
   it.each([
     ["02", "07"],

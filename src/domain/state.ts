@@ -1,6 +1,7 @@
 import { monthlyExpenseRational } from "./checked-arithmetic";
 import { bonusInsuranceInputFromState } from "./take-home-bonus-insurance";
 import {
+  invalidateBonusInsuranceConfirmation,
   needsSocialInsuranceRepair,
   repairSocialInsurancePairs,
   SOCIAL_INSURANCE_PAIR_ERROR,
@@ -2311,11 +2312,8 @@ export function reduceState(state: AppState, action: AppAction): AppState {
       previous?.mode === "calculated"
         ? bonusInsuranceInputFromState(state, previous)?.scope !== input?.scope
         : confirmation.scope !== input?.scope
-    ) {
-      if (confirmation.treatment === "ordinary")
-        delete plan.bonusInsuranceConfirmation;
-      else confirmation.scope = "invalidated";
-    }
+    )
+      invalidateBonusInsuranceConfirmation(plan);
   }
   assertUnchangedUnrepairedPlans(state, next);
   return next;
