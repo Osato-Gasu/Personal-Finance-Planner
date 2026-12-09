@@ -177,6 +177,7 @@ export function createMonthEndRenderer({
         const group = make("fieldset");
         group.append(make("legend", label));
         const amount = make("input");
+        amount.className = "month-end-amount";
         amount.type = "number";
         amount.min = "0";
         amount.step = "1";
@@ -305,6 +306,7 @@ export function createMonthEndRenderer({
         renderLoans();
       });
       const reasonLabel = make("label", "訂正理由");
+      reasonLabel.className = "month-end-reason";
       const reason = make("input");
       reasonLabel.append(reason);
       const status = make("p");

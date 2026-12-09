@@ -1410,6 +1410,26 @@ select {
   min-inline-size: 0;
 }
 
+/* TASK-075: a month-end amount keeps room for the longest 16-digit value (142px of text
+   plus padding and border). When the row is narrow, the unit and steppers wrap below the
+   input; wide rows keep one line. Scoped here so the shared numeric control is unchanged. */
+.month-end-editor .numeric-control-row > .month-end-amount {
+  flex-basis: 10.5rem;
+}
+
+/* The 訂正理由 label keeps its text on one line; only the reason input wraps below it
+   when the editor is narrow, so the label text is never split character by character. */
+.month-end-editor .month-end-reason {
+  flex-wrap: wrap;
+  white-space: nowrap;
+}
+
+.month-end-editor .month-end-reason > input {
+  flex: 1 1 12rem;
+  min-inline-size: 0;
+  width: 100%;
+}
+
 /* Six-tab workspace. Scope the layout to the normal routed shell. */
 .planner-workspace {
   --border: #d9e4e2;
