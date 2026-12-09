@@ -3,16 +3,16 @@ schema: 1
 id: TASK-062
 title: "給与条件入力の並べ替えと残業刻み幅の時間表示"
 kind: feature
-status: IN_PROGRESS
+status: DONE
 mode: strict
 risk: high
 owner:
 branch: work/TASK-062
 touches_paths: ["src/modules/payroll/payroll-view.ts","src/app/numeric-input.ts","src/app/numeric-step-view.ts","src/app/numeric-fields.css","src/styles.css","tests/numeric-input.test.ts","tools/test-portable-build.mjs","Personal-Finance-Planner.html","docs/ai/tasks/TASK-062.md"]
-verification: NOT_RUN
-runtime: NOT_RUN
+verification: PASS_WITH_KNOWN_HARNESS_ISSUE
+runtime: PENDING_USER_TRIAL_LATER
 ci: NOT_REQUESTED
-next_action: "ノートPCで候補試験・独立実装レビュー。未push段階の相手機確認は運航の手配後。"
+next_action: "統合済み（Main 4b2732d1b45271425ee4ba11475a4a708b994e65）。後確認TODO：本人試用（給与条件の入力順と残業刻み幅の時間表示）を統合済みMainで後日確認。ポータブル試験の終了判定は試験側の既知事項で別途扱い。"
 shared:
 ---
 
@@ -57,5 +57,12 @@ shared:
 - `46a34f2` の確認：npm の typecheck・lint・format:check・test（37ファイル・737件）・test:rules（69件）・test:nisa（68件）・test:ideco（86件）・test:overview（28件）・build:app・sync-root-launcher --check が終了0。完了自動化（PowerShell 7・5.1）と shared-sync-step-exit が終了0。push 済み版のポータブル試験（標準 Edge・隔離プロファイル、残業設定の検証を含む）は終了0。独立実装レビュー（読み取り専用 GPT-6.2 Astra／Medium）は合格（必須0件・任意0件）。
 - 共通規定：適用版 `79e2878ca74b3a555bcfcf2167eba7cee79b6b03` を維持。今回の最新読取版は `540798c9a37a3f90b84d4185ff47b8e04d1cde0e`（差分は DEV-01・DEV-02・DEV-05 の文言中心）。
 - 本記録の追加は docs 専用コミット。製品ツリーは `46a34f2` と同一。PR #76 の head はこの記録コミットになる。
-- 未了：開発PCの push 済み段階の確認（運航が手配）、本人の Main 統合許可、Main 未統合の PR #75（TASK-065）との単一HTML競合の可能性。
-- 注記：この記録の frontmatter（status・verification・runtime・next_action）は設計時点の値のまま。更新は運航の判断。
+- 2026-12-10 統合の経過：`main`（`92ab890`）取り込み後の候補 `a073b34bfc7dfe8536bf763a5aa84aeb5ec5344b`（PR #76 head）。競合は生成物 `Personal-Finance-Planner.html` の1件のみで、正規手順（vite build → `tools/sync-root-launcher.mjs`）で再生成して解消。製品ソース（src・tests・tools）の差分は main 側の変更（41件）と一致し、手編集なし。`verify:launcher` PASS。
+- 既定チェック（a073b34 相当）：typecheck・lint・format:check・全体試験（853件）・test:rules・test:nisa・test:ideco・test:overview・`git diff --check` が終了0。
+- 独立レビュー再確認（a073b34、読み取り専用の別実行）：必須指摘0件。任意指摘：(a) 記録の候補SHAと verification を更新（本記録で対応）、(b) frontmatter の `touches_paths` に `numeric-fields.css`・`styles.css` があるが本候補では未変更（記録上の整理のみ、製品影響なし）。
+- ポータブル試験（`tools/test-portable-build.mjs`）の既知事項（試験側。製品不具合ではない）：`closeR8Edge` が端末全体の msedge プロセス一覧を取得する際、CommandLine を持たない短命プロセスが1つでもあると例外が起き、握りつぶされて `normal=false` になっていた。ノートPC（PCN-HN2402）で11回中9回再現。製品の検査は終了判定より前に完了していた。対照の旧候補 `46a34f2` でも同じ箇所が失敗し、統合による回帰ではないと判断。別事象として11回中1回、Edge が SIGTERM で強制終了した記録がある（観測事項）。試験コードの修正は別途扱い（製品ソースの範囲外）。
+- 統合：PR #76 を head `a073b34bfc7dfe8536bf763a5aa84aeb5ec5344b` 拘束で `main` へマージ（ドラフト解除後、merge commit）。統合後 `main` SHA：`4b2732d1b45271425ee4ba11475a4a708b994e65`。main 上の `Personal-Finance-Planner.html` は候補と同一バイト。
+- ノートPCの Main 配置・Main バッジ起動確認：Project 固有の Main バッジ（資産管理用）のショートカットと配置先を、この端末で特定できなかったため未実施（運航が配置先を指定すれば実施）。
+- 後確認TODO（ユーザー決定 2026-12-10：後確認ルール）：本人試用――給与条件の入力順（二列の並び）と残業刻み幅の時間表示（0.5時間設定の欄内表示・±の一致）を、統合済み Main で後日確認する。試用で給与の実データは書き換えない。
+- 未了：開発PCの push 済み段階の確認（運航が手配）、ノートPCの Main バッジ確認（配置先の指定待ち）、後確認TODO の本人試用。
+- 注記：この記録の status は本人の決定（2026-12-10）による DONE。本人試用の結果は後確認で別途記録する。
