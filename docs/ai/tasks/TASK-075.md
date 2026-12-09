@@ -5,7 +5,7 @@ status: IN_REVIEW
 branch: work/TASK-075
 base: 1e05d583bca0f1d9edd5b00e18a6dbef2e219027
 device: true
-verification: INCONCLUSIVE（EVIDENCE_INSUFFICIENT：ポータブル試験の不安定な失敗が未解決）
+verification: INCONCLUSIVE（EVIDENCE_INSUFFICIENT：ポータブル試験の不安定な失敗は既知事項として記録）
 independent_review: NOT_REQUIRED
 browser_check: PASS
 ---
@@ -103,4 +103,17 @@ browser_check: PASS
 - 通過（同一コミット）：typecheck・lint・format:check・`sync-root-launcher --check`（PASS）・`git diff --check`（範囲と作業木とも空白エラーなし）・単体試験 39 ファイル・820 件。
 - 未解決：隔離 Edge のポータブル試験（必須）。同じ候補 HTML で 3 回実行し、1 回は `testMonthEndNumericLedger`（2450 行目、「有効版 Rev2」の待機）で TimeoutError（ログ `portable-cand2.log`）、2 回は exit 0（`portable-cand2-rerun.log`、`portable-commit-190e8de.log`）。基準（main、`d40f6c46…`）は 1 回 exit 0（`portable-baseline.log`）。初回失敗は再現の条件を特定できず、候補の変更が原因かどうかは確定していない。不安定な必須検査は PASS に数えないため、この判定とする。
 - 判定の根拠の範囲：候補 2 回の exit 0 は、初回の失敗と同じ試験が通ったことを示すが、原因の切り分けにはならない。
-- 次の手（未決定）：(a) 既存の `testMonthEndNumericLedger` の不安定さを切り分ける（試験の待ちと 2 つ目のページの同期の調査）、(b) 同じ候補で追加の反復を行って発生率を測る。どちらを行うかは依頼者の判断。
+- 次の手（未決定）：(a) 既存の `testMonthEndNumericLedger` の不安定さの原因を特定する、(b) 試験の状態記録を正式な試験に入れるかを決める。どちらを行うかは依頼者の判断。
+
+### 既知事項（2026-12-09、依頼者の決定）
+
+- 内容：隔離 Edge のポータブル試験で、既存の `testMonthEndNumericLedger`（「有効版 Rev2」の待機、2450 行目）が時間切れになる（TimeoutError）。候補の変更が原因だという根拠はなく、原因は未確定。
+- 発生の記録：候補 HTML（`ea99ed85…`）でスイート全体を実行した 18 回のうち 1 回（初回、診断なし）。残り 17 回は成功（再実行と commit 時点の 2 回、診断版の 15 回）。
+- 切り分けの結果（リポジトリ外の作業フォルダの複製で実施）：
+  - 候補の src 差分は `month-end-view.ts` の className 2 行と `styles.css` だけで、保存・ストア・数値入力（`src/app`・`src/data`）に差分はない。
+  - 同じ操作列を単独 51 回（候補 26・基準 25）、並列 48 回（候補 24・基準 24）で反復し、失敗は 0。2 つ目のページは保存の書込みをしなかった。
+  - 失敗時の保存状態（`#month-end-save-status`、編集欄、ロック、保存済みの revision）を記録する診断を試験の複製に加え（期待値は変えず、元のエラーを再送出）、スイート全体を 15 回実行した。すべて成功し、記録は 0 件。
+- 試験側の注意：`testMonthEndNumericLedger` は、失敗時に保存結果（`#month-end-save-status`）を記録しない。そのため、失敗が拒否か待ちかは後から判別できない。
+- 判定への扱い：この不安定さは PASS に数えない。判定は INCONCLUSIVE のまま。既知事項として push と PR の用意に進める（依頼者の決定）。main 統合の判断では、この既知事項を材料にする。
+- 未了：(a) 原因の特定、(b) 必須の隔離 Edge ポータブル試験を PASS 扱いにできる状態にすること。CI は未実行。
+- 注意：設計枝 `origin/design/TASK-075-month-end-principal-visibility`（2ba3417）にも同じ TASK-075.md がある。設計枝を main に統合する場合は、この記録と競合する可能性がある。
