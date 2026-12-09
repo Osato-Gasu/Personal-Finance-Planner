@@ -347,6 +347,7 @@ export function createPayrollRenderer(
         label,
         instance: JSON.stringify([self.id, currentYear, selected?.id ?? null]),
         initialStored: minutes,
+        showHourlyStep: id === "payroll-overtime",
         displayPrecision:
           minutes === undefined
             ? undefined
@@ -440,6 +441,14 @@ export function createPayrollRenderer(
         overtime,
         decorate,
       ),
+      field(
+        document,
+        "payroll-annual-bonus",
+        "賞与（年）",
+        "既存賞与明細の合計。新規1件は現在日付支給として概算し、既存明細の支給日・対象区分は無断変更しません。",
+        annualBonus,
+        decorate,
+      ),
       commutingToggle,
       field(
         document,
@@ -447,14 +456,6 @@ export function createPayrollRenderer(
         "出勤日数（月平均）",
         "月間通勤距離を見積もるための平均出勤日数。",
         workdays,
-        decorate,
-      ),
-      field(
-        document,
-        "payroll-annual-bonus",
-        "賞与（年）",
-        "既存賞与明細の合計。新規1件は現在日付支給として概算し、既存明細の支給日・対象区分は無断変更しません。",
-        annualBonus,
         decorate,
       ),
     );
