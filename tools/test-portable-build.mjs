@@ -2488,6 +2488,246 @@ async function testMonthEndNumericLedger(browser, url, observe) {
   }
 }
 
+const narrowLongName =
+  "合成の借入先名（長い単一行入力の確認用、全文を選択して確認する）";
+const narrowLongSource =
+  "合成の出所表示が長い場合の折返し確認用テキスト（月末編集）";
+
+async function assertMonthEndFits(page, width, label, reports) {
+  const report = await page.evaluate(() => {
+    // Overflow is judged at the natural horizontal position; never scroll sideways here.
+    const scrollRoot = globalThis.document.documentElement;
+    const scrollTo = (y) =>
+      globalThis.scrollTo({ left: 0, top: y, behavior: "instant" });
+    scrollTo(globalThis.scrollY);
+    const clientWidth = scrollRoot.clientWidth;
+    const editor = globalThis.document.querySelector(".month-end-editor");
+    const outside = [];
+    for (const el of editor.querySelectorAll("*")) {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) continue;
+      if (r.left < -0.5 || r.right > clientWidth + 0.5)
+        outside.push({
+          tag: el.tagName.toLowerCase(),
+          cls: typeof el.className === "string" ? el.className : "",
+          text: (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 30),
+          left: +r.left.toFixed(2),
+          right: +r.right.toFixed(2),
+        });
+    }
+    const scrollWidth = scrollRoot.scrollWidth;
+    const controls = [
+      ...editor.querySelectorAll("input, select, textarea, button"),
+    ].filter((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && !el.disabled;
+    });
+    const unhittable = [];
+    const unfocusable = [];
+    for (const el of controls) {
+      const before = globalThis.scrollY;
+      const r0 = el.getBoundingClientRect();
+      if (r0.top < 0 || r0.bottom > globalThis.innerHeight)
+        scrollTo(before + r0.top + r0.height / 2 - globalThis.innerHeight / 2);
+      const r = el.getBoundingClientRect();
+      const hit = globalThis.document.elementFromPoint(
+        r.left + r.width / 2,
+        r.top + r.height / 2,
+      );
+      const name =
+        el.tagName.toLowerCase() +
+        (el.getAttribute("aria-label") || el.textContent || el.value || "")
+          .trim()
+          .slice(0, 24);
+      if (!hit || (hit !== el && !el.contains(hit))) unhittable.push(name);
+      el.focus({ preventScroll: true });
+      if (globalThis.document.activeElement !== el) unfocusable.push(name);
+    }
+    scrollTo(globalThis.scrollY);
+    return {
+      clientWidth,
+      scrollWidth,
+      scrollX: globalThis.scrollX,
+      sourceWidths: [...editor.querySelectorAll("label")]
+        .filter((label) => label.textContent.trim() === "出所")
+        .map(
+          (label) =>
+            +label
+              .querySelector("input")
+              .getBoundingClientRect()
+              .width.toFixed(2),
+        ),
+      outsideCount: outside.length,
+      outside: outside.slice(0, 8),
+      controlCount: controls.length,
+      unhittable: unhittable.slice(0, 8),
+      unfocusable: unfocusable.slice(0, 8),
+    };
+  });
+  const entry = { label, width, ...report };
+  reports.push(entry);
+  console.log("TASK074-FIT " + JSON.stringify(entry));
+  assert.equal(
+    report.clientWidth,
+    width,
+    "viewport width not applied: " + label,
+  );
+  assert.equal(report.scrollX, 0, "horizontal scroll position moved: " + label);
+  assert.ok(
+    report.scrollWidth <= width && report.outsideCount === 0,
+    "month-end editor overflows at " + label + ": " + JSON.stringify(entry),
+  );
+  assert.deepEqual(
+    report.unhittable,
+    [],
+    "month-end control not hittable at " + label,
+  );
+  assert.deepEqual(
+    report.unfocusable,
+    [],
+    "month-end control not focusable at " + label,
+  );
+}
+
+async function testMonthEndNarrowLayout(browser, url, observe) {
+  const context = await browser.newContext({ offline: true });
+  const reports = [];
+  try {
+    const page = await context.newPage();
+    await observe(page, url);
+    await page.goto(url + "#/overview");
+    await authorizePortable(page, "create");
+    await page.getByRole("link", { name: "設定", exact: true }).click();
+    await page
+      .getByRole("button", { name: "通知間隔を保存", exact: true })
+      .click();
+    await page
+      .getByText("バックアップ通知間隔を保存しました。", { exact: true })
+      .waitFor();
+    await page.getByRole("link", { name: "総合サマリ", exact: true }).click();
+    const month = () => page.getByLabel("対象年月", { exact: true });
+    const loanGroups = () => page.locator(".month-end-loan");
+    const cashGroup = () =>
+      page.getByRole("group", { name: "現預金", exact: true });
+    await month().fill("2024-02");
+    await page
+      .locator('[data-numeric-key="month-end-cash"]')
+      .locator("input")
+      .fill("997");
+    await cashGroup().getByLabel("出所", { exact: true }).fill("合成月末記録");
+    await cashGroup().getByLabel("確認済み", { exact: true }).check();
+    await page
+      .getByRole("button", { name: "下書きを保存", exact: true })
+      .click();
+    await page.getByText("保存済み下書きあり", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "初版を確定", exact: true }).click();
+    await page.getByText("有効版 Rev1", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "借入を追加", exact: true }).click();
+    await loanGroups()
+      .last()
+      .getByLabel("借入先名", { exact: true })
+      .fill(narrowLongName);
+    await loanGroups()
+      .last()
+      .getByLabel("出所", { exact: true })
+      .first()
+      .fill(narrowLongSource);
+    await page
+      .getByRole("button", { name: "下書きを保存", exact: true })
+      .click();
+    await page.getByText("保存済み下書きあり", { exact: true }).waitFor();
+    assert.equal(
+      await loanGroups().count(),
+      1,
+      "fixture requires one saved loan",
+    );
+    for (const width of [320, 360, 375, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.reload({ waitUntil: "load" });
+      await page.getByRole("heading", { name: "世帯サマリー" }).waitFor();
+      await month().fill("2024-02");
+      await page.getByText("保存済み下書きあり", { exact: true }).waitFor();
+      await assertMonthEndFits(
+        page,
+        width,
+        `${width} initial with saved loan`,
+        reports,
+      );
+      const before = await loanGroups().count();
+      await page
+        .getByRole("button", { name: "借入を追加", exact: true })
+        .click();
+      assert.equal(
+        await loanGroups().count(),
+        before + 1,
+        "loan add did not render",
+      );
+      const added = loanGroups().last();
+      await assertMonthEndFits(page, width, `${width} after loan add`, reports);
+      await added.getByLabel("借入先名", { exact: true }).fill("合成追加借入");
+      await added
+        .getByLabel("出所", { exact: true })
+        .first()
+        .fill(narrowLongSource);
+      const principal = added.locator('input[type="number"]').first();
+      await principal.fill("1000");
+      await principal.press("Tab");
+      await added.locator('[data-numeric-direction="1"]').first().click();
+      assert.notEqual(
+        await principal.inputValue(),
+        "1000",
+        "stepper did not change the amount",
+      );
+      await assertMonthEndFits(
+        page,
+        width,
+        `${width} after edit and step`,
+        reports,
+      );
+      await page
+        .getByRole("button", { name: "下書きを保存", exact: true })
+        .click();
+      await page.getByText("保存済み下書きあり", { exact: true }).waitFor();
+      await page.waitForFunction(
+        () =>
+          !globalThis.document.querySelector(
+            ".month-end-editor fieldset:disabled",
+          ),
+      );
+      await assertMonthEndFits(
+        page,
+        width,
+        `${width} after draft save`,
+        reports,
+      );
+      await loanGroups()
+        .last()
+        .getByRole("button", { name: "この借入を下書きから外す", exact: true })
+        .click();
+      assert.equal(
+        await loanGroups().count(),
+        before,
+        "remove did not restore loan count",
+      );
+      await assertMonthEndFits(page, width, `${width} after remove`, reports);
+      await page.getByRole("link", { name: "返済計画", exact: true }).click();
+      await page.getByRole("button", { name: "総合サマリーへ戻る" }).click();
+      await page.getByRole("link", { name: "返済計画", exact: true }).waitFor();
+    }
+    await page.getByLabel("訂正理由", { exact: true }).fill("合成訂正");
+    await page
+      .getByRole("button", { name: "訂正版を確定", exact: true })
+      .click();
+    await page.getByText("有効版 Rev2", { exact: true }).waitFor();
+    console.log(
+      "TASK-074 month-end narrow layout passed: widths=320,360,375,1280, initial, after loan add, edit, draft save, remove, finalize; checks=" +
+        reports.length,
+    );
+  } finally {
+    await context.close();
+  }
+}
+
 const r8Db = "personal-finance-planner:ui-step";
 const r8Store = "steps";
 const r8OldKey = "personal-finance-planner:ui-step:v1";
@@ -7614,6 +7854,7 @@ try {
   );
   await testWebAndPortableBoundary(browser, standaloneUrl, observeRuntimePage);
   await testMonthEndNumericLedger(browser, standaloneUrl, observeRuntimePage);
+  await testMonthEndNarrowLayout(browser, standaloneUrl, observeRuntimePage);
   await testSocialInsurancePairRepair(
     browser,
     standaloneUrl,
