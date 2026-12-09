@@ -5,15 +5,15 @@ title: "総合サマリーの月末編集が320pxで横にはみ出す問題を�
 kind: fix
 mode: strict
 risk: low
-status: IN_PROGRESS
+status: IN_REVIEW
 branch: work/TASK-074
 base: 6df6eee750ff860f3212cae7d2d128b43a163dc6
 device: true
 touches_paths: ["src/styles.css", "src/modules/month-end/month-end-view.ts", "tools/test-portable-build.mjs", "tests/month-end-browser.ts", "Personal-Finance-Planner.html", "docs/ai/tasks/TASK-074.md"]
-verification: NOT_RUN
-runtime: NOT_RUN
+verification: PASS
+runtime: PASS
 ci: NOT_REQUESTED
-next_action: "候補の merge_check・test:portable・別担当の独立確認を同一SHAで照合し、push と PR の段取り（main 統合は本人GO待ち）"
+next_action: "push と PR の段取り済み後、main 統合は本人の GO を待つ（統合前に候補 SHA と本人の承認を照合）"
 ---
 
 # TASK-074｜総合サマリーの月末編集の横はみ出しを直す
@@ -55,3 +55,21 @@ Projectの [現行規定](https://github.com/Osato-Gasu/Personal-Finance-Planner
 
 - 基点 3fcdeaef と現行 main 6df6eee7 は、既定の試験で `clientWidth=320`、`scrollWidth=326`、`amountRight=143` の同一の失敗。
 - 突き出す要素は「出所」入力（CSS 幅 243.59px）と、その親の label（幅 265.19px、右端 326.19px）。金額欄は幅内。
+
+### 修正（候補）
+
+- 出所入力に class `month-end-source` を付け、出所欄を含む label を `flex-wrap: wrap`、`min-inline-size: 0` とし、入力に `min-inline-size: 0` を当てた（`src/styles.css` の `.month-end-editor` 配下の2規則）。全体の `fieldset input` 規則は変更していない。
+- 修正の過程で、出所入力を親幅 100% にする案は 1280px の表示を変えたため採らなかった（1280px で出所欄が 243.59px から 247.69px／281.19px に広がった）。現在の案は親が狭いときだけ折り返し・縮小し、1280px・375px の表示は変わらない。
+- 狭幅の試験 `testMonthEndNarrowLayout` を追加（既存の 320・375 の厳密比較は変更していない）。修正前の HTML では 320px で `scrollWidth 326`、範囲外 12 要素で失敗する。
+
+### 検証（候補 ed080d5、製品 HTML SHA-256 `d40f6c46…`）
+
+- `npm run test:portable`（msedge、固定 HTML SHA）: exit 0。狭幅の試験は 320・360・375・1280px の各幅で、初期状態・借入追加・編集と増減・下書き保存・再読込での保存内容の確認・取り外し・訂正版の確定（Rev2〜Rev5）まで通過。
+- merge_check: `npm run typecheck`、`npm run lint`、`npm run format:check`、`npm test`（820 件）、`npm run verify:launcher`、`git diff --check` は exit 0。
+- 独立レビュー（読み取り専用、Codex）: 候補 `d3cbde0` は必須 2 件で FAIL（試験の状態の揃え方、確定操作の未実行）。候補 `b2ff030` で両方とも解消し PASS（必須 0 件）。`ed080d5` は保存内容の再読込照合のみの追加で、この追加分はレビュー未了（製品不変、試験のみ）。
+- 独立ブラウザー確認（別担当、Edge 158.0.4370.61、隔離プロファイル、合成データ）: 修正前後の HTML で同じ手順を実施。320px は scrollWidth 326 → 320、範囲外要素 12 → 0、操作不能 0、目視で出所欄の切れが解消。360px は枠外の出所ラベル 6 → 0。375・1280px は退行なし（1280px の出所欄幅は修正前と同一）。
+
+### 修正前から残る既知の事項（本 TASK の範囲外）
+
+- 320px で借入の元本金額欄（幅 166px）の末尾が見切れる（値 1001 で末尾の 1 が見えない）。金額欄の幅の扱いは本 TASK で変えていない。
+- 320px で「訂正理由」の見出しが縦に折れる。
