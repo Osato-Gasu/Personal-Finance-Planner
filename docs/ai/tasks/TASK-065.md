@@ -12,7 +12,7 @@ touches_paths: ["src/data/storage-repository.ts","tests/migration-repository.tes
 verification: PASS
 runtime: PASS
 ci: NOT_REQUESTED
-next_action: "Main 統合済み（39854d5f）。ノートPC Main 確認 PASS。開発PC側の Main 段階確認待ち"
+next_action: "開発PCの統合後 Main 確認の記録を照合"
 shared:
 ---
 
@@ -54,3 +54,12 @@ shared:
   - 統合後 `main` SHA：`39854d5f339e3d10784e7a9b1eaa2c0a6bea72a0`（`Personal-Finance-Planner.html` 416,713 bytes、SHA-256 `0443B25A181D4A182893258E2C3A454BFBAD7DF4C669E2E5D0608FB37C73124C` 一致、`verify:launcher` PASS）。
   - ノートPC（PCN-HN2402）Main 確認：`test-portable-build.mjs`（Windows 標準 Edge 158.0.4370.45 隔離プロファイル）PASS（起動・6画面・保存先分離・代表操作・`runtimeRequests=0, consoleErrors=0, pageErrors=0`）。
   - 開発PC側の Main 段階バッジ確認は運航側手配。
+
+## 記録の照合（2026-12-10）
+
+統合後に状態欄を実態へ合わせた追記。過去の記述はその時点の記録として残す。今回は試験・実機確認を実行していない。
+
+- 統合：[PR #75](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/75)。候補（PR head）`c20c4a0cd92501149cd24af9ce03084f9ab44e43`、統合コミット `39854d5f339e3d10784e7a9b1eaa2c0a6bea72a0`。head と統合コミットのツリー：同一。
+- 独立実装レビュー：R4（Astra／Medium）合格（本記録の候補履歴）。
+- 実機：本記録のとおり（未push・push済みの両機、ノートPCの統合後確認は合格）。
+- 未確認：開発PCの統合後 Main 確認。

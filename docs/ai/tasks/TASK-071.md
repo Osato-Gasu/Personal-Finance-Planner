@@ -3,7 +3,7 @@ schema: 1
 id: TASK-071
 title: "賞与の社会保険区分を確認してから概算する"
 kind: fix
-status: MERGED
+status: DONE
 mode: strict
 risk: high
 branch: work/TASK-071
@@ -11,7 +11,7 @@ touches_paths: ["src/domain/take-home-calculator.ts","src/domain/take-home-curre
 verification: PASS
 runtime: PASS
 ci: NOT_REQUESTED
-next_action: "完了（本人判断 2026-12-09）。実装PR #88をmainへ統合済み。未push版・push済み版の両機確認を統合版の同一HTMLに紐付け、直接確認した統合後の項目と区別して記録。記録用docs PRの統合は別途承認後。"
+next_action: "なし（本人判断 2026-12-09 で完了。PR #88 は main 統合済み）"
 ---
 
 # TASK-071｜賞与の社会保険区分を確認してから概算する
@@ -57,3 +57,12 @@ next_action: "完了（本人判断 2026-12-09）。実装PR #88をmainへ統合
 - 統合後に直接確認した範囲：ノートPCの通常Mainバッジから通常のChromeで統合版を開き、配置先のHTMLと「総合サマリ」の表示を確認した。ブラウザー操作で前面化できなかったため、設定画面の保存先表示と手取り画面の賞与区分表示は統合後には直接確認していない。入力変更・明示保存は行っていない。開発PCの統合後Main確認の結果も、この記録では確認済みに数えない。
 - 完了判断（2026-12-09、ユーザー決定）：両機で未push版・push済み版の賞与区分表示を確認済みで、統合版のHTMLも同一であるため、候補段階の確認で足りるものとして TASK-071 を完了とする。この判断は、統合後に未確認の項目を実測合格に変更するものではない。
 - 原票はリポジトリ外に保全（`8b3a0a2c-results.txt`、`8b3a0a2c-notebook-badge.log`、`8b3a0a2c-notebook-latest-badge.log`、`TASK-071-pr88-main-deployed.txt`）。共通規定の適用・読取版は `540798c9a37a3f90b84d4185ff47b8e04d1cde0e` の `AGENTS.md`・`RULES.md`。この追記は記録に限り、記録用PRの統合は別途ユーザー承認後とする。
+
+## 記録の照合（2026-12-10）
+
+統合後に状態欄を実態へ合わせた追記。過去の記述はその時点の記録として残す。今回は試験・実機確認を実行していない。
+
+- 統合：[PR #88](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/88)。候補（PR head）`8b3a0a2cf11953f85df9e2d88500859874daca02`、統合コミット `ff46d1465256ea449667579af9d0e723725f3ee7`。head と統合コミットのツリー：同一。
+- 独立実装レビュー：本記録のとおり合格。
+- 実機：本記録の「統合・確認・完了判断」のとおり。完了の根拠は同節の本人判断。
+- 未確認：本人判断の時点で直接確認していない統合後の項目（設定の保存先表示、手取りの賞与区分表示、開発PCの統合後 Main）は未確認のまま。

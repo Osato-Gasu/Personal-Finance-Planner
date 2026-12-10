@@ -3,16 +3,16 @@ schema: 1
 id: TASK-067
 title: "住民税概算の法定控除とiDeCo軽減額を整合させる"
 kind: fix
-status: IN_PROGRESS
+status: MERGED
 mode: strict
 risk: high
 owner: Gemini 4 Neon (Low)
 branch: work/TASK-067
 touches_paths: ["src/domain/take-home-current-context.ts","src/domain/take-home-calculator.ts","src/domain/ideco.ts","src/modules/investments/ideco-view.ts","tests/*","Personal-Finance-Planner.html","docs/ai/tasks/TASK-067.md"]
-verification: NOT_RUN
-runtime: NOT_RUN
+verification: PASS
+runtime: PASS
 ci: NOT_REQUESTED
-next_action: "設計確定。運航が着手条件と本人の実装GOを照合（未着手）"
+next_action: "統合済み。両機確認の残りを照合"
 shared:
 ---
 
@@ -42,3 +42,12 @@ shared:
 - 着手解釈（DEV-01）：今回変えることは、(1) `estimateCurrentYearResidentTaxYen` と住民税概算呼出しで所得税側と同じ「他の法定控除」を安全整数で一度だけ差し引くこと（#6）、(2) iDeCo画面に非永続・初期未選択の「住民税の軽減額も概算する」表示切替を設け、同一人物・対応年・一意な有効連携と確定掛金根拠が揃うときだけ既存概算式で掛金なし／ありの差額を出し、両税が揃った場合のみ合計を表示すること（#5）。守る境界は、AppState・保存スキーマ・手入力住民税・その他所得控除の除外・iDeCoドメインの非循環依存・二重計上防止。合格は、#6・#5の受入条件およびTASK-064回帰を含む全自動試験・merge_check・ビルド・ノートPC隔離Edgeポータブル確認・Astra/Medium独立レビューの通過とする。
 - 候補1 `43b862ca399ac9783f905dde4517a4f21bab8f94`｜担当：Gemini 4 Neon (Low)｜独立レビュー（Astra/Medium）：FAIL（必須2件：画面遷移・税年往復での選択破棄漏れ、住民税未入力時の比較早期終了）｜次：DEV-03 自力修正1回目（残り自力修正枠0、支援枠5）
 - 候補2 `b11c2a089aeb27ee15856002f5c2d421d1e789dc`｜担当：Gemini 4 Neon (Low)｜独立レビュー（Astra/Medium）：FAIL（必須1件：プラン A→B→A 切替時に無効プランも `currentKeys` に含まれ選択が復活）｜次：DEV-03 支援1枠（Codex GPT-6.2 Sol/High、残り支援枠4）
+
+## 記録の照合（2026-12-10）
+
+統合後に状態欄を実態へ合わせた追記。過去の記述はその時点の記録として残す。今回は試験・実機確認を実行していない。
+
+- 統合：[PR #80](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/80)。候補（PR head）`0f7b0787ef66600f0a0d253bb5ae718fbf72c250`、統合コミット `c38d3867e6825a40edd91415df394d87d219a4bc`。head と統合コミットのツリー：同一。
+- 独立実装レビュー：R3（Astra／Medium）合格・必須0件（候補 2ca25f7、PR #80 本文）。
+- 実機：ノートPCで統合前の test:portable と統合後の隔離 Edge 起動が合格（担当セッションの返却報告）。
+- 未確認：ノートPC以外の各段階の確認、ノートPCの Main バッジ起動。

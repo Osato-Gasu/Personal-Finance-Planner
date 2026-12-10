@@ -8,7 +8,7 @@ device: true
 verification: INCONCLUSIVE（EVIDENCE_INSUFFICIENT：ポータブル試験の不安定な失敗は既知事項として記録）
 independent_review: NOT_REQUIRED
 browser_check: PASS
-next_action: "Main 統合済み（PR #86、merge 67e71a9）。統合後確認 10/10 PASS（PCN-HN2402、合成データ）。ポータブル試験の不安定さは既知事項として記録（原因未確定、PASS に数えない）。開発PC側の確認は運航が別途手配。本記録の更新は別PR（docs/TASK-075-record）"
+next_action: "開発PCの統合後確認の記録を照合"
 ---
 # TASK-075｜総合サマリーの月末編集で借入元本と訂正理由を読み切れるようにする
 
@@ -139,3 +139,12 @@ next_action: "Main 統合済み（PR #86、merge 67e71a9）。統合後確認 10
   - ポータブル試験の不安定さは既知事項のまま（原因未確定、PASS に数えない）。
   - CI は未実行。
 - 作業領域と証跡は片付けず保持する（リポジトリ外の作業フォルダ）。
+
+## 記録の照合（2026-12-10）
+
+統合後に状態欄を実態へ合わせた追記。過去の記述はその時点の記録として残す。今回は試験・実機確認を実行していない。
+
+- 統合：[PR #86](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/86)。候補（PR head）`09c4073336ea03925899e6552ce827746b7fd94c`、統合コミット `67e71a9fd46885f38ad6ee83f0d026bc00915842`。head と統合コミットのツリー：差分あり（取り込み先の別変更によるもので、自動マージの結果と一致）。
+- 独立実装レビュー：不要（本記録）。
+- 実機：ノートPCの統合後確認 10/10 合格（本記録）。
+- 未確認：開発PCの確認、ポータブル試験の不安定な失敗の原因（verification は INCONCLUSIVE のまま）。
