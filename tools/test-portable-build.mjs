@@ -378,6 +378,17 @@ function r8Reason(error) {
     .slice(0, 200);
 }
 
+// Signal 0 only asks whether the process exists. Any other answer than
+// "no such process" counts as still running.
+function r8ProcessExists(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code !== "ESRCH";
+  }
+}
+
 async function closeR8Edge(child, done, browser, directory, report) {
   const evidence = {
     cdp: "not-sent",
@@ -387,6 +398,7 @@ async function closeR8Edge(child, done, browser, directory, report) {
     signal: null,
     processes: { before: null, observed: null, remaining: null },
     inventoryRetries: 0,
+    exitedBeforeInventory: 0,
     preflightFailure: null,
     remainingFailure: null,
     normal: false,
@@ -456,14 +468,17 @@ async function closeR8Edge(child, done, browser, directory, report) {
         const pids = processInfo.map(({ id }) => id);
         const before = await scan(child.pid, pids);
         evidence.processes.before = before.size;
+        // A child can exit between the CDP answer and the Windows query.
+        const missing = pids.filter((pid) => !before.has(pid));
+        const running = missing.filter(r8ProcessExists);
+        evidence.exitedBeforeInventory = missing.length - running.length;
         const failed = [
           !before.has(child.pid) && "browser process not in inventory",
           pids.length === 0 && "CDP reported no process",
           !processInfo.some(
             ({ type, id }) => type === "browser" && id === child.pid,
           ) && "CDP browser process does not match the launched process",
-          !pids.every((pid) => before.has(pid)) &&
-            "CDP process missing from inventory",
+          running.length > 0 && "running CDP process missing from inventory",
         ].filter(Boolean);
         preflight = failed.length === 0;
         if (!preflight) evidence.preflightFailure = failed.join("; ");
@@ -514,7 +529,11 @@ async function closeR8Edge(child, done, browser, directory, report) {
       evidence.processes.remaining === 0;
   } finally {
     // The main portable run does not save the evidence, so print it here.
-    if (!evidence.normal || evidence.inventoryRetries > 0)
+    if (
+      !evidence.normal ||
+      evidence.inventoryRetries > 0 ||
+      evidence.exitedBeforeInventory > 0
+    )
       console.log("R8 Edge exit " + JSON.stringify(evidence));
     report(evidence);
   }
