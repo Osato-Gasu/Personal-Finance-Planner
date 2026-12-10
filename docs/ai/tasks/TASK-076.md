@@ -1,14 +1,14 @@
 ---
 id: TASK-076
 title: "初回読込の旧月末データを新版保存済みと誤報しない"
-status: REVIEW
+status: DONE
 branch: work/TASK-076
 base: e42d30c68eaa9998008bb3e459141761919e484d
 device: true
 verification: PASS
-runtime: PENDING
+runtime: PASS
 ci: NOT_REQUESTED
-next_action: "PR #93 は main 統合済み。ノートPC Main 確認済み。開発PC Main 確認後に DONE を判断"
+next_action: "なし（PR #93 は main 統合済み。ノートPC・開発PCの Main 確認 PASS）"
 ---
 
 # TASK-076｜初回読込の旧月末データを新版保存済みと誤報しない
@@ -55,4 +55,5 @@ TASK-063 の「初回読込はメモリ内変換のみ・書込みなし」と�
 - 統合前の候補で全件試験を50分上限で実施し、40ファイル・854件合格（失敗・未実施ともに0）。型・lint・整形・launcher 鮮度・差分確認と、読み取り専用の独立実装レビュー（必須0、任意0）も同一候補で合格。GitHub CI は起動していない。
 - 統合後の main で関連6ファイル・144件、`npm run verify:launcher`、差分確認が合格。単一HTML SHA-256 は `D119849162AC904C64E22B1292ED7FE8DF56123E756DF445E2BD330D8DA5243F` で、確認済み候補と一致。
 - ノートPCの Main バッジ確認は合格。運航が初期値のみと確認した通常Chromeプロファイルを使い、既存の `起動_Main.bat` から統合版のHTMLを起動した。ファイルURL・配置HTMLのハッシュを照合し、総合サマリ、設定のファイル別保存先案内・保存形式、月末実績の画面表示と再読込を確認した。入力の変更、移行、復元、同期は行っていない。
-- **開発PCの統合版 Main バッジ確認は未了。** 開発版・push済み版の合格とは区別し、運航が開発PCの統合版の確認を記録した後に DONE を判断する。この記録 PR の統合は運航側で扱う。
+- 開発PCの統合版 Main 確認は合格（運航からの報告）。専用の隔離プロファイルで Main を起動し、給与の合成値の保存と再読込後の保持、旧データのみの場合の停止表示を確認した。実データは使っていない。
+- 両機の統合後 Main 確認の合格により DONE とする。記録 PR の確定・統合時に読んだ共通規定は `6d942c2d49a65f7f076b663a6b861831e35c39d4`（TASK の適用版は変えない）。
