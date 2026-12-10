@@ -346,6 +346,49 @@ async function r8EdgeProcesses() {
   return Array.isArray(rows) ? rows : [rows];
 }
 
+// A process that exits while Windows is being queried can be listed without its
+// command line. Take a new snapshot so that it drops out. A snapshot is only
+// accepted when every Edge row is complete.
+async function r8CompleteEdgeProcesses(evidence) {
+  const attempts = 5;
+  for (let attempt = 1; ; attempt++) {
+    const all = await r8EdgeProcesses();
+    const incomplete = all.filter(
+      (p) => p.Edge && (!p.CreationDate || typeof p.CommandLine !== "string"),
+    ).length;
+    if (incomplete === 0) return all;
+    // Without command lines we cannot rule out a detached profile process.
+    if (attempt === attempts)
+      throw new Error(
+        "Edge process inventory incomplete: " +
+          incomplete +
+          " process(es) still incomplete after " +
+          attempts +
+          " attempts",
+      );
+    evidence.inventoryRetries++;
+    await delay(200);
+  }
+}
+
+// Only the first line: no PID, command line or profile path in the evidence.
+function r8Reason(error) {
+  return String(error?.message ?? error)
+    .split(/\r?\n/u)[0]
+    .slice(0, 200);
+}
+
+// Signal 0 only asks whether the process exists. Any other answer than
+// "no such process" counts as still running.
+function r8ProcessExists(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code !== "ESRCH";
+  }
+}
+
 async function closeR8Edge(child, done, browser, directory, report) {
   const evidence = {
     cdp: "not-sent",
@@ -354,18 +397,18 @@ async function closeR8Edge(child, done, browser, directory, report) {
     exitCode: null,
     signal: null,
     processes: { before: null, observed: null, remaining: null },
+    inventoryRetries: 0,
+    exitedBeforeInventory: 0,
+    preflightFailure: null,
+    remainingFailure: null,
     normal: false,
   };
   const profile = path.resolve(directory).toLowerCase();
   const seen = new Map();
   const scan = async (rootPid, cdpPids = []) => {
-    const all = await r8EdgeProcesses();
+    const all = await r8CompleteEdgeProcesses(evidence);
     const owned = new Set();
     for (const p of all) {
-      if (p.Edge && (!p.CreationDate || typeof p.CommandLine !== "string")) {
-        // Without command lines we cannot rule out a detached profile process.
-        throw new Error("Edge process inventory incomplete");
-      }
       const command = typeof p.CommandLine === "string" ? p.CommandLine : "";
       const args = command.matchAll(
         /(?:"--(user-data-dir|database)=([^"]+)"|--(user-data-dir|database)="([^"]+)"|--(user-data-dir|database)=([^\s"]+))/giu,
@@ -425,17 +468,25 @@ async function closeR8Edge(child, done, browser, directory, report) {
         const pids = processInfo.map(({ id }) => id);
         const before = await scan(child.pid, pids);
         evidence.processes.before = before.size;
-        preflight =
-          before.has(child.pid) &&
-          pids.length > 0 &&
-          processInfo.some(
+        // A child can exit between the CDP answer and the Windows query.
+        const missing = pids.filter((pid) => !before.has(pid));
+        const running = missing.filter(r8ProcessExists);
+        evidence.exitedBeforeInventory = missing.length - running.length;
+        const failed = [
+          !before.has(child.pid) && "browser process not in inventory",
+          pids.length === 0 && "CDP reported no process",
+          !processInfo.some(
             ({ type, id }) => type === "browser" && id === child.pid,
-          ) &&
-          pids.every((pid) => before.has(pid));
-      } catch {
+          ) && "CDP browser process does not match the launched process",
+          running.length > 0 && "running CDP process missing from inventory",
+        ].filter(Boolean);
+        preflight = failed.length === 0;
+        if (!preflight) evidence.preflightFailure = failed.join("; ");
+      } catch (error) {
         evidence.processes.before = null;
+        evidence.preflightFailure = r8Reason(error);
       }
-    }
+    } else evidence.preflightFailure = "browser was not connected";
     if (session) {
       evidence.cdp = "attempted";
       try {
@@ -465,8 +516,9 @@ async function closeR8Edge(child, done, browser, directory, report) {
         if (evidence.processes.remaining === 0) break;
         await delay(150);
       } while (globalThis.performance.now() < deadline);
-    } catch {
+    } catch (error) {
       evidence.processes.remaining = null;
+      evidence.remainingFailure = r8Reason(error);
     }
     evidence.normal =
       preflight &&
@@ -476,6 +528,13 @@ async function closeR8Edge(child, done, browser, directory, report) {
       evidence.signal === null &&
       evidence.processes.remaining === 0;
   } finally {
+    // The main portable run does not save the evidence, so print it here.
+    if (
+      !evidence.normal ||
+      evidence.inventoryRetries > 0 ||
+      evidence.exitedBeforeInventory > 0
+    )
+      console.log("R8 Edge exit " + JSON.stringify(evidence));
     report(evidence);
   }
 }
