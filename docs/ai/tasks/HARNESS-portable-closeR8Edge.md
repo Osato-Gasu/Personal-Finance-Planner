@@ -5,9 +5,9 @@ status: DONE
 branch: work/TASK-076
 base: e42d30c68eaa9998008bb3e459141761919e484d
 device: false
-verification: "理由の記録は確認。棚卸し不完全による失敗は10回中2回残り、未解消"
+verification: "理由の記録は確認。棚卸し不完全による失敗は未解消（統合前10回中2回、統合後1回中1回）"
 independent_review: NOT_REQUIRED
-next_action: "本人の統合 GO により PR #91 で main へ統合する。残る失敗の扱いは別途判断"
+next_action: "統合済み（Main 5260179）。残る失敗型は未解消の既知事項。今回の範囲では追加修正しない"
 ---
 # 試験ハーネス修正（番号なし）｜ポータブル試験の Edge プロセス棚卸し
 
@@ -58,3 +58,13 @@ typecheck・lint・format:check・test（40ファイル・853件）・test:rules
 - この記録は、正規の TASK-076（初回読込の旧月末データの誤報防止）と番号が重なるため、番号なしの名前へ付け替えた。枝名 `work/TASK-076` と、付け替え前のコミットメッセージは変えていない。
 - DONE は試験ハーネス修正の完了を指す。棚卸し不完全による失敗は10回中2回残っており、解消とは扱わない。
 - この追記は統合前に書いた。統合後の main の確認結果は、この記録には含めず運航への報告に記す。
+
+## 統合後の確認（2026-12-10）
+- PR #91 を `main` へ統合した（merge `52601792833e1e2c61d7e43c29eb2f20321d8529`）。内容は PR の先頭 `7e4f7667cb84616788c2b54051d4414d1d3a1c58` と同一。
+- `5260179` で typecheck・lint・format:check・test（853件）・test:rules・test:nisa・test:ideco・test:overview・verify:launcher・`git diff --check` が終了0。
+- ポータブル試験1回は終了1。統合前と同じ型（棚卸し不完全）で、理由は記録された：`preflightFailure` は「1 process(es) still incomplete after 5 attempts」、`remainingFailure` は「7 process(es) still incomplete after 5 attempts」。Edge の終了も確認できず、強制終了を試みた。通るまでの取り直しはしていない。
+- 試験後に残った試験用プロファイルの Edge 1プロセス（crashpad-handler）は停止し、残り0件を確認した。上記で停止できなかった GPU プロセスも一覧から消えていた。
+
+## 未解消の既知事項
+- ポータブル試験は、Edge の棚卸しが5回の取り直し後も不完全で失敗することがある。原因は未確定。製品の不具合とは確認されていない。
+- 本人の判断（運航経由、2026-12-10）：統合はそのまま残し、巻き戻さない。今回の範囲では追加の修正をしない。この失敗は合格に数えない。
