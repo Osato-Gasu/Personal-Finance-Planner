@@ -152,7 +152,7 @@ export type LoadResult =
       readonly state: AppState;
       readonly sourceKey: string;
       readonly persisted: false;
-      readonly saveFailure: MigrationSaveFailure;
+      readonly saveFailure?: MigrationSaveFailure;
     };
 
 const LEGACY_STORAGE_KEYS = [
@@ -307,10 +307,16 @@ export class StorageRepository {
     this.#observedRepair = undefined;
     this.#pendingRepairWrite = undefined;
     if (current !== null) {
-      const state = this.#readSaved(
-        current,
-        this.#storage.isLegacyRead?.() ? STORAGE_KEY : null,
-      );
+      const legacyRead = this.#storage.isLegacyRead?.();
+      const state = this.#readSaved(current, legacyRead ? STORAGE_KEY : null);
+      if (legacyRead) {
+        return {
+          status: "migrated-unsaved",
+          state,
+          sourceKey: STORAGE_KEY,
+          persisted: false,
+        };
+      }
       return {
         status: "current",
         state,
