@@ -21,17 +21,17 @@ function required<T>(value: T | undefined | null): T {
   return value;
 }
 
-function rawStorage(): { bytes: Map<string, string>; raw: StorageLike } {
+function rawStorage() {
   const bytes = new Map<string, string>();
-  const raw: StorageLike = {
-    getItem: (key) => bytes.get(key) ?? null,
-    setItem: vi.fn((key, value) => {
+  const raw = {
+    getItem: (key: string) => bytes.get(key) ?? null,
+    setItem: vi.fn((key: string, value: string) => {
       bytes.set(key, value);
     }),
-    removeItem: vi.fn((key) => {
+    removeItem: vi.fn((key: string) => {
       bytes.delete(key);
     }),
-  };
+  } satisfies StorageLike;
   return { bytes, raw };
 }
 
