@@ -1,15 +1,15 @@
 ---
-id: TASK-076
+id: HARNESS-portable-closeR8Edge
 title: "ポータブル試験の Edge プロセス棚卸しを再試行し、失敗理由を残す"
-status: REVIEW
+status: DONE
 branch: work/TASK-076
 base: e42d30c68eaa9998008bb3e459141761919e484d
 device: false
 verification: "理由の記録は確認。棚卸し不完全による失敗は10回中2回残り、未解消"
 independent_review: NOT_REQUIRED
-next_action: "PR の統合は、運航が本人の GO を取ってから指示する。残る失敗の扱いは別途判断"
+next_action: "本人の統合 GO により PR #91 で main へ統合する。残る失敗の扱いは別途判断"
 ---
-# TASK-076｜ポータブル試験の Edge プロセス棚卸し
+# 試験ハーネス修正（番号なし）｜ポータブル試験の Edge プロセス棚卸し
 
 ## 依頼と範囲
 試験の作り直しの一環。TASK-062 の切り分けで、`tools/test-portable-build.mjs` の `closeR8Edge` が、CommandLine のない msedge プロセスが1つでもあると例外を出し、握りつぶして `normal=false` にすることを確認済み（11回中9回が棚卸し不完全）。
@@ -52,3 +52,9 @@ typecheck・lint・format:check・test（40ファイル・853件）・test:rules
 `closeR8Edge` を切り出して棚卸し結果を差し替える負例5件（一時的な不完全、続く不完全、本体が一覧にない、終了済みの子、実行中の子）も期待どおり。
 
 この端末は PATH が10,556文字あり npm script が起動できないため、実行プロセス内だけ重複と存在しない項目を除いた。
+
+## DONE（2026-12-10）
+- 運航から、本人の PR #91 統合 GO を受領した。記録 PR は作らず、この PR 内で DONE にする。
+- この記録は、正規の TASK-076（初回読込の旧月末データの誤報防止）と番号が重なるため、番号なしの名前へ付け替えた。枝名 `work/TASK-076` と、付け替え前のコミットメッセージは変えていない。
+- DONE は試験ハーネス修正の完了を指す。棚卸し不完全による失敗は10回中2回残っており、解消とは扱わない。
+- この追記は統合前に書いた。統合後の main の確認結果は、この記録には含めず運航への報告に記す。
