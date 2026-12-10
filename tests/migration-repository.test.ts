@@ -249,8 +249,10 @@ describe("versioned repository migration and active link integrity", () => {
       const repository = new StorageRepository(storage);
 
       const result = repository.loadWithStatus();
-      if (result.status !== "migrated-unsaved") {
-        throw new Error(`expected migrated-unsaved, got ${result.status}`);
+      if (result.status !== "migrated-unsaved" || !result.saveFailure) {
+        throw new Error(
+          `expected migrated-unsaved with saveFailure, got ${result.status}`,
+        );
       }
       expect(result.persisted).toBe(false);
       expect(result.sourceKey).toBe(LEGACY_STORAGE_KEY);
@@ -298,8 +300,10 @@ describe("versioned repository migration and active link integrity", () => {
 
     const repository = new StorageRepository(storage, () => oversizedCurrent);
     const result = repository.loadWithStatus();
-    if (result.status !== "migrated-unsaved") {
-      throw new Error(`expected migrated-unsaved, got ${result.status}`);
+    if (result.status !== "migrated-unsaved" || !result.saveFailure) {
+      throw new Error(
+        `expected migrated-unsaved with saveFailure, got ${result.status}`,
+      );
     }
     expect(result.persisted).toBe(false);
     expect(result.sourceKey).toBe(SCHEMA_VERSION_9_STORAGE_KEY);
@@ -330,8 +334,10 @@ describe("versioned repository migration and active link integrity", () => {
       setItem,
       removeItem: (key) => storage.removeItem(key),
     }).loadWithStatus();
-    if (result.status !== "migrated-unsaved") {
-      throw new Error(`expected migrated-unsaved, got ${result.status}`);
+    if (result.status !== "migrated-unsaved" || !result.saveFailure) {
+      throw new Error(
+        `expected migrated-unsaved with saveFailure, got ${result.status}`,
+      );
     }
     expect(result.persisted).toBe(false);
     expect(result.state.schemaVersion).toBe(10);
@@ -365,8 +371,10 @@ describe("versioned repository migration and active link integrity", () => {
     };
 
     const result = new StorageRepository(unreadableAfterFail).loadWithStatus();
-    if (result.status !== "migrated-unsaved") {
-      throw new Error(`expected migrated-unsaved, got ${result.status}`);
+    if (result.status !== "migrated-unsaved" || !result.saveFailure) {
+      throw new Error(
+        `expected migrated-unsaved with saveFailure, got ${result.status}`,
+      );
     }
     expect(result.persisted).toBe(false);
     expect(result.saveFailure.reason).toBe("write-failed");
@@ -403,8 +411,10 @@ describe("versioned repository migration and active link integrity", () => {
     };
 
     const result = new StorageRepository(racingStorage).loadWithStatus();
-    if (result.status !== "migrated-unsaved") {
-      throw new Error(`expected migrated-unsaved, got ${result.status}`);
+    if (result.status !== "migrated-unsaved" || !result.saveFailure) {
+      throw new Error(
+        `expected migrated-unsaved with saveFailure, got ${result.status}`,
+      );
     }
     expect(result.persisted).toBe(false);
     expect(result.state.schemaVersion).toBe(10);
@@ -438,8 +448,10 @@ describe("versioned repository migration and active link integrity", () => {
     const result = new StorageRepository(
       racingWriteFailStorage,
     ).loadWithStatus();
-    if (result.status !== "migrated-unsaved") {
-      throw new Error(`expected migrated-unsaved, got ${result.status}`);
+    if (result.status !== "migrated-unsaved" || !result.saveFailure) {
+      throw new Error(
+        `expected migrated-unsaved with saveFailure, got ${result.status}`,
+      );
     }
     expect(result.persisted).toBe(false);
     expect(result.state.schemaVersion).toBe(10);

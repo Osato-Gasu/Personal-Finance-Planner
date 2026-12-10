@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MonthEndStorage } from "../src/data/month-end-storage";
 import {
   SCHEMA_VERSION_9_STORAGE_KEY,
@@ -25,12 +25,12 @@ function rawStorage(): { bytes: Map<string, string>; raw: StorageLike } {
   const bytes = new Map<string, string>();
   const raw: StorageLike = {
     getItem: (key) => bytes.get(key) ?? null,
-    setItem: (key, value) => {
+    setItem: vi.fn((key, value) => {
       bytes.set(key, value);
-    },
-    removeItem: (key) => {
+    }),
+    removeItem: vi.fn((key) => {
       bytes.delete(key);
-    },
+    }),
   };
   return { bytes, raw };
 }
@@ -62,11 +62,20 @@ describe("TASK-063 regression: load() over MonthEndStorage never saves", () => {
     // ラッパー経由では旧キーを常に読めない（旧キー分岐が到達不能であることの固定）。
     expect(persistence.getItem(SCHEMA_VERSION_9_STORAGE_KEY)).toBeNull();
 
+    const first = repository.loadWithStatus();
     let loaded: ReturnType<StorageRepository["load"]> | undefined;
     expect(() => {
       loaded = repository.load();
     }).not.toThrow();
     expect(loaded?.schemaVersion).toBe(10);
+    expect(first).toStrictEqual({
+      status: "migrated-unsaved",
+      state: loaded,
+      sourceKey: STORAGE_KEY,
+      persisted: false,
+    });
+    expect(raw.setItem).not.toHaveBeenCalled();
+    expect(raw.removeItem).not.toHaveBeenCalled();
 
     // 起動読取では何も書かない: 現行キー・保存封筒は作られず、旧バイトは不変。
     expect([...bytes.entries()]).toEqual(before);
@@ -95,7 +104,8 @@ describe("TASK-063 regression: load() over MonthEndStorage never saves", () => {
     const repository = new StorageRepository(persistence);
     const loaded = required(repository.load());
 
-    await persistence.write(() => repository.save(loaded), true);
+    const edited = { ...loaded, activeRoute: "budget" as const };
+    await persistence.write(() => repository.save(edited), true);
 
     const envelope = required(
       JSON.parse(bytes.get(persistence.key) ?? "null") as {
@@ -113,5 +123,35 @@ describe("TASK-063 regression: load() over MonthEndStorage never saves", () => {
     // 現行キーは直書きされず、旧バイトも不変のまま。
     expect(bytes.has(STORAGE_KEY)).toBe(false);
     expect(bytes.get(SCHEMA_VERSION_9_STORAGE_KEY)).toBe(v9Bytes);
+
+    // A fresh reader must prefer the committed, edited state to the old bytes.
+    const reloaded = new StorageRepository(
+      new MonthEndStorage(raw, raw, undefined),
+    );
+    expect(reloaded.loadWithStatus()).toStrictEqual({
+      status: "current",
+      state: edited,
+      sourceKey: STORAGE_KEY,
+      persisted: true,
+    });
+    expect(raw.setItem).toHaveBeenCalledTimes(1);
+    expect(raw.removeItem).not.toHaveBeenCalled();
+  });
+
+  it("reports empty without changing storage when neither save exists", () => {
+    const { bytes, raw } = rawStorage();
+    const repository = new StorageRepository(
+      new MonthEndStorage(raw, raw, undefined),
+    );
+
+    expect(repository.loadWithStatus()).toStrictEqual({
+      status: "empty",
+      state: null,
+      sourceKey: null,
+      persisted: false,
+    });
+    expect(bytes.size).toBe(0);
+    expect(raw.setItem).not.toHaveBeenCalled();
+    expect(raw.removeItem).not.toHaveBeenCalled();
   });
 });
