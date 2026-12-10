@@ -13,7 +13,7 @@ touches_paths: ["src/styles.css", "src/modules/month-end/month-end-view.ts", "to
 verification: PASS
 runtime: PASS
 ci: NOT_REQUESTED
-next_action: "Main 統合済み（PR #84、merge 1e05d583）。統合後確認 PASS。残りの金額欄の見切れと訂正理由の縦折れは TASK-075 で扱う。本記録の更新は別PRで運航の確認待ち"
+next_action: "ノートPCでの同等確認と ed080d5 追加分の再レビューの記録を照合"
 ---
 
 # TASK-074｜総合サマリーの月末編集の横はみ出しを直す
@@ -86,3 +86,12 @@ Projectの [現行規定](https://github.com/Osato-Gasu/Personal-Finance-Planner
   - merge_check：`npm run typecheck`、`npm run lint`、`npm run format:check`、`npm test`（39 files、820 tests）、`npm run verify:launcher`、`git diff --check` すべて exit 0。
 - 未確認・残り：ed080d5 で追加した再読込照合は Codex による再レビュー未了（試験のみ）。ノートPC での同等確認は未実施（本 PC のみ）。controlCount の期待ラベル照合は未実装（任意項目）。
 - 作業領域と証跡は片付けず保持する。
+
+## 記録の照合（2026-12-10）
+
+統合後に状態欄を実態へ合わせた追記。過去の記述はその時点の記録として残す。今回は試験・実機確認を実行していない。
+
+- 統合：[PR #84](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/84)。候補（PR head）`550c35669dc9dff0c4bd79fbb10b3660781a010e`、統合コミット `1e05d583bca0f1d9edd5b00e18a6dbef2e219027`。head と統合コミットのツリー：同一。
+- 独立実装レビュー：本記録のとおり。ed080d5 で追加した再読込照合の再レビューは未了。
+- 実機：本記録の「統合・統合後確認」のとおり。
+- 未確認：ノートPCでの同等確認、ed080d5 の再レビュー、controlCount の期待ラベル照合（任意）。

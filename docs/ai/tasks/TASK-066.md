@@ -3,7 +3,7 @@ schema: 1
 id: TASK-066
 title: "標準JSONを保存・書き出し・復元で同じ容量境界にする"
 kind: fix
-status: VERIFIED_UNPUSHED
+status: MERGED
 mode: strict
 risk: high
 owner: Gemini 4 Neon (Low)
@@ -12,7 +12,7 @@ touches_paths: ["src/data/storage-repository.ts","src/data/file-storage.ts","src
 verification: PASS
 runtime: PASS
 ci: NOT_REQUESTED
-next_action: "ノートPC側の未push確認完了。自宅PC側の開発版（未push）確認が揃った後に push、main 統合は本人の別途許可待ち"
+next_action: "統合済み。両機確認の残りを照合"
 shared:
 ---
 
@@ -49,3 +49,12 @@ shared:
   - 候補1 `99b5f6261513c1e76311a1a58fdcf827daf1e7a3`｜担当：Gemini 4 Neon (Low)｜独立レビュー R1（Astra/Medium）：FAIL（必須3件：既存引き継ぎ記録の `validatedReceipt` 失敗、旧スキーマ超過データの `load()` 書き戻し失敗、境界ちょうど初回 `saveBackup()` の履歴保存失敗）｜次：担当セッション自力修正（1/1回）
   - 候補2 `1aab59b315c01ce7d1f0c6a4d436257087eb2b29`｜担当：Gemini 4 Neon (Low)｜独立レビュー R2（Astra/Medium）：FAIL（必須1件：未引き継ぎの旧共有データの初回引き継ぎ `inherit()` が整形後超過で失敗）｜次：支援1枠目（Codex GPT-6.2 Sol／High）
   - 候補3 `4de226d032b1abd40da42da05daee01fb38cd61e`｜担当：支援1枠目（Codex GPT-6.2 Sol／High）修正案を初回実装担当（Gemini 4 Neon (Low)）が取り込み・検証｜独立レビュー R3（Astra/Medium）：**PASS**（必須0件・任意0件）、全自動検証 PASS（36 files / 742 tests、`verify:launcher` 416,032 bytes）、Windows 標準 Edge 158.0.4370.45 隔離プロファイル `npm run test:portable`：**PASS**（`runtimeRequests=0, consoleErrors=0, pageErrors=0`）｜残り自力修正枠：0/1、残り支援枠：4/5｜次：自宅PC側の未push確認待ち（両機揃うまで未push、main統合は本人別途許可待ち）
+
+## 記録の照合（2026-12-10）
+
+統合後に状態欄を実態へ合わせた追記。過去の記述はその時点の記録として残す。今回は試験・実機確認を実行していない。
+
+- 統合：[PR #78](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/78)。候補（PR head）`59efc7eaa015940ea48ac65cd73790b734c48906`、統合コミット `fe00ab7e7a2266851ef3d4ba2718a971e42673e3`。head と統合コミットのツリー：同一。
+- 独立実装レビュー：R3（Astra／Medium）合格（候補 4de226d）。main 取り込み後の head 59efc7e は再検証の記録のみで、再レビューの記録なし。
+- 実機：ノートPCの統合後 main で test:portable 合格（担当セッションの返却報告）。
+- 未確認：自宅PC／開発PCの未push・push済み段階、開発PCの統合後 Main 確認、取り込み後 head の独立再レビュー。

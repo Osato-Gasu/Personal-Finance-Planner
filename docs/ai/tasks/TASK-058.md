@@ -3,7 +3,7 @@ schema: 1
 id: TASK-058
 title: "資産管理｜公開アダプターの端末固有参照を整理"
 kind: chore
-status: READY
+status: MERGED
 mode: direct
 risk: normal
 owner:
@@ -12,7 +12,7 @@ touches_paths: ["docs/ai/PROJECT_ADAPTER.psd1", "docs/ai/tasks/TASK-058.md"]
 verification: PASS
 runtime: NOT_REQUIRED
 ci: NOT_NEEDED
-next_action: "独立実装レビュー不要の運航側判断を記録済み。候補のpush・PR作成へ（Main統合は運航側の許可待ち）"
+next_action: "統合済み。専用領域の撤収の確認待ち"
 shared:
 ---
 
@@ -84,3 +84,12 @@ T3外の読み取り専用 GPT-6.2 Astra／Medium と Claude Opus 5.5／Medium�
 - 独立実装レビュー（DEV-04）: 未確認のまま。実装差分はキー1行の削除と本記録の追記のみで挙動変更はないが、要否の判断は運航側が行う。候補SHA・検証ログ・証拠は専用領域に保存済みで渡せる。
 - 独立実装レビューの運航側判断（2026-12-06 JST）: 不要。3台で不使用が証明された定義の除去と記録の更新のみで挙動変更がなく、記録にレビュー必須の指定もないため。
 - 撤収: 専用領域（baseline・checkout・evidence・tmp）は統合後のDEV-05撤収条件まで維持する。
+
+## 記録の照合（2026-12-10）
+
+統合後に状態欄を実態へ合わせた追記。過去の記述はその時点の記録として残す。今回は試験・実機確認を実行していない。
+
+- 統合：[PR #61](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/61)。候補（PR head）`155a5739a3baa0125143cec0f240059f7637cacf`、統合コミット `39c44a006a2da20d628c0fc3e26ff1b8411bafe6`。head と統合コミットのツリー：差分あり（取り込み先の別変更によるもので、自動マージの結果と一致）。
+- 独立実装レビュー：不要（運航側判断、記録済み）。
+- 実機：実機対象外（runtime: NOT_REQUIRED）。現行 main の PROJECT_ADAPTER.psd1 に CanonicalLocalMain がないことを今回照合。
+- 未確認：専用領域の撤収、統合時の CI 結果。

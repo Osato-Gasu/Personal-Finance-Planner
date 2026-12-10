@@ -3,15 +3,15 @@ schema: 1
 id: TASK-073
 title: "手取りの社会保険モードの組合せを検証する"
 kind: fix
-status: IN_PROGRESS
+status: MERGED
 mode: strict
 risk: high
 branch: work/TASK-073
 touches_paths: ["src/app/app.ts","src/app/store.ts","src/data/month-end-storage.ts","src/data/portable-storage.ts","src/data/storage-repository.ts","src/domain/take-home-plan.ts","src/domain/take-home-calculator.ts","src/domain/take-home-current-context.ts","src/domain/take-home-linked-calculator.ts","src/domain/state.ts","src/domain/migration.ts","src/modules/take-home/*","docs/product/CALCULATIONS.md","tests/*","tools/test-portable-build.mjs","Personal-Finance-Planner.html","docs/ai/tasks/TASK-073.md"]
-verification: NOT_RUN
-runtime: NOT_RUN
+verification: PASS
+runtime: PASS
 ci: NOT_REQUESTED
-next_action: "候補のノートPC確認・独立レビュー後、開発PCの実機確認を運航と照合"
+next_action: "開発PCの統合後 Main 確認の記録を照合"
 ---
 
 # TASK-073｜手取りの社会保険モードの組合せを検証する
@@ -37,3 +37,12 @@ next_action: "候補のノートPC確認・独立レビュー後、開発PCの�
 - 新規流入と既存保存の読み取りを分離する。前者は書込前に拒否し、後者は該当プランだけ表示と算出を分離し、無関係な書込では原票のプランを維持する。合格条件は上記対照と同一候補の試験・独立レビュー。
 - ノートPCは TASK 専用作業木・一時領域・証拠先と隔離プロファイル。構造・保存・算出を担当試験で確認し、独立実装レビューは別の Astra／Medium が差分と試験済み SHA を照合する。開発PC側の追加実機証拠は運航が別の受け口担当から回収する。
 - 実装・合成試験・独立レビュー手配を許可。push は両機で同一の未push候補を確認し、必要な試験・レビューが合格した後。PR 作成・main 統合は対象外。
+
+## 記録の照合（2026-12-10）
+
+統合後に状態欄を実態へ合わせた追記。過去の記述はその時点の記録として残す。今回は試験・実機確認を実行していない。
+
+- 統合：[PR #83](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/83)。候補（PR head）`08d8bbd5bb0c5f58de8cdf4e6705fcb83b7d0c1b`、統合コミット `6df6eee750ff860f3212cae7d2d128b43a163dc6`。head と統合コミットのツリー：同一。
+- 独立実装レビュー：R2 合格・必須0件（PR #83 本文）。
+- 実機：開発PCの push済み取得で HTML ハッシュ一致と代表12項目が合格（PR #83 本文、運航報告）。統合後はノートPCの隔離 Edge で確認（担当セッションの返却報告）。
+- 未確認：ノートPCの通常 Main バッジ経由の起動、開発PCの統合後 Main 確認。

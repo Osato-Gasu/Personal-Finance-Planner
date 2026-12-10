@@ -3,7 +3,7 @@ schema: 1
 id: TASK-070
 title: "旧形式の入力検証と読込処理を安定させる"
 kind: fix
-status: IN_REVIEW
+status: MERGED
 mode: strict
 risk: high
 owner: Gemini 4 Neon (担当セッション方式)
@@ -12,7 +12,7 @@ touches_paths: ["src/domain/state.ts","src/domain/migration.ts","src/data/storag
 verification: PASS
 runtime: PASS
 ci: NOT_REQUESTED
-next_action: "独立レビュー（GPT-6.2 Astra/Medium・読み取り専用）の結果を照合する（push・PR・main統合は未実施）"
+next_action: "統合済み。両機確認の残りを照合"
 shared:
 ---
 
@@ -50,3 +50,12 @@ shared:
   - `npm run typecheck` / `npm run lint` / `npm run format:check` / `git diff --check`：PASS
   - `npm test`：PASS（37 files, 763 tests）
   - `npm run test:portable`（ノートPC Windows 標準 Edge 158.0.4370.45 隔離プロファイル）：PASS（`runtimeRequests=0`, `consoleErrors=0`, `pageErrors=0`）
+
+## 記録の照合（2026-12-10）
+
+統合後に状態欄を実態へ合わせた追記。過去の記述はその時点の記録として残す。今回は試験・実機確認を実行していない。
+
+- 統合：[PR #79](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/79)。候補（PR head）`4eaefe395196edf159f476368390b9a79cce963f`、統合コミット `fddc8a6df577f3aa7baa26179d417558b54ab4e0`。head と統合コミットのツリー：同一。
+- 独立実装レビュー：R2（GPT-6.2 Astra／Medium）合格・必須0件（PR #79 本文）。
+- 実機：ノートPCの隔離 Edge で統合前・統合後の test:portable 合格（PR #79 本文と担当セッションの返却報告）。
+- 未確認：ノートPC以外の各段階の確認、ノートPCの Main バッジ起動。
