@@ -1,8 +1,8 @@
 ---
 id: TASK-078
 title: "インポート確定前の既存保存の読取を副作用なしにする"
-status: IN_REVIEW
-next_action: "本人の main 統合 GO 待ち（起動バッジの両機確認は未実施）"
+status: MERGED
+next_action: "起動バッジの両機確認（push済み版は未実施のまま統合、Main版）を手配して記録する"
 branch: work/TASK-078
 base: a8f58b8ce2ec2febf9bcbaff3f1a9aa58d5608b5
 ---
@@ -54,3 +54,9 @@ base: a8f58b8ce2ec2febf9bcbaff3f1a9aa58d5608b5
 - #97 統合後の main `24f618c2753f0770b45c469618b2678af37b821d` を取り込み、単一HTMLを正規ビルドで再生成した候補：`c96370548785a286d9ee11ea26d59ef9058d5c62`。同一 SHA で typecheck・lint・format:check・全件試験（40ファイル・865件合格）・verify:launcher・diff --check が合格。
 - 独立実装レビューは再利用：新しい main に対する src・tests の差分がレビュー合格候補 `6e119112cb59c30edb0aafc410db4478f11b795a` と同一で、取り込んだ変更（手取り計算）は本 TASK の対象と重ならない。
 - 起動バッジの両機確認と Windows file:// 実機確認は未実施。未実施を明示した返却を受けた本人の統合GOにより統合する。
+
+## 統合・統合後確認（2026-12-11）
+
+- 本人の統合GOにより [PR #98](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/98) を先頭 `a74d6c7f5180ce1e8d6ce11d9a616175091be2da` に固定して統合した。統合コミット `6a7e36161a9233a71bc481dd7874e7358eee5c18`。
+- #97・#98・#99 統合後の main `b5b7d305bba2f96e678c4bbe585dd1ff1d62033c`（ノートPC、合成データ）：typecheck・lint・format:check・全件試験（40ファイル・868件合格）・verify:launcher・test:portable（Edge の file://・HTTP、隔離プロファイル）が合格。単一HTML SHA-256 `df6d8db363b0bc4e50d21f86ebe5443a4dc3b392f9f1e94754c3e51917fa0f95`。CI は起動していない。
+- 未確認：起動バッジの自宅PC／ノートPCの段階別確認（Main 配置の更新と通常入口からの起動を含む）、開発PCでの確認。
