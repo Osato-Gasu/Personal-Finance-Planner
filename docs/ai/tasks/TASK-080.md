@@ -4,7 +4,9 @@ title: "ポータブル試験の Edge 残存判定で PID 再利用を区別す�
 status: IN_PROGRESS
 branch: work/TASK-080
 base: 661039bb102f3ddb1dc181169a23cd10b8acccec
-next_action: "対象回帰・Windows ゲストのポータブル試験・独立レビューを確認する"
+verification: PASS
+ci: NOT_REQUESTED
+next_action: "作業枝の PR を提示し、Main 統合は本人の GO を待つ"
 ---
 
 # TASK-080｜ポータブル試験の Edge 残存判定で PID 再利用を区別する
@@ -23,3 +25,11 @@ next_action: "対象回帰・Windows ゲストのポータブル試験・独立�
 
 - 合成の棚卸しで、再利用された親 PID が親より古い別系統とその子孫を巻き込まず、終了後の残存を誤って数えないこと。作成時刻が同じ子、新しい子と孫、親が終了した後も実際に生存する子は見落とさないこと。必要な時刻が不明な場合は未確認にする。修正前の PID のみの判定で再現する負例を残す。
 - Project の `merge_check` と、Windows ゲストの隔離 Edge・合成データで `npm run test:portable` を実行する。候補 SHA、配布 HTML の同一性、試験の結果を記録し、独立レビューに渡す。レビューは実装・進行・試験に関与しない Codex CLI（GPT-6.2 Astra／Medium、読み取り専用、`--ephemeral`）。
+
+## 確認結果と次の手（2026-12-11）
+
+- 初回候補 `3ad8931ca3a0ad228bab9f0c5b1f904cc8fce3ae`｜担当セッション｜自己検証・独立レビュー合格｜修正枠未消費。Main 統合は本人の別途 GO が必要。
+- PID のみを使う対照では、古い子と孫が残存対象に追加される負例が意図どおり失敗した。修正後は新規6件を含む全41ファイル・874件が合格。typecheck・lint・format:check・verify:launcher・`git diff --check` は終了0。
+- Windows ゲストの隔離 Edge 158.0.4370.61（Node.js 24.20.0）で同じ候補の `npm run test:portable` が終了0。対象の Edge 終了判定2件は残存0、強制終了なし。取得した候補アーカイブの SHA-256 は `f4872228ae0a8d1d533a029212d3068dd4534a182d915c29692e507a290ac4ea`。配布 HTML は試験前後とも SHA-256 `df6d8db363b0bc4e50d21f86ebe5443a4dc3b392f9f1e94754c3e51917fa0f95` で基準と一致。
+- 指定の独立レビューは合格（必須・任意指摘とも0件）。正式試験・レビュー前の最新読取は着手時と同じ共通 SHA の `AGENTS.md` と `RULES.md`。ゲスト全量原票はゲスト内に保持。試験完了後のアカウントロックにより全量は再取得せず、終了0と対象結果は実行時の出力で確認し、レビューに渡した。試験・レビューは終了、VM は停止済み。
+- CI は起動していない。製品コード・配布物・既存の試験期待値は変更していない。この追記は確認記録のみで、試験・レビューの対象 SHA は上記候補のまま。本人の GO が出るまで Main を変更しない。再開時は現行規定と PR 先頭を照合する。
