@@ -1,7 +1,8 @@
 ---
 id: TASK-077
 title: "賞与月の雇用保険料を支給ごとに丸める"
-status: IN_PROGRESS
+status: IN_REVIEW
+next_action: "本人の main 統合 GO 待ち（起動バッジの両機確認は未実施）"
 branch: work/TASK-077
 base: a8f58b8ce2ec2febf9bcbaff3f1a9aa58d5608b5
 ---
@@ -37,3 +38,12 @@ base: a8f58b8ce2ec2febf9bcbaff3f1a9aa58d5608b5
 ## 確認方法の記録（実装中に判明）
 
 - `kyokai-auto` の手取り計算は、TASK-071 以降「同じ月に対象賞与が複数」「標準賞与額の対象外とした賞与行がある」入力を自動計算せず `incomplete` にする。このため、同月複数賞与の各支給別丸めは公開の手取り計算からは到達できない。この拒否は変えず、丸めを純関数 `employmentInsuranceForPaymentsYen` に切り出して手取り計算試験から直接確認し、拒否の維持も同じ試験で確認する。月給＋賞与1件と雇用保険対象外賞与の非加算は公開の手取り計算で確認する。
+
+## 確認結果（2026-12-11、統合前）
+
+- 試験済み候補：`f91ec7c20c0ec67b3fdaf3de1d152ddaa375c733`。同一 SHA で typecheck・lint・format:check・全件試験（40ファイル・858件合格）・verify:launcher・diff --check が合格。CI は起動していない。
+- 追加した試験は修正前のソースで失敗することを確認した。
+- 独立実装レビュー：合格（必須0・任意0）。
+- 未確認：起動バッジの自宅PC／ノートPCの段階別確認（開発版を含め未実施。DEV-05 の開発版確認より前に、依頼の指示で push・PR 作成を行った）、Windows の file:// 実機確認、portable 試験。
+- main 統合は未実施。同日の TASK-077・078・079 はいずれも単一HTMLを再生成しているため、後から統合する側は最新 main の取り込みと正規ビルド、影響範囲の再確認が要る。
+- このコミットは記録だけの追記で、判定対象は上記の候補。
