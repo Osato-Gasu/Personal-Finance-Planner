@@ -47,3 +47,12 @@ ci: NOT_REQUESTED
 - 統合後のノートPC：統合版を専用の初期プロファイルに向けて Main バッジから一時起動し設定画面に到達（終了 0）。確認後、Main バッジは旧 Main 配置の入口に戻したため、普段の入口は統合版を開かない。既存 Main 配置は変更していない。[記録](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/105#issuecomment-7627901778)。
 - 統合後の開発PC：main 取得は終了 0、SHA は統合 SHA と一致。既存 Main バッジは専用プロファイル指定も引数転送もなく、通常保存先から分離できないため起動していない。統合版の配置・起動画面・保存先・代表操作は未実施。既存 Main HTML は旧版である。[実施不可の記録](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/105#issuecomment-7628125970)。
 - 未解消：両PCで普段の Main 入口から統合版を開く確認は未完了。上記最新版の両PC確認とノートPCの隔離起動は代替証拠であり、統合後の両PC Main 確認そのものではない。ノートPCの開発版バッジも稼働先未特定で未整備。実データの保存先には触れていない。
+
+## ノートPCの普段の Main 入口（2026-12-12）
+
+- 本人の継続指示により、バッジ自体は起動せず、指し先の静的照合とその HTML の隔離起動を組み合わせて判定した。ノートPCの普段の入口の `起動_Main.bat` は同じフォルダーの `Personal-Finance-Planner.html` を開く。変更前の SHA-256 は `df6d8db363b0bc4e50d21f86ebe5443a4dc3b392f9f1e94754c3e51917fa0f95`。
+- 照合時の Project Main は `88710b4bc5a4014697c2c58b5e57e47092a7990d`。その配布 HTML の SHA-256 は `c96a926cb3e7d08f0fc3990dd1bb1d3469273b2e546383a1b4708b8a8de035ee` で、TASK-082 に記録された統合版と一致し、TASK-081 統合 SHA を祖先に含む。一方、最新版バッジの配置は TASK-081 当時の `f7187c19861b5068607d7ede7964a1696a2feb3195eb0f6c36452af4c4a1ddc0` で、現在の Main より古かった。
+- 入口の旧 HTML を同じフォルダーに `Personal-Finance-Planner.before-TASK081-20261212-061317.html.bak` として退避し、ハッシュ一致を確認後、上記統合済み成果物へ更新した。更新後の入口 HTML は Main と同じ `c96a926cb3e7d08f0fc3990dd1bb1d3469273b2e546383a1b4708b8a8de035ee`。
+- 更新後の入口 HTML 自体を専用の新規 Edge プロファイルで直接開き、空の保存領域、画面タイトル、合成切替記録の検証・切替と設定画面への移動を確認。外部要求・画面エラーなし、確認プロセス終了 0。実データ未使用。指定された代替判定ではノートPCの入口を確認済みとするが、普段のバッジを実際に起動した結果ではない。
+- 開発PC（DESKTOP-R3V088N）は T3 到達不能（HTTP 530）との依頼情報により今回対象外で、普段の入口は未確認。両PCの確認は引き続き未完了。
+- 共通規定の適用版は `680aecf4f7b44ae388c965a20ec634f92e4d4322`、今回の最新読取版は `6adc0e5e1c49d0418e3a06f7a35a48c8c41ce98a`（各 `AGENTS.md`・`RULES.md`）。
