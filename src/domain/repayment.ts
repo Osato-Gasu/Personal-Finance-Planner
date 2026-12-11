@@ -214,7 +214,9 @@ export function simulateRepayment(plan: RepaymentPlan) {
         ([a], [b]) => a - b,
       )) {
         regularPlanned += regular;
-        extraPlanned += extra;
+        // An extra payment dated after the payoff day is not part of the plan.
+        if (loan.payoff === null || loan.payoff === labelOf(day))
+          extraPlanned += extra;
         if (loan.payoff === null) {
           loan.interest += loan.principal * loan.rate * BigInt(day - loan.last);
           loan.last = day;

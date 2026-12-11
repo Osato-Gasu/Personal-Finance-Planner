@@ -348,3 +348,69 @@ describe("TASK-051 月別の積立・返済", () => {
     ]).toEqual([["2025-12", 15_000]]);
   });
 });
+
+describe("TASK-079 完済後の追加返済", () => {
+  function plan(extras: RepaymentPlan["extras"]): RepaymentPlan {
+    const base = fixture();
+    const loan = present(base.loans[0]);
+    return {
+      ...base,
+      defaults: { ...base.defaults, extraBudget: 0 },
+      bonuses: [],
+      loans: [
+        { ...loan, principal: 100_000 },
+        { ...loan, name: "合成ローン2" },
+      ],
+      extras,
+    };
+  }
+  const observed = (value: ReturnType<typeof simulateRepayment>) =>
+    value.months
+      .slice(0, 3)
+      .map((row) => [
+        row.cash,
+        row.paid,
+        row.regularPaid,
+        row.extraPaid,
+        row.regularShortfall,
+        row.extraShortfall,
+      ]);
+
+  it("同月と翌月の完済後の追加返済を計画額・不足額に入れない", () => {
+    const payoff = { date: "2026-03-09", amount: 60_000, loan: 0 };
+    const control = simulateRepayment(plan([payoff]));
+    expect(present(control.byLoan[0]).payoff).toBe("2026-03-09");
+    expect(present(control.months[0]).extraShortfall).toBe(60_000n);
+    const result = simulateRepayment(
+      plan([
+        payoff,
+        { date: "2026-03-20", amount: 30_000, loan: 0 },
+        { date: "2026-04-10", amount: 30_000, loan: 0 },
+      ]),
+    );
+    expect(observed(result)).toEqual(observed(control));
+  });
+
+  it("未完済の別借入の追加返済は計画に残る", () => {
+    const result = simulateRepayment(
+      plan([
+        { date: "2026-03-09", amount: 60_000, loan: 0 },
+        { date: "2026-04-10", amount: 30_000, loan: 0 },
+        { date: "2026-04-10", amount: 10_000, loan: 1 },
+      ]),
+    );
+    expect(present(result.months[1]).extraShortfall).toBe(10_000n);
+  });
+
+  it("定例返済で完済した同日の追加返済は計画に残る", () => {
+    const result = simulateRepayment({
+      ...plan([{ date: "2026-03-01", amount: 5_000, loan: 0 }]),
+      loans: [{ ...present(fixture().loans[0]), principal: 40_000 }],
+    });
+    expect(present(result.byLoan[0]).payoff).toBe("2026-03-01");
+    expect(present(result.months[0])).toMatchObject({
+      extraPaid: 0n,
+      extraShortfall: 5_000n,
+    });
+  });
+});
