@@ -90,6 +90,25 @@ function payrollRounded(
   return Number(remainder * 2n <= divisor ? quotient : quotient + 1n);
 }
 
+// Each payment (salary, each bonus) is rounded to yen on its own and the yen
+// amounts are summed; payments are never combined before rounding.
+export function employmentInsuranceForPaymentsYen(
+  paymentsYen: readonly number[],
+  numerator: number,
+  denominator: number,
+): number {
+  return add(
+    paymentsYen.map((payment) =>
+      payrollRounded(
+        checked(payment, "employment wage"),
+        numerator,
+        denominator,
+      ),
+    ),
+    "employment insurance",
+  );
+}
+
 function ruleOn<T>(
   rules: readonly RuleRecord<T>[],
   date: string,
@@ -494,19 +513,28 @@ function automaticSocial(plan: CalculatedTakeHomePlan): SocialResult | string {
     }
     const date = `2026-${String(month).padStart(2, "0")}-15`;
     const rule = ruleOn(employmentInsuranceRules2026, date);
-    const bonuses = plan.compensation.bonuses
-      .filter(
-        (bonus) =>
-          bonus.employmentInsuranceEligible &&
-          Number(bonus.paymentDate.slice(5, 7)) === month,
-      )
-      .reduce((total, bonus) => total + bonus.grossYen, 0);
-    employment += payrollRounded(
-      add([monthlyWage, bonuses], "employment wage"),
-      rule.value.workerNumeratorByCategory[
-        plan.employment.employmentInsuranceCategory
+    const payments = [
+      monthlyWage,
+      ...plan.compensation.bonuses
+        .filter(
+          (bonus) =>
+            bonus.employmentInsuranceEligible &&
+            Number(bonus.paymentDate.slice(5, 7)) === month,
+        )
+        .map((bonus) => bonus.grossYen),
+    ];
+    employment = add(
+      [
+        employment,
+        employmentInsuranceForPaymentsYen(
+          payments,
+          rule.value.workerNumeratorByCategory[
+            plan.employment.employmentInsuranceCategory
+          ],
+          rule.value.denominator,
+        ),
       ],
-      rule.value.denominator,
+      "employment insurance",
     );
     selected.set(rule.metadata.id, rule);
   }
