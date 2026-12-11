@@ -599,34 +599,42 @@ describe("TASK-078 取込確定前の既存保存の確認は副作用なし", (
     expect([...values]).toEqual([[SCHEMA_VERSION_9_STORAGE_KEY, bytes]]);
   });
 
-  it("keeps a pending repair write across a rejected import", () => {
-    let durable = JSON.stringify(
-      withUnrepairedPlan(withMonthEnd(createFixtureState())),
-    );
-    let staging: string | undefined;
-    const repository = new StorageRepository(
-      {
-        getItem: (key) => (key === STORAGE_KEY ? (staging ?? durable) : null),
-        setItem: (_key, value) => {
-          staging = value;
+  // Only a committed earlier write tells a kept pending state from a lost one:
+  // after an abort the original observation is correct either way.
+  it.each(["commits", "aborts"])(
+    "keeps a pending repair write across a rejected import when it %s",
+    (outcome) => {
+      let durable = JSON.stringify(
+        withUnrepairedPlan(withMonthEnd(createFixtureState())),
+      );
+      let staging: string | undefined;
+      const repository = new StorageRepository(
+        {
+          getItem: (key) => (key === STORAGE_KEY ? (staging ?? durable) : null),
+          setItem: (_key, value) => {
+            staging = value;
+          },
+          removeItem: () => {
+            throw new Error("unexpected removal");
+          },
         },
-        removeItem: () => {
-          throw new Error("unexpected removal");
-        },
-      },
-      undefined,
-      false,
-    );
-    const loaded = repository.load() as AppState;
-    repository.save({ ...loaded, activeRoute: "budget" });
-    const incoming = repository.prepareImport(
-      JSON.stringify(createFixtureState()),
-    );
-    expect(() => repository.commitImport(incoming)).toThrow(REFUSED);
-    // The staged transaction aborts; the original bytes remain the baseline.
-    staging = undefined;
-    repository.save({ ...loaded, activeRoute: "settings" });
-    durable = staging as unknown as string;
-    expect((JSON.parse(durable) as AppState).activeRoute).toBe("settings");
-  });
+        undefined,
+        false,
+      );
+      const loaded = repository.load() as AppState;
+      repository.save({ ...loaded, activeRoute: "budget" });
+      const before = { durable, staging };
+      const incoming = repository.prepareImport(
+        JSON.stringify(createFixtureState()),
+      );
+      expect(() => repository.commitImport(incoming)).toThrow(REFUSED);
+      expect({ durable, staging }).toEqual(before);
+      if (outcome === "commits") durable = staging as unknown as string;
+      staging = undefined;
+      repository.save({ ...loaded, activeRoute: "settings" });
+      expect(
+        (JSON.parse(staging as unknown as string) as AppState).activeRoute,
+      ).toBe("settings");
+    },
+  );
 });
