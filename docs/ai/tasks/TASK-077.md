@@ -2,7 +2,7 @@
 id: TASK-077
 title: "賞与月の雇用保険料を支給ごとに丸める"
 status: MERGED
-next_action: "起動バッジの両機確認（push済み版は未実施のまま統合、Main版）を手配して記録する"
+next_action: "開発PCの統合後 Main 版確認（別手配）を実施して記録する"
 branch: work/TASK-077
 base: a8f58b8ce2ec2febf9bcbaff3f1a9aa58d5608b5
 ---
@@ -53,3 +53,11 @@ base: a8f58b8ce2ec2febf9bcbaff3f1a9aa58d5608b5
 - 本人の統合GOにより [PR #97](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/97) を先頭 `a05679982c59024e1a8053059c7b8a555d3d3265` に固定して統合した。統合コミット `24f618c2753f0770b45c469618b2678af37b821d`。
 - #97・#98・#99 統合後の main `b5b7d305bba2f96e678c4bbe585dd1ff1d62033c`（ノートPC、合成データ）：typecheck・lint・format:check・全件試験（40ファイル・868件合格）・verify:launcher・test:portable（Edge の file://・HTTP、隔離プロファイル）が合格。単一HTML SHA-256 `df6d8db363b0bc4e50d21f86ebe5443a4dc3b392f9f1e94754c3e51917fa0f95`。CI は起動していない。
 - 未確認：起動バッジの自宅PC／ノートPCの段階別確認（Main 配置の更新と通常入口からの起動を含む）、開発PCでの確認。
+
+## 記録 PR の統合とノートPCの Main 版確認（2026-12-11）
+
+- 記録 [PR #100](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/100) を main へ統合した（`75ca7dfe5bd74fc333622e676378e56419c51941`。製品ファイルの変更なし）。
+- ノートPC（PCN-HN2402）の Main 配置（`run/Personal-Finance-Planner/Main-preview-bbfe9b02`、フォルダー名は変えない）を、統合後の main の単一HTMLへ更新した。更新前 SHA-256 `d119849162ac904c64e22b1292ed7fe8df56123e756df445e2bd330d8da5243f`、更新後 `df6d8db363b0bc4e50d21f86ebe5443a4dc3b392f9f1e94754c3e51917fa0f95`（main の同ファイルと一致）。`起動_Main.bat` は不変。旧版は証拠領域に退避した。
+- 起動バッジ `起動_Main.bat` を実行し、Edge のアドレス欄がこの配置の HTML を指すことを照合した。起動前から同名のウィンドウがあったため、通常プロファイルの画面内容は読まず、操作も保存もしていない。
+- 同じ配置ファイルを使い捨ての隔離 Edge プロファイル（合成データ）で開き、起動・主要画面・ファイル別保存先の案内と portable 保存領域・代表操作を確認して合格（ページエラー・コンソールエラー・外部通信 0、確認前後で配置 HTML のハッシュ不変）。本 TASK の代表操作：JSON 復元後の手取り画面で雇用保険料が 12,803円（合算丸めなら 12,804円）。
+- 未確認：開発PC（DESKTOP-R3V088N）の Main 版確認は別手配で未実施。自宅PCは開発に使わない方針のため対象外（本人指示、2026-12-11）。通常プロファイルでの表示内容と代表操作、push 済み版の両機確認は実施していない。
