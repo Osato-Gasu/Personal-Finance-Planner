@@ -1,12 +1,12 @@
 ---
 id: TASK-080
 title: "ポータブル試験の Edge 残存判定で PID 再利用を区別する"
-status: IN_PROGRESS
+status: DONE
 branch: work/TASK-080
 base: 661039bb102f3ddb1dc181169a23cd10b8acccec
 verification: PASS
 ci: NOT_REQUESTED
-next_action: "作業枝の PR を提示し、Main 統合は本人の GO を待つ"
+next_action: "なし"
 ---
 
 # TASK-080｜ポータブル試験の Edge 残存判定で PID 再利用を区別する
@@ -33,3 +33,10 @@ next_action: "作業枝の PR を提示し、Main 統合は本人の GO を待�
 - Windows ゲストの隔離 Edge 158.0.4370.61（Node.js 24.20.0）で同じ候補の `npm run test:portable` が終了0。対象の Edge 終了判定2件は残存0、強制終了なし。取得した候補アーカイブの SHA-256 は `f4872228ae0a8d1d533a029212d3068dd4534a182d915c29692e507a290ac4ea`。配布 HTML は試験前後とも SHA-256 `df6d8db363b0bc4e50d21f86ebe5443a4dc3b392f9f1e94754c3e51917fa0f95` で基準と一致。
 - 指定の独立レビューは合格（必須・任意指摘とも0件）。正式試験・レビュー前の最新読取は着手時と同じ共通 SHA の `AGENTS.md` と `RULES.md`。ゲスト全量原票はゲスト内に保持。試験完了後のアカウントロックにより全量は再取得せず、終了0と対象結果は実行時の出力で確認し、レビューに渡した。試験・レビューは終了、VM は停止済み。
 - CI は起動していない。製品コード・配布物・既存の試験期待値は変更していない。この追記は確認記録のみで、試験・レビューの対象 SHA は上記候補のまま。本人の GO が出るまで Main を変更しない。再開時は現行規定と PR 先頭を照合する。
+
+## Main 統合と完了（2026-12-11）
+
+- 本人の GO を受領。着手時の適用版は維持し、再開・統合前・統合後試験前に共通 Main `680aecf4f7b44ae388c965a20ec634f92e4d4322` の `AGENTS.md` と `RULES.md` を再照合した。統合直前の Project Main は基準 `661039bb102f3ddb1dc181169a23cd10b8acccec` のまま。
+- [PR #103](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/103) を先頭 `983fed56faf90c81a54cabebd3453d1eb2c20960` に固定して統合した。統合コミットは `c180dc62cd5ce4a62f735c899b0cf1ef47ccdd9d`。統合ツリーは PR 先頭と同一で、試験・レビュー済み候補との違いは本 TASK の確認記録のみ。
+- 統合コミットを取得して typecheck・lint・format:check・全件試験（41ファイル・874件）・verify:launcher・`git diff --check` を再実行し、すべて終了0。配布 HTML の SHA-256 は `df6d8db363b0bc4e50d21f86ebe5443a4dc3b392f9f1e94754c3e51917fa0f95` で統合前と一致。
+- 試験ハーネス・試験入力・配布 HTML に差分がないため、Windows ゲストのポータブル試験と独立レビューは統合前の合格証拠を再利用した。統合後のゲスト再試験は未実施。起動バッジ確認は本人判断により対象外。CI・配布・本番操作は行っていない。
