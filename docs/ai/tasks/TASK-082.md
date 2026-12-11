@@ -1,9 +1,19 @@
 ---
+schema: 1
 id: TASK-082
 title: "月末実績の確定履歴を閲覧しても入力中の下書きを失わない"
-status: BLOCKED
+kind: fix
+status: REVIEW
+mode: strict
+risk: high
+owner:
 branch: work/TASK-082
-base: ab5d60a0f90ffcc49bf8803fb22433b88b8526bd
+touches_paths: ["src/modules/month-end/month-end-view.ts","tools/test-portable-build.mjs","Personal-Finance-Planner.html","docs/ai/tasks/TASK-082.md"]
+verification: PASS
+runtime: PASS
+ci: PENDING_REMOTE_CI
+next_action: "作業枝への push と CI"
+shared:
 ---
 
 # TASK-082｜月末実績の確定履歴を閲覧しても入力中の下書きを失わない
@@ -51,3 +61,11 @@ base: ab5d60a0f90ffcc49bf8803fb22433b88b8526bd
 
 - 共通 DEV-05 の開発版バッジ確認では、push 前に同じ候補の代表操作を自宅PC・ノートPCの両方で確認する。ノートPCの登録済み起動配置と接続中の T3 環境を照合した結果、自宅PCで合成データへ分離した承認済みのバッジ起動経路と実機結果を確認できなかった。ノートPCの TASK-082 開発版バッジも未確認。ゲストの隔離 Edge 試験は完了した。
 - 製品候補と原票をローカル `work/TASK-082` に保全した。GitHub Main の照合結果は `ab5d60a0f90ffcc49bf8803fb22433b88b8526bd`。push・PR 作成・Main 統合・DONE 記録は保留。再開地点は同候補の両PCの開発版バッジ確認。
+
+## 起動確認経路の決定と再開（2026-12-12）
+
+- 判断委任（2026-12-12）による本 TASK の経路決定。2026-12-10 の確認・試験の VM 既定と、[ダッシュボード TASK-093](https://github.com/Osato-Gasu/AI-Development-Dashboard/blob/main/docs/ai/tasks/TASK-093.md) の専用 Windows VM とノートPCでの統合後確認を根拠とする。自宅PCは遊び専用で平日昼間は原則停止しており、未push候補を他PC側で確認できないため、開発版の確認先は Windows ゲストとノートPCとする。ゲスト側は同一候補の隔離 Edge 試験と書込み観測を採用する。ノートPCは専用開発版バッジから起動し、版・合成保存領域・履歴往復を照合する。
+- 作業枝への push・PR 作成、CI・Main 統合、統合後の Windows ゲストとノートPCの合成データによる Main版バッジ確認、DONE 記録 PR の統合まで続行する。開発PCの Main版バッジ確認は運航側が統合後に別途手配する。本人の通常保存領域と配備は対象外。
+- 固定の適用版 `524a416efdea6f34da8a3f7facc9dee7134c03f1` を維持。再開時の最新読取版 `6adc0e5e1c49d0418e3a06f7a35a48c8c41ce98a` の `AGENTS.md`・`RULES.md` と、Project Main `ab5d60a0f90ffcc49bf8803fb22433b88b8526bd` の入口・PROJECT・BACKLOG を照合した。最新版の回帰巡回の変更は既に固定された試験・レビューを変更しない。
+- ノートPCの専用開発版バッジは製品候補 `6d77e67e931063ed572b102908d3a691ff95bc06` のHTML（SHA-256 `c96a926cb3e7d08f0fc3990dd1bb1d3469273b2e546383a1b4708b8a8de035ee`）を Edge 158.0.4370.61 で起動した。バッジの起動プロセス、読み込まれた `file://` の場所、専用の新規プロファイル、台帳未作成からの合成入力を照合。履歴往復、明示保存・訂正確定、古い編集の拒否はすべて合格。バッジと確認コマンドは終了0。
+- `tools/validate-ai-governance.ps1` の事前診断で TASK-082 の前付けを既存の検査形式に合わせた。修正後は Main と候補の診断が同じ98件（両方とも終了1）。いずれも既存 TASK の前付けに関する診断で、本候補による新規診断は0件。正式CIの結果は実行後に記録する。
