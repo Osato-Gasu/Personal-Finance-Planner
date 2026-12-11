@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   basicDeductionYen2026,
   calculateTakeHome,
+  employmentInsuranceForPaymentsYen,
   nationalIncomeTaxYen2026,
   salaryIncomeYen2026,
   socialInsuranceEligibilityMonths2026,
@@ -807,5 +808,81 @@ describe("2026 fixed rule package", () => {
       annualTakeHomeYen: 3_852_000,
       averageMonthlyTakeHomeYen: 321_000,
     });
+  });
+});
+
+describe("TASK-077 雇用保険料は支給ごとに丸める", () => {
+  const bonus = (
+    id: string,
+    paymentDate: string,
+    grossYen: number,
+    employmentInsuranceEligible: boolean,
+  ) => ({
+    id,
+    paymentDate,
+    grossYen,
+    socialInsuranceEligible: true,
+    employmentInsuranceEligible,
+    paymentDetails: "entered" as const,
+  });
+  const calculate = (bonuses: ReturnType<typeof bonus>[]) => {
+    const plan = manualPlan(2_400_000);
+    plan.socialInsurance.mode = "kyokai-auto";
+    plan.socialInsurance.standardRemunerationMode =
+      "estimate-from-remuneration";
+    plan.socialInsurance.employerPrefecture = "JP-13";
+    plan.socialInsurance.monthlyRemunerationYen = 200_000;
+    plan.compensation.monthlyEmploymentInsuranceWagesYen = Array.from(
+      { length: 12 },
+      () => 200_100,
+    );
+    plan.compensation.bonuses = bonuses;
+    plan.bonusInsuranceConfirmation = {
+      treatment: "ordinary",
+      scope: bonusInsuranceInput(plan, member).scope,
+    };
+    return calculateTakeHome(plan, member);
+  };
+  const employmentFor = (bonuses: ReturnType<typeof bonus>[]) => {
+    const result = calculate(bonuses);
+    expect(result.status).toBe("complete");
+    return result.employmentInsuranceYen ?? Number.NaN;
+  };
+
+  it("rounds the salary and an eligible bonus of the same month separately", () => {
+    // April: 200,100 -> 1,000 and 100,100 -> 500 (combined rounding gave 1,501).
+    expect(
+      employmentFor([bonus("april", "2026-04-30", 100_100, true)]) -
+        employmentFor([]),
+    ).toBe(500);
+  });
+
+  it("does not add a bonus outside employment insurance", () => {
+    expect(
+      employmentFor([
+        bonus("eligible", "2026-04-30", 100_100, true),
+        bonus("ineligible", "2026-05-29", 500_000, false),
+      ]) - employmentFor([]),
+    ).toBe(500);
+  });
+
+  it("rounds several payments of one month one by one", () => {
+    // Combined rounding would give 2,502.
+    expect(
+      employmentInsuranceForPaymentsYen(
+        [200_100, 100_100, 100_100, 100_100],
+        5,
+        1_000,
+      ),
+    ).toBe(2_500);
+  });
+
+  it("keeps refusing automatic calculation for two bonuses in one month", () => {
+    expect(
+      calculate([
+        bonus("first", "2026-04-10", 100_100, true),
+        bonus("second", "2026-04-20", 100_100, true),
+      ]),
+    ).toMatchObject({ status: "incomplete", employmentInsuranceYen: null });
   });
 });
