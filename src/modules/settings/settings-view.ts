@@ -70,6 +70,8 @@ export function createSettingsRenderer(
   options: Options,
 ): (main: HTMLElement) => void {
   let prepared: PreparedImport | null = null;
+  let selection = 0;
+  let reading = false;
   let status = "";
   let isError = false;
 
@@ -324,20 +326,27 @@ export function createSettingsRenderer(
     file.name = "backup-import";
     file.accept = "application/json,.json";
     file.addEventListener("change", () => {
+      const selected = file.files?.[0];
+      const current = ++selection;
+      prepared = null;
+      reading = selected !== undefined;
+      report(reading ? "復元ファイルを読み込んでいます。" : "");
+      if (!selected) return;
       void (async () => {
-        const selected = file.files?.[0];
-        if (!selected) return;
         try {
           if (selected.size > MAX_IMPORT_BYTES)
             throw new Error("import exceeds size limit");
-          prepared = options.repository.prepareImport(
-            new Uint8Array(await selected.arrayBuffer()),
-          );
+          const bytes = await selected.arrayBuffer();
+          if (current !== selection) return;
+          prepared = options.repository.prepareImport(new Uint8Array(bytes));
+          reading = false;
           report(
             `復元候補を検証しました。schema ${String(prepared.preview.schemaVersion)}、人物 ${String(prepared.preview.members.length)}件。確認後に復元してください。`,
           );
         } catch (error) {
+          if (current !== selection) return;
           prepared = null;
+          reading = false;
           report(
             error instanceof Error ? error.message : "JSONを検証できません。",
             true,
@@ -346,14 +355,24 @@ export function createSettingsRenderer(
       })();
     });
     backup.append(importHeading, file);
-    if (prepared) {
+    const current = selection;
+    const cancel = node(options.document, "button", "復元をキャンセル");
+    cancel.addEventListener("click", () => {
+      if (current !== selection || (!reading && !prepared)) return;
+      selection++;
+      prepared = null;
+      reading = false;
+      report("復元をキャンセルしました。");
+    });
+    const candidate = prepared;
+    if (candidate) {
       const preview = node(options.document, "div");
       preview.className = "import-preview";
       preview.append(
         node(
           options.document,
           "p",
-          `確認: schema ${String(prepared.preview.schemaVersion)} / ${prepared.preview.members.map((member) => member.displayName).join("、")} / 月末実績 ${String(prepared.preview.monthEnds?.length ?? 0)}か月`,
+          `確認: schema ${String(candidate.preview.schemaVersion)} / ${candidate.preview.members.map((member) => member.displayName).join("、")} / 月末実績 ${String(candidate.preview.monthEnds?.length ?? 0)}か月`,
         ),
         node(
           options.document,
@@ -363,10 +382,9 @@ export function createSettingsRenderer(
       );
       const confirm = node(options.document, "button", "確認して復元");
       confirm.addEventListener("click", () => {
+        if (prepared !== candidate) return;
         void (async () => {
           try {
-            if (!prepared) return;
-            const candidate = prepared;
             confirm.disabled = cancel.disabled = file.disabled = true;
             await options.store.write(() => {
               if (prepared !== candidate)
@@ -379,9 +397,11 @@ export function createSettingsRenderer(
                 candidate,
               );
             });
+            if (prepared !== candidate) return;
             prepared = null;
             report("バックアップを復元しました。");
           } catch (error) {
+            if (prepared !== candidate) return;
             report(
               error instanceof Error
                 ? error.message
@@ -391,13 +411,10 @@ export function createSettingsRenderer(
           }
         })();
       });
-      const cancel = node(options.document, "button", "復元をキャンセル");
-      cancel.addEventListener("click", () => {
-        prepared = null;
-        report("復元をキャンセルしました。");
-      });
       preview.append(confirm, cancel);
       backup.append(preview);
+    } else if (reading) {
+      backup.append(cancel);
     }
     main.append(backup);
   };
