@@ -1,7 +1,7 @@
 ---
 id: TASK-082
 title: "月末実績の確定履歴を閲覧しても入力中の下書きを失わない"
-status: ACTIVE
+status: BLOCKED
 branch: work/TASK-082
 base: ab5d60a0f90ffcc49bf8803fb22433b88b8526bd
 ---
@@ -36,3 +36,18 @@ base: ab5d60a0f90ffcc49bf8803fb22433b88b8526bd
 - 担当セッション方式。適用版・着手時の最新読取版は ai-dev-workflow `524a416efdea6f34da8a3f7facc9dee7134c03f1` の `AGENTS.md`・`RULES.md`。Project Main と起票コミットの親が一致することを照合し、起票コミット `9954ee07a7a52494a47aed120ddc0e537c13b151` を `work/TASK-082` の開始点とした。
 - ローカル Codex（GPT-6.2 Sol／High）が、ノートPCの登録作業ルート配下の専用 checkout・tmp・evidence で実装と自動試験を担当する。Windows ゲストの隔離 Edge では合成入力と永続化後の状態を照合する。独立実装レビューでは、試験済み SHA の保存境界・下書き保全を Codex CLI の GPT-6.2 Astra／Medium（読み取り専用、`--ephemeral`）が確認する。
 - 本人決定（2026-12-12）の依頼に基づき、実装・自己検証、隔離 VM の試験、独立レビューの起動を行う。必須判定が揃えば、作業枝への push・PR 作成、Main 統合・統合後確認・DONE 記録 PR の統合まで行う。実データ、配備、公開は対象外。
+
+## 候補と検証（2026-12-12）
+
+- 初回候補 `6d77e67e931063ed572b102908d3a691ff95bc06`（tree `5cfc29e530e5e51dd431aabdf023a2733c9f1349`）｜担当セッション｜製品試験・隔離 VM・独立再レビュー合格｜製品修正枠の消費なし。
+- 履歴選択は同じ月の閲覧詳細だけを更新する。対象の編集中の値と編集開始時の世代・最新有効版を保持する。試験では履歴の往復、明示保存、旧版閲覧中の訂正確定、既存の古い編集の拒否と確定履歴の保全を確認した。
+- 候補の `npm test -- tests/month-end.test.ts tests/month-end-http-load.test.ts tests/portable-storage.test.ts` は23件、`npm test` は42ファイル881件。両方と `npm run typecheck`、`npm run lint`、`npm run format:check`、`npm run verify:launcher`、`git diff --check origin/main HEAD` は終了0。
+- Windows ゲスト（QEMU・WHPX）の隔離 Edge 158.0.4370.61、合成データの `npm run test:portable` は終了0。依存取得の名前解決エラーは、ホストで取得したキャッシュと転送物のハッシュを照合し、ゲストで `npm ci --offline --no-audit --no-fund` を終了0で完了して解消した。候補アーカイブの SHA-256 は `18cf781af1f193ad1f02d2b56d18ff88d625d9abc1aa8400440431bd9e55fac8`、配布HTMLは試験前後とも `c96a926cb3e7d08f0fc3990dd1bb1d3469273b2e546383a1b4708b8a8de035ee`。
+- 独立実装レビューは `codex exec -m gpt-6.2-astra -c model_reasoning_effort=medium -s read-only --ephemeral`。初回は CLI 終了0、必須指摘1件。台帳の前後一致だけでは同値の書込みを検出できないため、同一候補の合成データ試験に IndexedDB の書込み呼び出し観測を追加した。既存の製品と試験の各ファイルを保持したまま、専用の補足実行器を使用した。
+- Windows ゲストの補足観測 `node task082-write-observation.mjs <候補checkout> <候補SHA>` は終了0。Rev2 → Rev1 → Rev2 の各切替で台帳への書込み呼び出し0件。明示した下書き保存と訂正確定でそれぞれ1件の `put` が発生し、台帳の版が各1進んだ。旧版閲覧中に確定した Rev3 の親は Rev2。独立再レビューは同候補で CLI 終了0、判定 `APPROVED`、必須指摘0件。
+- 正式試験とレビューの区切りで共通のリモート Main を再照合し、最新読取と適用版は `524a416efdea6f34da8a3f7facc9dee7134c03f1` の `AGENTS.md`・`RULES.md`。専用の証拠領域にチェック・ポータブル試験・直接観測・独立レビューの原票を保全した。Windows ゲストは通常停止を確認した。
+
+## 反映の停止点
+
+- 共通 DEV-05 の開発版バッジ確認では、push 前に同じ候補の代表操作を自宅PC・ノートPCの両方で確認する。ノートPCの登録済み起動配置と接続中の T3 環境を照合した結果、自宅PCで合成データへ分離した承認済みのバッジ起動経路と実機結果を確認できなかった。ノートPCの TASK-082 開発版バッジも未確認。ゲストの隔離 Edge 試験は完了した。
+- 製品候補と原票をローカル `work/TASK-082` に保全した。GitHub Main の照合結果は `ab5d60a0f90ffcc49bf8803fb22433b88b8526bd`。push・PR 作成・Main 統合・DONE 記録は保留。再開地点は同候補の両PCの開発版バッジ確認。
