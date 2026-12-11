@@ -23,6 +23,7 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { chromium } from "playwright-core";
 import { numericFields } from "../src/app/numeric-definitions.ts";
+import { includeProcessDescendants } from "./portable-edge-process-tree.mjs";
 import {
   assertPortableHitArea,
   proveBrowserHitAreaNegative,
@@ -335,7 +336,8 @@ async function r8EdgeProcesses() {
       "-Command",
       "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); " +
         "Get-CimInstance Win32_Process -ErrorAction Stop | " +
-        "Select-Object ProcessId,ParentProcessId,CreationDate," +
+        "Select-Object ProcessId,ParentProcessId," +
+        "@{Name='CreationDate';Expression={if ($null -ne $_.CreationDate) { $_.CreationDate.ToUniversalTime().Ticks.ToString([Globalization.CultureInfo]::InvariantCulture) }}}," +
         "@{Name='Edge';Expression={$_.Name -match '^(msedge.*|crashpad_handler)\\.exe$'}}," +
         "@{Name='CommandLine';Expression={if ($_.Name -match '^(msedge.*|crashpad_handler)\\.exe$') {$_.CommandLine}}} | " +
         "ConvertTo-Json -Compress",
@@ -426,21 +428,13 @@ async function closeR8Edge(child, done, browser, directory, report) {
       if (
         p.ProcessId === rootPid ||
         cdpPids.includes(p.ProcessId) ||
-        seen.get(p.ProcessId) === p.CreationDate
+        (seen.has(p.ProcessId) && seen.get(p.ProcessId) === p.CreationDate)
       )
         owned.add(p.ProcessId);
     }
-    // Traverse descendants before the browser exits. After exit the stored
-    // creation time prevents a recycled PID counting as a live profile process.
-    for (let size = -1; size !== owned.size;) {
-      size = owned.size;
-      for (const p of all)
-        if (owned.has(p.ParentProcessId)) owned.add(p.ProcessId);
-    }
+    includeProcessDescendants(all, owned);
     for (const p of all) {
       if (!owned.has(p.ProcessId)) continue;
-      if (!p.CreationDate)
-        throw new Error("Profile process identity incomplete");
       seen.set(p.ProcessId, p.CreationDate);
     }
     evidence.processes.observed = seen.size;
