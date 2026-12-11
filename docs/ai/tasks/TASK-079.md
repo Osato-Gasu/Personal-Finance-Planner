@@ -1,7 +1,8 @@
 ---
 id: TASK-079
 title: "完済後の追加返済を返済計画額から除外する"
-status: IN_PROGRESS
+status: IN_REVIEW
+next_action: "本人の main 統合 GO 待ち（起動バッジの両機確認は未実施）"
 branch: work/TASK-079
 base: a8f58b8ce2ec2febf9bcbaff3f1a9aa58d5608b5
 ---
@@ -33,3 +34,13 @@ base: a8f58b8ce2ec2febf9bcbaff3f1a9aa58d5608b5
 - 適用経路：共通規定の直接適用。着手時読取は `680aecf4f7b44ae388c965a20ec634f92e4d4322` の AGENTS.md・RULES.md（適用版も同じ）。実装基準は Project main `a8f58b8ce2ec2febf9bcbaff3f1a9aa58d5608b5`。
 - 作業先：登録ルート配下の本 TASK 専用の作業木・一時領域・証拠先（ノートPC）。撤収は統合後の必要な確認と証拠の保全後。
 - 許可：実装・push・PR 作成は依頼で許可。main 統合は未許可（本人の GO 待ち）。
+
+## 確認結果（2026-12-11、統合前）
+
+- 試験済み候補：`8fb4845e8b2cf865f2e02e371978e3e81fb06515`。同一 SHA で typecheck・lint・format:check・全件試験（40ファイル・857件合格）・verify:launcher・diff --check が合格。CI は起動していない。
+- 追加した試験は修正前のソースで失敗することを確認した。
+- 独立実装レビュー：合格（必須0・任意0）。
+- 範囲外の観測：同じ月の追加返済で完済した後の日付にある定例返済は、従来どおり定例の計画額に含まれる。本 TASK は追加返済が対象のため変えていない。
+- 未確認：起動バッジの自宅PC／ノートPCの段階別確認（開発版を含め未実施。DEV-05 の開発版確認より前に、依頼の指示で push・PR 作成を行った）、Windows の file:// 実機確認、portable 試験。
+- main 統合は未実施。同日の TASK-077・078・079 はいずれも単一HTMLを再生成しているため、後から統合する側は最新 main の取り込みと正規ビルド、影響範囲の再確認が要る。
+- このコミットは記録だけの追記で、判定対象は上記の候補。
