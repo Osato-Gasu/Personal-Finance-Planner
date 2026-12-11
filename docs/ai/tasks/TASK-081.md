@@ -1,7 +1,7 @@
 ---
 id: TASK-081
 title: "バックアップ復元では最新のファイル選択だけを確定できるようにする"
-status: ACTIVE
+status: DONE
 branch: work/TASK-081
 base: eb375a35a6203be78b4021995c4bc8197857735f
 ci: NOT_REQUESTED
@@ -37,3 +37,13 @@ ci: NOT_REQUESTED
 - 方式：共通規定の直接適用・担当セッション方式（Codex GPT-6.2 Sol／High）。適用版・再開時の最新読取版は `680aecf4f7b44ae388c965a20ec634f92e4d4322` の `AGENTS.md` と `RULES.md`。設計は `3c04d2a7a390a177954eeea26827a6cfb343ff7c`、基準は冒頭の Project Main。
 - 本 TASK 専用の checkout・tmp・evidence をノートPCの登録作業ルート配下に使用する。合成データの自動試験と Windows file:// の代表確認を行う。独立実装レビューは DEV-04 に基づき、試験済み候補の復元候補の同一性と書込み境界を別の読み取り専用 GPT-6.2 Astra／Medium が確認する。
 - 再開指示により、実装・自己検証・独立レビュー起動とノートPC側の未pushバッジ確認を行う。未push版はノートPCと開発PCの2台が対象。開発PC側は候補固定後に運航が担当を別手配する。push・PR 作成は両台確認後の再開指示まで、Main 統合は本人の GO まで行わない。作業木・証拠は統合後の確認と保全まで保持する。
+
+## 統合と完了記録（2026-12-12）
+
+- 本人の統合 GO（2026-12-12 00:26 JST）と、常時前進の再指示（02:22 JST）を運航から受領。今回、開発PCの統合後 Main 実起動が実施不可である理由と代替証拠・未確認を明示したうえで DONE 記録を統合するよう指示を受けた。DONE はこの指示による記録上の完了であり、下記の未確認を合格に読み替えるものではない。
+- 対象 PR #105、候補 `b23c1bd35dec20def64239127f013580b45626aa`、統合 SHA `17bf48a26a5fe59ac4266bd8f602bb5bbbbd5f09`。統合版の製品 HTML・src・tests は候補との差分なし（`git diff --exit-code`、終了 0）。HTML SHA-256 `f7187c19861b5068607d7ede7964a1696a2feb3195eb0f6c36452af4c4a1ddc0`。
+- 試験：候補の全 881 件、typecheck・lint・format・launcher 鮮度・差分検査は合格。独立実装レビューは必須・任意指摘とも 0 件。試験ログの終了コード 0。適用版 `680aecf4f7b44ae388c965a20ec634f92e4d4322`、今回の最新読取版 `524a416efdea6f34da8a3f7facc9dee7134c03f1`（両版とも `AGENTS.md`・`RULES.md`）。
+- 最新版：ノートPC（PCN-HN2402）でリモート取得候補の最新版バッジを起動し、専用領域の合成データで B 読取中の A 確定不可、遅延した A の成功・失敗、取消、B の復元と再読込を確認。終了 0。開発PC（DESKTOP-R3V088N）もリモート取得候補の最新版バッジから初期値の合成データで代表操作を確認。A と B は同じ初期値のため内容による識別はできず、別内容の合成 A・B での先行確認を併記する。[ノートPCの証拠](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/105#issuecomment-7627866037)、[開発PCの証拠](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/105#issuecomment-7627691445)、[先行確認](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/105#issuecomment-7626773251)。
+- 統合後のノートPC：統合版を専用の初期プロファイルに向けて Main バッジから一時起動し設定画面に到達（終了 0）。確認後、Main バッジは旧 Main 配置の入口に戻したため、普段の入口は統合版を開かない。既存 Main 配置は変更していない。[記録](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/105#issuecomment-7627901778)。
+- 統合後の開発PC：main 取得は終了 0、SHA は統合 SHA と一致。既存 Main バッジは専用プロファイル指定も引数転送もなく、通常保存先から分離できないため起動していない。統合版の配置・起動画面・保存先・代表操作は未実施。既存 Main HTML は旧版である。[実施不可の記録](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/105#issuecomment-7628125970)。
+- 未解消：両PCで普段の Main 入口から統合版を開く確認は未完了。上記最新版の両PC確認とノートPCの隔離起動は代替証拠であり、統合後の両PC Main 確認そのものではない。ノートPCの開発版バッジも稼働先未特定で未整備。実データの保存先には触れていない。
