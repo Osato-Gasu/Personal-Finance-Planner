@@ -2536,6 +2536,92 @@ async function testMonthEndNumericLedger(browser, url, observe) {
     console.log(
       "TASK-055 month-end numeric on TASK-057 ledger: no step writes, explicit draft and history, stale tab and month rejected",
     );
+
+    await month(a).fill("2024-02");
+    await setAmount(a, "1020");
+    await a.getByRole("button", { name: "下書きを保存", exact: true }).click();
+    await a.getByText("保存済み下書きあり", { exact: true }).waitFor();
+    const readLedger = () =>
+      evaluateAfterWrites(a, () => globalThis.portableRootRead());
+    const savedLedger = await readLedger();
+    const saved = (await records(a)).monthEnds[0];
+    assert.equal(saved.draft.cash.yen, 1020);
+    const cashGroup = a.getByRole("group", { name: "現預金", exact: true });
+    const source = cashGroup.getByLabel("出所", { exact: true });
+    const confirmed = cashGroup.getByLabel("確認済み", { exact: true });
+    const reason = a.getByLabel("訂正理由", { exact: true });
+    const history = a.getByLabel("確定版の履歴", { exact: true });
+    assert.equal(await history.inputValue(), saved.revisions[1].id);
+    await setAmount(a, "1030");
+    await source.fill("合成の入力中明細");
+    await confirmed.check();
+    await a.getByRole("button", { name: "借入を追加", exact: true }).click();
+    const loan = a.locator(".month-end-loan");
+    const loanName = loan.getByLabel("借入先名", { exact: true });
+    const principal = loan.getByRole("group", { name: "元本", exact: true });
+    const loanAmount = principal.getByLabel("金額（円）", { exact: true });
+    const loanSource = principal.getByLabel("出所", { exact: true });
+    const loanConfirmed = principal.getByLabel("確認済み", { exact: true });
+    await loanName.fill("合成の入力中借入");
+    await loanAmount.fill("400");
+    await loanSource.fill("合成の借入明細");
+    await loanConfirmed.check();
+    await reason.fill("合成の入力中訂正理由");
+
+    for (const [revision, shown] of [
+      ["Rev1（旧版）", "1,000"],
+      ["Rev2（有効）", "1,010"],
+    ]) {
+      await history.selectOption({ label: revision });
+      await a
+        .getByText(`現預金：${shown} 円／合成月末記録／確認済み`, {
+          exact: true,
+        })
+        .waitFor();
+      assert.equal(await amount(a).inputValue(), "1030");
+      assert.equal(await source.inputValue(), "合成の入力中明細");
+      assert.equal(await confirmed.isChecked(), true);
+      assert.equal(await loanName.inputValue(), "合成の入力中借入");
+      assert.equal(await loanAmount.inputValue(), "400");
+      assert.equal(await loanSource.inputValue(), "合成の借入明細");
+      assert.equal(await loanConfirmed.isChecked(), true);
+      assert.equal(await reason.inputValue(), "合成の入力中訂正理由");
+      assert.deepEqual(
+        await readLedger(),
+        savedLedger,
+        "history wrote to the ledger",
+      );
+    }
+    await a.getByRole("button", { name: "下書きを保存", exact: true }).click();
+    const afterDraft = (await records(a)).monthEnds[0];
+    assert.equal((await readLedger()).revision, savedLedger.revision + 1);
+    assert.deepEqual(afterDraft.revisions, saved.revisions);
+    assert.deepEqual(afterDraft.draft.cash, {
+      yen: 1030,
+      source: "合成の入力中明細",
+      confirmed: true,
+    });
+    assert.equal(afterDraft.draft.debts[0].name, "合成の入力中借入");
+    assert.deepEqual(afterDraft.draft.debts[0].principal, {
+      yen: 400,
+      source: "合成の借入明細",
+      confirmed: true,
+    });
+
+    await reason.fill("合成の旧版閲覧中の訂正");
+    await history.selectOption({ label: "Rev1（旧版）" });
+    await a.getByRole("button", { name: "訂正版を確定", exact: true }).click();
+    await a.getByText("有効版 Rev3", { exact: true }).waitFor();
+    const finalized = (await records(a)).monthEnds[0];
+    const [rev1, rev2, rev3] = finalized.revisions;
+    assert.deepEqual([rev1, rev2], saved.revisions);
+    assert.equal(rev3.parentId, rev2.id);
+    assert.equal(rev3.reason, "合成の旧版閲覧中の訂正");
+    assert.deepEqual(rev3.values, afterDraft.draft);
+    assert.equal((await readLedger()).revision, savedLedger.revision + 2);
+    console.log(
+      "TASK-082 month-end history: Rev2 → Rev1 → Rev2 preserved draft fields; ledger writes=0 until explicit save; Rev3 parent=Rev2",
+    );
   } finally {
     await context.close();
   }

@@ -104,26 +104,25 @@ export function createMonthEndRenderer({
           "li",
           `${label}：${value.yen === null ? "未入力" : `${value.yen.toLocaleString("ja-JP")} 円`}／${value.source || "出所なし"}／${value.confirmed ? "確認済み" : "未確認"}`,
         );
-      const showRevision = (revision: MonthEndRevision): void => {
-        const details = make("div");
-        details.append(
-          make(
-            "p",
-            `Rev${String(revision.number)} ／ 確定日時 ${revision.finalizedAt}${revision.reason ? ` ／ 訂正理由 ${revision.reason}` : ""}`,
-          ),
-        );
-        const values = make("ul");
-        for (const [key, label] of actualFields)
-          values.append(describe(label, revision.values[key]));
-        for (const debt of revision.values.debts)
-          for (const [key, label] of debtFields)
-            values.append(
-              describe(`${debt.name} [${debt.id}] ${label}`, debt[key]),
-            );
-        details.append(values);
-        section.append(details);
-      };
       if (entry && active) {
+        const details = make("div");
+        const showRevision = (revision: MonthEndRevision): void => {
+          const values = make("ul");
+          for (const [key, label] of actualFields)
+            values.append(describe(label, revision.values[key]));
+          for (const debt of revision.values.debts)
+            for (const [key, label] of debtFields)
+              values.append(
+                describe(`${debt.name} [${debt.id}] ${label}`, debt[key]),
+              );
+          details.replaceChildren(
+            make(
+              "p",
+              `Rev${String(revision.number)} ／ 確定日時 ${revision.finalizedAt}${revision.reason ? ` ／ 訂正理由 ${revision.reason}` : ""}`,
+            ),
+            values,
+          );
+        };
         const history = make("select");
         history.setAttribute("aria-label", "確定版の履歴");
         for (const revision of entry.revisions) {
@@ -140,10 +139,14 @@ export function createMonthEndRenderer({
           ) ?? active;
         history.value = show.id;
         history.addEventListener("change", () => {
-          selectedRevision = history.value;
-          refresh();
+          const revision = entry.revisions.find(
+            ({ id }) => id === history.value,
+          );
+          if (!revision) return;
+          selectedRevision = revision.id;
+          showRevision(revision);
         });
-        section.append(history);
+        section.append(history, details);
         showRevision(show);
       }
       if (!writable) {
