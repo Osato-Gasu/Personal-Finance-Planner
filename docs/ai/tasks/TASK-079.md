@@ -1,8 +1,8 @@
 ---
 id: TASK-079
 title: "完済後の追加返済を返済計画額から除外する"
-status: IN_REVIEW
-next_action: "本人の main 統合 GO 待ち（起動バッジの両機確認は未実施）"
+status: MERGED
+next_action: "起動バッジの両機確認（push済み版は未実施のまま統合、Main版）を手配して記録する"
 branch: work/TASK-079
 base: a8f58b8ce2ec2febf9bcbaff3f1a9aa58d5608b5
 ---
@@ -50,3 +50,9 @@ base: a8f58b8ce2ec2febf9bcbaff3f1a9aa58d5608b5
 - #97・#98 統合後の main `6a7e36161a9233a71bc481dd7874e7358eee5c18` を取り込み、単一HTMLを正規ビルドで再生成した候補：`c3e3bad1d28c2c33b48cf5130605b2d21e0bbb1d`。同一 SHA で typecheck・lint・format:check・全件試験（40ファイル・868件合格）・verify:launcher・diff --check が合格。
 - 独立実装レビューは再利用：新しい main に対する src・tests の差分がレビュー合格候補 `8fb4845e8b2cf865f2e02e371978e3e81fb06515` と同一で、取り込んだ変更（手取り計算・保存）は本 TASK の対象と重ならない。
 - 起動バッジの両機確認と Windows file:// 実機確認は未実施。未実施を明示した返却を受けた本人の統合GOにより統合する。
+
+## 統合・統合後確認（2026-12-11）
+
+- 本人の統合GOにより [PR #99](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/99) を先頭 `59f9233bda003310608ab41808845cfa155d763f` に固定して統合した。統合コミット `b5b7d305bba2f96e678c4bbe585dd1ff1d62033c`。
+- #97・#98・#99 統合後の main `b5b7d305bba2f96e678c4bbe585dd1ff1d62033c`（ノートPC、合成データ）：typecheck・lint・format:check・全件試験（40ファイル・868件合格）・verify:launcher・test:portable（Edge の file://・HTTP、隔離プロファイル）が合格。単一HTML SHA-256 `df6d8db363b0bc4e50d21f86ebe5443a4dc3b392f9f1e94754c3e51917fa0f95`。CI は起動していない。
+- 未確認：起動バッジの自宅PC／ノートPCの段階別確認（Main 配置の更新と通常入口からの起動を含む）、開発PCでの確認。

@@ -1,8 +1,8 @@
 ---
 id: TASK-077
 title: "賞与月の雇用保険料を支給ごとに丸める"
-status: IN_REVIEW
-next_action: "本人の main 統合 GO 待ち（起動バッジの両機確認は未実施）"
+status: MERGED
+next_action: "起動バッジの両機確認（push済み版は未実施のまま統合、Main版）を手配して記録する"
 branch: work/TASK-077
 base: a8f58b8ce2ec2febf9bcbaff3f1a9aa58d5608b5
 ---
@@ -47,3 +47,9 @@ base: a8f58b8ce2ec2febf9bcbaff3f1a9aa58d5608b5
 - 未確認：起動バッジの自宅PC／ノートPCの段階別確認（開発版を含め未実施。DEV-05 の開発版確認より前に、依頼の指示で push・PR 作成を行った）、Windows の file:// 実機確認、portable 試験。
 - main 統合は未実施。同日の TASK-077・078・079 はいずれも単一HTMLを再生成しているため、後から統合する側は最新 main の取り込みと正規ビルド、影響範囲の再確認が要る。
 - このコミットは記録だけの追記で、判定対象は上記の候補。
+
+## 統合・統合後確認（2026-12-11）
+
+- 本人の統合GOにより [PR #97](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/97) を先頭 `a05679982c59024e1a8053059c7b8a555d3d3265` に固定して統合した。統合コミット `24f618c2753f0770b45c469618b2678af37b821d`。
+- #97・#98・#99 統合後の main `b5b7d305bba2f96e678c4bbe585dd1ff1d62033c`（ノートPC、合成データ）：typecheck・lint・format:check・全件試験（40ファイル・868件合格）・verify:launcher・test:portable（Edge の file://・HTTP、隔離プロファイル）が合格。単一HTML SHA-256 `df6d8db363b0bc4e50d21f86ebe5443a4dc3b392f9f1e94754c3e51917fa0f95`。CI は起動していない。
+- 未確認：起動バッジの自宅PC／ノートPCの段階別確認（Main 配置の更新と通常入口からの起動を含む）、開発PCでの確認。
