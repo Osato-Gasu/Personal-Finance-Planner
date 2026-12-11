@@ -127,7 +127,7 @@ describe("settings backup restore selection", () => {
     click(required(ui.confirm()));
     expect(ui.write).toHaveBeenCalledTimes(1);
     expect(ui.store.getState().members[0]?.displayName).toBe("人物B");
-    expect(ui.repository.load().members[0]?.displayName).toBe("人物B");
+    expect(ui.repository.load()?.members[0]?.displayName).toBe("人物B");
   });
 
   it.each(["success", "failure"] as const)(
@@ -143,7 +143,7 @@ describe("settings backup restore selection", () => {
       expect(ui.alert()).toBeUndefined();
       expect(ui.write).not.toHaveBeenCalled();
       click(required(ui.confirm()));
-      expect(ui.repository.load().members[0]?.displayName).toBe("人物B");
+      expect(ui.repository.load()?.members[0]?.displayName).toBe("人物B");
     },
   );
 
@@ -156,7 +156,7 @@ describe("settings backup restore selection", () => {
     expect(ui.confirm()).toBeUndefined();
     expect(ui.preview()).toBeUndefined();
     expect(ui.write).not.toHaveBeenCalled();
-    expect(ui.repository.load().members[0]?.displayName).toBe("既存の人物");
+    expect(ui.repository.load()?.members[0]?.displayName).toBe("既存の人物");
   });
 
   it("allows cancelling the latest selection while its file is still loading", async () => {
@@ -179,7 +179,7 @@ describe("settings backup restore selection", () => {
   });
 
   it("checks the selection again when the queued confirmation obtains its write gate", async () => {
-    const gate = deferred<void>();
+    const gate = deferred<undefined>();
     const ui = setup(async (write) => {
       await gate.promise;
       return write();
@@ -189,7 +189,7 @@ describe("settings backup restore selection", () => {
     // An unrelated rerender can replace the disabled file input while the gate waits.
     ui.rerender();
     const finishB = ui.select("人物B");
-    gate.resolve();
+    gate.resolve(undefined);
     await vi.waitFor(() => expect(ui.store.isWritePending()).toBe(false));
     expect(ui.write).not.toHaveBeenCalled();
     await finishB();
