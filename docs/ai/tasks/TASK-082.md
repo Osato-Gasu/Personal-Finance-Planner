@@ -3,7 +3,7 @@ schema: 1
 id: TASK-082
 title: "月末実績の確定履歴を閲覧しても入力中の下書きを失わない"
 kind: fix
-status: REVIEW
+status: DONE
 mode: strict
 risk: high
 owner:
@@ -11,8 +11,8 @@ branch: work/TASK-082
 touches_paths: ["src/modules/month-end/month-end-view.ts","tools/test-portable-build.mjs","Personal-Finance-Planner.html","docs/ai/tasks/TASK-082.md"]
 verification: PASS
 runtime: PASS
-ci: PENDING_REMOTE_CI
-next_action: "作業枝への push と CI"
+ci: FAIL
+next_action: "なし"
 shared:
 ---
 
@@ -69,3 +69,11 @@ shared:
 - 固定の適用版 `524a416efdea6f34da8a3f7facc9dee7134c03f1` を維持。再開時の最新読取版 `6adc0e5e1c49d0418e3a06f7a35a48c8c41ce98a` の `AGENTS.md`・`RULES.md` と、Project Main `ab5d60a0f90ffcc49bf8803fb22433b88b8526bd` の入口・PROJECT・BACKLOG を照合した。最新版の回帰巡回の変更は既に固定された試験・レビューを変更しない。
 - ノートPCの専用開発版バッジは製品候補 `6d77e67e931063ed572b102908d3a691ff95bc06` のHTML（SHA-256 `c96a926cb3e7d08f0fc3990dd1bb1d3469273b2e546383a1b4708b8a8de035ee`）を Edge 158.0.4370.61 で起動した。バッジの起動プロセス、読み込まれた `file://` の場所、専用の新規プロファイル、台帳未作成からの合成入力を照合。履歴往復、明示保存・訂正確定、古い編集の拒否はすべて合格。バッジと確認コマンドは終了0。
 - `tools/validate-ai-governance.ps1` の事前診断で TASK-082 の前付けを既存の検査形式に合わせた。修正後は Main と候補の診断が同じ98件（両方とも終了1）。いずれも既存 TASK の前付けに関する診断で、本候補による新規診断は0件。正式CIの結果は実行後に記録する。
+
+## 統合と統合後確認（2026-12-12）
+
+- [製品 PR #107](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/107) の先頭 `d14e838359a017bf940114dd5fdee8fec68734a2` を固定して統合。統合 SHA は `4ab3d463991f2ea31652ab3b314be1ddb151b3d2`、tree は `997f540867b4e722ed953c88341f2b406b28da4a`。先頭と統合 SHA のツリーが一致し、試験・独立再レビュー済み製品候補との違いはこの TASK の記録だけ。
+- [PR先頭の Governance CI](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/48862573516) と [基準 Main の対照実行](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/48862636456) は、どちらも PowerShell 7 の TASK 前付け検査で終了1。既存 TASK の同じ98件で、TASK-082 による追加診断は0件。正式 CI の判定は FAIL。統合は依頼の製品試験・独立レビュー・隔離起動の合格に基づく。PR 先頭で Project の必須検査、全881件、`test:rules`・`test:nisa`・`test:ideco`・`test:overview` を再実行し、すべて終了0。
+- リモートから取得した PR 先頭の最新版バッジ、統合 SHA のノートPC（PCN-HN2402）の Main版バッジは、いずれも専用 Edge プロファイルと配布HTMLのハッシュを照合し、合成データでの履歴往復に合格（終了0）。Main版は通常バッジと保存領域に影響しない Main 配置内の TASK 専用バッジを使用した。統合 SHA の `npm run typecheck`・`npm run lint`・`npm run format:check`・`npm test`（全881件）・`npm run verify:launcher`・`git diff --check HEAD^1 HEAD` は終了0。
+- Windows ゲスト（WINGUEST）の専用 Main版バッジも、GitHub Main から取得した同じ統合 SHA のHTMLと SHA-256 `c96a926cb3e7d08f0fc3990dd1bb1d3469273b2e546383a1b4708b8a8de035ee` を照合して起動した。Edge 158.0.4370.61 の隔離プロファイルで同じ月の Rev2 → Rev1 → Rev2 を往復し、下書きの金額・出所・確認状態・借入明細・訂正理由を保持した。明示保存、旧版閲覧中の訂正確定、古い編集の拒否と既存履歴の保全も合格。バッジと検査コマンドは終了0。
+- 開発PCでの Main版確認は、2026-12-12 の経路決定どおり運航側の別手配に委ねる。本記録の完了範囲は Windows ゲストとノートPCの隔離 Main版確認まで。通常の配備と実データは対象外。
