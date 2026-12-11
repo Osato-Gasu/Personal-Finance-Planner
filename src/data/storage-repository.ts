@@ -353,6 +353,17 @@ export class StorageRepository {
     };
   }
 
+  // Same precedence and validation as load(), without migration persistence
+  // or any change to the repair observation held by this repository.
+  #peekSaved(): AppState | null {
+    for (const key of [STORAGE_KEY, ...LEGACY_STORAGE_KEYS]) {
+      const bytes = this.#storage.getItem(key);
+      if (bytes !== null)
+        return this.#parseAndValidate(bytes, "preserve-saved-pair");
+    }
+    return null;
+  }
+
   #readSaved(bytes: string, legacyKey: string | null): AppState {
     const state = this.#parseAndValidate(bytes, "preserve-saved-pair");
     if (state.takeHomePlans.some(needsSocialInsuranceRepair)) {
@@ -553,7 +564,7 @@ export class StorageRepository {
     if (
       !this.allowMonthEndRestore &&
       ((state.monthEnds?.length ?? 0) > 0 ||
-        (this.load()?.monthEnds?.length ?? 0) > 0)
+        (this.#peekSaved()?.monthEnds?.length ?? 0) > 0)
     )
       throw new Error("この環境では月末実績を含む保存を復元できません。");
     const serialized = this.#assertSavable(state);

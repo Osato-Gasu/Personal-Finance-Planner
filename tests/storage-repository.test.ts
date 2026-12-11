@@ -5,10 +5,14 @@ import {
   LEGACY_STORAGE_KEY,
   MAX_IMPORT_BYTES,
   MAX_IMPORT_NESTING_DEPTH,
+  LEGACY_TAKE_HOME_REPAIR_REQUIRED,
+  SCHEMA_VERSION_9_STORAGE_KEY,
   STORAGE_KEY,
   StorageRepository,
   type StorageLike,
 } from "../src/data/storage-repository";
+import type { AppState } from "../src/domain/state";
+import { createCalculatedTakeHomePlan } from "../src/domain/take-home-plan";
 import { changeMonthEnd, emptyMonthEnd } from "../src/domain/month-end";
 import { createFixtureState, createLegacyFixtureState } from "./fixtures/state";
 
@@ -485,5 +489,144 @@ describe("StorageRepository structural JSON validation (#21)", () => {
     expect(() => repository.prepareImport(payload)).toThrow(
       "unsafe import key: prototype",
     );
+  });
+});
+
+describe("TASK-078 取込確定前の既存保存の確認は副作用なし", () => {
+  const REFUSED = "この環境では月末実績を含む保存を復元できません。";
+
+  function withMonthEnd(state: AppState): AppState {
+    return {
+      ...state,
+      monthEnds: [
+        {
+          memberId: "self",
+          month: "2026-01",
+          closingDate: "2026-01-31",
+          draft: emptyMonthEnd(),
+          revisions: [],
+          activeId: null,
+        },
+      ],
+    };
+  }
+
+  function withUnrepairedPlan(state: AppState): AppState {
+    const plan = createCalculatedTakeHomePlan({
+      id: "synthetic-078",
+      memberId: "self",
+      targetYear: 2026,
+      birthDate: "1990-01-01",
+      residencePrefecture: "JP-13",
+    });
+    Object.assign(plan.socialInsurance, {
+      mode: "manual",
+      standardRemunerationMode: "exact-standard-remuneration",
+    });
+    return { ...state, links: [], takeHomePlans: [{ ...plan, active: false }] };
+  }
+
+  // Legacy schemas cannot carry month ends, so a legacy key can only hold them
+  // as current-schema bytes. Reading is by the stored schemaVersion.
+  const legacyBytes = (state: AppState) =>
+    JSON.stringify({ ...state, schemaVersion: 9 });
+
+  function observed(key: string, bytes: string) {
+    const storage = new MemoryStorage();
+    storage.values.set(key, bytes);
+    const writes: string[] = [];
+    const repository = new StorageRepository(
+      {
+        getItem: (name) => storage.getItem(name),
+        setItem: (name, value) => {
+          writes.push(`set ${name}`);
+          storage.setItem(name, value);
+        },
+        removeItem: (name) => {
+          writes.push(`remove ${name}`);
+          storage.removeItem(name);
+        },
+      },
+      undefined,
+      false,
+    );
+    const incoming = repository.prepareImport(
+      JSON.stringify(createFixtureState()),
+    );
+    return { repository, values: storage.values, writes, incoming };
+  }
+
+  it.each([STORAGE_KEY, SCHEMA_VERSION_9_STORAGE_KEY])(
+    "rejects over month ends in %s without writing",
+    (key) => {
+      const bytes = JSON.stringify(withMonthEnd(createFixtureState()));
+      const { repository, values, writes, incoming } = observed(key, bytes);
+      expect(() => repository.commitImport(incoming)).toThrow(REFUSED);
+      expect(writes).toEqual([]);
+      expect([...values]).toEqual([[key, bytes]]);
+    },
+  );
+
+  it.each([STORAGE_KEY, SCHEMA_VERSION_9_STORAGE_KEY])(
+    "performs only the committing write when %s has no month ends",
+    (key) => {
+      const state = createFixtureState();
+      const bytes =
+        key === STORAGE_KEY ? JSON.stringify(state) : legacyBytes(state);
+      const { repository, values, writes, incoming } = observed(key, bytes);
+      repository.commitImport(incoming);
+      expect(writes).toEqual([`set ${STORAGE_KEY}`]);
+      expect(values.get(STORAGE_KEY)).toBe(incoming.serialized);
+      if (key !== STORAGE_KEY) expect(values.get(key)).toBe(bytes);
+    },
+  );
+
+  it("keeps the legacy repair observation across a rejected import", () => {
+    const state = withUnrepairedPlan(withMonthEnd(createFixtureState()));
+    const bytes = JSON.stringify(state);
+    const { repository, values, writes, incoming } = observed(
+      SCHEMA_VERSION_9_STORAGE_KEY,
+      bytes,
+    );
+    const loaded = repository.load();
+    expect(repository.requiresLegacyTakeHomeRepair()).toBe(true);
+    expect(() => repository.commitImport(incoming)).toThrow(REFUSED);
+    expect(repository.requiresLegacyTakeHomeRepair()).toBe(true);
+    expect(() => repository.save(loaded as AppState)).toThrow(
+      LEGACY_TAKE_HOME_REPAIR_REQUIRED,
+    );
+    expect(writes).toEqual([]);
+    expect([...values]).toEqual([[SCHEMA_VERSION_9_STORAGE_KEY, bytes]]);
+  });
+
+  it("keeps a pending repair write across a rejected import", () => {
+    let durable = JSON.stringify(
+      withUnrepairedPlan(withMonthEnd(createFixtureState())),
+    );
+    let staging: string | undefined;
+    const repository = new StorageRepository(
+      {
+        getItem: (key) => (key === STORAGE_KEY ? (staging ?? durable) : null),
+        setItem: (_key, value) => {
+          staging = value;
+        },
+        removeItem: () => {
+          throw new Error("unexpected removal");
+        },
+      },
+      undefined,
+      false,
+    );
+    const loaded = repository.load() as AppState;
+    repository.save({ ...loaded, activeRoute: "budget" });
+    const incoming = repository.prepareImport(
+      JSON.stringify(createFixtureState()),
+    );
+    expect(() => repository.commitImport(incoming)).toThrow(REFUSED);
+    // The staged transaction aborts; the original bytes remain the baseline.
+    staging = undefined;
+    repository.save({ ...loaded, activeRoute: "settings" });
+    durable = staging as unknown as string;
+    expect((JSON.parse(durable) as AppState).activeRoute).toBe("settings");
   });
 });
