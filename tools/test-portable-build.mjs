@@ -2551,6 +2551,27 @@ async function testMonthEndNumericLedger(browser, url, observe) {
     const confirmed = cashGroup.getByLabel("確認済み", { exact: true });
     const reason = a.getByLabel("訂正理由", { exact: true });
     const history = a.getByLabel("確定版の履歴", { exact: true });
+    const cashDetails = (shown, origin) =>
+      a.getByText(`現預金：${shown} 円／${origin}／確認済み`, {
+        exact: true,
+      });
+    await a.evaluate(() => {
+      const prototype = globalThis.IDBObjectStore.prototype;
+      globalThis.monthEndLedgerWrites = [];
+      for (const method of ["put", "add", "delete", "clear"]) {
+        const native = prototype[method];
+        prototype[method] = function (...args) {
+          const request = Reflect.apply(native, this, args);
+          if (this.name !== "ledger") return request;
+          globalThis.monthEndLedgerWrites.push(method);
+          const onWrite = globalThis.beforeMonthEndCommit;
+          globalThis.beforeMonthEndCommit = undefined;
+          onWrite?.(this.transaction);
+          return request;
+        };
+      }
+    });
+    const writes = () => a.evaluate(() => globalThis.monthEndLedgerWrites);
     assert.equal(await history.inputValue(), saved.revisions[1].id);
     await setAmount(a, "1030");
     await source.fill("合成の入力中明細");
@@ -2573,11 +2594,7 @@ async function testMonthEndNumericLedger(browser, url, observe) {
       ["Rev2（有効）", "1,010"],
     ]) {
       await history.selectOption({ label: revision });
-      await a
-        .getByText(`現預金：${shown} 円／合成月末記録／確認済み`, {
-          exact: true,
-        })
-        .waitFor();
+      await cashDetails(shown, "合成月末記録").waitFor();
       assert.equal(await amount(a).inputValue(), "1030");
       assert.equal(await source.inputValue(), "合成の入力中明細");
       assert.equal(await confirmed.isChecked(), true);
@@ -2592,9 +2609,14 @@ async function testMonthEndNumericLedger(browser, url, observe) {
         "history wrote to the ledger",
       );
     }
+    await history.selectOption({ label: "Rev1（旧版）" });
+    assert.deepEqual(await writes(), [], "history requested a ledger write");
     await a.getByRole("button", { name: "下書きを保存", exact: true }).click();
     const afterDraft = (await records(a)).monthEnds[0];
     assert.equal((await readLedger()).revision, savedLedger.revision + 1);
+    assert.equal(await history.inputValue(), saved.revisions[0].id);
+    await cashDetails("1,000", "合成月末記録").waitFor();
+    assert.deepEqual(await writes(), ["put"]);
     assert.deepEqual(afterDraft.revisions, saved.revisions);
     assert.deepEqual(afterDraft.draft.cash, {
       yen: 1030,
@@ -2609,8 +2631,23 @@ async function testMonthEndNumericLedger(browser, url, observe) {
     });
 
     await reason.fill("合成の旧版閲覧中の訂正");
-    await history.selectOption({ label: "Rev1（旧版）" });
-    await a.getByRole("button", { name: "訂正版を確定", exact: true }).click();
+    const finalize = a.getByRole("button", {
+      name: "訂正版を確定",
+      exact: true,
+    });
+    const beforeFailure = await readLedger();
+    await a.evaluate(() => {
+      globalThis.beforeMonthEndCommit = (transaction) => transaction.abort();
+    });
+    await finalize.click();
+    await a.locator("#month-end-save-status").getByText(/.+/u).waitFor();
+    assert.deepEqual(await readLedger(), beforeFailure);
+    assert.equal(await history.inputValue(), saved.revisions[0].id);
+    await cashDetails("1,000", "合成月末記録").waitFor();
+    assert.equal(await reason.inputValue(), "合成の旧版閲覧中の訂正");
+    assert.deepEqual(await writes(), ["put", "put"]);
+
+    await finalize.click();
     await a.getByText("有効版 Rev3", { exact: true }).waitFor();
     const finalized = (await records(a)).monthEnds[0];
     const [rev1, rev2, rev3] = finalized.revisions;
@@ -2619,8 +2656,35 @@ async function testMonthEndNumericLedger(browser, url, observe) {
     assert.equal(rev3.reason, "合成の旧版閲覧中の訂正");
     assert.deepEqual(rev3.values, afterDraft.draft);
     assert.equal((await readLedger()).revision, savedLedger.revision + 2);
+    assert.equal(await history.inputValue(), rev3.id);
+    await cashDetails("1,030", "合成の入力中明細").waitFor();
+    assert.deepEqual(await writes(), ["put", "put", "put"]);
+
+    await history.selectOption({ label: "Rev1（旧版）" });
+    await reason.fill("合成の確定処理中の月切替");
+    await a.evaluate(() => {
+      globalThis.beforeMonthEndCommit = () => {
+        const input = globalThis.document.querySelector(
+          '.month-end-editor input[type="month"]',
+        );
+        input.value = "2024-03";
+        input.dispatchEvent(new globalThis.Event("change", { bubbles: true }));
+      };
+    });
+    await finalize.click();
+    const switched = (await records(a)).monthEnds[0].revisions.at(-1);
+    assert.equal(switched.number, 4);
+    assert.equal(switched.parentId, rev3.id);
+    assert.equal(await month(a).inputValue(), "2024-03");
+    await a.getByText("有効版なし", { exact: true }).waitFor();
+    await month(a).fill("2024-02");
+    assert.equal(await history.inputValue(), switched.id);
+    assert.deepEqual(await writes(), ["put", "put", "put", "put"]);
     console.log(
-      "TASK-082 month-end history: Rev2 → Rev1 → Rev2 preserved draft fields; ledger writes=0 until explicit save; Rev3 parent=Rev2",
+      "TASK-082 month-end history: Rev2 → Rev1 → Rev2 preserved draft fields; ledger writes=0 until explicit save",
+    );
+    console.log(
+      "TASK-083 month-end correction: 4 cases passed (draft retains Rev1, abort retains Rev1, commit shows Rev3 with Rev2 parent, in-flight month switch stays on target); history writes=0",
     );
   } finally {
     await context.close();
