@@ -148,9 +148,16 @@ export function startApp(
       return;
     }
     if (!result) {
-      showPortableSetup(browserWindow, document, root, boot, download, () => {
-        void launch().catch(fatal);
-      });
+      stop = showPortableSetup(
+        browserWindow,
+        document,
+        root,
+        boot,
+        download,
+        () => {
+          void launch().catch(fatal);
+        },
+      );
       return;
     }
     if (result.root.recovery) {

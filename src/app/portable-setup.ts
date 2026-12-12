@@ -4,6 +4,7 @@ import {
   maxPortableArchiveBytes,
   PortableConflictError,
   verifyRecovered,
+  type CutoverRecord,
   type Ledger,
   oldBackup,
   oldPortableBytes,
@@ -13,6 +14,18 @@ import {
 } from "../data/portable-storage";
 import type { BackupDownload } from "../modules/settings/settings-view";
 
+const cutoverPrefix = "#portable-cutover=";
+const maxCutoverRecordBytes = 16_384;
+
+function cutoverEndpoint(hash: string, challenge: string): string | undefined {
+  const channel = /^(\d{1,5})\.([A-Za-z0-9_-]{43})$/.exec(
+    hash.slice(cutoverPrefix.length),
+  );
+  const [, port, token] = channel ?? [];
+  if (!port || !token || Number(port) < 1 || Number(port) > 65_535) return;
+  return `http://127.0.0.1:${port}/cutover/${token}/${challenge}`;
+}
+
 export function showPortableSetup(
   win: Window,
   document: Document,
@@ -20,7 +33,7 @@ export function showPortableSetup(
   challenge: string,
   download: BackupDownload,
   onReady: () => void,
-): void {
+): () => void {
   const node = <K extends keyof HTMLElementTagNameMap>(
     tag: K,
     text?: string,
@@ -30,6 +43,10 @@ export function showPortableSetup(
     return el;
   };
   const entry = portableEntry(win.location.href);
+  const operational = win.location.hash.startsWith(cutoverPrefix);
+  const endpoint = operational
+    ? cutoverEndpoint(win.location.hash, challenge)
+    : undefined;
   const main = node("main");
   main.className = "app-shell";
   const alert = node(
@@ -57,6 +74,8 @@ export function showPortableSetup(
     status.setAttribute("role", failure ? "alert" : "status");
     status.textContent = message;
   };
+  const receivingStatus = node("p");
+  receivingStatus.setAttribute("role", "status");
   const inspect = node("button", "この領域の切替前保存を照合");
   const record = node("input");
   record.type = "file";
@@ -114,7 +133,13 @@ export function showPortableSetup(
     }
   };
   inspect.addEventListener("click", () => {
-    clear();
+    if (operational) {
+      forgetRecord();
+      receivingStatus.textContent =
+        "切替記録と保全を再照合しています（未確認）。";
+    } else {
+      clear();
+    }
     void guarded(async () => {
       const source = oldPortableBytes(win.localStorage);
       const backup = await oldBackup(win.crypto, source, entry);
@@ -139,48 +164,136 @@ export function showPortableSetup(
       report("対象パス識別子 " + entry + " ／旧保存 SHA-256 " + backup.sha256);
     });
   });
-  archive.addEventListener("change", clear);
+  const verifyRecord = async (authorization: CutoverRecord) => {
+    const source = oldPortableBytes(win.localStorage);
+    const candidateArchive = archive.files?.[0];
+    if (candidateArchive && candidateArchive.size > maxPortableArchiveBytes)
+      throw new Error("archive too large");
+    const prepared = await prepareCutover(
+      win.crypto,
+      authorization,
+      source,
+      await candidateArchive?.text(),
+    );
+    verified.textContent =
+      {
+        create: "確認済み空領域に新規作成",
+        migrate: "未切替と確認した旧保存から一方向に移行",
+        restore: "確認済みの別の空領域で完全復旧",
+      }[authorization.mode] +
+      " ／確定世代 " +
+      String(prepared.revision);
+    commitVerified = async () => {
+      await initializePortable(
+        win.indexedDB,
+        prepared,
+        win.localStorage,
+        source,
+      );
+      stopReceiving();
+      onReady();
+    };
+    report(
+      "切替候補を検証しました。旧版と元の領域の編集を止めたことを確認してください。",
+    );
+  };
+  const controller = new AbortController();
+  let timer: number | undefined;
+  let receiving = false;
+  let received: CutoverRecord | undefined;
+  let lastText: string | undefined;
+  const stopReceiving = () => {
+    controller.abort();
+    win.clearInterval(timer);
+    win.removeEventListener("pagehide", stopReceiving);
+  };
+  const verifyReceived = async (authorization: CutoverRecord) => {
+    clear();
+    receivingStatus.textContent =
+      "運航側の切替記録を受け取りました（保全は未確認）。";
+    if (authorization.mode === "restore" && !archive.files?.[0]) {
+      report(
+        "切替記録を受け取りました。完全復旧用アーカイブを選択してください。",
+      );
+      return;
+    }
+    await guarded(() => verifyRecord(authorization));
+    if (commitVerified) {
+      receivingStatus.textContent = "運航側の切替記録を自動照合しました。";
+    }
+  };
+  const canReceive = () =>
+    !controller.signal.aborted && !working && !commitVerified;
+  const forgetRecord = () => {
+    if (received) report("");
+    received = undefined;
+    lastText = undefined;
+    clear();
+  };
+  const receive = async () => {
+    if (!endpoint || receiving || !canReceive()) return;
+    receiving = true;
+    try {
+      const response = await win.fetch(endpoint, {
+        cache: "no-store",
+        credentials: "omit",
+        redirect: "error",
+        referrerPolicy: "no-referrer",
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(3000)]),
+      });
+      if (!canReceive()) return;
+      if (response.status === 409) {
+        receivingStatus.textContent =
+          "別の画面用の起動です。切替記録は未確認です。";
+        stopReceiving();
+        return;
+      }
+      if (response.status === 404) {
+        forgetRecord();
+        receivingStatus.textContent = "切替記録は未発行です（未確認）。";
+        return;
+      }
+      const size = Number(response.headers.get("Content-Length"));
+      if (
+        response.status !== 200 ||
+        size < 1 ||
+        size > maxCutoverRecordBytes ||
+        !Number.isInteger(size)
+      ) {
+        throw new Error("invalid response");
+      }
+      const bytes = await response.arrayBuffer();
+      if (!canReceive()) return;
+      if (bytes.byteLength !== size) throw new Error("invalid response size");
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      if (text === lastText) return;
+      received = readCutoverRecord(text, entry, challenge);
+      lastText = text;
+      await verifyReceived(received);
+    } catch {
+      if (canReceive()) {
+        forgetRecord();
+        receivingStatus.textContent =
+          "切替記録を読み取れないか、この画面の対象と一致しません（未確認）。";
+      }
+    } finally {
+      receiving = false;
+    }
+  };
+  archive.addEventListener("change", () => {
+    clear();
+    if (received) void verifyReceived(received);
+  });
   record.addEventListener("change", clear);
   confirmed.addEventListener("change", update);
   verify.addEventListener("click", () => {
     clear();
     void guarded(async () => {
       const file = record.files?.[0];
-      if (!file || file.size > 16_384) throw new Error("invalid record");
-      const authorization = readCutoverRecord(
-        await file.text(),
-        entry,
-        challenge,
-      );
-      const source = oldPortableBytes(win.localStorage);
-      const candidateArchive = archive.files?.[0];
-      if (candidateArchive && candidateArchive.size > maxPortableArchiveBytes)
-        throw new Error("archive too large");
-      const prepared = await prepareCutover(
-        win.crypto,
-        authorization,
-        source,
-        await candidateArchive?.text(),
-      );
-      verified.textContent =
-        {
-          create: "確認済み空領域に新規作成",
-          migrate: "未切替と確認した旧保存から一方向に移行",
-          restore: "確認済みの別の空領域で完全復旧",
-        }[authorization.mode] +
-        " ／確定世代 " +
-        String(prepared.revision);
-      commitVerified = async () => {
-        await initializePortable(
-          win.indexedDB,
-          prepared,
-          win.localStorage,
-          source,
-        );
-        onReady();
-      };
-      report(
-        "切替候補を検証しました。旧版と元の領域の編集を止めたことを確認してください。",
+      if (!file || file.size > maxCutoverRecordBytes)
+        throw new Error("invalid record");
+      await verifyRecord(
+        readCutoverRecord(await file.text(), entry, challenge),
       );
     });
   });
@@ -193,9 +306,9 @@ export function showPortableSetup(
   main.append(
     inspect,
     actions,
-    recordLabel,
-    archiveLabel,
-    verify,
+    ...(operational
+      ? [receivingStatus, archiveLabel]
+      : [recordLabel, archiveLabel, verify]),
     verified,
     confirmLabel,
     commit,
@@ -203,6 +316,17 @@ export function showPortableSetup(
   );
   update();
   root.replaceChildren(main);
+  if (operational) {
+    receivingStatus.textContent = endpoint
+      ? "運航側の切替記録を待っています（未確認）。"
+      : "切替確認の起動情報を確認できません（未確認）。";
+    if (endpoint) {
+      win.addEventListener("pagehide", stopReceiving, { once: true });
+      timer = win.setInterval(() => void receive(), 1000);
+      void receive();
+    }
+  }
+  return stopReceiving;
 }
 
 export async function showRecoveryVerification(
