@@ -5542,24 +5542,144 @@ async function testBudgetShares(page, url) {
   );
 }
 
-async function runBudgetSharePortable() {
+async function testBudgetWithoutActiveCategories(page, url) {
+  const savedBudget = async () => {
+    const raw = await readRaw(page, currentStateKey(url));
+    return JSON.parse(JSON.parse(raw).state).budget;
+  };
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const addCategory = async (name) => {
+    await page.getByLabel("カテゴリ名", { exact: true }).fill(name);
+    await button("カテゴリを追加").click();
+    await waitForWrites(page);
+  };
+  const purpose = "合成費目";
+  const category = "合成カテゴリ";
+  const other = "予備カテゴリ";
+  const item = page.locator(".expense-list article").filter({
+    has: page.getByRole("heading", { name: purpose, exact: true }),
+  });
+  const itemEditor = item.locator(":scope > details");
+  const addExpense = button("費目を追加");
+  const duplicate = button(`${purpose}を複製`);
+  const expectBlockedForms = async () => {
+    assert.equal(await addExpense.count(), 0);
+    assert.equal(await itemEditor.count(), 0);
+    await page
+      .getByText(
+        "費目を追加・編集するには、カテゴリを追加するか、既存のカテゴリを有効化してください。",
+        {
+          exact: true,
+        },
+      )
+      .waitFor();
+  };
+
+  await expectRoute(page, url, "budget", "家計簿");
+  await page
+    .getByText("最初にカテゴリを追加してください。", { exact: true })
+    .waitFor();
+  await page.getByText("費目はまだありません。", { exact: true }).waitFor();
+  assert.equal(await addExpense.count(), 0);
+  await addCategory(category);
+  await addExpense.waitFor();
+  console.log("PASS TASK-090 空の初期状態からカテゴリを追加できる");
+
+  const addForm = addExpense.locator("..");
+  await addForm.getByLabel("用途", { exact: true }).fill(purpose);
+  await addForm.getByLabel("1回あたり出費", { exact: true }).fill("4321");
+  await addForm.getByLabel("メモ", { exact: true }).fill("保存する合成メモ");
+  await addExpense.click();
+  await item.waitFor();
+  await itemEditor.waitFor();
+  const before = await savedBudget();
+  assert.equal(before.categories.length, 1);
+  assert.equal(before.categories[0].active, true);
+  assert.equal(before.items.length, 1);
+  assert.equal(before.items[0].categoryId, before.categories[0].id);
+  assert.equal(before.items[0].amountYen, 4321);
+  assert.equal(before.items[0].memo, "保存する合成メモ");
+
+  await button(`${category}を無効化`).click();
+  await button(`${category}を有効化`).waitFor();
+  await assertContains(item, `カテゴリ：${category}`);
+  await expectBlockedForms();
+  assert.equal(await duplicate.isDisabled(), true);
+  const inactive = {
+    ...before,
+    categories: [{ ...before.categories[0], active: false }],
+  };
+  assert.deepEqual(await savedBudget(), inactive);
+  console.log(
+    "PASS TASK-090 最後のカテゴリを無効化しても一覧・所属・保存値を保持し、追加・複製・編集を抑止",
+  );
+
+  await page.getByRole("link", { name: "総合サマリ", exact: true }).click();
+  await page
+    .getByRole("heading", { name: "総合サマリ", exact: true, level: 2 })
+    .waitFor();
+  await page.getByRole("link", { name: "家計簿", exact: true }).click();
+  await item.waitFor();
+  await expectBlockedForms();
+  await page.reload();
+  await item.waitFor();
+  await expectBlockedForms();
+  await assertContains(item, `カテゴリ：${category}`);
+  assert.deepEqual(await savedBudget(), inactive);
+  console.log(
+    "PASS TASK-090 別画面から戻り再読込しても一覧・所属・保存値を保持",
+  );
+
+  await button(`${category}を有効化`).click();
+  await addExpense.waitFor();
+  await itemEditor.locator(":scope > summary").click();
+  await itemEditor.getByLabel("メモ", { exact: true }).fill("編集後の合成メモ");
+  await itemEditor.getByRole("button", { name: "費目編集を保存" }).click();
+  const edited = await savedBudget();
+  assert.deepEqual(edited, {
+    ...before,
+    items: [{ ...before.items[0], memo: "編集後の合成メモ" }],
+  });
+  console.log("PASS TASK-090 再有効化すると既存の費目を編集・保存できる");
+
+  await addCategory(other);
+  await button(`${category}を無効化`).click();
+  await assertContains(item, `カテゴリ：${category}`);
+  await addExpense.waitFor();
+  await itemEditor.locator(":scope > summary").click();
+  const select = itemEditor.locator('select[name="expense-category"]');
+  await select.selectOption({ label: other });
+  await itemEditor.getByRole("button", { name: "費目編集を保存" }).click();
+  const moved = await savedBudget();
+  assert.equal(moved.categories.filter((entry) => entry.active).length, 1);
+  const destination = moved.categories.find((entry) => entry.name === other);
+  assert.equal(destination.active, true);
+  assert.deepEqual(moved.items, [
+    { ...edited.items[0], categoryId: destination.id },
+  ]);
+  console.log(
+    "PASS TASK-090 別の有効カテゴリが残ると費目を既存操作で移動できる",
+  );
+}
+
+async function runBudgetPortable(task, test) {
   const root = await mkdtemp(
-    path.join(tmpdir(), "Personal Finance Planner TASK-088 "),
+    path.join(tmpdir(), `Personal Finance Planner ${task} `),
   );
   portableRoot = root;
   let runtime;
   try {
     const html = path.join(root, "index.html");
-    await copyPortableHtml(html, "TASK-088 isolated entry");
+    await copyPortableHtml(html, `${task} isolated entry`);
     runtime = await launchSystemChromium(path.join(root, "profile"));
     const page = await runtime.profile.newPage();
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.addInitScript(installStateReader);
-    await testBudgetShares(page, pathToFileURL(html).href);
+    await test(page, pathToFileURL(html).href);
     assert.deepEqual(errors, []);
-    await verifyPinnedFile(html, "TASK-088 isolated entry after test");
-    await verifyPinnedFile(builtHtml, "TASK-088 source launcher after test");
+    await verifyPinnedFile(html, `${task} isolated entry after test`);
+    await verifyPinnedFile(builtHtml, `${task} source launcher after test`);
   } finally {
     await runtime?.close();
     await rm(root, { recursive: true, force: true, maxRetries: 4 });
@@ -5567,7 +5687,12 @@ async function runBudgetSharePortable() {
 }
 
 if (process.argv.includes("--task-088")) {
-  await runBudgetSharePortable();
+  await runBudgetPortable("TASK-088", testBudgetShares);
+  process.exit(0);
+}
+
+if (process.argv.includes("--task-090")) {
+  await runBudgetPortable("TASK-090", testBudgetWithoutActiveCategories);
   process.exit(0);
 }
 

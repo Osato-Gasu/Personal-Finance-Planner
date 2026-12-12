@@ -33,3 +33,19 @@ shared:
 1. 合成の有効カテゴリ1件に費目を登録し、画面で最後のカテゴリを無効化する。画面を再表示・再読込しても予算画面と費目一覧が例外なく開き、元のカテゴリ・費目・所属・保存値が残る。新規費目の追加や有効な移動先を要する編集を誤って可能にせず、追加／編集にはカテゴリを追加または有効化する必要があると分かる。
 2. 画面内でカテゴリを再有効化すると、従来どおり費目を表示・編集できる。有効カテゴリが残る対照と、カテゴリも費目もない初期状態で既存表示と操作を維持。追加・編集や集計の新仕様は入れない。
 3. 変更箇所の合成試験（既存予算ストアの該当テスト＋隔離ブラウザーで無効化→一覧→再読込→再有効化、および対照）。15分目安、準備・片付け込み1回50分上限。画面はVM既定、Projectで必要なWindows `file://` と起動確認は指定環境・隔離プロファイルで行う。実データを使用しない。既存 `merge_check` と必要な配布HTMLの同期を維持、完了後の回帰巡回は個別合否にしない。
+
+## 実装の着手
+
+- 独立実装レビュー：要。同じ候補 SHA と試験原票で、有効カテゴリ0件からの画面復旧、費目・カテゴリの保存状態、追加・編集の条件と配布 HTML の同期を確認する。
+- 着手解釈：有効カテゴリがなくても費目カードを表示し、カテゴリを追加または有効化するまで追加と編集を保留する。保存済みの所属・値を保ち、隔離ブラウザーで無効化・画面遷移・再読込・復旧と対照を確認する。
+- 担当セッション方式。Project Main `cd5ef1efd02e01cbe57d9a7ba72b28b42b9a35b7` の `AGENTS.md`・`docs/ai/PROJECT.md`・`docs/ai/BACKLOG.md` と記録 PR #129 を照合。共通の適用版・着手時の最新読取版は `55f2f921f3d5bc4e617593c375a0ba1f4f15d5c0` の `AGENTS.md`・`RULES.md`。並行作業枝・実装 PR・当該 worktree は照合時点でなし。初回1、自力修正1、所定の支援5の最大7候補。
+- 依頼を受けた担当セッションが、登録ノートPCの TASK 専用 `checkout`・`tmp`・`evidence` で実装と自己検証を担当する。ブラウザーは登録 Windows ゲストの隔離 Edge で `file://` に起動し、合成データを使う。正式な独立レビューは実装・検証に関わらない GPT-6.3 Astra／Medium を指定の読み取り専用 CLI で手配する。
+- 依頼により実装・レビュー起動を許可。試験と独立レビュー等の門を通過後、同じ担当が `work/TASK-090` の push・製品 PR 作成・Main 統合・統合後確認・DONE 記録 PR の作成と統合を行う。本人試用の待機は一貫対応の指示に従い省く。専用作業木・一時試験資源は、統合後確認と証拠保全の後に撤収する。
+
+## 候補と試験環境での停止点
+
+- 初回 `73f72528c00417a0b9ae341bd3d5084d3241d6ab`（tree `0066b759d4551dbcde5c14436d1e8f27e94612c5`）｜担当セッション｜対象80件・全904件・`merge_check` 合格、Windows の隔離 `file://` 試験は未判定｜製品起因の候補失敗・自力修正・支援枠の消費なし。再開地点は同じ候補による隔離 Windows ブラウザー試験。
+- `npm test -- tests/budget-domain.test.ts tests/budget-store.test.ts` は2ファイル80件、`npm test` は43ファイル904件。`npm run typecheck`、`npm run lint`、`npm run format:check`、`npm run verify:launcher`、`git diff --check cd5ef1efd02e01cbe57d9a7ba72b28b42b9a35b7 HEAD` と合わせてすべて終了0。配布 HTML の SHA-256 は `da9e159c21dacacd368beeafa36b76f2cb60d052713c516e9751ee8e9fe3128d`。原票は `73f7252-merge-check.log` と `candidate-identity.log`。試験区切りの共通読取版は `55f2f921f3d5bc4e617593c375a0ba1f4f15d5c0` の `AGENTS.md`・`RULES.md`。
+- 登録済み Windows VM は SSH の `guest.ps1 hostname` が `WINGUEST`、終了0。システムディスク `C:` の空きは0バイト。専用2 GiBディスクは OS が認識したが、Windows がボリュームを列挙せず、再走査後も `There is no volume associated with this partition.`。専用領域の構成は終了1、`node tools/test-portable-build.mjs --task-090` の Windows 実行は0件。専用ディスクは取り外し・撤収し、既存の VM と保存領域は保全した。原票 `vm-disk-recovery.log`、`vm-volume-enumeration.log`、`vm-disk-cleanup.log`。
+- Alpine VM の隔離 Chromium 158.0.8127.107 は起動できた。`file://` は製品の Windows 条件により対象画面に到達せず、通常の HTTP を使った補足試験もゲストのシリアル接続拒否で未判定。原票 `alpine-chromium.log`、`alpine-http.log`。ゲスト内の TASK 専用の合成試験資材は接続回復後に片付ける。
+- Windows 試験の全件合格が揃うまで、正式な独立実装レビューと push・製品 PR・Main 統合・統合後確認・DONE 記録を保留。再開時は隔離 Windows VM で合成用プロファイルを書き込める領域を確保し、上記候補で `node tools/test-portable-build.mjs --task-090` を実行する。手動 CI・PR ウォッチは未実施。候補と試験原票は TASK 専用領域に保全した。

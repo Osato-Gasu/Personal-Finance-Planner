@@ -973,7 +973,7 @@ export function createBudgetRenderer(options: {
         node(
           options.document,
           "p",
-          "費目を追加するにはactiveなカテゴリが必要です。",
+          "費目を追加・編集するには、カテゴリを追加するか、既存のカテゴリを有効化してください。",
         ),
       );
     section.append(renderExpenseFilters());
@@ -1317,6 +1317,7 @@ export function createBudgetRenderer(options: {
     const row = node(options.document, "div");
     row.className = "button-row";
     const duplicate = node(options.document, "button", `${item.purpose}を複製`);
+    duplicate.disabled = activeCategories.length === 0;
     duplicate.addEventListener("click", () =>
       performAction({
         type: "duplicate-expense",
@@ -1343,6 +1344,8 @@ export function createBudgetRenderer(options: {
     });
     row.append(duplicate, toggle, remove);
     article.append(row);
+    if (activeCategories.length === 0) return article;
+
     const details = node(options.document, "details");
     details.append(node(options.document, "summary", "編集"));
     const replacement = renderExpenseForm(
