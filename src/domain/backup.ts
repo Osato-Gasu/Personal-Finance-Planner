@@ -12,7 +12,11 @@ export function selectBackupReminder(
   referenceDate: string,
 ): BackupReminder {
   const referenceMs = Date.parse(`${referenceDate}T00:00:00.000Z`);
-  if (!Number.isFinite(referenceMs))
+  if (
+    !Number.isFinite(referenceMs) ||
+    referenceDate.startsWith("0000-") ||
+    new Date(referenceMs).toISOString().slice(0, 10) !== referenceDate
+  )
     throw new Error("referenceDate is invalid");
   const dismissedMs =
     metadata.reminderDismissedUntil === null
