@@ -1123,6 +1123,11 @@ function assertIsoTimestamp(value: string | null, field: string): void {
   if (value === null) return;
   if (typeof value !== "string" || !Number.isFinite(Date.parse(value)))
     throw new Error(`${field} must be an ISO timestamp or null`);
+  // Date.parse normalizes short-month overflow. Check the written date
+  // separately so a timezone offset cannot change the calendar day.
+  const date = /^\d{4}-\d{2}-\d{2}/.exec(value)?.[0];
+  if (date && new Date(date).toISOString().slice(0, 10) !== date)
+    throw new Error(`${field} must be an ISO timestamp or null`);
 }
 
 function validateBackupMetadata(metadata: BackupMetadata): void {
