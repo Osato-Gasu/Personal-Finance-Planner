@@ -40,7 +40,10 @@ function Get-Frontmatter([string]$Text, [string]$Relative) {
     if (-not $match.Success) { Fail "TASK frontmatter is missing or malformed: $Relative"; return @{} }
     $result = @{}
     foreach ($line in ($match.Groups['body'].Value -split '\r?\n')) {
-        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+        # After splitting LF/CRLF, any remaining CR is bare. Check the whole
+        # line before discarding blanks or comments, including in legacy TASKs.
+        if ($line -match '[\x00-\x08\x0B-\x1F\x7F-\x9F]') { Fail "TASK frontmatter contains a raw control character: $Relative"; continue }
+        if ($line -match '\A[ \t]*\z') { continue }
         if ($line -notmatch '^([A-Za-z_][A-Za-z0-9_-]*):(.*)$') { Fail "TASK frontmatter line is malformed: $Relative"; continue }
         $key = $Matches[1]
         if ($result.ContainsKey($key)) { Fail "TASK frontmatter key is duplicated: $Relative/$key"; continue }
@@ -121,7 +124,9 @@ $shortHistoricalProfiles = @{
 # TASK-020 is the only record in the legacy task_id format. It must stay in that
 # format, so its recorded results stay under the legacy checks; a rewrite into
 # another format is rejected rather than validated under different rules.
-$legacyTaskIds = @('TASK-020')
+$legacyTaskResults = @{
+    'TASK-020' = @{ status = 'COMPLETED'; static_verification_state = 'PASS'; runtime_verification_state = 'PASS'; formal_ci_state = 'PASS' }
+}
 # Keys of the current and short formats that a legacy record never carries. The
 # names shared with legacy metadata (title, status, risk, branch, next_action)
 # are excluded, as in $currentOnlyKeys.
@@ -335,7 +340,7 @@ if (Test-Path -LiteralPath $tasksDir -PathType Container) {
         $text = Read-NoBom $file.FullName $relative
         $front = Get-Frontmatter $text $relative
         $currentKeysPresent = @($currentOnlyKeys | Where-Object { $front.ContainsKey($_) })
-        $isLegacyId = Test-OrdinalMember $file.BaseName $legacyTaskIds
+        $isLegacyId = Test-OrdinalMember $file.BaseName $legacyTaskResults.Keys
         if ($front.ContainsKey('task_id')) {
             $mixedKeys = @($legacyForbiddenKeys | Where-Object { $front.ContainsKey($_) })
             if ($mixedKeys.Count -gt 0) { Fail "TASK frontmatter mixes current and legacy formats: $relative ($($mixedKeys -join ', '))"; continue }
@@ -354,29 +359,40 @@ if (Test-Path -LiteralPath $tasksDir -PathType Container) {
             Fail "TASK frontmatter format is unrecognized: $relative"
             continue
         }
-        # Retain legacy scalar normalization and all legacy checks below.
-        foreach ($key in @($front.Keys)) { $front[$key] = $front[$key].Trim().Trim("'", '"') }
-        if (-not $front.ContainsKey('task_id') -or [string]$front.task_id -notmatch '^TASK-\d+$') { Fail "canonical TASK id is invalid: $relative" }
+        foreach ($key in @($front.Keys)) {
+            if ($front[$key] -notmatch '\A(?:[ \t]|\z)') { Fail "legacy TASK frontmatter line is malformed: $relative/$key" }
+            $front[$key] = Get-CurrentTaskScalar ($front[$key].Trim($yamlBlank))
+            if ($null -eq $front[$key]) { Fail "legacy TASK field must be a scalar: $relative/$key" }
+        }
+        # Require every recorded outcome. Keep checking the tracking axes and
+        # pending CI evidence independently, even on an outcome mismatch.
+        $expected = $legacyTaskResults[$file.BaseName]
+        foreach ($key in $expected.Keys) {
+            if (-not $front.ContainsKey($key) -or -not [string]::Equals($front[$key], $expected[$key], [StringComparison]::Ordinal)) {
+                Fail "legacy TASK $key is missing or differs from the recorded result: $relative"
+            }
+        }
+        if (-not $front.ContainsKey('task_id') -or [string]$front.task_id -cnotmatch '\ATASK-[0-9]+\z') { Fail "canonical TASK id is invalid: $relative" }
         if ($front.ContainsKey('task_id') -and -not [string]::Equals($front.task_id, $file.BaseName, [StringComparison]::Ordinal)) { Fail "TASK filename and task_id do not match: $relative" }
-        $taskNumber = if ([string]$front.task_id -match '^TASK-(\d+)$') { [int]$Matches[1] } else { 0 }
+        $taskNumber = [int]$file.BaseName.Substring(5)
         $status = [string]$front.status
-        if ($status -notin @('PLANNED','ACTIVE','PENDING_REMOTE_CI','BLOCKED','COMPLETED','CANCELLED','SUPERSEDED')) { Fail "TASK status is invalid: $relative ($status)" }
+        if (-not (Test-OrdinalMember $status @('PLANNED','ACTIVE','PENDING_REMOTE_CI','BLOCKED','COMPLETED','CANCELLED','SUPERSEDED'))) { Fail "TASK status is invalid: $relative ($status)" }
         if ($status -eq 'ACTIVE') { $active++ }
-        if ([string]$front.phase -notin @('Discovery','Requirements','Design','IndependentReview','SpecGate','Implementation','BuildVerifyFix','RCFreeze','Acceptance','GoNoGo','Release','Completion')) { Fail "TASK phase is invalid: $relative" }
+        if (-not (Test-OrdinalMember $front.phase @('Discovery','Requirements','Design','IndependentReview','SpecGate','Implementation','BuildVerifyFix','RCFreeze','Acceptance','GoNoGo','Release','Completion'))) { Fail "TASK phase is invalid: $relative" }
         $axisKeys = @('definition_state','implementation_state','static_verification_state','runtime_verification_state','hold_state')
         $axisPresent = @($axisKeys | Where-Object { $front.ContainsKey($_) })
         if ($axisPresent.Count -gt 0 -or $taskNumber -ge 20) {
             if ($axisPresent.Count -ne $axisKeys.Count) { Fail "canonical TASK tracking axes are incomplete: $relative" }
-            if ([string]$front.definition_state -notin @('CONSIDERING','DESIGNED')) { Fail "definition_state is invalid: $relative" }
-            if ([string]$front.implementation_state -notin @('NOT_IMPLEMENTED','IMPLEMENTING','IMPLEMENTED')) { Fail "implementation_state is invalid: $relative" }
-            if ([string]$front.static_verification_state -notin @('NOT_RUN','PASS','FAIL','NOT_REQUIRED')) { Fail "static_verification_state is invalid: $relative" }
-            if ([string]$front.runtime_verification_state -notin @('NOT_REQUIRED','PENDING','PASS','FAIL')) { Fail "runtime_verification_state is invalid: $relative" }
-            if ([string]$front.hold_state -notin @('NONE','HOLD')) { Fail "hold_state is invalid: $relative" }
+            if (-not (Test-OrdinalMember $front.definition_state @('CONSIDERING','DESIGNED'))) { Fail "definition_state is invalid: $relative" }
+            if (-not (Test-OrdinalMember $front.implementation_state @('NOT_IMPLEMENTED','IMPLEMENTING','IMPLEMENTED'))) { Fail "implementation_state is invalid: $relative" }
+            if (-not (Test-OrdinalMember $front.static_verification_state @('NOT_RUN','PASS','FAIL','NOT_REQUIRED'))) { Fail "static_verification_state is invalid: $relative" }
+            if (-not (Test-OrdinalMember $front.runtime_verification_state @('NOT_REQUIRED','PENDING','PASS','FAIL'))) { Fail "runtime_verification_state is invalid: $relative" }
+            if (-not (Test-OrdinalMember $front.hold_state @('NONE','HOLD'))) { Fail "hold_state is invalid: $relative" }
             if ([string]$front.hold_state -eq 'HOLD' -and (-not $front.ContainsKey('hold_reason') -or [string]::IsNullOrWhiteSpace([string]$front.hold_reason) -or [string]$front.hold_reason -eq 'null')) { Fail "HOLD TASK requires hold_reason: $relative" }
         }
-        if ($front.ContainsKey('formal_ci_state') -and [string]$front.formal_ci_state -notin @('NOT_REQUIRED','NOT_RUN','RUNNING','PENDING_REMOTE_CI','PASS','FAIL')) { Fail "formal_ci_state is invalid: $relative" }
+        if ($front.ContainsKey('formal_ci_state') -and -not (Test-OrdinalMember $front.formal_ci_state @('NOT_REQUIRED','NOT_RUN','RUNNING','PENDING_REMOTE_CI','PASS','FAIL'))) { Fail "formal_ci_state is invalid: $relative" }
         if ($taskNumber -ge 20) {
-            if (-not $front.ContainsKey('next_actor') -or [string]$front.next_actor -notin @('GPT_ORCHESTRATOR','INDEPENDENT_REVIEW','CODEX_MAIN','USER','NONE')) { Fail "maintained TASK next_actor is invalid or missing: $relative" }
+            if (-not $front.ContainsKey('next_actor') -or -not (Test-OrdinalMember $front.next_actor @('GPT_ORCHESTRATOR','INDEPENDENT_REVIEW','CODEX_MAIN','USER','NONE'))) { Fail "maintained TASK next_actor is invalid or missing: $relative" }
             if (-not $front.ContainsKey('handoff_ref') -or [string]::IsNullOrWhiteSpace([string]$front.handoff_ref) -or [string]$front.handoff_ref -eq 'null') { Fail "maintained TASK handoff_ref is missing: $relative" }
             elseif ([string]$front.handoff_ref -ne 'none') {
                 Assert-RelativePath ([string]$front.handoff_ref) 'TASK handoff_ref'

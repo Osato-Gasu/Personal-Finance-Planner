@@ -191,6 +191,31 @@ shared:
 
     $historicalPath = Join-Path $fixture 'docs/ai/tasks/TASK-075.md'
     $historical = [IO.File]::ReadAllText((Join-Path $root 'docs/ai/tasks/TASK-075.md'), $utf8)
+    # A bare CR must not hide a field in a comment. With a real line break,
+    # the same field must reach the duplicate-key or mixed-format check.
+    $rawControl = 'TASK frontmatter contains a raw control character'
+    foreach ($case in @(
+        @($currentPath, $current, 'status: READY', 'status: ACTIVE # ok', 'status: DONE', 'TASK frontmatter key is duplicated: docs/ai/tasks/TASK-999.md/status'),
+        @($historicalPath, $historical, 'status: MERGED', 'status: MERGED # ok', 'ci: PASS', 'historical TASK field is not recognized (unknown or mixed format): docs/ai/tasks/TASK-075.md/ci')
+    )) {
+        $path, $record, $original, $comment, $extra, $diagnostic = $case
+        Write-Utf8 $path ($record.Replace($original, "$comment`r$extra"))
+        Assert-Failure (Invoke-Failure $validator $fixture) $rawControl "bare CR cannot hide $extra"
+        foreach ($newline in @("`n", "`r`n")) {
+            $normalized = $record -replace '\r?\n', $newline
+            Write-Utf8 $path ($normalized.Replace($original, "$comment$newline$extra"))
+            Assert-Failure (Invoke-Failure $validator $fixture) $diagnostic "line break exposes $extra"
+            Write-Utf8 $path ($normalized.Replace($original, $comment))
+            $result = Invoke-Failure $validator $fixture
+            Assert-True $result.Output.Contains($overlayReached) "valid line endings and comment are accepted ($original)"
+        }
+        Remove-Item -LiteralPath $path -Force
+    }
+    foreach ($code in @(0, 8, 11, 12, 27, 31, 127, 133, 159)) {
+        Write-Utf8 $currentPath ($current.Replace('title: Example', ('title: ' + [char]$code)))
+        Assert-Failure (Invoke-Failure $validator $fixture) $rawControl "current title rejects raw control $code"
+    }
+    Remove-Item -LiteralPath $currentPath -Force
     Write-Utf8 $historicalPath $historical
     $result = Invoke-Failure $validator $fixture
     Assert-True (-not $result.Output.Contains('TASK-075.md')) 'known historical profile is accepted'
@@ -458,6 +483,34 @@ shared:
     Write-Utf8 $legacyPath $legacy
     $result = Invoke-Failure $validator $fixture
     Assert-True $result.Output.Contains($overlayReached) 'recorded legacy TASK-020 is accepted'
+    foreach ($key in @('status','static_verification_state','runtime_verification_state','formal_ci_state')) {
+        $original = if ($key -eq 'status') { 'COMPLETED' } else { 'PASS' }
+        $changed = if ($key -eq 'status') { 'CANCELLED' } else { 'FAIL' }
+        $diagnostic = "legacy TASK $key is missing or differs from the recorded result: docs/ai/tasks/TASK-020.md"
+        Write-Utf8 $legacyPath ($legacy.Replace("${key}: $original", "${key}: $changed"))
+        Assert-Failure (Invoke-Failure $validator $fixture) $diagnostic "legacy $key cannot change"
+        Write-Utf8 $legacyPath ($legacy -replace "(?m)^${key}: $original\r?\n", '')
+        Assert-Failure (Invoke-Failure $validator $fixture) $diagnostic "legacy $key cannot be removed"
+    }
+    $legacyInvalidValues = @(
+        @('task_id: TASK-020', ('task_id: TASK-020' + $nbsp), 'canonical TASK id is invalid'),
+        @('status: COMPLETED', ('status: COMPLETED' + $nbsp), 'TASK status is invalid'),
+        @('static_verification_state: PASS', ('static_verification_state: ' + $ideographicSpace + 'PASS'), 'static_verification_state is invalid'),
+        @('status: COMPLETED', "status: 'COMPLETED", 'legacy TASK field must be a scalar'),
+        @('status: COMPLETED', 'status: "COMPLETED''', 'legacy TASK field must be a scalar'),
+        @('task_id: TASK-020', 'task_id:TASK-020', 'legacy TASK frontmatter line is malformed'),
+        @('phase: Completion', 'phase: "Com\0pletion"', 'TASK phase is invalid'),
+        @('formal_ci_state: PASS', 'formal_ci_state: "P\u200BASS"', 'formal_ci_state is invalid'),
+        @('status: COMPLETED', "status: COMPLETED # ok`rstatus: ACTIVE", $rawControl)
+    )
+    foreach ($case in $legacyInvalidValues) {
+        Write-Utf8 $legacyPath ($legacy.Replace($case[0], $case[1]))
+        Assert-Failure (Invoke-Failure $validator $fixture) $case[2] "invalid legacy value rejected for $($case[0])"
+    }
+    $quotedLegacy = $legacy.Replace('task_id: TASK-020', "task_id:`t'TASK-020' `t").Replace('status: COMPLETED', 'status: "COMPLETED" # ok')
+    Write-Utf8 $legacyPath ($quotedLegacy.Replace('static_verification_state: PASS', "static_verification_state:`t PASS`t # ok").Replace('formal_ci_state: PASS', 'formal_ci_state: "P\x41SS"'))
+    $result = Invoke-Failure $validator $fixture
+    Assert-True $result.Output.Contains($overlayReached) 'legacy quoted scalars, escapes, ASCII blanks and comments are accepted'
     $legacyAsCurrent = ($current -replace 'TASK-999', 'TASK-020') -replace 'status: READY', 'status: DONE'
     $legacyRewrites = [ordered]@{
         'current format with failed results' = $legacyAsCurrent -replace 'verification: NOT_RUN', 'verification: FAIL' -replace 'runtime: NOT_RUN', 'runtime: FAIL' -replace 'ci: NOT_REQUESTED', 'ci: FAIL'
