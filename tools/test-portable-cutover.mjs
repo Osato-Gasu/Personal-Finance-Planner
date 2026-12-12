@@ -238,6 +238,43 @@ try {
   await confirm(page).check();
   assert.equal(await commit(page).isEnabled(), true);
   assert.deepEqual(await profileState(page), empty);
+
+  const oldKey = "personal-finance-planner:state:v10";
+  const oldBytes = "synthetic legacy bytes changed after verification";
+  await page.evaluate(
+    ([key, bytes]) => globalThis.localStorage.setItem(key, bytes),
+    [oldKey, oldBytes],
+  );
+  const inspect = page.getByRole("button", {
+    name: "この領域の切替前保存を照合",
+  });
+  await inspect.click();
+  assert.equal(
+    await confirm(page).isChecked(),
+    false,
+    "旧保存の再照合で明示確認を解除する",
+  );
+  await page.getByText(/検証または切替に失敗しました/).waitFor();
+  assert.equal(
+    await page.getByText("運航側の切替記録を自動照合しました。").count(),
+    0,
+  );
+  assert.equal(await commit(page).isDisabled(), true);
+  assert.deepEqual(await profileState(page), {
+    databases: [],
+    localStorage: { [oldKey]: oldBytes },
+  });
+  await page.evaluate((key) => globalThis.localStorage.removeItem(key), oldKey);
+  await inspect.click();
+  await page.getByText("運航側の切替記録を自動照合しました。").waitFor();
+  assert.equal(await commit(page).isDisabled(), true);
+  assert.equal(await confirm(page).isChecked(), false);
+  await confirm(page).check();
+  assert.deepEqual(await profileState(page), empty);
+  console.log(
+    "旧保存の再照合で古い検証・明示確認を解除し、再検証と明示確認の後に確定を許可",
+  );
+
   await commit(page).click();
   await nav(page).waitFor();
   assert.equal(

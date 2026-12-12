@@ -133,7 +133,13 @@ export function showPortableSetup(
     }
   };
   inspect.addEventListener("click", () => {
-    if (!operational) clear();
+    if (operational) {
+      forgetRecord();
+      receivingStatus.textContent =
+        "切替記録と保全を再照合しています（未確認）。";
+    } else {
+      clear();
+    }
     void guarded(async () => {
       const source = oldPortableBytes(win.localStorage);
       const backup = await oldBackup(win.crypto, source, entry);
@@ -214,10 +220,10 @@ export function showPortableSetup(
     await guarded(() => verifyRecord(authorization));
     if (commitVerified) {
       receivingStatus.textContent = "運航側の切替記録を自動照合しました。";
-      stopReceiving();
     }
   };
-  const canReceive = () => !controller.signal.aborted && !working;
+  const canReceive = () =>
+    !controller.signal.aborted && !working && !commitVerified;
   const forgetRecord = () => {
     if (received) report("");
     received = undefined;
