@@ -3,16 +3,16 @@ schema: 1
 id: TASK-089
 title: "ポータブル試験の Edge プロセス棚卸しに残る失敗を調査・是正する"
 kind: fix
-status: ACTIVE
+status: DONE
 mode: strict
 risk: normal
 owner:
 branch: work/TASK-089
 touches_paths: ["tools/test-portable-build.mjs", "docs/ai/tasks/TASK-089.md"]
-verification: NOT_RUN
-runtime: PENDING
+verification: PASS
+runtime: PASS
 ci: NOT_REQUESTED
-next_action: "Windows ホストの試験用 Edge の一覧と終了順を観測する"
+next_action: "なし"
 shared:
 ---
 
@@ -54,3 +54,17 @@ shared:
 - 基準版の実機10回目では、Edge 本体の終了未確認と強制終了に加え、別の終了済みの子の不完全行が5回続いて終了1。GPU は5回とも存在照会で生存し、作成時刻・コマンドラインのある別の行だった。実機原票を再生し、初回候補は不完全行を分類しながら実行中の GPU がある場合に終了判定を失敗にした。原票 `baseline-10.log`、`baseline-10-timeline.log`、`live-gpu-replay.log`。
 - 指摘は、本体が一覧から消えた後に初めて見えた終了済みの子が、追跡起点に載らず、所属不明の実行中の孫を見落とせること。修正候補では終了済みだが所属を確定できていない行からも、既存の作成時刻の照合を使って子孫を調べる。既知の所有範囲で数えていない子孫が残れば、所有未確認と理由を記録し失敗にする。範囲内のレビュー指摘を直す2候補目で、総上限2の最後の枠。製品、試験の期待値・件数、試験全体の進行順は維持する。
 - 正式レビュー時の最新読取版は `55f2f921f3d5bc4e617593c375a0ba1f4f15d5c0` の AGENTS.md と RULES.md。Astra 6.3 の指定は着手時の依頼と一致。適用版・試験条件・枠は着手記録どおり。原票 `formal-review-verdict.md`、`formal-review-rules.log`。
+
+## 最終候補と統合
+
+- 最終候補 `ea6b84fcdda41739c5a249b5f19e4fbb94170e53`｜担当セッション｜対象の対照、既存43ファイル・904件、Project 必須検査、Windows ホストの連続10回、独立再レビューに合格｜候補2件、残り0。変更は試験器とこの記録。
+- Edge 158.0.4370.61／Node 24.20.0 の同じ Windows ホストで、専用の隔離プロファイルを使ったポータブル試験10回すべて終了0。対象終了観測20件すべて正常。棚卸し不完全0件で、第1受け入れ経路を満たした。終了済み行を識別した実行は5回、延べ10行。採取済みの一覧の再生では実行中 GPU の残存が失敗、レビュー指摘の未観測の子孫も所有未確認で失敗した。対照7件、親子関係の対照4件、既存の PID 再利用試験を含む全検査が終了0。
+- 原票 `revised-portable-summary.log`（SHA-256 `30ed0e02469427ba98f8ceb50e550ff28d9b2cf918e2d2a1ee7c8fadcd9c5b96`）、各回の原票と集計 `revised-tally.json`、`revised-merge-check.log`、`revised-ancestry-controls.log`、`revised-gpu-replay.log`。製品 HTML の SHA-256 `1f098cf55812b40a6a7e210ddb60faf7846a6ad6171a66867fb64ca4b2d864d6`。
+- GPT-6.3 Astra／Medium（読み取り専用の `codex exec`、`--ephemeral`）の独立再レビューは同一候補で CLI 終了0、`APPROVED`、先行必須1件解消、新規必須0件。原票 `re-review-verdict.md`。再検証・再レビュー・統合の区切りの共通最新版は `55f2f921f3d5bc4e617593c375a0ba1f4f15d5c0` の AGENTS.md と RULES.md。着手時の適用版とは区別して保全した。
+- [修正 PR #127](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/127) は試験済み head を条件に Main へ統合した。統合 SHA は `768c8b05313d34869d250bf31b462793000f73f2`、tree は `8e65243b49d1990545f3f9016f24bfabcd97d1ce`。基準 Main と試験済み候補が両親で tree は候補と同一。原票 `main-identity.log`。
+- Governance CI は手動起動していない。参考のローカル governance 検査は基準・候補とも終了1、エラー行の差分0。本 TASK の書式に関する新規エラーはなかった。
+
+## 統合後の確認
+
+- リモートから取得した統合 SHA で、同じ Windows ホストと隔離プロファイルのポータブル試験1回が終了0。終了観測2件とも正常で、棚卸し不完全0件。launcher の鮮度、親子関係の対照4件、実行中 GPU の残存を検出する対照も合格。
+- 原票は main-portable-1.log（SHA-256 202e38d8dee9adbcec24f5edcd77356abf6cc9f749b17c5db8e7315f84543d67）、main-tally.json、main-launcher.log、main-ancestry.log、main-gpu.log。試験終了時に TASK 専用プロファイルへ直接ひも付く Edge は0行。証拠は TASK 専用領域に保存した。
