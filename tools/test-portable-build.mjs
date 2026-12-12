@@ -445,6 +445,15 @@ async function closeR8Edge(child, done, browser, directory, report) {
         owned.add(p.ProcessId);
     }
     includeProcessDescendants(all, owned);
+    // An exited row can conceal ownership when its own parent has disappeared.
+    const unattributed = new Set([...exited].filter((pid) => !owned.has(pid)));
+    if (unattributed.size > 0) {
+      includeProcessDescendants(all, unattributed);
+      if ([...unattributed].some((pid) => !exited.has(pid) && !owned.has(pid)))
+        throw new Error(
+          "Edge process inventory incomplete: ownership of descendant of an exited process unconfirmed",
+        );
+    }
     for (const p of all) {
       if (!owned.has(p.ProcessId)) continue;
       seen.set(p.ProcessId, p.CreationDate);
