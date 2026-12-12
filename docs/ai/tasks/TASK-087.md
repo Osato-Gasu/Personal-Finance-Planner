@@ -3,15 +3,16 @@ schema: 1
 id: TASK-087
 title: "運用の切替確認で記録ファイルを自動照合する"
 kind: fix
-status: DRAFT
+status: REVIEW
 mode: strict
 risk: normal
 owner:
 branch: work/TASK-087
+touches_paths: ["src/app/app.ts","src/app/portable-setup.ts","tools/start-portable-cutover.mjs","tools/test-portable-cutover.mjs","Personal-Finance-Planner.html","docs/product/FILE_STORAGE.md","docs/ai/tasks/TASK-087.md"]
 verification: NOT_RUN
 runtime: PENDING
 ci: NOT_REQUESTED
-next_action: "運航が使用中の切替記録・ランチャーの固定版と受渡し方式を照合し、設計を確定"
+next_action: "固定候補の合成 Edge 試験・独立実装レビュー"
 shared:
 ---
 
@@ -37,3 +38,10 @@ shared:
 
 - 依頼が指す切替手順の記録、ランチャーの管理場所・固定版、対象PC・起動入口。TASK-072 のノートPC過去配置を手掛かりとし、今回使う版と運用記録を同定する。
 - 通常の Windows Edge の `file://` と対象プロファイル／保存領域を変えず、確認番号がその画面で発行された後にランチャー側の指定1件をどう受け渡せるか。パスが分かることと Edge が選択なしで読めることは別。公開ファイルや任意パスの読取を前提にせず、成立する経路と対象ファイル一覧を運航で照合して確定する。具体の方式は本記録では固定しない。
+
+## 実装着手（2026-12-12）
+
+- 固定設計は `4cbf5cb11fde72fe00ec3d0a0cf7497b646ed585`。Project Main `fb5e9f42b2eb8a3418a4ee780cd8d957f8871c95` の AGENTS.md・PROJECT.md・BACKLOG.md と、共通の適用版・現行読取版 `6adc0e5e1c49d0418e3a06f7a35a48c8c41ce98a` の AGENTS.md・RULES.md を照合。TASK-072 は Main の記録で DONE。依頼により共有資源は解放済み。
+- 担当セッションが実装・ノートPCの合成確認を担当。依頼で合意した補助プロセスからループバックで渡す。運用起動ごとの指定1件を画面の番号に束縛し、既存の対象・保全照合、明示確認、確定を保つ。合成領域で発行前、誤照合、書込みの境界と復旧・通常起動を対照する。独立実装レビューは要。受渡し、照合・明示確認・書込みの境界を、指定された読み取り専用 CLI の GPT-6.3 Astra／Medium が確認する。
+- 実装・合成環境の起動と独立レビューは依頼で許可。確認と独立レビューの合格を条件に、候補の作業枝への反映、Main 統合と DONE 記録の統合まで担当する。CI を起動した場合はウォッチせず結果待ちを引き継ぐ。実データと自宅PCは対象外。
+- 実装前の接続確認は PCN-HN2402 の専用合成プロファイルで実施。Edge `158.0.4370.61` の `file://` から `127.0.0.1` の補助待受けへ GET（送信 Origin は `null`）、HTTP 200 と合成 JSON の一致を確認。接続試験と Edge ともに終了コード 0。ブラウザーのファイルアクセス保護は既定の状態で、記録原本は専用証拠領域に保存。
