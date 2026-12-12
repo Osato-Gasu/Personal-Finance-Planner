@@ -2416,6 +2416,132 @@ async function testRepaymentNumeric(page, seen) {
   );
 }
 
+async function testRepaymentRegularOverrides(page, readLedger) {
+  const before = await readLedger();
+  await page.getByRole("link", { name: "返済計画", exact: true }).click();
+  const repayment = page.locator(".repayment-view");
+  await repayment
+    .getByRole("heading", { name: "月別の積立・返済シミュレーション" })
+    .waitFor();
+
+  const fill = async (group, values) => {
+    for (const [name, value] of Object.entries(values))
+      await group.locator(`input[name="${name}"]`).fill(String(value));
+  };
+  await fill(repayment.getByRole("group", { name: "両案の開始条件" }), {
+    cutoff: "2026-02-28",
+    cash: 300000,
+  });
+  await fill(repayment.getByRole("group", { name: /通常月の既定値/u }), {
+    income: 0,
+    living: 0,
+    nisa: 0,
+    ideco: 0,
+    regularBudget: 60000,
+    extraBudget: 0,
+  });
+  const lenders = repayment.getByRole("group", { name: "借入先", exact: true });
+  await lenders.getByRole("button", { name: "借入先を追加" }).click();
+  for (const [index, monthly] of [40000, 20000].entries()) {
+    await fill(lenders.getByRole("group", { name: String(index + 1) }), {
+      name: `合成借入先${index + 1}`,
+      principal: 300000,
+      rate: 0,
+      confirmed: 0,
+      accrued: 0,
+      monthly,
+      first: "2026-03-01",
+      day: 31,
+    });
+  }
+
+  const overrides = repayment.getByRole("group", {
+    name: "通常返済の月額上書き",
+    exact: true,
+  });
+  const add = overrides.getByRole("button", {
+    name: "通常返済の月額上書きを追加",
+  });
+  const run = repayment.getByRole("button", { name: "月別に試算する" });
+  const results = repayment.locator(".repayment-results");
+  const error = repayment.locator(":scope > [role=status]");
+  const runWith = async (rows) => {
+    const remove = overrides.getByRole("button", { name: "末尾の行を削除" });
+    while ((await remove.count()) > rows.length) await remove.last().click();
+    while ((await remove.count()) < rows.length) await add.click();
+    for (const [index, row] of rows.entries())
+      await fill(overrides.getByRole("group", { name: String(index + 1) }), {
+        loan: 1,
+        month: "2026-03",
+        ...row,
+      });
+    await run.click();
+  };
+  const regularPaid = async (month, lender) => {
+    assert.equal(await results.count(), 1, await error.innerText());
+    await repayment.getByLabel("表示する年月").selectOption(month);
+    await repayment.getByLabel("表示する借入先").selectOption(lender);
+    return results
+      .getByText("通常返済の実充当", { exact: true })
+      .locator("xpath=following-sibling::dd")
+      .innerText();
+  };
+
+  let passed = 0;
+  for (const [first, second, expected] of [
+    ["", "", "40,000円"],
+    ["", "12000", "12,000円"],
+    ["12000", "", "12,000円"],
+    ["", "0", "0円"],
+    ["0", "", "0円"],
+  ]) {
+    await runWith([{ amount: first }, { amount: second }]);
+    assert.equal(await regularPaid("2026-03", "0"), expected);
+    assert.equal(await regularPaid("2026-04", "0"), "40,000円");
+    console.log(
+      `PASS TASK-085 ${JSON.stringify([first, second])}: ${expected}, 翌月40,000円`,
+    );
+    passed++;
+  }
+  for (const [first, second] of [
+    ["12000", "0"],
+    ["0", "12000"],
+    ["12000", "12000"],
+  ]) {
+    await runWith([{ amount: first }, { amount: second }]);
+    assert.equal(await results.count(), 0);
+    await assertContains(error, "同じ借入先・年月の上書きが重複しています。");
+    console.log(`PASS TASK-085 ${JSON.stringify([first, second])}: 重複エラー`);
+    passed++;
+  }
+  await runWith([
+    { amount: "12000" },
+    { loan: 2, amount: "8000" },
+    { month: "2026-04", amount: "17000" },
+  ]);
+  assert.equal(await regularPaid("2026-03", "0"), "12,000円");
+  assert.equal(await regularPaid("2026-03", "1"), "8,000円");
+  assert.equal(await regularPaid("2026-04", "0"), "17,000円");
+  assert.equal(await regularPaid("2026-04", "1"), "20,000円");
+  console.log("PASS TASK-085 別の借入先と年月の上書きを受理");
+  passed++;
+
+  await runWith([{ loan: 3, amount: "" }]);
+  assert.equal(await results.count(), 0);
+  await assertContains(error, "入力済みの借入先番号を指定してください。");
+  console.log("PASS TASK-085 空欄行でも借入先番号の参照を検証");
+  passed++;
+
+  await repayment.getByRole("button", { name: "総合サマリーへ戻る" }).click();
+  assert.equal(
+    await readLedger(),
+    before,
+    "repayment trial changed the ledger",
+  );
+  console.log("PASS TASK-085 試算前後で台帳が同一");
+  return passed + 1;
+}
+
 async function testMonthEndNumericLedger(browser, url, observe) {
   const context = await browser.newContext({ offline: true });
   try {
@@ -8032,6 +8158,7 @@ try {
     );
   }
   await testRepaymentNumeric(page, expandedKeys);
+  await testRepaymentRegularOverrides(page, () => readRaw(page, storageKey));
   await page.setViewportSize({ width: 360, height: 800 });
   await page.getByRole("button", { name: "借入を追加", exact: true }).click();
   await auditNumericInputs(page, expandedKeys);
