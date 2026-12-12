@@ -2817,6 +2817,163 @@ async function testMonthEndNumericLedger(browser, url, observe) {
   }
 }
 
+async function testMonthEndLateSave(page) {
+  const month = page.getByLabel("対象年月", { exact: true });
+  const savedMonths = page.getByLabel("保存済み対象年月", { exact: true });
+  const history = page.getByLabel("確定版の履歴", { exact: true });
+  const cash = page.getByRole("group", { name: "現預金", exact: true });
+  const amount = cash.getByLabel("金額（円）", { exact: true });
+  const source = cash.getByLabel("出所", { exact: true });
+  const confirmed = cash.getByLabel("確認済み", { exact: true });
+  const reason = page.getByLabel("訂正理由", { exact: true });
+  const draft = page.getByRole("button", { name: "下書きを保存", exact: true });
+  const finalize = (name) => page.getByRole("button", { name, exact: true });
+  const status = page.locator("#month-end-save-status");
+  const previous = page.locator("#month-end-previous-save-status");
+  const ledger = async () => {
+    await waitForWrites(page);
+    return page.evaluate(() => globalThis.portableRootRead());
+  };
+  const setCash = async (value, origin) => {
+    await amount.fill(value);
+    await source.fill(origin);
+    await confirmed.check();
+  };
+
+  await month.fill("2024-03");
+  await setCash("2000", "合成・月B初版");
+  await finalize("初版を確定").click();
+  await page.getByText("有効版 Rev1", { exact: true }).waitFor();
+  await setCash("2010", "合成・月B訂正版");
+  await reason.fill("合成の訂正");
+  await finalize("訂正版を確定").click();
+  await page.getByText("有効版 Rev2", { exact: true }).waitFor();
+  const stored = await ledger();
+  const monthBRevision = await history.inputValue();
+
+  await month.fill("2024-02");
+  await setCash("1000", "合成・月A");
+  const oldButton = await draft.elementHandle();
+  const lock = "personal-finance-planner:file-write:v1";
+  await page.evaluate(
+    (name) =>
+      new Promise((acquired) => {
+        void globalThis.navigator.locks.request(
+          name,
+          () =>
+            new Promise((release) => {
+              globalThis.releaseTask086Lock = release;
+              acquired();
+            }),
+        );
+      }),
+    lock,
+  );
+  try {
+    await draft.click();
+    await page.waitForFunction(
+      async (name) =>
+        (await globalThis.navigator.locks.query()).pending.some(
+          (entry) => entry.name === name,
+        ),
+      lock,
+    );
+    await month.fill("2024-03");
+    await setCash("2999", "合成・月B編集中");
+    await reason.fill("月Bの訂正理由を入力中");
+    await history.selectOption({ label: "Rev1（旧版）" });
+    const older = await history.inputValue();
+    await page.evaluate(() => globalThis.releaseTask086Lock());
+    await previous
+      .getByText(
+        "2024-02 の下書きは保存されませんでした。対象年月が変わりました。表示を確認して再操作してください。",
+        { exact: true },
+      )
+      .waitFor({ timeout: 5000 });
+    assert.equal(await previous.getAttribute("role"), "status");
+    assert.equal(await status.textContent(), "");
+    assert.equal(await month.inputValue(), "2024-03");
+    assert.equal(await history.inputValue(), older);
+    await page.getByText("現預金：2,000 円／合成・月B初版／確認済み").waitFor();
+    assert.equal(await amount.inputValue(), "2999");
+    assert.equal(await source.inputValue(), "合成・月B編集中");
+    assert.equal(await confirmed.isChecked(), true);
+    assert.equal(await reason.inputValue(), "月Bの訂正理由を入力中");
+    assert.ok(await draft.isEnabled());
+    assert.ok(await finalize("訂正版を確定").isEnabled());
+    assert.deepEqual(await ledger(), stored);
+    console.log(
+      "PASS TASK-086 ロック待ち拒否と月Bの入力・履歴・操作可否・台帳の保持",
+    );
+
+    await oldButton.evaluate((button) => button.click());
+    await status.getByText(/対象年月が変わりました/u).waitFor();
+    assert.deepEqual(await ledger(), stored);
+    console.log("PASS TASK-086 月切替後に押した旧ボタンの拒否と既存通知");
+  } finally {
+    await page.evaluate(() => globalThis.releaseTask086Lock?.());
+    await oldButton.dispose();
+  }
+
+  // Run inside the real write, before the transaction can commit.
+  const abortNextWrite = (nextMonth) =>
+    page.evaluate((target) => {
+      const prototype = globalThis.IDBObjectStore.prototype;
+      const put = prototype.put;
+      prototype.put = function (...args) {
+        const request = Reflect.apply(put, this, args);
+        if (
+          this.name === "ledger" &&
+          this.transaction.db.name === "personal-finance-planner:portable:v1"
+        ) {
+          prototype.put = put;
+          if (target) {
+            const selector = globalThis.document.querySelector(
+              'select[aria-label="保存済み対象年月"]',
+            );
+            selector.value = target;
+            selector.dispatchEvent(
+              new globalThis.Event("change", { bubbles: true }),
+            );
+          }
+          this.transaction.abort();
+        }
+        return request;
+      };
+    }, nextMonth);
+  await month.fill("2024-02");
+  await setCash("1010", "合成・月A確定中");
+  await abortNextWrite("2024-03");
+  await finalize("初版を確定").click();
+  await previous
+    .getByText(
+      /^2024-02 の確定内容は保存されませんでした。新版の保存を確認できません。/u,
+    )
+    .waitFor({ timeout: 5000 });
+  assert.equal(await month.inputValue(), "2024-03");
+  assert.equal(await history.inputValue(), monthBRevision);
+  assert.equal(await amount.inputValue(), "2010");
+  assert.equal(await status.textContent(), "");
+  assert.ok(await finalize("訂正版を確定").isEnabled());
+  assert.deepEqual(await ledger(), stored);
+  console.log("PASS TASK-086 台帳の実書込み中断後に元の月と失敗理由を通知");
+
+  await month.fill("2024-02");
+  await setCash("1020", "合成・月A再操作前");
+  await abortNextWrite(null);
+  await finalize("初版を確定").click();
+  await status.getByText(/^新版の保存を確認できません。/u).waitFor();
+  assert.equal(await previous.textContent(), "");
+  assert.equal(await amount.inputValue(), "1020");
+  assert.deepEqual(await ledger(), stored);
+  await setCash("1030", "合成・月A再操作");
+  await finalize("初版を確定").click();
+  await page.getByText("有効版 Rev1", { exact: true }).waitFor();
+  await page.getByText("現預金：1,030 円／合成・月A再操作／確認済み").waitFor();
+  assert.equal((await ledger()).revision, stored.revision + 1);
+  console.log("PASS TASK-086 同月での失敗理由、入力訂正、再確定");
+}
+
 const narrowLongName =
   "合成の借入先名（長い単一行入力の確認用、全文を選択して確認する）";
 const narrowLongSource =
@@ -8790,6 +8947,15 @@ try {
   );
   await testWebAndPortableBoundary(browser, standaloneUrl, observeRuntimePage);
   await testMonthEndNumericLedger(browser, standaloneUrl, observeRuntimePage);
+  const lateSaveContext = await browser.newContext({ offline: true });
+  try {
+    const monthEnd = await lateSaveContext.newPage();
+    await observeRuntimePage(monthEnd);
+    await expectRoute(monthEnd, standaloneUrl, "overview", "総合サマリ");
+    await testMonthEndLateSave(monthEnd);
+  } finally {
+    await lateSaveContext.close();
+  }
   await testMonthEndNarrowLayout(browser, standaloneUrl, observeRuntimePage);
   await testSocialInsurancePairRepair(
     browser,

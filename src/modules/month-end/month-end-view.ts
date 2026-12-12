@@ -39,10 +39,20 @@ export function createMonthEndRenderer({
     return node;
   };
 
+  const previousSaveStatus = make("div");
+  previousSaveStatus.id = "month-end-previous-save-status";
+  previousSaveStatus.setAttribute("role", "status");
+
   return (main: HTMLElement): void => {
     const section = make("section");
     section.className = "month-end-editor";
-    main.append(section);
+    main.append(previousSaveStatus, section);
+    const selectMonth = (nextMonth: string): void => {
+      if (nextMonth !== month) previousSaveStatus.textContent = "";
+      month = nextMonth;
+      selectedRevision = null;
+      refresh();
+    };
     const refresh = (): void => {
       section.replaceChildren();
       const state = store.getState();
@@ -68,9 +78,7 @@ export function createMonthEndRenderer({
           inputMonth.value = month;
           return;
         }
-        month = inputMonth.value;
-        selectedRevision = null;
-        refresh();
+        selectMonth(inputMonth.value);
       });
       monthLabel.append(inputMonth);
       section.append(monthLabel);
@@ -88,9 +96,7 @@ export function createMonthEndRenderer({
       if (entry) savedMonths.value = month;
       savedMonths.addEventListener("change", () => {
         if (entries.some((item) => item.month === savedMonths.value)) {
-          month = savedMonths.value;
-          selectedRevision = null;
-          refresh();
+          selectMonth(savedMonths.value);
         }
       });
       section.append(savedMonths);
@@ -352,14 +358,17 @@ export function createMonthEndRenderer({
             editGeneration,
           )
           .catch((error: unknown) => {
-            const notice = status.isConnected
-              ? status
-              : document.getElementById("month-end-save-status");
-            if (notice)
-              notice.textContent =
-                error instanceof Error
-                  ? error.message
-                  : "保存できませんでした。";
+            const message =
+              error instanceof Error ? error.message : "保存できませんでした。";
+            if (requestedFromEditor && month !== editMonth) {
+              const subject = finalize ? "確定内容" : "下書き";
+              previousSaveStatus.textContent = `${editMonth} の${subject}は保存されませんでした。${message}`;
+            } else {
+              const notice = status.isConnected
+                ? status
+                : document.getElementById("month-end-save-status");
+              if (notice) notice.textContent = message;
+            }
             editing.disabled = false;
           })
           .finally(() => {

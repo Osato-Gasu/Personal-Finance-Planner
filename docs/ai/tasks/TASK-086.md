@@ -3,7 +3,7 @@ schema: 1
 id: TASK-086
 title: "月末実績の保存エラーを別の月に表示しない"
 kind: fix
-status: READY
+status: ACTIVE
 mode: strict
 risk: normal
 owner:
@@ -12,7 +12,7 @@ touches_paths: ["src/modules/month-end/month-end-view.ts","tests/month-end-brows
 verification: NOT_RUN
 runtime: PENDING
 ci: NOT_REQUESTED
-next_action: "担当セッションで実装・対象試験"
+next_action: "変更箇所の試験と独立実装レビュー"
 shared:
 ---
 
@@ -37,3 +37,9 @@ shared:
 - 固定記録は設計枝のコミット `26860d93e86deb75080253b2158239579168e773` の TASK-086。起票時の Main は `c259d2b027d6474641abf37c6dcb4c6aac580121`、独立設計レビュー時の Main は `4b6c0733fe89e9ae4181309703bf688172688613`。先行 TASK の完了待ちはない。
 - 上の固定仕様を独立した読み取り専用の GPT-6.2 Astra／Medium が照合。対象月切替後の通知、旧ボタンと同月失敗、保存契約、ロック待ちと実保存中断の確認条件について APPROVED、必須指摘 0 件、CLI 終了 0。仕様・合格条件は起票版を維持。
 - 適用版・最新読取版は ai-dev-workflow `6adc0e5e1c49d0418e3a06f7a35a48c8c41ce98a` の `AGENTS.md`・`RULES.md`。2026-12-12 の運航依頼により、この記録の Main 統合後にノートPCの担当セッションが実装・試験・独立実装レビューを手配する。合成データで隔離 Windows VM とノートPCのバッジを確認し、試験と独立実装レビュー必須指摘 0 件の後に候補 push・PR 作成・Main 統合・統合後確認・DONE 記録の統合を行う。開発PCの Main 版バッジは T3 HTTP 530 のため後確認 TODO。
+
+## 実装の着手（2026-12-12）
+
+- Main に統合された着手記録 PR #117、実装基準 `c02aec2bd716ab7f32767a5a658681122fe7f109`。担当セッション方式で、PCN-HN2402 の専用 checkout・tmp・evidence を使用。適用版・着手時読取版は ai-dev-workflow `6adc0e5e1c49d0418e3a06f7a35a48c8c41ce98a` の `AGENTS.md`・`RULES.md`。
+- 着手解釈。押下時に有効な編集欄から始まった操作が別月の表示中に失敗した場合は、編集欄から離れた通知に元の月と理由を表示する。保存の拒否条件や台帳に触れず、旧ボタンと同月エラーの通知、月切替先の入力・履歴・操作可否を対象試験で確認する。
+- 独立実装レビュー要。試験済み候補 SHA を別の GPT-6.2 Astra／Medium が読み取り専用・ephemeral で確認し、通知先、保存拒否、編集中の値・履歴の保持と試験原票を判定する。自動試験と合成 Edge の開発版・リモート取得済み最新版・Main 版バッジは、運航依頼どおり Windows 隔離 VM とノートPCで確認する。
