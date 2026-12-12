@@ -18,7 +18,7 @@ export function selectBackupReminder(
     metadata.reminderDismissedUntil === null
       ? null
       : Date.parse(metadata.reminderDismissedUntil);
-  if (dismissedMs !== null && dismissedMs >= referenceMs)
+  if (dismissedMs !== null && dismissedMs > referenceMs)
     return { due: false, message: "" };
   if (metadata.lastExportedAt === null)
     return {

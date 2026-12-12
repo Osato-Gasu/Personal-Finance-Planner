@@ -48,7 +48,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function setup(writeGate?: WriteGate) {
+function setup(writeGate?: WriteGate, getReferenceDate = () => "2026-12-11") {
   const storage = new Map<string, string>();
   const write = vi.fn((key: string, value: string) => storage.set(key, value));
   const repository = new StorageRepository({
@@ -76,7 +76,7 @@ function setup(writeGate?: WriteGate) {
     repository,
     download: vi.fn(),
     now,
-    getReferenceDate: () => "2026-12-11",
+    getReferenceDate,
     requestRender,
   });
   store.subscribe(requestRender);
@@ -86,6 +86,7 @@ function setup(writeGate?: WriteGate) {
     write,
     store,
     repository,
+    text,
     rerender: requestRender,
     preview: () => main.find((el) => el.className === "import-preview"),
     confirm: () => text("確認して復元"),
@@ -112,6 +113,30 @@ function click(element: TestElement) {
   element.dispatchEvent(new Event("click"));
 }
 
+it("resumes ordinary backup reminders exactly seven days after dismissal", async () => {
+  let date = "2026-12-28";
+  const ui = setup(undefined, () => date);
+  const warning =
+    "バックアップをまだ保存していません。設定画面からJSONを保存してください。";
+  expect(ui.text(warning)).toBeDefined();
+  click(required(ui.text("7日間通知しない")));
+  await vi.waitFor(() => expect(ui.text(warning)).toBeUndefined());
+  expect(ui.repository.load()?.backup).toMatchObject({
+    reminderDismissedUntil: "2027-01-04T00:00:00.000Z",
+    lastExportedAt: null,
+  });
+  date = "2027-01-03";
+  ui.rerender();
+  expect(ui.text(warning)).toBeUndefined();
+  date = "2027-01-04";
+  ui.rerender();
+  expect(ui.text(warning)).toBeDefined();
+  await ui.store.dispatchFromUi({
+    type: "record-export-success",
+    at: "2027-01-04T00:00:00.000Z",
+  });
+  expect(ui.text("バックアップ期限内です。")).toBeDefined();
+});
 describe("settings backup restore selection", () => {
   it("retires the A preview immediately when B is selected and binds confirmation to B", async () => {
     const ui = setup();
