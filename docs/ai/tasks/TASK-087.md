@@ -3,16 +3,16 @@ schema: 1
 id: TASK-087
 title: "運用の切替確認で記録ファイルを自動照合する"
 kind: fix
-status: REVIEW
+status: DONE
 mode: strict
 risk: normal
 owner:
 branch: work/TASK-087
 touches_paths: ["src/app/app.ts","src/app/portable-setup.ts","tools/start-portable-cutover.mjs","tools/test-portable-cutover.mjs","Personal-Finance-Planner.html","docs/product/FILE_STORAGE.md","docs/ai/tasks/TASK-087.md"]
-verification: NOT_RUN
-runtime: PENDING
+verification: PASS
+runtime: PASS
 ci: NOT_REQUESTED
-next_action: "固定候補の合成 Edge 試験・独立実装レビュー"
+next_action: "なし"
 shared:
 ---
 
@@ -50,3 +50,12 @@ shared:
 
 - 初回 `844040f680afa632cfb69f032745ee5dd201b712`／担当セッション／対象 Edge・merge_check 合格、独立実装レビュー必須指摘1件で不合格。旧保存の再照合後に以前の検証・明示確認が残ることを合成対照で再現（終了1）。次は既定の自力修正1回。
 - 自力修正版 `3e24ad79fd14b80f09ecf3cb8fd74b595cd4db27`／担当セッション／merge_check 合格。Edge の対象操作と再照合回帰は観測できたが、試験器がブラウザーの終了待ちで終了1。単独試行では別画面の load 待ちで終了1。製品差分は維持し、試験器で待つ位置を既存の画面・ボタン条件に揃え、専用プロセスの停止結果を記録する。
+- 最終 `55f3208f7e3deac2e27b9308087b58fedecd8eef`／担当セッション／合成 Edge 対象試験、merge_check、独立再レビュー合格。次は Main 統合と合成領域での統合後確認。
+
+## Main 統合と完了（2026-12-12）
+
+- 製品の Main マージ SHA は `76fcebaaad2aadf65b512ed50e99b5dc1b5d6e1d`。マージ後のツリーは最終候補と一致。HTML SHA-256 は `87a13facaa4b74c4c9036960a87954109b82651d3dad72d1ac3132fb4afd18d5`。 [製品 PR #122](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/122)
+- PCN-HN2402 の Edge `158.0.4370.61` と専用合成プロファイルで、候補と製品の Main SHA の両方を確認。対象試験コマンドは `node tools/test-portable-cutover.mjs <合成一時領域の絶対パス>`。運用起動、発行前の未確認、同じ画面での自動照合、別記録・不正・別番号・別対象・再読込の拒否、旧保存の再照合時の確定解除、明示確定前の保存なし、通常起動と完全復旧用アーカイブを確認。両試験とも終了0、Edge の正常終了と専用プロセス残数0を確認。実データと自宅PCの確認は依頼の対象外。
+- 候補の typecheck、lint、format:check、単体904件、生成 HTML の鮮度、git diff --check はすべて合格。ローカルのガバナンス検査は基準 Main と候補の双方が既存の前付け診断98件で終了1、診断差分0件。手動 Governance CI は未起動。
+- 指定の読み取り専用・ephemeral CLI で GPT-6.3 Astra／Medium の独立レビューを2回実施。初回指摘1件は自力修正し、最終 SHA の独立再レビューは APPROVED、必須指摘0件、CLI 終了0。初回の再照合回帰の反証と最終候補の成功を専用証拠領域に保存した。
+- 証拠原本は TASK 専用の evidence に保管。接続事前確認 `file-loopback-preflight.log`・`file-loopback-preflight.exit.txt`、最終候補 `55f3208-targeted-edge.log`・`55f3208-merge-check.log`・`55f3208-review-verdict.md`、統合後 `main-targeted-edge.log`。
