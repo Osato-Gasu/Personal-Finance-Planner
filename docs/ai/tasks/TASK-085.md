@@ -11,8 +11,8 @@ branch: work/TASK-085
 touches_paths: ["src/modules/overview/repayment-view.ts","tests/repayment-browser.ts","tools/test-portable-build.mjs","Personal-Finance-Planner.html","docs/ai/tasks/TASK-085.md"]
 verification: PASS
 runtime: PASS
-ci: PENDING_REMOTE_CI
-next_action: "開発PCの Main 版バッジ後確認と Governance CI の決着確認（運航）"
+ci: FAIL
+next_action: "開発PCの Main 版バッジ後確認（運航）"
 shared:
 ---
 
@@ -53,3 +53,9 @@ shared:
 - 共通規定の適用版と正式試験・独立レビュー・統合時の読取版は `6adc0e5e1c49d0418e3a06f7a35a48c8c41ce98a` の `AGENTS.md`・`RULES.md`。
 - ガバナンスのローカル事前診断は基準と候補で既存の前付け診断が各98件、終了1、新規診断0件。正式 Governance CI は DONE 記録統合後に製品候補 SHA を指定して起動し、決着確認は運航側で行う。
 - **後確認 TODO**。開発PC（DESKTOP-R3V088N）は T3 到達不能。Main 版バッジの起動、対象版・画面・保存先・代表操作の確認は運航側で別途実施する。
+
+## Governance CI の失敗内訳（2026-12-12）
+
+- [候補 CI 48916103716 の失敗ステップ](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/48916103716/job/150443378438#step:5:1) は候補 `aa57ced8769660348a4e94282d968056abcf4c96` の SHA 照合後、`Validate governance (PowerShell 7)` で既存 TASK の前付け診断98件を出力し、終了1。後続の製品試験はスキップされたため、CI の記録は FAIL。
+- 統合前 Main `c259d2b027d6474641abf37c6dcb4c6aac580121` のアーカイブを同じ検査スクリプトでローカル再実行した結果も98件、終了1。[先行 CI 48911670193](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/48911670193/job/150428340275#step:5:1) の98件とも一致した。ログの接頭部を除き、TASK のパスを含む診断全文を出現回数込みで比較し、追加0件・欠落0件を確認。原票と比較結果は TASK 専用の証拠領域に保全した。
+- 今回の差分はこの記録のみ。開発PC（DESKTOP-R3V088N）は運航側でも T3 HTTP 530 が続いているため、Main 版バッジは後確認 TODO。適用版・再確認時の読取版はいずれも ai-dev-workflow `6adc0e5e1c49d0418e3a06f7a35a48c8c41ce98a` の `AGENTS.md`・`RULES.md`。
