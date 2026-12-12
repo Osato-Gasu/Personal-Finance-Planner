@@ -405,7 +405,7 @@ shared:
     Write-Utf8 $currentPath ($current -replace 'title: Example', ('title: "' + $u + '3042\U0010FFFF"') -replace 'next_action: test', 'next_action: ""' -replace 'owner:', "owner: ''")
     $result = Invoke-Failure $validator $fixture
     Assert-True $result.Output.Contains($overlayReached) 'current valid escapes and the existing empty values are accepted'
-    foreach ($paths in @('["\uD800"]', '["\uDC00"]', '["\uD83D\u0041"]', '["a",]', '["\t"]')) {
+    foreach ($paths in @('["\uD800"]', '["\uDC00"]', '["\uD83D\u0041"]', '["a",]', '["\t"]', '["\u0000"]', '["a\u0000b"]')) {
         Write-Utf8 $currentPath ($current.Replace('["tools/example.ps1"]', $paths))
         $bad = Invoke-Failure $validator $fixture
         Assert-Failure $bad 'current TASK touches_paths must be an array of non-empty strings: docs/ai/tasks/TASK-999.md' "invalid touches_paths is rejected ($paths)"
@@ -483,7 +483,7 @@ shared:
     Write-Utf8 $legacyPath $legacy
     $result = Invoke-Failure $validator $fixture
     Assert-True $result.Output.Contains($overlayReached) 'recorded legacy TASK-020 is accepted'
-    foreach ($key in @('status','static_verification_state','runtime_verification_state','formal_ci_state')) {
+    foreach ($key in @('status','static_verification_state','runtime_verification_state','formal_ci_state','verify_state','release_main_ci_state','local_completion_preflight_state')) {
         $original = if ($key -eq 'status') { 'COMPLETED' } else { 'PASS' }
         $changed = if ($key -eq 'status') { 'CANCELLED' } else { 'FAIL' }
         $diagnostic = "legacy TASK $key is missing or differs from the recorded result: docs/ai/tasks/TASK-020.md"

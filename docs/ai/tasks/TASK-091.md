@@ -3,7 +3,7 @@ schema: 1
 id: TASK-091
 title: "過去のTASK記録を保ちながらガバナンス検査を整合させる"
 kind: fix
-status: ACTIVE
+status: BLOCKED
 mode: strict
 risk: high
 owner:
@@ -12,7 +12,7 @@ touches_paths: ["tools/validate-ai-governance.ps1", "tools/test-governance-contr
 verification: NOT_RUN
 runtime: NOT_REQUIRED
 ci: NOT_REQUESTED
-next_action: "形式の境界を検証し、契約試験と独立レビューを行う"
+next_action: "候補7件の上限で不合格停止。後継TASK-092で未解決事項を扱う"
 shared:
 ---
 
@@ -32,3 +32,4 @@ shared:
 - 支援第2段候補 `a88cebae53f184051f81dea6292e916085e05551` は再レビューで必須4件：TASK-080のruntime合格の根拠不足、TASK-071・073・074のCI結果変更、復号値の非序数比較、不正Unicodeを含むパス。支援第3段 GPT-6.2 Sol／xHigh の隔離差分を取り込み、本人指示に従いTASK-080のruntime固定値をPENDINGへ格下げする。後継発行で通算5候補／上限7、残り2。
 - 支援第3段候補 `4a110505992624b573270b15dd6caf7932bd5086` は再レビューで必須2件：TASK-020の形式切替・項目混入による履歴検査迂回、非ASCII空白の除去による不正列挙値の受理。支援第4段 Claude Opus／High の隔離差分を取り込み、後継発行で通算6候補／上限7、残り1。
 - 支援第4段候補 `75307cedd512ebafb8c3688413dc8cd76388a26a` は再レビューで必須3件：TASK-020旧形式の結果変更・欠落、旧形式のUnicode空白・不正引用、単独CR・生制御文字による検査迂回。支援第5段 GPT-6.3 Astra／High の隔離差分を取り込み、後継発行で通算7候補／上限7、残り0。必要な試験・独立レビューに合格しない場合、候補を追加せず停止する。
+- 最終候補 `a4ef66faec297a050f0d8e48247c18848d64a811` は両PowerShellの契約試験各411件・終了0、独立再レビューで必須1件・任意1件の不合格。TASK-020の記録済み3結果の変更・削除が通る。上限7／7に達して停止し、8件目を発行しない。別途起票された TASK-092 はこの未合格の事実と系譜を保持し、合格済みとして再利用しない。

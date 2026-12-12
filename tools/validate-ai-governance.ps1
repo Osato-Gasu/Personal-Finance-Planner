@@ -125,7 +125,7 @@ $shortHistoricalProfiles = @{
 # format, so its recorded results stay under the legacy checks; a rewrite into
 # another format is rejected rather than validated under different rules.
 $legacyTaskResults = @{
-    'TASK-020' = @{ status = 'COMPLETED'; static_verification_state = 'PASS'; runtime_verification_state = 'PASS'; formal_ci_state = 'PASS' }
+    'TASK-020' = @{ status = 'COMPLETED'; static_verification_state = 'PASS'; runtime_verification_state = 'PASS'; formal_ci_state = 'PASS'; verify_state = 'PASS'; release_main_ci_state = 'PASS'; local_completion_preflight_state = 'PASS' }
 }
 # Keys of the current and short formats that a legacy record never carries. The
 # names shared with legacy metadata (title, status, risk, branch, next_action)
@@ -254,7 +254,7 @@ function Assert-CurrentTask([hashtable]$Front, [string]$FileId, [string]$Relativ
                 ,(ConvertFrom-Json -InputObject $json)
             }
             foreach ($path in $paths) {
-                if ($path -isnot [string] -or [string]::IsNullOrWhiteSpace($path)) { throw 'expected non-empty strings' }
+                if ($path -isnot [string] -or [string]::IsNullOrWhiteSpace($path) -or $path.IndexOf([char]0) -ge 0) { throw 'expected non-empty strings without NUL' }
             }
         } catch { Fail "current TASK touches_paths must be an array of non-empty strings: $Relative" }
     }
