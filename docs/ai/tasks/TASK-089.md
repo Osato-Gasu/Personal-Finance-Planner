@@ -3,13 +3,13 @@ schema: 1
 id: TASK-089
 title: "ポータブル試験の Edge プロセス棚卸しに残る失敗を調査・是正する"
 kind: fix
-status: IN_PROGRESS
+status: ACTIVE
 mode: strict
 risk: normal
 owner:
 branch: work/TASK-089
 touches_paths: ["tools/test-portable-build.mjs", "docs/ai/tasks/TASK-089.md"]
-verification: PENDING
+verification: NOT_RUN
 runtime: PENDING
 ci: NOT_REQUESTED
 next_action: "Windows ホストの試験用 Edge の一覧と終了順を観測する"
@@ -23,7 +23,7 @@ shared:
 ## 対象と着手
 
 - 2026-12-12 の判断委任と着手指示に基づく新規 TASK。基準 Main は `b878654e515e62e4ead6cf6bf0a5fa2647f74a7a`。GitHub の AGENTS.md、PROJECT.md、BACKLOG、先行記録、枝と PR、担当の稼働を照合し、番号と対象の重複なし。共通規定の適用版・着手時読取版は `6adc0e5e1c49d0418e3a06f7a35a48c8c41ce98a` の AGENTS.md／RULES.md。担当セッション方式で、依頼を受けたノートPCの担当が記録、調査、範囲内の実装、自動試験を担当する。
-- [先行ハーネス記録](HARNESS-portable-closeR8Edge.md) の10回中2回の失敗は未解消。試験用 Edge の終了後に GPU プロセスが残った観測がある。CDP の報告、Windows の行と実行状態、終了順を突き合わせ、両者の因果関係を確認する。子の消失、実行中の欠落、コマンドライン等が取れない行、棚卸しコマンド自体の失敗を区別する。
+- [先行ハーネス記録](HARNESS-portable-closeR8Edge.md) の10回中2回の失敗は未解消。試験用 Edge の終了後に GPU プロセスが残った観測がある。CDP の報告、Windows の行と実行状態、終了順を突き合わせ、両者の因果関係を確認する。[TASK-080](TASK-080.md) で親 PID 再利用による別系統の誤認は統合済み。旧ローカルの未採用候補は履歴として照合し、本 TASK はそちらに残された棚卸し不完全を扱う。子の消失、実行中の欠落、コマンドライン等が取れない行、棚卸しコマンド自体の失敗を区別する。
 - 着手解釈：試験用プロファイルとその子の終了を追い、原因が確定した試験器の欠陥だけを直す。生きた子、所属不明の行、終了未確認は失敗のまま扱い、失敗時はどの確認が成立しなかったかを原票で追えるようにする。製品、既存の試験の期待値・件数、強制終了の対象、合否の厳しさは維持する。
 - 許可は、起票・調査・範囲内の実装・合成データの試験、指定の独立レビューの起動、機械側条件合格後の作業枝への push と PR 作成、同じ担当による Main 統合・統合後確認、DONE 記録 PR 作成と Main 統合。本人確認の待機は省く。CI は Project の手動起動条件に従う。配備・実データ・通常の本人用プロファイルは対象外。
 - 初回実装1候補と、初回の検証・レビューの必須指摘に対応する範囲内の修正最大1候補、計2候補に固定する。本 TASK の対象は試験器そのもの。過去 TASK の試験判定や記録を変更しない。調査・環境不明点の自己調査は各1回の有界な確認とし、解消しなければ観測・理由を残して返す。原因が再現せず、試験器で是正できる経路も特定できなければ調査結果だけを返す。
