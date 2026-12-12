@@ -213,10 +213,11 @@ export function simulateRepayment(plan: RepaymentPlan) {
       for (const [day, { regular, extra }] of [...payments].sort(
         ([a], [b]) => a - b,
       )) {
-        regularPlanned += regular;
-        // An extra payment dated after the payoff day is not part of the plan.
-        if (loan.payoff === null || loan.payoff === labelOf(day))
+        // Keep payments on the payoff day, but exclude later scheduled amounts.
+        if (loan.payoff === null || loan.payoff === labelOf(day)) {
+          regularPlanned += regular;
           extraPlanned += extra;
+        }
         if (loan.payoff === null) {
           loan.interest += loan.principal * loan.rate * BigInt(day - loan.last);
           loan.last = day;

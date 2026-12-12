@@ -414,3 +414,62 @@ describe("TASK-079 完済後の追加返済", () => {
     });
   });
 });
+
+describe("TASK-093 追加返済で完済した月の通常返済予算", () => {
+  function plan(firstDate: string): RepaymentPlan {
+    const base = fixture();
+    return {
+      ...base,
+      defaults: { ...base.defaults, regularBudget: 0, extraBudget: 100_000 },
+      loans: [
+        {
+          ...present(base.loans[0]),
+          principal: 100_000,
+          monthly: 20_000,
+          firstDate,
+          day: 25,
+        },
+      ],
+      extras: [{ date: "2026-03-09", amount: 100_000, loan: 0 }],
+    };
+  }
+
+  it("完済翌日以降の通常返済は同月でも翌月でも不足にならない", () => {
+    const result = simulateRepayment(plan("2026-03-25"));
+    const control = simulateRepayment(plan("2026-04-25"));
+    expect(result.payoff).toBe("2026-03-09");
+    expect(result.months[0]).toMatchObject({
+      regularPaid: 0n,
+      extraPaid: 100_000n,
+      regularShortfall: 0n,
+      balance: 0n,
+      cash: present(control.months[0]).cash,
+    });
+    expect(present(result.months[1]).regularShortfall).toBe(0n);
+  });
+
+  it("完済当日は通常返済を先に計画・充当する", () => {
+    expect(simulateRepayment(plan("2026-03-09")).months[0]).toMatchObject({
+      regularPaid: 20_000n,
+      extraPaid: 80_000n,
+      regularShortfall: 20_000n,
+    });
+  });
+
+  it("完済済みの上書きだけを除き、別の借入先の上書きを残す", () => {
+    const base = plan("2026-03-10");
+    const loan = present(base.loans[0]);
+    const result = simulateRepayment({
+      ...base,
+      loans: [
+        { ...loan, overrides: { "2026-03": 30_000 } },
+        { ...loan, name: "合成ローン2", overrides: { "2026-03": 12_000 } },
+      ],
+    });
+    expect(result.months[0]).toMatchObject({
+      regularPaid: 12_000n,
+      regularShortfall: 12_000n,
+      balance: 88_000n,
+    });
+  });
+});
