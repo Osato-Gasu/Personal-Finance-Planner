@@ -3,16 +3,16 @@ schema: 1
 id: TASK-092
 title: "履歴保護と不正パスを含むガバナンスCIを回復する"
 kind: fix
-status: ACTIVE
+status: DONE
 mode: strict
 risk: high
 owner:
 branch: work/TASK-092
 touches_paths: ["tools/validate-ai-governance.ps1", "tools/test-governance-contract.ps1", "docs/ai/PRODUCT_IDENTITIES.yml", "docs/ai/tasks/TASK-091.md", "docs/ai/tasks/TASK-092.md"]
-verification: NOT_RUN
+verification: PASS
 runtime: NOT_REQUIRED
-ci: NOT_REQUESTED
-next_action: "固定仕様に従い候補を実装・試験し、独立レビューとCI合格後に統合する"
+ci: PASS
+next_action: "TASK-090の現行Main追随と検証を進める"
 shared:
 ---
 
@@ -38,3 +38,10 @@ shared:
 - 着手解釈：TASK-091の未合格候補を同一内容の実装資産として取り込み、TASK-020の3結果の個別変更・削除と復号後NULを拒否する。既存の正常記録と他の検査を維持し、両PowerShellの正負例・独立レビュー・CIで今回の候補を改めて判定する。記録PR統合後の基点 `7a11e933a0135a4b30f5b4a88dda1aaf4f6a6746` と未合格資産 `a4ef66faec297a050f0d8e48247c18848d64a811` を結び付けて開始。TASK-091は7／7不合格停止として記録する。
 - 両基点の結合コミットは実装資産と記録PRを結ぶ準備であり、試験済み候補でもTASK-091の第8候補でもない。今回の初回候補は追加の修正を固定したSHAとして数え、TASK-092自身の候補数1／上限7とする。
 - 初回候補 `67b49bf4a38e40de089a45ddce11a17d87044312` は両PowerShell各427件合格、全体試験は同時実行中に2件timeout、負荷解消後の同一SHA再試験で904件合格。独立レビューは必須1（旧形式の必須キーの大文字置換を受理）・任意2で不合格。自力修正でキー名の序数照合と負例を追加し、後継発行でTASK-092は2／上限7。TASK-091の7／7不合格停止は変更しない。
+
+## 実施結果
+
+- 最終候補 `9bceca50218a976f39d7c8febd6b062bce96f855`（TASK-092の2／7）。PowerShell 7・5.1で契約試験各441件、実リポジトリ検査とも終了0。製品全体試験は製品対象が同一の先行候補 `67b49bf4a38e40de089a45ddce11a17d87044312` で904件、終了0。
+- 同候補の独立レビューはGPT-6.3 Astra／Medium・読み取り専用、必須0件。任意2件は対象外として証拠に記録。CI run [49013075475](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/49013075475) は同一SHAで合格。
+- 製品PR [#132](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/132) を Main `ff1d0346cf6b4e2b91e418b11b17ee289f5e9e42` に統合。統合内容は候補ツリーと一致し、両PowerShellで実リポジトリ検査・製品識別・監査識別が合格、終了0。初回の統合後検査は既定の一時領域でアクセス拒否となり、TASK専用一時領域で再実行した。
+- TASK-091は7／7不合格停止を維持。残件はTASK-090の現行Main追随、再検証、独立レビュー、CI、統合とDONE記録。共通規定の読取版は `fcf101cef223f1fb8041ccb07c7eaf5b13022f60` の `AGENTS.md`・`RULES.md`。
