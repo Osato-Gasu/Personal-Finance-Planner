@@ -184,10 +184,13 @@ function labeledShareInput(
   return {
     ...field,
     setActive(active: boolean) {
+      if (input.required === active) return;
       input.required = active;
       if (active) input.pattern = sharePattern;
-      else input.removeAttribute("pattern");
-      input.setCustomValidity("");
+      else {
+        input.removeAttribute("pattern");
+        input.setCustomValidity("");
+      }
     },
   };
 }
