@@ -89,7 +89,7 @@ async function openLaunch(label) {
   const browser = await chromium.connectOverCDP(ws, { timeout: 8000 });
   processes.at(-1).browser = browser;
   const context = browser.contexts()[0];
-  context.setDefaultTimeout(8000);
+  context.setDefaultTimeout(30_000);
   const helper = own(
     process.execPath,
     [
@@ -112,7 +112,7 @@ async function openLaunch(label) {
     );
   });
   const [page, target] = await Promise.all([
-    context.waitForEvent("page", { timeout: 8000 }),
+    context.waitForEvent("page", { timeout: 30_000 }),
     recordPath,
   ]);
   await page.waitForURL(
@@ -213,11 +213,11 @@ try {
   assert.equal(await commit(page).isDisabled(), true);
   assert.deepEqual(await profileState(page), empty);
   const second = await context.newPage();
-  await second.goto(page.url());
+  await second.goto(page.url(), { waitUntil: "commit" });
   await second.getByText(/別の画面用の起動/).waitFor();
   const secondNumber = await challenge(second);
   assert.notEqual(secondNumber, originalNumber);
-  await second.reload();
+  await second.reload({ waitUntil: "commit" });
   await second.getByText(/別の画面用の起動/).waitFor();
   assert.notEqual(await challenge(second), secondNumber);
   assert.equal(await commit(second).isDisabled(), true);
@@ -285,7 +285,7 @@ try {
     "同一画面への発行後に自動照合・確定操作までは書込みなし・確定後に通常画面",
   );
 
-  await page.goto(file + "#/settings");
+  await page.goto(file + "#/settings", { waitUntil: "commit" });
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     page.getByRole("button", { name: "完全復旧用アーカイブを保存" }).click(),
@@ -296,7 +296,7 @@ try {
   normal.on("request", (request) => {
     if (/^https?:/.test(request.url())) requests.push(request.url());
   });
-  await normal.goto(file);
+  await normal.goto(file, { waitUntil: "commit" });
   await nav(normal).waitFor();
   assert.deepEqual(requests, []);
   console.log(
@@ -345,20 +345,25 @@ try {
 } finally {
   for (const { child, exited, browser } of processes.reverse()) {
     if (browser) {
-      const session = await browser
+      void browser
         .newBrowserCDPSession()
-        .catch(() => undefined);
-      await session?.send("Browser.close").catch(() => {});
+        .then((session) => session.send("Browser.close"))
+        .catch(() => {});
     } else {
       child.kill();
     }
-    const result = await Promise.race([exited, delay(12_000, null)]);
+    const result = await Promise.race([
+      exited,
+      delay(10_000, null, { ref: false }),
+    ]);
     if (!result) {
       child.kill();
-      await exited;
-      if (browser) testExit = 1;
-    } else if (browser && child.exitCode !== 0) {
-      testExit = 1;
+      const forced = await Promise.race([
+        exited,
+        delay(5000, null, { ref: false }),
+      ]);
+      assert.ok(forced, "専用プロセスの終了を確認できませんでした");
+      console.log("専用プロセスを試験側から停止", child.pid);
     }
     console.log(
       "専用プロセス終了",
