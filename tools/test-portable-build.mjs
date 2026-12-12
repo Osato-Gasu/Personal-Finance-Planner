@@ -2668,7 +2668,7 @@ async function testMonthEndNumericLedger(browser, url, observe) {
           '.month-end-editor input[type="month"]',
         );
         input.value = "2024-03";
-        input.dispatchEvent(new Event("change", { bubbles: true }));
+        input.dispatchEvent(new globalThis.Event("change", { bubbles: true }));
       };
     });
     await finalize.click();
