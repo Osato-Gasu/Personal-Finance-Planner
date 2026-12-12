@@ -200,6 +200,35 @@ describe("schema v6 backup metadata", () => {
     expect(save).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    ["lastSuccessfulSaveAt", "2026-02-29T00:00:00.000Z"],
+    ["lastExportedAt", "2026-04-31T23:00:00-03:00"],
+    ["reminderDismissedUntil", "2025-02-29"],
+  ] as const)(
+    "rejects nonexistent dates in %s before preview",
+    (field, value) => {
+      const storage = new MemoryStorage();
+      const repository = new StorageRepository(storage);
+      const incoming = createFixtureState();
+      incoming.backup[field] = value;
+      const write = vi.spyOn(storage, "setItem");
+      expect(() => repository.prepareImport(JSON.stringify(incoming))).toThrow(
+        field,
+      );
+      expect(write).not.toHaveBeenCalled();
+    },
+  );
+
+  it("preserves valid local calendar dates across UTC day boundaries", () => {
+    const incoming = createFixtureState();
+    incoming.backup.lastExportedAt = "2024-02-29T23:30:00-03:00";
+    incoming.backup.reminderDismissedUntil = "2024-03-01";
+    const repository = new StorageRepository(new MemoryStorage());
+    expect(
+      repository.prepareImport(JSON.stringify(incoming)).preview.backup,
+    ).toEqual(incoming.backup);
+  });
+
   it.each([0, 366, 1.5])("rejects invalid reminder interval %s", (days) => {
     const store = new Store(createFixtureState());
     expect(() =>
