@@ -3,16 +3,16 @@ schema: 1
 id: TASK-086
 title: "月末実績の保存エラーを別の月に表示しない"
 kind: fix
-status: ACTIVE
+status: DONE
 mode: strict
 risk: normal
 owner:
 branch: work/TASK-086
 touches_paths: ["src/modules/month-end/month-end-view.ts","tests/month-end-browser.ts","tools/test-portable-build.mjs","Personal-Finance-Planner.html","docs/ai/tasks/TASK-086.md"]
-verification: NOT_RUN
-runtime: PENDING
-ci: NOT_REQUESTED
-next_action: "変更箇所の試験と独立実装レビュー"
+verification: PASS
+runtime: PASS
+ci: FAIL
+next_action: "開発PCの Main 版バッジ後確認（運航）"
 shared:
 ---
 
@@ -43,3 +43,18 @@ shared:
 - Main に統合された着手記録 PR #117、実装基準 `c02aec2bd716ab7f32767a5a658681122fe7f109`。担当セッション方式で、PCN-HN2402 の専用 checkout・tmp・evidence を使用。適用版・着手時読取版は ai-dev-workflow `6adc0e5e1c49d0418e3a06f7a35a48c8c41ce98a` の `AGENTS.md`・`RULES.md`。
 - 着手解釈。押下時に有効な編集欄から始まった操作が別月の表示中に失敗した場合は、編集欄から離れた通知に元の月と理由を表示する。保存の拒否条件や台帳に触れず、旧ボタンと同月エラーの通知、月切替先の入力・履歴・操作可否を対象試験で確認する。
 - 独立実装レビュー要。試験済み候補 SHA を別の GPT-6.2 Astra／Medium が読み取り専用・ephemeral で確認し、通知先、保存拒否、編集中の値・履歴の保持と試験原票を判定する。自動試験と合成 Edge の開発版・リモート取得済み最新版・Main 版バッジは、運航依頼どおり Windows 隔離 VM とノートPCで確認する。
+
+## 候補の試験と独立実装レビュー（2026-12-12）
+
+- 候補 `6c956c008f3c47f72c527ba186e105e20e7b5b08`（tree `a1dde396963e77135242eb7d43d7006164bf04cf`）｜担当セッション｜変更箇所・独立レビュー・両環境の開発版と最新版バッジ合格。初回 `e376dc41bb6b2ccd63d2323444e3bb8a3f552ed5` の lint は試験の未使用ロケーター1件で終了1。ロケーターの削除後に再試験し、製品 HTML の SHA-256 `80114002efb9b824aefa60c308e90ceceb06721c354590c5e8a5e4a68ae05b27` は同一。
+- `npm test -- tests/month-end.test.ts tests/month-end-http-load.test.ts tests/portable-storage.test.ts tests/file-storage.test.ts` は4ファイル32件、`npm test` は42ファイル885件合格。両方と `npm run typecheck`、`npm run lint`、`npm run format:check`、`npm run verify:launcher`、`git diff --check c02aec2bd716ab7f32767a5a658681122fe7f109 6c956c008f3c47f72c527ba186e105e20e7b5b08` は終了0。
+- 試験済み候補を `codex exec -m gpt-6.2-astra -c model_reasoning_effort=medium -s read-only --ephemeral` で独立レビューし、終了0、APPROVED、必須指摘0件。元の月と失敗理由の明示、切替先の編集欄と履歴の保持、旧ボタン・同月エラー、保存契約と試験原票を照合した。
+- 開発版とリモート作業枝から取得した最新版を PCN-HN2402 と Windows 隔離 VM（WINGUEST）で起動。Edge 158.0.4370.61、`file://` の HTML ハッシュ、総合サマリの月末実績画面、段階ごとの新規合成プロファイルと台帳を照合した。対象試験 `node task086-badge-proof.mjs` で、ロック待ち拒否・切替先の入力と履歴、切替後の旧ボタン、実書込み中断後の元の月への通知、同月中断からの再確定の4件が各環境・各段階で合格、終了0。初回の VM は専用アカウントのロックで停止し、再開時に排他を確保して公開鍵接続と開発版バッジの再試行1回で合格した。
+
+## Main 統合と統合後確認（2026-12-12）
+
+- [製品 PR #118](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/118) の head を試験済み候補に固定して統合した。製品統合 SHA は `56a482066eae72efb609ec78b6161c50b97467db`。第1親は実装基準 Main、第2親は試験済み候補で、統合 tree は候補と同一。
+- リモート Main から統合 SHA を取得し、両環境の専用 Main バッジで同じ HTML・画面・新規合成保存領域を確認した。対象ブラウザー試験は各4件、統合版の対象 Vitest は32件、いずれも終了0。専用バッジの起動・試験領域を撤収し、Windows VM を正常停止して排他を解放した。
+- 正式試験・独立レビュー・再開・統合時の適用版と読取版は ai-dev-workflow `6adc0e5e1c49d0418e3a06f7a35a48c8c41ce98a` の `AGENTS.md`・`RULES.md`。
+- [Governance CI 48923449505](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/48923449505) は候補 SHA 照合を通過後、PowerShell 7 のガバナンス検査で終了1。基準 Main を同じ検査でローカル実行した際の既存診断98件と、CI の診断98件はパスを含む全文が一致し、追加0件・欠落0件。CI の後続製品試験はスキップされた。
+- **後確認 TODO**。開発PC（DESKTOP-R3V088N）は T3 HTTP 530 で到達不能。Main 版バッジの起動、対象版・画面・保存先・代表操作の確認を運航側で行う。
