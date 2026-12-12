@@ -2819,7 +2819,6 @@ async function testMonthEndNumericLedger(browser, url, observe) {
 
 async function testMonthEndLateSave(page) {
   const month = page.getByLabel("対象年月", { exact: true });
-  const savedMonths = page.getByLabel("保存済み対象年月", { exact: true });
   const history = page.getByLabel("確定版の履歴", { exact: true });
   const cash = page.getByRole("group", { name: "現預金", exact: true });
   const amount = cash.getByLabel("金額（円）", { exact: true });
