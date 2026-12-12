@@ -447,10 +447,11 @@ export function renderRepaymentView(
     for (const row of regular.items) {
       const month = value(row, "month");
       const target = requireValue(allocations[loanIndex(row)]);
+      const n = amount(row, "amount", true);
+      if (n === undefined) continue;
       if (month in target)
         throw new Error("同じ借入先・年月の上書きが重複しています。");
-      const n = amount(row, "amount", true);
-      if (n !== undefined) target[month] = n;
+      target[month] = n;
     }
     return {
       cutoff: value(common, "cutoff"),
