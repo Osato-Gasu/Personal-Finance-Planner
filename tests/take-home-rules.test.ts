@@ -1,5 +1,6 @@
 import { bonusInsuranceInput } from "../src/domain/take-home-bonus-insurance";
 import { describe, expect, it } from "vitest";
+import { adaptAnnualBonuses } from "../src/domain/payroll";
 import {
   basicDeductionYen2026,
   calculateTakeHome,
@@ -22,6 +23,73 @@ const member = {
   birthDate: "1990-01-01",
   residencePrefecture: "JP-13",
 };
+
+describe("annual payroll bonus edits", () => {
+  const bonus = {
+    id: "summer",
+    paymentDate: "2026-06-30",
+    grossYen: 200_000,
+    socialInsuranceEligible: false,
+    employmentInsuranceEligible: true,
+  };
+  const options = {
+    referenceDate: "2026-08-24",
+    createId: () => "new-bonus",
+    allowMultipleReplacement: false,
+  };
+
+  it("removes the existing bonus when the annual amount is set to zero", () => {
+    expect(
+      adaptAnnualBonuses({ ...options, bonuses: [bonus], annualBonusYen: 0 }),
+    ).toEqual([]);
+  });
+
+  it("requires confirmation before removing multiple bonuses", () => {
+    const bonuses = [
+      bonus,
+      { ...bonus, id: "winter", paymentDate: "2026-12-10" },
+    ];
+    expect(() =>
+      adaptAnnualBonuses({ ...options, bonuses, annualBonusYen: 0 }),
+    ).toThrow("requires confirmation");
+    expect(
+      adaptAnnualBonuses({
+        ...options,
+        bonuses,
+        annualBonusYen: 0,
+        allowMultipleReplacement: true,
+      }),
+    ).toEqual([]);
+  });
+
+  it("keeps an empty list empty when the annual amount is zero", () => {
+    expect(
+      adaptAnnualBonuses({ ...options, bonuses: [], annualBonusYen: 0 }),
+    ).toEqual([]);
+  });
+
+  it("preserves a single bonus's details on positive and unchanged edits", () => {
+    const bonuses = [bonus];
+    expect(
+      adaptAnnualBonuses({ ...options, bonuses, annualBonusYen: 300_000 }),
+    ).toEqual([{ ...bonus, grossYen: 300_000 }]);
+    expect(
+      adaptAnnualBonuses({
+        ...options,
+        bonuses,
+        annualBonusYen: bonus.grossYen,
+      }),
+    ).toEqual(bonuses);
+    const existingZero = [{ ...bonus, grossYen: 0 }];
+    expect(
+      adaptAnnualBonuses({
+        ...options,
+        bonuses: existingZero,
+        annualBonusYen: 0,
+      }),
+    ).toEqual(existingZero);
+  });
+});
 
 function manualPlan(salaryYen: number) {
   const plan = createCalculatedTakeHomePlan({

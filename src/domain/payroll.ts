@@ -447,12 +447,12 @@ export function adaptAnnualBonuses(options: {
     return structuredClone(options.bonuses) as BonusPayment[];
   if (options.bonuses.length > 1 && !options.allowMultipleReplacement)
     throw new Error("multiple bonus replacement requires confirmation");
+  if (options.annualBonusYen === 0) return [];
   if (options.bonuses.length === 1) {
     const existing = options.bonuses[0];
     if (!existing) throw new Error("existing bonus is missing");
     return [{ ...structuredClone(existing), grossYen: options.annualBonusYen }];
   }
-  if (options.annualBonusYen === 0) return [];
   return [
     {
       id: options.createId(),
