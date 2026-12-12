@@ -3,16 +3,16 @@ schema: 1
 id: TASK-090
 title: "最後のカテゴリを無効化しても予算の費目一覧を開けるようにする"
 kind: fix
-status: READY
+status: DONE
 mode: strict
 risk: normal
 owner:
 branch: work/TASK-090
 touches_paths: ["src/modules/budget/budget-view.ts", "tests/**", "tools/test-portable-build.mjs", "Personal-Finance-Planner.html", "docs/ai/tasks/TASK-090.md"]
-verification: NOT_RUN
-runtime: NOT_RUN
-ci: NOT_REQUESTED
-next_action: "運航が着手GOと候補の操作許可を確認して発注"
+verification: PASS
+runtime: PENDING_USER_TRIAL_LATER
+ci: PASS
+next_action: "user_trial：本人試用・開発PCのMainバッジ・通常プロファイル表示を後確認"
 shared:
 ---
 
@@ -49,3 +49,11 @@ shared:
 - 登録済み Windows VM は SSH の `guest.ps1 hostname` が `WINGUEST`、終了0。システムディスク `C:` の空きは0バイト。専用2 GiBディスクは OS が認識したが、Windows がボリュームを列挙せず、再走査後も `There is no volume associated with this partition.`。専用領域の構成は終了1、`node tools/test-portable-build.mjs --task-090` の Windows 実行は0件。専用ディスクは取り外し・撤収し、既存の VM と保存領域は保全した。原票 `vm-disk-recovery.log`、`vm-volume-enumeration.log`、`vm-disk-cleanup.log`。
 - Alpine VM の隔離 Chromium 158.0.8127.107 は起動できた。`file://` は製品の Windows 条件により対象画面に到達せず、通常の HTTP を使った補足試験もゲストのシリアル接続拒否で未判定。原票 `alpine-chromium.log`、`alpine-http.log`。ゲスト内の TASK 専用の合成試験資材は接続回復後に片付ける。
 - Windows 試験の全件合格が揃うまで、正式な独立実装レビューと push・製品 PR・Main 統合・統合後確認・DONE 記録を保留。再開時は隔離 Windows VM で合成用プロファイルを書き込める領域を確保し、上記候補で `node tools/test-portable-build.mjs --task-090` を実行する。手動 CI・PR ウォッチは未実施。候補と試験原票は TASK 専用領域に保全した。
+
+## 完了・統合後確認
+
+- 最終候補 `9ff2b5008a29a4d1c81cba063591b658bdb5e2fd`（3／7）は旧候補 `f7b15fa90ddc09a3b8bdabbabc86890320210b2f` と TASK-092 DONE統合後の Main `b68d1483ece142b3568f3ee972ff7902852f2271` を結合したもの。製品と隔離Windows試験の入力7ファイルは旧候補と一致。対象試験80件・全体904件、型・lint・書式・ビルド・launcher検査は終了0。
+- 正式独立再レビューは GPT-6.3 Astra／Medium・読み取り専用・ephemeral、必須指摘0件、任意1件。CI [run 49016742770](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/49016742770) は同じ候補SHAで合格。[製品PR #130](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/130) の統合SHAは `2b5835d2dfd129a4ac9b1dceecd6875c728ebe6b`。統合treeと候補treeは一致。
+- 統合後の対象試験80件とlauncher鮮度は終了0。Windows隔離ゲストのEdge・file://で合成試験5件が合格し、最後のカテゴリ無効化、一覧、再読込後の保持、再有効化と対照を確認した（browser_exit=0、host_exit=0）。ゲストは担当起動PIDを確認して正常停止・解放。証拠はTASK専用 evidence の `2b5835d-postmerge.log`、`2b5835d-windows-file.log`、`2b5835d-vm-release.log`。
+- ノートPCの指定Mainバッジの対象HTMLを統合版へ更新し、SHA-256 `da9e159c21dacacd368beeafa36b76f2cb60d052713c516e9751ee8e9fe3128d` を照合。旧HTMLは専用 evidence に保全。共用Windowsゲストが他作業で起動中だったため接続せず、本人の2026-12-13継続指示で許可された代替として、ノートPCのTASK専用新規Edgeプロファイルからバッジ対象の同一HTMLを直接 file:// 起動し、合成試験5件・終了0。プロファイルを照合し通常プロファイル・実データを使用しない。bat自体は実行していない。証拠 `2b5835d-host-badge-target.log`、`2b5835d-badge-handoff.md`。
+- **user_trial（後確認TODO）**：本人試用、開発PC側のMainバッジ確認、通常プロファイルでの見え方。今回の隔離確認をこれらの実施済みとは扱わない。TASK-091は候補7／7の不合格停止を維持。共通規定は適用版 `55f2f921f3d5bc4e617593c375a0ba1f4f15d5c0`、統合後の最新読取版 `fcf101cef223f1fb8041ccb07c7eaf5b13022f60` の `AGENTS.md`・`RULES.md`。
