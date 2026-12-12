@@ -29,6 +29,7 @@ export function createMonthEndRenderer({
 }: Options) {
   let month = jstDate(now()).slice(0, 7);
   let selectedRevision: string | null = null;
+  const pendingFinalizations = new Set<string>();
   const make = <K extends keyof HTMLElementTagNameMap>(
     tag: K,
     text?: string,
@@ -94,6 +95,9 @@ export function createMonthEndRenderer({
       });
       section.append(savedMonths);
       const active = entry?.revisions.at(-1);
+      // A portable save publishes its new state only after the ledger commits.
+      if (active && pendingFinalizations.has(active.id))
+        selectedRevision = null;
       section.append(
         make("p", active ? `有効版 Rev${String(active.number)}` : "有効版なし"),
       );
@@ -333,6 +337,8 @@ export function createMonthEndRenderer({
               }
             : {}),
         };
+        const finalizationId = change.finalization?.id;
+        if (finalizationId) pendingFinalizations.add(finalizationId);
         void store
           .write(
             () => {
@@ -355,6 +361,9 @@ export function createMonthEndRenderer({
                   ? error.message
                   : "保存できませんでした。";
             editing.disabled = false;
+          })
+          .finally(() => {
+            if (finalizationId) pendingFinalizations.delete(finalizationId);
           });
       };
       const draft = make("button", "下書きを保存");
