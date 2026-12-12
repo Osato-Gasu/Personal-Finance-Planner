@@ -71,7 +71,11 @@ export function idecoContributionForMonth(
   if (!isYearMonth(month) || plan.annualUnitContributionActive !== false)
     return { amountYen: null, period: "unresolved" };
   const target = resolveIdecoTargetMonth(plan, member);
-  if (target === null || !isYearMonth(plan.startMonth))
+  if (
+    target === null ||
+    !isYearMonth(plan.startMonth) ||
+    target < plan.startMonth
+  )
     return { amountYen: null, period: "unresolved" };
   if (month < plan.startMonth) return { amountYen: 0, period: "before-start" };
   if (month > target) return { amountYen: 0, period: "after-end" };
