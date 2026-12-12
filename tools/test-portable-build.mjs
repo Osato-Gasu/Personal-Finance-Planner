@@ -348,17 +348,28 @@ async function r8EdgeProcesses() {
   return Array.isArray(rows) ? rows : [rows];
 }
 
-// A process that exits while Windows is being queried can be listed without its
-// command line. Take a new snapshot so that it drops out. A snapshot is only
-// accepted when every Edge row is complete.
+// Windows can still list an exited process without its command line. Keep its
+// creation time and parent link for descendant checks when signal 0 reports ESRCH.
 async function r8CompleteEdgeProcesses(evidence) {
   const attempts = 5;
   for (let attempt = 1; ; attempt++) {
     const all = await r8EdgeProcesses();
-    const incomplete = all.filter(
-      (p) => p.Edge && (!p.CreationDate || typeof p.CommandLine !== "string"),
-    ).length;
-    if (incomplete === 0) return all;
+    const exited = new Set();
+    let incomplete = 0;
+    for (const row of all) {
+      if (
+        !row.Edge ||
+        (row.CreationDate && typeof row.CommandLine === "string")
+      )
+        continue;
+      if (row.CreationDate && !r8ProcessExists(row.ProcessId))
+        exited.add(row.ProcessId);
+      else incomplete++;
+    }
+    if (incomplete === 0) {
+      evidence.exitedInventoryRows += exited.size;
+      return { all, exited };
+    }
     // Without command lines we cannot rule out a detached profile process.
     if (attempt === attempts)
       throw new Error(
@@ -400,6 +411,7 @@ async function closeR8Edge(child, done, browser, directory, report) {
     signal: null,
     processes: { before: null, observed: null, remaining: null },
     inventoryRetries: 0,
+    exitedInventoryRows: 0,
     exitedBeforeInventory: 0,
     preflightFailure: null,
     remainingFailure: null,
@@ -408,7 +420,7 @@ async function closeR8Edge(child, done, browser, directory, report) {
   const profile = path.resolve(directory).toLowerCase();
   const seen = new Map();
   const scan = async (rootPid, cdpPids = []) => {
-    const all = await r8CompleteEdgeProcesses(evidence);
+    const { all, exited } = await r8CompleteEdgeProcesses(evidence);
     const owned = new Set();
     for (const p of all) {
       const command = typeof p.CommandLine === "string" ? p.CommandLine : "";
@@ -433,11 +445,21 @@ async function closeR8Edge(child, done, browser, directory, report) {
         owned.add(p.ProcessId);
     }
     includeProcessDescendants(all, owned);
+    // An exited row can conceal ownership when its own parent has disappeared.
+    const unattributed = new Set([...exited].filter((pid) => !owned.has(pid)));
+    if (unattributed.size > 0) {
+      includeProcessDescendants(all, unattributed);
+      if ([...unattributed].some((pid) => !exited.has(pid) && !owned.has(pid)))
+        throw new Error(
+          "Edge process inventory incomplete: ownership of descendant of an exited process unconfirmed",
+        );
+    }
     for (const p of all) {
       if (!owned.has(p.ProcessId)) continue;
       seen.set(p.ProcessId, p.CreationDate);
     }
     evidence.processes.observed = seen.size;
+    for (const pid of exited) owned.delete(pid);
     return owned;
   };
   const force = () => {
@@ -526,6 +548,7 @@ async function closeR8Edge(child, done, browser, directory, report) {
     if (
       !evidence.normal ||
       evidence.inventoryRetries > 0 ||
+      evidence.exitedInventoryRows > 0 ||
       evidence.exitedBeforeInventory > 0
     )
       console.log("R8 Edge exit " + JSON.stringify(evidence));
