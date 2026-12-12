@@ -3,16 +3,17 @@ schema: 1
 id: TASK-072
 title: "給与の賞与基準日を検証し、燃料の未入力項目を表示"
 kind: fix
-status: IN_REVIEW
+status: REVIEW
 mode: strict
 risk: normal
 owner: 担当セッション方式（Claude Code・本セッション）
-branch: work/TASK-072
+branch: work/TASK-072-main-followup
 touches_paths: ["src/domain/payroll.ts","src/modules/payroll/payroll-view.ts","tests/*","Personal-Finance-Planner.html","docs/ai/tasks/TASK-072.md"]
 verification: PASS
 runtime: PASS
-ci: NOT_REQUESTED
-next_action: "候補 a38784d の独立自動再実行と両機（ノートPC・開発PC）の画面確認を運航が手配。PR作成・main統合は別許可まで行わない"
+ci: FAIL
+next_action: "CI失敗の切り分けと最終候補・両機確認の照合"
+shared:
 ---
 
 # TASK-072｜給与の賞与基準日を検証し、燃料の未入力項目を表示
