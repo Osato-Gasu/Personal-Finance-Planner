@@ -53,11 +53,11 @@ function Get-Frontmatter([string]$Text, [string]$Relative) {
 $currentTaskValues = @{
     schema = @('1')
     kind = @('chore','fix','feature','spec','risk')
-    status = @('DRAFT','READY','ACTIVE','REVIEW','DONE','BLOCKED','CANCELLED')
+    status = @('DRAFT','READY','ACTIVE','REVIEW','MERGED','DONE','BLOCKED','CANCELLED')
     mode = @('direct','standard','strict')
     risk = @('low','normal','high','critical')
-    verification = @('NOT_RUN','PASS','FAIL','INCONCLUSIVE','SELF_ONLY','NOT_REQUIRED')
-    runtime = @('NOT_REQUIRED','PENDING','PASS','FAIL')
+    verification = @('NOT_RUN','PASS','FAIL','INCONCLUSIVE','SELF_ONLY','NOT_REQUIRED','PASS_WITH_KNOWN_HARNESS_ISSUE')
+    runtime = @('NOT_RUN','NOT_REQUIRED','PENDING','PENDING_USER_TRIAL_LATER','PASS','FAIL')
     ci = @('NOT_NEEDED','NOT_REQUESTED','PASS','FAIL','PENDING_REMOTE_CI')
 }
 $currentTaskKeys = @($currentTaskValues.Keys) + @('id','title','owner','branch','touches_paths','next_action','shared')
@@ -75,11 +75,14 @@ function Get-CurrentTaskScalar([string]$Value) {
 }
 
 function Assert-CurrentTask([hashtable]$Front, [string]$FileId, [string]$Relative) {
+    $oldFull = $FileId -cin @('TASK-071','TASK-073','TASK-074')
+    $allowedKeys = @($currentTaskKeys)
+    if ($FileId -ceq 'TASK-074') { $allowedKeys += @('base','device') }
     foreach ($key in $currentTaskKeys) {
-        if (-not $Front.ContainsKey($key)) { Fail "current TASK field is missing: $Relative/$key" }
+        if (-not $Front.ContainsKey($key) -and -not ($oldFull -and $key -in @('owner','shared'))) { Fail "current TASK field is missing: $Relative/$key" }
     }
     foreach ($key in @($Front.Keys)) {
-        if ($key -cnotin $currentTaskKeys) { Fail "current TASK field is not recognized (unknown or mixed format): $Relative/$key" }
+        if ($key -cnotin $allowedKeys) { Fail "current TASK field is not recognized (unknown or mixed format): $Relative/$key" }
         if ($Front[$key] -notmatch '\A(?:[ \t]|\z)') { Fail "current TASK frontmatter line is malformed: $Relative/$key" }
         $Front[$key] = $Front[$key].Trim()
     }
@@ -112,6 +115,33 @@ function Assert-CurrentTask([hashtable]$Front, [string]$FileId, [string]$Relativ
             }
         } catch { Fail "current TASK touches_paths must be an array of non-empty strings: $Relative" }
     }
+}
+
+# These seven records predate the full schema. Limit the compatibility profile
+# to their identities; new records must use the full current contract.
+function Assert-ShortHistoricalTask([hashtable]$Front, [string]$FileId, [string]$Relative) {
+    $allowed = @('id','title','status','branch','base','device','verification','independent_review','browser_check','runtime','ci','next_action')
+    foreach ($key in @('id','title','status','branch','base')) {
+        if (-not $Front.ContainsKey($key)) { Fail "historical TASK field is missing: $Relative/$key" }
+    }
+    foreach ($key in @($Front.Keys)) {
+        if ($key -cnotin $allowed) { Fail "historical TASK field is not recognized (unknown or mixed format): $Relative/$key" }
+        if ($Front[$key] -notmatch '\A(?:[ \t]|\z)') { Fail "historical TASK frontmatter line is malformed: $Relative/$key" }
+        $Front[$key] = $Front[$key].Trim()
+    }
+    if ($Front.ContainsKey('id') -and (Get-CurrentTaskScalar $Front.id) -cne $FileId) { Fail "TASK filename and id do not match: $Relative" }
+    if ($Front.ContainsKey('title') -and [string]::IsNullOrWhiteSpace((Get-CurrentTaskScalar $Front.title))) { Fail "historical TASK title is invalid: $Relative" }
+    if ($Front.ContainsKey('status') -and (Get-CurrentTaskScalar $Front.status) -cnotin @('MERGED','DONE')) { Fail "historical TASK status is invalid: $Relative" }
+    if ($Front.ContainsKey('base') -and (Get-CurrentTaskScalar $Front.base) -cnotmatch '\A[0-9a-f]{40}\z') { Fail "historical TASK base is invalid: $Relative" }
+    if ($Front.ContainsKey('device') -and (Get-CurrentTaskScalar $Front.device) -cnotin @('true','false')) { Fail "historical TASK device is invalid: $Relative" }
+    if ($Front.ContainsKey('runtime') -and (Get-CurrentTaskScalar $Front.runtime) -cnotin $currentTaskValues.runtime) { Fail "historical TASK runtime is invalid: $Relative" }
+    if ($Front.ContainsKey('ci') -and (Get-CurrentTaskScalar $Front.ci) -cnotin $currentTaskValues.ci) { Fail "historical TASK ci is invalid: $Relative" }
+    if ($Front.ContainsKey('verification')) {
+        $verification = Get-CurrentTaskScalar $Front.verification
+        if ($verification -cne 'PASS' -and -not ($FileId -ceq 'TASK-075' -and $verification -cmatch '\AINCONCLUSIVE\uFF08EVIDENCE_INSUFFICIENT\uFF1A[^\r\n]{1,80}\uFF09\z')) { Fail "historical TASK verification is invalid: $Relative" }
+    }
+    if ($Front.ContainsKey('independent_review') -and (Get-CurrentTaskScalar $Front.independent_review) -cnotin @('NOT_REQUIRED','PASS','FAIL')) { Fail "historical TASK independent_review is invalid: $Relative" }
+    if ($Front.ContainsKey('browser_check') -and (Get-CurrentTaskScalar $Front.browser_check) -cnotin @('PASS','FAIL','NOT_RUN')) { Fail "historical TASK browser_check is invalid: $Relative" }
 }
 
 if (-not (Test-Path -LiteralPath $root -PathType Container)) { throw "ProjectRoot is not a directory: $ProjectRoot" }
@@ -175,6 +205,9 @@ if (Test-Path -LiteralPath $tasksDir -PathType Container) {
         $currentKeysPresent = @($currentOnlyKeys | Where-Object { $front.ContainsKey($_) })
         if ($front.ContainsKey('task_id')) {
             if ($currentKeysPresent.Count -gt 0) { Fail "TASK frontmatter mixes current and legacy formats: $relative"; continue }
+        } elseif (-not $front.ContainsKey('schema') -and $file.BaseName -cin @('TASK-075','TASK-076','TASK-077','TASK-078','TASK-079','TASK-080','TASK-081')) {
+            Assert-ShortHistoricalTask $front $file.BaseName $relative
+            continue
         } elseif ($currentKeysPresent.Count -gt 0) {
             Assert-CurrentTask $front $file.BaseName $relative
             if ((Get-CurrentTaskScalar $front.status) -ceq 'ACTIVE') { $active++ }

@@ -128,6 +128,83 @@ ci_mode: candidate
     Write-Utf8 (Join-Path $fixture 'docs/ai/tasks/TASK-020.md') ($task -replace 'formal_ci_subject_sha: null', 'formal_ci_subject_sha: 1234567890abcdef1234567890abcdef12345678' -replace 'definition_state: DESIGNED', 'definition_state: INVALID')
     $bad = Invoke-Failure (Join-Path $fixture 'tools/validate-ai-governance.ps1') $fixture
     Assert-Failure $bad 'definition_state is invalid' 'invalid TASK axis value is rejected'
+
+    # New full-schema records remain strict; legacy profiles cannot be used by new IDs.
+    Remove-Item -LiteralPath (Join-Path $fixture 'docs/ai/tasks/TASK-020.md') -Force
+    $current = @'
+---
+schema: 1
+id: TASK-999
+title: Example
+kind: fix
+status: READY
+mode: strict
+risk: normal
+owner:
+branch: work/TASK-999
+touches_paths: ["tools/example.ps1"]
+verification: NOT_RUN
+runtime: NOT_RUN
+ci: NOT_REQUESTED
+next_action: test
+shared:
+---
+'@
+    $currentPath = Join-Path $fixture 'docs/ai/tasks/TASK-999.md'
+    $validator = Join-Path $fixture 'tools/validate-ai-governance.ps1'
+    Write-Utf8 $currentPath ($current -replace 'owner:\r?\n', '')
+    $bad = Invoke-Failure $validator $fixture
+    Assert-Failure $bad 'current TASK field is missing: docs/ai/tasks/TASK-999.md/owner' 'current missing field is rejected'
+    Write-Utf8 $currentPath ($current -replace 'runtime: NOT_RUN', 'runtime: INVENTED')
+    $bad = Invoke-Failure $validator $fixture
+    Assert-Failure $bad 'current TASK runtime is invalid: docs/ai/tasks/TASK-999.md' 'current invalid value is rejected'
+    Write-Utf8 $currentPath ($current -replace 'id: TASK-999', 'id: TASK-998')
+    $bad = Invoke-Failure $validator $fixture
+    Assert-Failure $bad 'TASK filename and id do not match: docs/ai/tasks/TASK-999.md' 'current mismatched ID is rejected'
+    Write-Utf8 $currentPath ($current -replace 'schema: 1', "schema: 1`nunknown_field: value")
+    $bad = Invoke-Failure $validator $fixture
+    Assert-Failure $bad 'current TASK field is not recognized' 'current unknown field is rejected'
+    Write-Utf8 $currentPath ($current -replace 'schema: 1', "schema: 1`ntask_id: TASK-999")
+    $bad = Invoke-Failure $validator $fixture
+    Assert-Failure $bad 'TASK frontmatter mixes current and legacy formats: docs/ai/tasks/TASK-999.md' 'mixed formats are rejected'
+    Write-Utf8 $currentPath "---`nid: TASK-999`ntitle: Example`nstatus: DONE`nbranch: work/TASK-999`nbase: 1234567890abcdef1234567890abcdef12345678`n---`n"
+    $bad = Invoke-Failure $validator $fixture
+    Assert-Failure $bad 'current TASK field is missing: docs/ai/tasks/TASK-999.md/schema' 'new IDs cannot use the short historical profile'
+    Write-Utf8 $currentPath "---`ntitle: Example`nstatus: DONE`n---`n"
+    $bad = Invoke-Failure $validator $fixture
+    Assert-Failure $bad 'TASK frontmatter format is unrecognized: docs/ai/tasks/TASK-999.md' 'unknown format is rejected'
+    Remove-Item -LiteralPath $currentPath -Force
+
+    $historicalPath = Join-Path $fixture 'docs/ai/tasks/TASK-075.md'
+    $historical = [IO.File]::ReadAllText((Join-Path $root 'docs/ai/tasks/TASK-075.md'), $utf8)
+    Write-Utf8 $historicalPath $historical
+    $result = Invoke-Failure $validator $fixture
+    Assert-True (-not $result.Output.Contains('TASK-075.md')) 'known historical profile is accepted'
+    Write-Utf8 $historicalPath ($historical -replace 'id: TASK-075', 'id: TASK-076')
+    $bad = Invoke-Failure $validator $fixture
+    Assert-Failure $bad 'TASK filename and id do not match: docs/ai/tasks/TASK-075.md' 'historical mismatched ID is rejected'
+    Write-Utf8 $historicalPath ($historical -replace '(?m)^base: [^\r\n]+\r?\n', '')
+    $bad = Invoke-Failure $validator $fixture
+    Assert-Failure $bad 'historical TASK field is missing: docs/ai/tasks/TASK-075.md/base' 'historical missing field is rejected'
+    Write-Utf8 $historicalPath ($historical -replace 'status: MERGED', 'status: INVENTED')
+    $bad = Invoke-Failure $validator $fixture
+    Assert-Failure $bad 'historical TASK status is invalid: docs/ai/tasks/TASK-075.md' 'historical invalid value is rejected'
+    Write-Utf8 $historicalPath ($historical -replace 'id: TASK-075', "id: TASK-075`nunknown_field: value")
+    $bad = Invoke-Failure $validator $fixture
+    Assert-Failure $bad 'historical TASK field is not recognized' 'historical unknown fields are rejected'
+    Remove-Item -LiteralPath $historicalPath -Force
+
+    # A matching identity is accepted by the real-root check above. Alter each
+    # product file in an isolated fixture and demand the precise mismatch.
+    Copy-Item -LiteralPath (Join-Path $root 'docs/product') -Destination (Join-Path $fixture 'docs/product') -Recurse
+    Copy-Item -LiteralPath (Join-Path $root 'docs/ai/PRODUCT_IDENTITIES.yml') -Destination (Join-Path $fixture 'docs/ai/PRODUCT_IDENTITIES.yml')
+    foreach ($product in @('DATA_MODEL.md','CALCULATIONS.md')) {
+        $target = Join-Path $fixture ('docs/product/' + $product)
+        [IO.File]::AppendAllText($target, "`nidentity-negative-test`n", $utf8)
+        $bad = Invoke-Failure (Join-Path $fixture 'tools/validate-project-overlay.ps1') $fixture
+        Assert-Failure $bad ("product identity byte hash mismatch: docs/product/" + $product) 'changed product bytes are rejected'
+        Copy-Item -LiteralPath (Join-Path $root ('docs/product/' + $product)) -Destination $target -Force
+    }
     Write-Output "Governance contract passed: $checks checks."
 } finally {
     if (Test-Path -LiteralPath $fixture -PathType Container) {
