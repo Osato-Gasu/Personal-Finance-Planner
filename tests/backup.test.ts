@@ -67,6 +67,22 @@ describe("schema v6 backup metadata", () => {
     });
   });
 
+  it.each(["2026-02-29", "2026-04-31", "0000-01-01", "invalid"])(
+    "rejects an invalid reminder reference date %s",
+    (date) => {
+      expect(() =>
+        selectBackupReminder(createFixtureState().backup, date),
+      ).toThrow("referenceDate is invalid");
+    },
+  );
+
+  it("accepts leap day and keeps the dismissal boundary on that day", () => {
+    const { backup } = createFixtureState();
+    backup.reminderDismissedUntil = "2024-02-29T00:00:00.000Z";
+    expect(selectBackupReminder(backup, "2024-02-28").due).toBe(false);
+    expect(selectBackupReminder(backup, "2024-02-29").due).toBe(true);
+  });
+
   it("distinguishes never exported, due, current, and dismissed reminders", () => {
     const state = createFixtureState();
     expect(selectBackupReminder(state.backup, "2026-08-13").due).toBe(true);
