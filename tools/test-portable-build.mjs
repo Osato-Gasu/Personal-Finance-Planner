@@ -5346,6 +5346,208 @@ async function testPayrollOvertimeSettings(root, channel, observe) {
   console.log("TASK-062 overtime settings passed");
 }
 
+async function testBudgetShares(page, url) {
+  const saved = () => readRaw(page, currentStateKey(url));
+  const budget = async () => JSON.parse(JSON.parse(await saved()).state).budget;
+  const card = (name) =>
+    page.locator("article.entity-card").filter({
+      has: page.getByRole("heading", { name, exact: true }),
+    });
+  const openEditor = async (name) => {
+    const details = card(name).locator("details");
+    await details.locator("summary").click();
+    return details.locator("form");
+  };
+  const modes = (form) => form.locator('select[name$="-share-mode"]');
+  const share = (form) =>
+    form.locator(".numeric-control[data-numeric-key$='-share']");
+  const shareInput = (form) => share(form).locator("input");
+  const assertDraft = async (form, value, reason) => {
+    const input = shareInput(form);
+    const before = await saved();
+    await input.fill(value);
+    await form.locator('button[type="submit"]').click();
+    assert.match(
+      await input.evaluate((field) => field.validationMessage),
+      reason,
+    );
+    assert.equal(await input.inputValue(), value);
+    assert.equal(
+      await saved(),
+      before,
+      "invalid share changed the saved generation or state",
+    );
+  };
+  const save = async (form, value) => {
+    await shareInput(form).fill(value);
+    await form.locator('button[type="submit"]').click();
+    await waitForWrites(page);
+  };
+  const reload = async () => {
+    await page.reload();
+    await page.getByRole("heading", { level: 2, name: "家計簿" }).waitFor();
+  };
+  const check = async (form, basisPoints, expected, reopen) => {
+    assert.equal(await basisPoints(), expected);
+    assert.equal(await shareInput(form).inputValue(), String(expected / 100));
+    await reload();
+    const reloaded = reopen ? await reopen() : form;
+    assert.equal(await basisPoints(), expected);
+    assert.equal(
+      await shareInput(reloaded).inputValue(),
+      String(expected / 100),
+    );
+  };
+  await page.goto(url + "#/budget");
+  await authorizePortable(page, "create");
+  await page.getByRole("heading", { level: 2, name: "家計簿" }).waitFor();
+  const household = page
+    .getByRole("button", { name: "世帯設定を保存" })
+    .locator("..");
+  const globalShare = async () => (await budget()).globalSelfShareBasisPoints;
+  await page.getByLabel("同棲モード").check();
+  for (const [value, expected] of [
+    ["1.0049", 100],
+    ["1.0051", 101],
+    ["0", 0],
+    ["100", 10000],
+    ["1.005", 101],
+  ]) {
+    await save(household, value);
+    await check(household, globalShare, expected);
+    console.log(
+      `PASS TASK-088 世帯既定 ${value} → ${expected}bp（保存・再読込）`,
+    );
+  }
+  for (const value of [
+    "1.00500",
+    "1e0",
+    "",
+    "-0.0001",
+    "100.0001",
+    "101",
+    "1.",
+  ]) {
+    await assertDraft(
+      household,
+      value,
+      /本人の既定負担割合.*(?:小数4桁以内|入力してください)/u,
+    );
+    console.log(
+      `PASS TASK-088 世帯既定 ${JSON.stringify(value)} を拒否、保存世代と値を保持`,
+    );
+  }
+  await shareInput(household).fill("1.01");
+  await shareInput(household).press("Tab");
+  await share(household).locator('[data-numeric-direction="1"]').click();
+  assert.equal(await shareInput(household).inputValue(), "1.11");
+  await share(household).locator('[data-numeric-direction="-1"]').click();
+  assert.equal(await shareInput(household).inputValue(), "1.01");
+  assert.equal(await globalShare(), 101);
+  console.log("PASS TASK-088 保存済み101bpの表示と±0.1ポイントの増減");
+
+  const categoryForm = page
+    .getByRole("button", { name: "カテゴリを追加" })
+    .locator("..");
+  const categoryShare = async () =>
+    (await budget()).categories.find((entry) => entry.name === "割合試験")
+      .selfShareBasisPoints;
+  const categoryEditor = () => openEditor("割合試験");
+  await categoryForm.getByLabel("カテゴリ名").fill("割合試験");
+  await modes(categoryForm).selectOption("custom");
+  await assertDraft(categoryForm, "", /カテゴリ本人割合.*入力してください/u);
+  await save(categoryForm, "3.005");
+  await check(await categoryEditor(), categoryShare, 301, categoryEditor);
+  console.log("PASS TASK-088 カテゴリ追加（拒否・保存・再読込）");
+  const categoryEdit = card("割合試験").locator("form");
+  await assertDraft(categoryEdit, "1e0", /カテゴリ本人割合.*小数4桁以内/u);
+  await save(categoryEdit, "4.005");
+  await check(await categoryEditor(), categoryShare, 401, categoryEditor);
+  console.log("PASS TASK-088 カテゴリ編集（拒否・保存・再読込）");
+
+  const expenseForm = page
+    .getByRole("button", { name: "費目を追加" })
+    .locator("..");
+  const expense = async () =>
+    (await budget()).items.find((entry) => entry.purpose === "合成費目");
+  const expenseShare = async () => (await expense()).selfShareBasisPoints;
+  const expenseEditor = () => openEditor("合成費目");
+  await expenseForm
+    .getByLabel("費目カテゴリ")
+    .selectOption({ label: "割合試験" });
+  await expenseForm.getByLabel("用途").fill("合成費目");
+  await expenseForm.getByLabel("1回あたり出費", { exact: true }).fill("10000");
+  await modes(expenseForm).selectOption("custom");
+  await assertDraft(expenseForm, "0.00000", /費目本人割合.*小数4桁以内/u);
+  await save(expenseForm, "5.005");
+  await check(await expenseEditor(), expenseShare, 501, expenseEditor);
+  console.log("PASS TASK-088 費目追加（拒否・保存・再読込）");
+  const expenseEdit = card("合成費目").locator("form");
+  await assertDraft(expenseEdit, "100.0001", /費目本人割合.*小数4桁以内/u);
+  await save(expenseEdit, "6.005");
+  await check(await expenseEditor(), expenseShare, 601, expenseEditor);
+  console.log("PASS TASK-088 費目編集（拒否・保存・再読込）");
+
+  const self = page.getByTestId("self-summary");
+  await assertContains(self, "負担額 601円");
+  await assertDraft(expenseEdit, "-1", /費目本人割合.*小数4桁以内/u);
+  await modes(expenseEdit).selectOption("inherit");
+  await expenseEdit.locator('button[type="submit"]').click();
+  assert.equal(await expenseShare(), undefined);
+  await assertContains(self, "負担額 401円");
+  await categoryEditor();
+  await assertDraft(categoryEdit, "1e0", /カテゴリ本人割合.*小数4桁以内/u);
+  await modes(categoryEdit).selectOption("inherit");
+  await categoryEdit.locator('button[type="submit"]').click();
+  assert.equal(await categoryShare(), undefined);
+  await reload();
+  await assertContains(self, "負担額 101円");
+  console.log(
+    "PASS TASK-088 無効な下書きを残したまま費目→カテゴリ→世帯を継承、再読込後も同じ円配分",
+  );
+
+  await expenseEditor();
+  await modes(expenseEdit).selectOption("custom");
+  await assertDraft(expenseEdit, "", /費目本人割合.*入力してください/u);
+  await expenseEdit.getByLabel("費目範囲").selectOption("self");
+  await expenseEdit.locator('button[type="submit"]').click();
+  assert.equal((await expense()).scope, "self");
+  assert.equal(await expenseShare(), undefined);
+  await assertContains(self, "負担額 10,000円");
+  console.log(
+    "PASS TASK-088 共同から個人費へ切替、無効な割合を保存せず全額本人負担",
+  );
+}
+
+async function runBudgetSharePortable() {
+  const root = await mkdtemp(
+    path.join(tmpdir(), "Personal Finance Planner TASK-088 "),
+  );
+  portableRoot = root;
+  let runtime;
+  try {
+    const html = path.join(root, "index.html");
+    await copyPortableHtml(html, "TASK-088 isolated entry");
+    runtime = await launchSystemChromium(path.join(root, "profile"));
+    const page = await runtime.profile.newPage();
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.addInitScript(installStateReader);
+    await testBudgetShares(page, pathToFileURL(html).href);
+    assert.deepEqual(errors, []);
+    await verifyPinnedFile(html, "TASK-088 isolated entry after test");
+    await verifyPinnedFile(builtHtml, "TASK-088 source launcher after test");
+  } finally {
+    await runtime?.close();
+    await rm(root, { recursive: true, force: true, maxRetries: 4 });
+  }
+}
+
+if (process.argv.includes("--task-088")) {
+  await runBudgetSharePortable();
+  process.exit(0);
+}
+
 if (process.argv.includes("--task-056-r8")) {
   await runR8Formal();
   process.exit(0);
@@ -7870,8 +8072,7 @@ try {
   await shareInput.fill("2.35");
   await shareInput.press("Tab");
   await globalShare.locator('[data-numeric-direction="1"]').click();
-  assert.equal(await shareInput.inputValue(), "2.35");
-  await assertContains(globalShare, "送信できる精度");
+  assert.equal(await shareInput.inputValue(), "2.45");
 
   await page.getByLabel("本人の既定負担割合（%）", { exact: true }).fill("60");
   await page.getByRole("button", { name: "世帯設定を保存" }).click();

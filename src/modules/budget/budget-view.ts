@@ -46,6 +46,13 @@ function required<T>(value: T | null | undefined, message: string): T {
   return value;
 }
 
+interface BudgetNumericInput {
+  key: NumericKey;
+  instance: string;
+  isLocked: () => boolean;
+  lockReason?: () => string | undefined;
+}
+
 function labeledInput(
   document: Document,
   labelText: string,
@@ -59,12 +66,7 @@ function labeledInput(
     required?: boolean;
     readOnly?: boolean;
     name: string;
-    numeric?: {
-      key: NumericKey;
-      instance: string;
-      isLocked: () => boolean;
-      lockReason?: () => string | undefined;
-    };
+    numeric?: BudgetNumericInput;
   },
 ): { wrapper: HTMLElement; input: HTMLInputElement } {
   const wrapper = node(document, "label");
@@ -147,8 +149,54 @@ function integerValue(input: HTMLInputElement, label: string): number {
   return value;
 }
 
-function basisPoints(input: HTMLInputElement, label: string): number {
-  return Math.round(numberValue(input, label) * 100);
+// The browser anchors pattern to the entire input. Check the range before rounding.
+const sharePattern = String.raw`0*(?:[0-9]{1,2}(?:\.[0-9]{1,4})?|100(?:\.0{1,4})?)`;
+
+function labeledShareInput(
+  document: Document,
+  label: string,
+  name: string,
+  basisPoints: number,
+  numeric: BudgetNumericInput,
+) {
+  const field = labeledInput(document, label, {
+    name,
+    value: String(basisPoints / 100),
+    numeric: {
+      ...numeric,
+      lockReason: () =>
+        numeric.lockReason?.() ??
+        (field.input.validity.patternMismatch
+          ? "0〜100の範囲で、小数4桁以内の数字を入力してください。"
+          : undefined),
+    },
+  });
+  const { input } = field;
+  input.inputMode = "decimal";
+  input.addEventListener("input", () => input.setCustomValidity(""));
+  input.addEventListener("invalid", () => {
+    input.setCustomValidity(
+      input.validity.valueMissing
+        ? `${label}を入力してください。`
+        : `${label}は0〜100の範囲で、小数4桁以内の数字を入力してください。`,
+    );
+  });
+  return {
+    ...field,
+    setActive(active: boolean) {
+      input.required = active;
+      if (active) input.pattern = sharePattern;
+      else input.removeAttribute("pattern");
+      input.setCustomValidity("");
+    },
+  };
+}
+
+function basisPoints(input: HTMLInputElement): number | null {
+  if (!input.reportValidity()) return null;
+  const [whole, fraction = ""] = input.value.split(".");
+  const tenThousandths = Number(fraction.padEnd(4, "0"));
+  return Number(whole) * 100 + Math.floor((tenThousandths + 50) / 100);
 }
 
 function shareFields(
@@ -159,7 +207,7 @@ function shareFields(
   key: "budget-category-share" | "budget-expense-share",
   instance: string,
   isLocked: () => boolean,
-  inScope: () => boolean = () => true,
+  scope?: HTMLSelectElement,
 ): {
   fragment: DocumentFragment;
   mode: HTMLSelectElement;
@@ -176,23 +224,25 @@ function shareFields(
       ["custom", "個別設定"],
     ],
   );
-  const percentage = labeledInput(document, `${prefix}本人割合（%）`, {
-    name: `${prefix}-self-share`,
-    numeric: {
+  const isCustom = () =>
+    select.select.value === "custom" && (!scope || scope.value === "shared");
+  const percentage = labeledShareInput(
+    document,
+    `${prefix}本人割合（%）`,
+    `${prefix}-self-share`,
+    selfShareBasisPoints ?? 5000,
+    {
       key,
       instance,
       isLocked,
       lockReason: () =>
-        select.select.value !== "custom" || !inScope()
-          ? "個別負担が有効な場合だけ増減できます。"
-          : undefined,
+        isCustom() ? undefined : "個別負担が有効な場合だけ増減できます。",
     },
-    type: "number",
-    value: String((selfShareBasisPoints ?? 5000) / 100),
-    min: "0",
-    max: "100",
-    step: "0.1",
-  });
+  );
+  const syncShare = () => percentage.setActive(isCustom());
+  select.select.addEventListener("change", syncShare);
+  scope?.addEventListener("change", syncShare);
+  syncShare();
   fragment.append(select.wrapper, percentage.wrapper);
   return { fragment, mode: select.select, percentage: percentage.input };
 }
@@ -518,24 +568,18 @@ export function createBudgetRenderer(options: {
       required: partnerResolved.status !== "broken-link",
       readOnly: partnerLinked,
     });
-    const globalShare = labeledInput(
+    const globalShare = labeledShareInput(
       options.document,
       "本人の既定負担割合（%）",
+      "global-share",
+      state.budget.globalSelfShareBasisPoints,
       {
-        name: "global-share",
-        numeric: {
-          key: "budget-global-share",
-          instance: "household",
-          isLocked,
-        },
-        type: "number",
-        value: String(state.budget.globalSelfShareBasisPoints / 100),
-        min: "0",
-        max: "100",
-        step: "0.1",
-        required: true,
+        key: "budget-global-share",
+        instance: "household",
+        isLocked,
       },
     );
+    globalShare.setActive(true);
     form.append(
       selfName.wrapper,
       selfPolicySelect.wrapper,
@@ -613,6 +657,8 @@ export function createBudgetRenderer(options: {
     });
     form.addEventListener("submit", (event) => {
       event.preventDefault();
+      const globalSelfShareBasisPoints = basisPoints(globalShare.input);
+      if (globalSelfShareBasisPoints === null) return;
       performAction({
         type: "update-household",
         selfName: selfNameTouched
@@ -628,10 +674,7 @@ export function createBudgetRenderer(options: {
         partnerManualYen: partnerLinked
           ? undefined
           : integerValue(partnerIncome.input, "相手の月間手取り"),
-        globalSelfShareBasisPoints: basisPoints(
-          globalShare.input,
-          "本人の既定負担割合",
-        ),
+        globalSelfShareBasisPoints,
       });
     });
     section.append(form);
@@ -727,6 +770,9 @@ export function createBudgetRenderer(options: {
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       const mode = share.mode.value as ShareMode;
+      const selfShareBasisPoints =
+        mode === "custom" ? basisPoints(share.percentage) : undefined;
+      if (selfShareBasisPoints === null) return;
       const category: BudgetCategory = {
         id: options.createId(),
         name: name.input.value,
@@ -737,11 +783,8 @@ export function createBudgetRenderer(options: {
         ).length,
         active: true,
       };
-      if (mode === "custom")
-        category.selfShareBasisPoints = basisPoints(
-          share.percentage,
-          "カテゴリ本人割合",
-        );
+      if (selfShareBasisPoints !== undefined)
+        category.selfShareBasisPoints = selfShareBasisPoints;
       performAction({ type: "add-category", category });
     });
     section.append(form);
@@ -846,6 +889,9 @@ export function createBudgetRenderer(options: {
     edit.addEventListener("submit", (event) => {
       event.preventDefault();
       const mode = share.mode.value as ShareMode;
+      const selfShareBasisPoints =
+        mode === "custom" ? basisPoints(share.percentage) : undefined;
+      if (selfShareBasisPoints === null) return;
       performAction({
         type: "update-category",
         categoryId: category.id,
@@ -853,10 +899,7 @@ export function createBudgetRenderer(options: {
           name: name.input.value,
           description: description.input.value,
           shareMode: mode,
-          selfShareBasisPoints:
-            mode === "custom"
-              ? basisPoints(share.percentage, "カテゴリ本人割合")
-              : undefined,
+          selfShareBasisPoints,
         },
       });
     });
@@ -1053,7 +1096,7 @@ export function createBudgetRenderer(options: {
       options.document,
       "費目範囲",
       "expense-scope",
-      "shared",
+      existing?.scope ?? "shared",
       [
         ["shared", "共同"],
         ["self", "本人"],
@@ -1063,12 +1106,12 @@ export function createBudgetRenderer(options: {
     const share = shareFields(
       options.document,
       "費目",
-      "inherit",
-      undefined,
+      existing?.shareMode ?? "inherit",
+      existing?.selfShareBasisPoints,
       "budget-expense-share",
       existing?.id ?? "new-expense",
       isLocked,
-      () => scope.select.value === "shared",
+      scope.select,
     );
     const cycleControl = numericField(
       {
@@ -1108,6 +1151,9 @@ export function createBudgetRenderer(options: {
         selectedScope === "shared"
           ? (share.mode.value as ShareMode)
           : "inherit";
+      const selfShareBasisPoints =
+        selectedShare === "custom" ? basisPoints(share.percentage) : undefined;
+      if (selfShareBasisPoints === null) return;
       const item: ExpenseItem = {
         id: options.createId(),
         categoryId: category.select.value,
@@ -1123,11 +1169,8 @@ export function createBudgetRenderer(options: {
         memo: memo.input.value,
         active: true,
       };
-      if (selectedShare === "custom")
-        item.selfShareBasisPoints = basisPoints(
-          share.percentage,
-          "費目本人割合",
-        );
+      if (selfShareBasisPoints !== undefined)
+        item.selfShareBasisPoints = selfShareBasisPoints;
       performAction({ type: "add-expense", item });
     });
     return form;
@@ -1334,18 +1377,6 @@ export function createBudgetRenderer(options: {
       "occurrences control is missing",
     ).value = String(item.occurrencesPerCycle);
     required(
-      replacement.querySelector<HTMLSelectElement>('[name="expense-scope"]'),
-      "scope control is missing",
-    ).value = item.scope;
-    required(
-      replacement.querySelector<HTMLSelectElement>('[name="費目-share-mode"]'),
-      "share control is missing",
-    ).value = item.shareMode;
-    required(
-      replacement.querySelector<HTMLInputElement>('[name="費目-self-share"]'),
-      "share percentage is missing",
-    ).value = String((item.selfShareBasisPoints ?? 5000) / 100);
-    required(
       replacement.querySelector<HTMLInputElement>('[name="expense-memo"]'),
       "memo control is missing",
     ).value = item.memo;
@@ -1416,9 +1447,9 @@ export function createBudgetRenderer(options: {
                 ),
                 "share percentage is missing",
               ),
-              "費目本人割合",
             )
           : undefined;
+      if (selfShareBasisPoints === null) return;
       const memo = required(
         replacement.querySelector<HTMLInputElement>('[name="expense-memo"]'),
         "memo control is missing",

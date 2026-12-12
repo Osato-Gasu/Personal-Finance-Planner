@@ -3,7 +3,7 @@ schema: 1
 id: TASK-088
 title: "予算の本人負担割合を小数4桁まで正しく丸めて保存する"
 kind: fix
-status: READY
+status: ACTIVE
 mode: strict
 risk: normal
 owner:
@@ -12,7 +12,7 @@ touches_paths: ["src/modules/budget/budget-view.ts", "tests/**", "tools/test-por
 verification: NOT_RUN
 runtime: NOT_RUN
 ci: NOT_REQUESTED
-next_action: "運航が着手GOと候補の操作許可を確認して発注"
+next_action: "候補の試験と独立実装レビュー"
 shared:
 ---
 
@@ -38,3 +38,10 @@ shared:
 
 - 変更箇所のみの合成試験。上記の境界値、5桁・指数・空欄・範囲外を変換／入力で確認。該当5操作の実フォームで `1.005` または同等の中間値が通り、保存後・再読込後に `1.01%` 相当であること、不正入力では保存なし、継承に戻すと上位の値を使うことを確認する。フォームの `step` によりイベントが届かない経路も確認対象。既存の増減操作と既存整数bpの対照を含める。実データは使わない。
 - 試験は15分目安、準備・片付けを含め1回50分上限。画面の対象確認は VM 既定。正式な Windows `file://` 条件がある項目は Project の指定環境・隔離プロファイルで確認し、Linux VMで代用合格にしない。製品候補に既存の `merge_check` と必要な起動確認を適用し、完了後の回帰巡回は別で合否に使わない。
+
+## 実装の着手
+
+- 着手解釈：本人負担割合を有効な5欄の送信時に10進として丸め、1bp単位で保存する。各欄で境界値と拒否時の非保存を確かめ、既存の継承、増減、円配分を保つ。
+- 担当セッション方式。Project Main `c1d47848a27dfcceb9f410faaedc298e75707fbe` の `AGENTS.md`・`docs/ai/PROJECT.md`・`docs/ai/BACKLOG.md` と TASK-088（READY、設計PR #124）を照合した。適用版と着手時の最新読取版は ai-dev-workflow `6adc0e5e1c49d0418e3a06f7a35a48c8c41ce98a` の `AGENTS.md`・`RULES.md`。並行する実装枝・PR・担当セッションは確認されなかった。
+- 依頼を受けた担当セッションが登録ノートPCの専用 worktree で実装・自己検証し、合成データで対象フォームと Windows の隔離 `file://` 起動を確認する。初回、自力修正1回、所定の支援5回で上限7候補。手配・環境・証拠の問題では製品修正枠を消費しない。
+- 依頼により、実装・試験と別の読み取り専用 Codex CLI（指定 `gpt-6.3-astra`／medium、`--ephemeral`）の独立レビュー起動を許可。疎通は終了0。必須指摘0件、試験合格、記録条件充足の後、このPCの認証で作業枝の push・PR 作成・Main 統合・統合後確認・DONE 記録 PR の統合を行う。本人試用の待機省略を明示された一貫対応。実データ・配備・公開は対象外。
