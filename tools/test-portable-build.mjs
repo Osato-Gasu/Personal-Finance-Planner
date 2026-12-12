@@ -5647,7 +5647,7 @@ async function testBudgetWithoutActiveCategories(page, url) {
   await assertContains(item, `カテゴリ：${category}`);
   await addExpense.waitFor();
   await itemEditor.locator(":scope > summary").click();
-  const select = itemEditor.getByLabel("費目カテゴリ", { exact: true });
+  const select = itemEditor.locator('select[name="expense-category"]');
   await select.selectOption({ label: other });
   await itemEditor.getByRole("button", { name: "費目編集を保存" }).click();
   const moved = await savedBudget();
