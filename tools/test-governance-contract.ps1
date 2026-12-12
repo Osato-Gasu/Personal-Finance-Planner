@@ -394,7 +394,88 @@ shared:
     Write-Utf8 $currentPath $current
     $result = Invoke-Failure $validator $fixture
     Assert-True $result.Output.Contains($overlayReached) 'current example with empty owner and shared is accepted'
+
+    # Only ASCII space and tab separate a value. Unicode white space belongs to
+    # the value, so an enumerated value carrying it is rejected (review
+    # reproductions: U+00A0 after and U+3000 before ACTIVE).
+    $nbsp = [string][char]0x00A0
+    $ideographicSpace = [string][char]0x3000
+    $currentBlankValues = @(
+        @('status: READY', ('status: ACTIVE' + $nbsp), 'status'),
+        @('status: READY', ('status: ' + $ideographicSpace + 'ACTIVE'), 'status'),
+        @('status: READY', ('status: READY' + $nbsp + '# comment'), 'status'),
+        @('status: READY', ('status: READY ' + $ideographicSpace), 'status'),
+        @('ci: NOT_REQUESTED', ('ci: NOT_REQUESTED' + $nbsp), 'ci'),
+        @('schema: 1', ('schema: 1' + $ideographicSpace), 'schema')
+    )
+    for ($i = 0; $i -lt $currentBlankValues.Count; $i++) {
+        $case = $currentBlankValues[$i]
+        Write-Utf8 $currentPath ($current.Replace($case[0], $case[1]))
+        $bad = Invoke-Failure $validator $fixture
+        Assert-Failure $bad "current TASK $($case[2]) is invalid: docs/ai/tasks/TASK-999.md" "current $($case[2]) keeps Unicode white space in the value (case $i)"
+    }
+    Write-Utf8 $currentPath ($current.Replace('status: READY', "status:`tACTIVE `t # ASCII blanks").Replace('schema: 1', "schema: 1`t"))
+    $result = Invoke-Failure $validator $fixture
+    Assert-True $result.Output.Contains($overlayReached) 'current values separated by ASCII space and tab are accepted'
     Remove-Item -LiteralPath $currentPath -Force
+
+    $historicalPath = Join-Path $fixture 'docs/ai/tasks/TASK-075.md'
+    $historical = [IO.File]::ReadAllText((Join-Path $root 'docs/ai/tasks/TASK-075.md'), $utf8)
+    $shortBlankValues = @(
+        @('status: MERGED', ('status: MERGED' + $nbsp), 'status'),
+        @('status: MERGED', ('status: ' + $ideographicSpace + 'MERGED'), 'status'),
+        @('browser_check: PASS', ('browser_check: PASS' + $ideographicSpace), 'browser_check'),
+        @('independent_review: NOT_REQUIRED', ('independent_review: ' + $nbsp + 'NOT_REQUIRED'), 'independent_review'),
+        @('device: true', ('device: true' + $nbsp), 'device')
+    )
+    foreach ($case in $shortBlankValues) {
+        Write-Utf8 $historicalPath ($historical.Replace($case[0], $case[1]))
+        $bad = Invoke-Failure $validator $fixture
+        Assert-Failure $bad "historical TASK $($case[2]) is invalid: docs/ai/tasks/TASK-075.md" "short historical $($case[2]) keeps Unicode white space in the value"
+    }
+    Write-Utf8 $historicalPath ($historical.Replace('status: MERGED', "status: `tMERGED `t").Replace('browser_check: PASS', "browser_check: PASS # ASCII blanks"))
+    $result = Invoke-Failure $validator $fixture
+    Assert-True $result.Output.Contains($overlayReached) 'short historical values separated by ASCII space and tab are accepted'
+    Remove-Item -LiteralPath $historicalPath -Force
+    $historicalPath = Join-Path $fixture 'docs/ai/tasks/TASK-076.md'
+    $historical = [IO.File]::ReadAllText((Join-Path $root 'docs/ai/tasks/TASK-076.md'), $utf8)
+    foreach ($ci in @(('NOT_REQUESTED' + $nbsp), ($ideographicSpace + 'NOT_REQUESTED'))) {
+        Write-Utf8 $historicalPath ($historical.Replace('ci: NOT_REQUESTED', ('ci: ' + $ci)))
+        $bad = Invoke-Failure $validator $fixture
+        Assert-Failure $bad 'historical TASK ci is invalid: docs/ai/tasks/TASK-076.md' 'short historical ci keeps Unicode white space in the value'
+    }
+    Remove-Item -LiteralPath $historicalPath -Force
+
+    # TASK-020 keeps its legacy record. Rewriting it in the current or short
+    # format, which would replace the legacy checks and its recorded COMPLETED
+    # and PASS results, is rejected, and so is a legacy record carrying keys of
+    # the current or short format (review reproductions).
+    [IO.Directory]::CreateDirectory((Join-Path $fixture 'docs/ai/handoffs')) | Out-Null
+    $legacyHandoff = 'docs/ai/handoffs/TASK-020_GPT_FINALIZATION_APPROVAL_SHARED_2.0.8.md'
+    Copy-Item -LiteralPath (Join-Path $root $legacyHandoff) -Destination (Join-Path $fixture $legacyHandoff)
+    $legacyPath = Join-Path $fixture 'docs/ai/tasks/TASK-020.md'
+    $legacy = [IO.File]::ReadAllText((Join-Path $root 'docs/ai/tasks/TASK-020.md'), $utf8)
+    Write-Utf8 $legacyPath $legacy
+    $result = Invoke-Failure $validator $fixture
+    Assert-True $result.Output.Contains($overlayReached) 'recorded legacy TASK-020 is accepted'
+    $legacyAsCurrent = ($current -replace 'TASK-999', 'TASK-020') -replace 'status: READY', 'status: DONE'
+    $legacyRewrites = [ordered]@{
+        'current format with failed results' = $legacyAsCurrent -replace 'verification: NOT_RUN', 'verification: FAIL' -replace 'runtime: NOT_RUN', 'runtime: FAIL' -replace 'ci: NOT_REQUESTED', 'ci: FAIL'
+        'current format with passed results' = $legacyAsCurrent -replace 'verification: NOT_RUN', 'verification: PASS' -replace 'runtime: NOT_RUN', 'runtime: PASS' -replace 'ci: NOT_REQUESTED', 'ci: PASS'
+        'short format' = "---`nid: TASK-020`ntitle: Example`nstatus: DONE`nbranch: work/TASK-020`nbase: 1234567890abcdef1234567890abcdef12345678`nbrowser_check: PASS`nnext_action: none`n---`n"
+        'format without keys' = "---`ntitle: Example`nstatus: DONE`n---`n"
+    }
+    foreach ($name in $legacyRewrites.Keys) {
+        Write-Utf8 $legacyPath $legacyRewrites[$name]
+        $bad = Invoke-Failure $validator $fixture
+        Assert-Failure $bad 'legacy TASK format is required for this ID: docs/ai/tasks/TASK-020.md' "TASK-020 cannot leave the legacy format ($name)"
+    }
+    foreach ($line in @('browser_check: PASS','independent_review: NOT_REQUIRED','device: true','base: 1234567890abcdef1234567890abcdef12345678','verification: PASS','runtime: PASS','ci: PASS','schema: 1','id: TASK-020')) {
+        Write-Utf8 $legacyPath ($legacy -replace '(?m)^(task_id: TASK-020)(\r?\n)', ('${1}${2}' + $line + '${2}'))
+        $bad = Invoke-Failure $validator $fixture
+        Assert-Failure $bad 'TASK frontmatter mixes current and legacy formats: docs/ai/tasks/TASK-020.md' "legacy TASK-020 rejects a key of another format ($line)"
+    }
+    Remove-Item -LiteralPath $legacyPath -Force
 
     # A matching identity is accepted by the real-root check above. Alter each
     # product file in an isolated fixture and demand the precise mismatch.

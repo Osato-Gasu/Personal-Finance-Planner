@@ -70,6 +70,9 @@ $currentTaskValues = @{
 $currentTaskKeys = @($currentTaskValues.Keys) + @('id','title','owner','branch','touches_paths','next_action','shared')
 # Titles and branch names also occur in historical TASK metadata.
 $currentOnlyKeys = @($currentTaskKeys | Where-Object { $_ -notin @('title','status','risk','branch','next_action') })
+# YAML separates a key, its value and a trailing comment only with ASCII space
+# and tab. Any other character, including Unicode white space, is part of the value.
+$yamlBlank = [char[]]@([char]0x20, [char]0x09)
 
 # Preserve recorded outcomes even when a historical TASK uses the full schema.
 # Every status/result field is pinned, so a format switch cannot add or change
@@ -114,6 +117,16 @@ $shortHistoricalProfiles = @{
     'TASK-080' = @('id','title','status','branch','base','verification','ci','next_action')
     'TASK-081' = @('id','title','status','branch','base','ci')
 }
+
+# TASK-020 is the only record in the legacy task_id format. It must stay in that
+# format, so its recorded results stay under the legacy checks; a rewrite into
+# another format is rejected rather than validated under different rules.
+$legacyTaskIds = @('TASK-020')
+# Keys of the current and short formats that a legacy record never carries. The
+# names shared with legacy metadata (title, status, risk, branch, next_action)
+# are excluded, as in $currentOnlyKeys.
+$legacyForbiddenKeys = @(@($currentOnlyKeys) + @($shortHistoricalProfiles.Values | ForEach-Object { $_ }) |
+    Where-Object { $_ -cnotin @('title','status','risk','branch','next_action') } | Sort-Object -Unique)
 
 # Decode a YAML double-quoted body. Returns $null for an unknown escape, a code
 # point above U+10FFFF, or a surrogate code point (YAML escapes name code points,
@@ -197,7 +210,7 @@ function Assert-CurrentTask([hashtable]$Front, [string]$FileId, [string]$Relativ
     foreach ($key in @($Front.Keys)) {
         if ($key -cnotin $allowedKeys) { Fail "current TASK field is not recognized (unknown or mixed format): $Relative/$key" }
         if ($Front[$key] -notmatch '\A(?:[ \t]|\z)') { Fail "current TASK frontmatter line is malformed: $Relative/$key" }
-        $Front[$key] = $Front[$key].Trim()
+        $Front[$key] = $Front[$key].Trim($yamlBlank)
     }
     foreach ($key in $currentTaskValues.Keys) {
         if (-not $Front.ContainsKey($key)) { continue }
@@ -250,7 +263,7 @@ function Assert-ShortHistoricalTask([hashtable]$Front, [string]$FileId, [string]
     foreach ($key in @($Front.Keys)) {
         if ($key -cnotin $allowed) { Fail "historical TASK field is not recognized (unknown or mixed format): $Relative/$key" }
         if ($Front[$key] -notmatch '\A(?:[ \t]|\z)') { Fail "historical TASK frontmatter line is malformed: $Relative/$key" }
-        $Front[$key] = $Front[$key].Trim()
+        $Front[$key] = $Front[$key].Trim($yamlBlank)
     }
     if ($Front.ContainsKey('id') -and -not [string]::Equals((Get-CurrentTaskScalar $Front.id), $FileId, [StringComparison]::Ordinal)) { Fail "TASK filename and id do not match: $Relative" }
     if ($Front.ContainsKey('title') -and ([string]::IsNullOrWhiteSpace((Get-CurrentTaskScalar $Front.title)) -or $Front.title -match '\A(?:null|~)(?:[ \t]+#.*)?\z')) { Fail "historical TASK title is invalid: $Relative" }
@@ -322,9 +335,14 @@ if (Test-Path -LiteralPath $tasksDir -PathType Container) {
         $text = Read-NoBom $file.FullName $relative
         $front = Get-Frontmatter $text $relative
         $currentKeysPresent = @($currentOnlyKeys | Where-Object { $front.ContainsKey($_) })
+        $isLegacyId = Test-OrdinalMember $file.BaseName $legacyTaskIds
         if ($front.ContainsKey('task_id')) {
-            if ($currentKeysPresent.Count -gt 0) { Fail "TASK frontmatter mixes current and legacy formats: $relative"; continue }
-            if (-not [string]::Equals($file.BaseName, 'TASK-020', [StringComparison]::Ordinal)) { Fail "legacy TASK format is not allowed for this ID: $relative"; continue }
+            $mixedKeys = @($legacyForbiddenKeys | Where-Object { $front.ContainsKey($_) })
+            if ($mixedKeys.Count -gt 0) { Fail "TASK frontmatter mixes current and legacy formats: $relative ($($mixedKeys -join ', '))"; continue }
+            if (-not $isLegacyId) { Fail "legacy TASK format is not allowed for this ID: $relative"; continue }
+        } elseif ($isLegacyId) {
+            Fail "legacy TASK format is required for this ID: $relative"
+            continue
         } elseif (-not $front.ContainsKey('schema') -and (Test-OrdinalMember $file.BaseName $shortHistoricalProfiles.Keys)) {
             Assert-ShortHistoricalTask $front $file.BaseName $relative
             continue
