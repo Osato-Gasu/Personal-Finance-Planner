@@ -65,20 +65,86 @@ $currentTaskKeys = @($currentTaskValues.Keys) + @('id','title','owner','branch',
 $currentOnlyKeys = @($currentTaskKeys | Where-Object { $_ -notin @('title','status','risk','branch','next_action') })
 
 # Preserve recorded outcomes even when a historical TASK uses the full schema.
+# Every status/result field is pinned, so a format switch cannot add or change
+# an outcome. A short record is checked for the keys it carries; a full-schema
+# rewrite must carry all four with these values. Values that a short record
+# leaves out are taken from that record's body:
+#   TASK-062  front matter as recorded (known harness issue; user trial remains).
+#   TASK-075  CI not run (run only on request); laptop post-merge check passed,
+#             development PC unconfirmed -> runtime PENDING.
+#   TASK-077..079  same-SHA tests and independent review passed; CI not started;
+#             development/pushed builds on both PCs and normal-profile operation
+#             not performed -> runtime PENDING.
+#   TASK-080  Windows guest portable test exit 0 and review passed; badge check
+#             excluded by the user; CI not started -> runtime PASS.
+#   TASK-081  tests and review passed; both PCs' normal Main entry still
+#             unconfirmed -> runtime PENDING; CI not started.
+# Changing any of these requires an explicit, reviewed edit of this table.
 $historicalTaskResults = @{
-    'TASK-075' = @{ status = 'MERGED'; verification = 'INCONCLUSIVE' }
+    'TASK-062' = @{ status = 'DONE'; verification = 'PASS_WITH_KNOWN_HARNESS_ISSUE'; runtime = 'PENDING_USER_TRIAL_LATER'; ci = 'NOT_REQUESTED' }
+    'TASK-075' = @{ status = 'MERGED'; verification = 'INCONCLUSIVE'; runtime = 'PENDING'; ci = 'NOT_REQUESTED' }
     'TASK-076' = @{ status = 'DONE'; verification = 'PASS'; runtime = 'PASS'; ci = 'NOT_REQUESTED' }
-    'TASK-077' = @{ status = 'DONE' }
-    'TASK-078' = @{ status = 'DONE' }
-    'TASK-079' = @{ status = 'DONE' }
-    'TASK-080' = @{ status = 'DONE'; verification = 'PASS'; ci = 'NOT_REQUESTED' }
-    'TASK-081' = @{ status = 'DONE'; ci = 'NOT_REQUESTED' }
+    'TASK-077' = @{ status = 'DONE'; verification = 'PASS'; runtime = 'PENDING'; ci = 'NOT_REQUESTED' }
+    'TASK-078' = @{ status = 'DONE'; verification = 'PASS'; runtime = 'PENDING'; ci = 'NOT_REQUESTED' }
+    'TASK-079' = @{ status = 'DONE'; verification = 'PASS'; runtime = 'PENDING'; ci = 'NOT_REQUESTED' }
+    'TASK-080' = @{ status = 'DONE'; verification = 'PASS'; runtime = 'PASS'; ci = 'NOT_REQUESTED' }
+    'TASK-081' = @{ status = 'DONE'; verification = 'PASS'; runtime = 'PENDING'; ci = 'NOT_REQUESTED' }
 }
 
+# These seven records predate the full schema. Limit the compatibility profile
+# to their identities; new records must use the full current contract.
+$shortHistoricalProfiles = @{
+    'TASK-075' = @('id','title','status','branch','base','device','verification','independent_review','browser_check','next_action')
+    'TASK-076' = @('id','title','status','branch','base','device','verification','runtime','ci','next_action')
+    'TASK-077' = @('id','title','status','branch','base','next_action')
+    'TASK-078' = @('id','title','status','branch','base','next_action')
+    'TASK-079' = @('id','title','status','branch','base','next_action')
+    'TASK-080' = @('id','title','status','branch','base','verification','ci','next_action')
+    'TASK-081' = @('id','title','status','branch','base','ci')
+}
+
+# Decode a YAML double-quoted body. Returns $null for an unknown escape, a code
+# point above U+10FFFF, or a surrogate code point (YAML escapes name code points,
+# so a surrogate is never valid, even as half of a pair).
+function ConvertFrom-YamlDoubleQuoted([string]$Body) {
+    $builder = New-Object Text.StringBuilder
+    $i = 0
+    while ($i -lt $Body.Length) {
+        $ch = [string]$Body[$i]
+        if ($ch -cne '\') { [void]$builder.Append($ch); $i++; continue }
+        if ($i + 1 -ge $Body.Length) { return $null }
+        $escape = [string]$Body[$i + 1]
+        $width = switch -CaseSensitive ($escape) { 'x' { 2 } 'u' { 4 } 'U' { 8 } default { 0 } }
+        if ($width -eq 0) {
+            $code = switch -CaseSensitive ($escape) {
+                '0' { 0x00 } 'a' { 0x07 } 'b' { 0x08 } 't' { 0x09 } "`t" { 0x09 } 'n' { 0x0A } 'v' { 0x0B }
+                'f' { 0x0C } 'r' { 0x0D } 'e' { 0x1B } ' ' { 0x20 } '"' { 0x22 } '/' { 0x2F } '\' { 0x5C }
+                'N' { 0x85 } '_' { 0xA0 } 'L' { 0x2028 } 'P' { 0x2029 } default { -1 }
+            }
+            if ($code -lt 0) { return $null }
+            [void]$builder.Append([char]$code)
+            $i += 2
+            continue
+        }
+        if ($i + 2 + $width -gt $Body.Length) { return $null }
+        $hex = $Body.Substring($i + 2, $width)
+        if ($hex -cnotmatch '\A[0-9a-fA-F]+\z') { return $null }
+        $code = [Convert]::ToInt64($hex, 16)
+        if ($code -gt 0x10FFFF -or ($code -ge 0xD800 -and $code -le 0xDFFF)) { return $null }
+        [void]$builder.Append([char]::ConvertFromUtf32([int]$code))
+        $i += 2 + $width
+    }
+    return $builder.ToString()
+}
+
+# Returns the decoded scalar, or $null when the value is not a valid scalar.
+# An empty value stays '' so the existing empty owner/shared/next_action remain valid.
 function Get-CurrentTaskScalar([string]$Value) {
     if ($Value.StartsWith('"') -or $Value.StartsWith("'")) {
         if ($Value -cmatch '\A(?:"(?<value>(?:[^"\\]|\\(?:[0abtnvfre \t"\\/N_LP]|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}))*)"|''(?<value>(?:[^'']|'''')*)'')(?:[ \t]+#.*)?\z') {
-            return $Matches['value']
+            $body = $Matches['value']
+            if ($Value.StartsWith("'")) { return $body.Replace("''", "'") }
+            return (ConvertFrom-YamlDoubleQuoted $body)
         }
         return $null
     }
@@ -134,6 +200,9 @@ function Assert-CurrentTask([hashtable]$Front, [string]$FileId, [string]$Relativ
     }
     if ($FileId -cin $historicalTaskResults.Keys) { Assert-HistoricalTaskResults $Front $FileId $Relative }
     if ($FileId -ceq 'TASK-074') {
+        # device is compared as a YAML scalar's decoded text, so the quoted
+        # strings "true"/"false" are accepted as the same values as the booleans
+        # (unchanged TASK-074 compatibility); any other text is rejected.
         foreach ($key in @('base','device')) { if (-not $Front.ContainsKey($key)) { Fail "current TASK field is missing: $Relative/$key" } }
         if ($Front.ContainsKey('base') -and (Get-CurrentTaskScalar $Front.base) -cnotmatch '\A(?!0{40}\z)[0-9a-f]{40}\z') { Fail "current TASK base is invalid: $Relative" }
         if ($Front.ContainsKey('device') -and (Get-CurrentTaskScalar $Front.device) -cnotin @('true','false')) { Fail "current TASK device is invalid: $Relative" }
@@ -155,19 +224,8 @@ function Assert-CurrentTask([hashtable]$Front, [string]$FileId, [string]$Relativ
     }
 }
 
-# These seven records predate the full schema. Limit the compatibility profile
-# to their identities; new records must use the full current contract.
 function Assert-ShortHistoricalTask([hashtable]$Front, [string]$FileId, [string]$Relative) {
-    $profiles = @{
-        'TASK-075' = @('id','title','status','branch','base','device','verification','independent_review','browser_check','next_action')
-        'TASK-076' = @('id','title','status','branch','base','device','verification','runtime','ci','next_action')
-        'TASK-077' = @('id','title','status','branch','base','next_action')
-        'TASK-078' = @('id','title','status','branch','base','next_action')
-        'TASK-079' = @('id','title','status','branch','base','next_action')
-        'TASK-080' = @('id','title','status','branch','base','verification','ci','next_action')
-        'TASK-081' = @('id','title','status','branch','base','ci')
-    }
-    $allowed = @($profiles[$FileId])
+    $allowed = @($shortHistoricalProfiles[$FileId])
     foreach ($key in $allowed) {
         if (-not $Front.ContainsKey($key)) { Fail "historical TASK field is missing: $Relative/$key" }
     }
@@ -249,7 +307,7 @@ if (Test-Path -LiteralPath $tasksDir -PathType Container) {
         if ($front.ContainsKey('task_id')) {
             if ($currentKeysPresent.Count -gt 0) { Fail "TASK frontmatter mixes current and legacy formats: $relative"; continue }
             if ($file.BaseName -cne 'TASK-020') { Fail "legacy TASK format is not allowed for this ID: $relative"; continue }
-        } elseif (-not $front.ContainsKey('schema') -and $file.BaseName -cin $historicalTaskResults.Keys) {
+        } elseif (-not $front.ContainsKey('schema') -and $file.BaseName -cin $shortHistoricalProfiles.Keys) {
             Assert-ShortHistoricalTask $front $file.BaseName $relative
             continue
         } elseif ($currentKeysPresent.Count -gt 0) {
