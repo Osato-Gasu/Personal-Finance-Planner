@@ -3,16 +3,16 @@ schema: 1
 id: TASK-085
 title: "返済計画の通常返済上書きを行の順で変えない"
 kind: fix
-status: ACTIVE
+status: DONE
 mode: strict
 risk: normal
 owner:
 branch: work/TASK-085
 touches_paths: ["src/modules/overview/repayment-view.ts","tests/repayment-browser.ts","tools/test-portable-build.mjs","Personal-Finance-Planner.html","docs/ai/tasks/TASK-085.md"]
-verification: NOT_RUN
-runtime: PENDING
-ci: NOT_REQUESTED
-next_action: "候補の実装と変更箇所の試験"
+verification: PASS
+runtime: PASS
+ci: PENDING_REMOTE_CI
+next_action: "開発PCの Main 版バッジ後確認と Governance CI の決着確認（運航）"
 shared:
 ---
 
@@ -38,3 +38,18 @@ shared:
 - 通常返済上書きは金額のある行だけを重複判定の対象にする。試算画面で空欄と明示0円を区別し、翌月の既定額、別の借入先・月、借入先の参照検証および台帳の無変更を確認する。
 - 担当セッション方式。ノートPCの登録作業ルート配下の TASK 専用 checkout・tmp・evidence を使用する。合成データによる自動試験、専用バッジ（Windows 隔離 VM とノートPC、各段階の合成 Edge 保存領域）、試験済み候補の独立実装レビューを行う。レビューは空欄／0円／重複と試算へ渡す額を対象に、担当が `codex exec -m gpt-6.2-astra -c model_reasoning_effort=medium -s read-only --ephemeral` で起動する。
 - 2026-12-12 の着手 GO と判断委任に基づき、ノートPCの担当セッションが実装・試験・レビューの手配を行い、機械門の合格後に同端末の認証で push、PR 作成、Main 統合、統合後確認および DONE 記録 PR の統合を行う。開発PCの Main 版バッジは後確認 TODO。CI の決着は運航側で確認する。統合後確認が完了し、証拠を保全してから、専用の起動・試験資源を撤収する。
+
+## 候補の試験と独立実装レビュー（2026-12-12）
+
+- 候補 `aa57ced8769660348a4e94282d968056abcf4c96`（tree `1adb795aaab881b56df96aa02b79aef3a7e3451f`）｜担当セッション｜対象試験・独立レビュー・両環境での開発版と最新版バッジ合格｜製品修正枠の消費なし。配布 HTML の SHA-256 は `eddbae92842b15fabd53b2ec1af54fe6e4e401a4744455c5ee86401de1d5b975`。
+- `npm test -- tests/repayment.test.ts tests/overview.test.ts` は2ファイル41件、`npm test` は42ファイル885件合格。両方と `npm run typecheck`、`npm run lint`、`npm run format:check`、`npm run verify:launcher`、`git diff --check c259d2b027d6474641abf37c6dcb4c6aac580121 HEAD` は終了0。
+- 試験済み候補を `codex exec -m gpt-6.2-astra -c model_reasoning_effort=medium -s read-only --ephemeral` で独立レビュー。終了0、APPROVED、必須指摘0件。空欄／0円／重複、試算への受渡し、借入先の参照および保存境界を確認した。任意指摘1件は試験原票の先頭にも候補 SHA を記すこと。候補試験の SHA は実行時の HEAD 履歴と照合し、統合後試験の原票には完全 SHA を記載した。
+- ノートPC（PCN-HN2402）と Windows 隔離 VM（WINGUEST、QEMU＋WHPX）で開発版とリモート取得済み最新版の TASK 専用バッジを起動した。実際の Edge 158.0.4370.61 のプロセス、`file://` の配布 HTML の SHA-256、返済計画画面、段階別の新規 `edge-synthetic` プロファイルと合成台帳の作成を照合した。空欄のみは40,000円、空欄＋12,000円と空欄＋0円は両順序で明示額、翌月は40,000円。正額と0円の両順序・同額2件は既存の重複エラー。別借入先・年月の受理と空欄行の借入先参照検証、台帳の前後一致と書込み0件を含め、各環境・各段階で12件合格、終了0。ノートPCの開発版と VM の最新版の初回は起動・操作の確認後に終了待ちがタイムアウトした。専用起動のバックグラウンドモードと終了待ち時間を調整し、同一候補・新規合成プロファイルで再実行して終了0を確認した。
+
+## Main 統合と統合後確認（2026-12-12）
+
+- [製品 PR #114](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/114) を検証済み head に固定して統合。統合 SHA は `90d45ed528cbafee6935059ad64645481b95f8fa`。第1親は基準 Main、第2親は試験済み候補で、統合 tree は候補と同一。
+- 統合 SHA をリモート Main から取得し、両環境の専用 Main 版バッジで同じ成果物・画面・新規の合成保存領域および代表操作を照合した。各12件合格、終了0。統合 SHA の `npm test -- tests/repayment.test.ts tests/overview.test.ts` も41件合格、終了0。
+- 共通規定の適用版と正式試験・独立レビュー・統合時の読取版は `6adc0e5e1c49d0418e3a06f7a35a48c8c41ce98a` の `AGENTS.md`・`RULES.md`。
+- ガバナンスのローカル事前診断は基準と候補で既存の前付け診断が各98件、終了1、新規診断0件。正式 Governance CI は DONE 記録統合後に製品候補 SHA を指定して起動し、決着確認は運航側で行う。
+- **後確認 TODO**。開発PC（DESKTOP-R3V088N）は T3 到達不能。Main 版バッジの起動、対象版・画面・保存先・代表操作の確認は運航側で別途実施する。
