@@ -3,16 +3,16 @@ schema: 1
 id: TASK-088
 title: "予算の本人負担割合を小数4桁まで正しく丸めて保存する"
 kind: fix
-status: ACTIVE
+status: DONE
 mode: strict
 risk: normal
 owner:
 branch: work/TASK-088
 touches_paths: ["src/modules/budget/budget-view.ts", "tests/**", "tools/test-portable-build.mjs", "Personal-Finance-Planner.html", "docs/ai/tasks/TASK-088.md"]
-verification: NOT_RUN
-runtime: NOT_RUN
+verification: PASS
+runtime: PASS
 ci: NOT_REQUESTED
-next_action: "候補の試験と独立実装レビュー"
+next_action: "なし"
 shared:
 ---
 
@@ -65,3 +65,22 @@ shared:
 - 独立実装レビュー：要。前候補の正式試験が中断した5経路と、試験器の変更範囲・期待値・製品差分の不変を、全試験後の同じ候補 SHA で確認する。事前照合は `b50f231-preliminary-review.log`。製品には必須指摘がなく、カード内の編集 `details` と刻み幅設定の `details` が同時に選ばれる試験器の問題を特定済み。
 - 同じ担当セッションへの継続指示を受領。`b50f2311e1422305d1c31545499e1a3772879617` を試験対象の親とし、記録だけを追加した直系の `d78e2ef1c7c181f11e82c7948e0f86b95d6e2a6a` から、試験器の編集対象をカード直下に限定する。期待値・操作・判定条件は維持する。試験・証拠の単発是正で通算3候補（上限7、残り4）。通常の自力・支援枠は消費せず、総上限により残る支援5段のうち最大4段まで。
 - 再開時に Project Main `c1d47848a27dfcceb9f410faaedc298e75707fbe` の入口・Project・Backlog・TASK・枝・PRを照合。適用版と最新読取版は共通規定 `6adc0e5e1c49d0418e3a06f7a35a48c8c41ce98a` の `AGENTS.md`・`RULES.md`。5経路の隔離 Windows 試験、対象・全体試験、読み取り専用かつ ephemeral の正式独立レビューを継続指示どおり実施し、全条件合格時に同じPCから反映する。製品不具合が確認される場合は、別途固定の修正条件を照合する。
+
+- 試験・証拠の単発是正 `eb099edd27d5951b54b91519e1f9fde4de94c828`（tree `6b0c4caf85166cbb93dc27c113d3e6e9dc10afb9`）｜対象127件・全904件・`merge_check` 合格、Windows 試験と正式独立レビューは未実施｜再開地点は隔離ゲストの接続復旧後の5経路試験。試験器の編集欄・見出し・フォームをそれぞれ親の直下だけに限定。前候補からの `git diff --exit-code b50f2311e1422305d1c31545499e1a3772879617 eb099edd27d5951b54b91519e1f9fde4de94c828 -- src Personal-Finance-Planner.html` は終了0。
+- `npm test -- tests/budget-domain.test.ts tests/budget-store.test.ts tests/numeric-input.test.ts tests/task-064-negative-take-home.test.ts` は127件、`npm test` は904件、いずれも終了0。型、lint、書式、launcher の同期、差分検査も終了0。共通読取版は `6adc0e5e1c49d0418e3a06f7a35a48c8c41ce98a` の `AGENTS.md`・`RULES.md`。原票 `eb099ed-merge-check.log`。
+- ゲストの登録経路を一度調査。QMP `python qmp.py status` は `running`、終了0。ループバックの SSH 待受けがある一方、`guest.ps1 hostname` は `Connection closed by 127.0.0.1 port 45922`、終了255。共用ゲストでは試験用アカウントのロックが先行作業でも観測されていた。既存の試験と認証設定を維持し、その場では復旧できなかった。隔離 Edge の実行予定は `node tools/test-portable-build.mjs --task-088`。原票 `resume-vm-preflight.log`、`eb099ed-vm-status.log`、転送前の照合 `eb099ed-browser-inputs.log`。
+- 是正 SHA で5経路の終了0を確認できていないため、正式な独立実装レビュー、push・PR・Main統合・統合後確認・DONE記録は保留。CIとPRウォッチも実施していない。
+
+## SSH 復旧後の再開と候補試験
+
+- 継続指示により同じ隔離 Windows ゲストを再使用。`guest.ps1 hostname` は `WINGUEST`、終了0。Project Main `c1d47848a27dfcceb9f410faaedc298e75707fbe` と共通適用版・最新読取版 `6adc0e5e1c49d0418e3a06f7a35a48c8c41ce98a` の `AGENTS.md`／`RULES.md` を照合した。
+- 試験対象 `eb099edd27d5951b54b91519e1f9fde4de94c828` は変更せず、合成データの `node tools/test-portable-build.mjs --task-088` で5操作と関連回帰の19件が合格、終了0。隔離 Edge は 158.0.4370.61。HTML SHA-256 `1f098cf55812b40a6a7e210ddb60faf7846a6ad6171a66867fb64ca4b2d864d6` を確認。`eb099ed-win-edge.log` に保全。
+- 反映の各段階では今回の隔離 Windows ゲストで同一版の `file://` 起動と5経路、登録ノートPCでは専用バッジから取得した同一版・分離プロファイル・5経路を確認する。範囲は今回の継続指示と判断委任に基づく。通常の本人プロファイルおよび実データは使用しない。開発版のノートPCの専用バッジは19件・終了0。
+- ゲストのシステム領域の空きが不足したため、本 TASK 専用2GiBディスクを接続し、合成用ボリュームの識別と起動・試験を確認した。既存の Edge 配置および VM は変更せず、専用ボリュームでの対象19件も終了0。`vm-task088-disk.log`、`eb099ed-win-edge-dedicated-disk.log`。
+- 指定 CLI の正式レビューを同じ候補で完了。第1回は最新規定の原票提示不足で未確認、第2回は依頼文の候補IDの誤記により未確認。第3回は Git から直接取得した完全 SHA と共通最新版の原票を渡し、GPT-6.3 Astra／Medium、読み取り専用、ephemeral、CLI 終了0、`APPROVED`、必須指摘0件・任意指摘0件。試験・製品候補は各回で同一。`eb099ed-formal-review-3.log`、`eb099ed-formal-review-3-rules-check.log`。
+
+## Main 統合と統合後確認
+
+- [製品 PR #125](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/125) の先頭 `eb099edd27d5951b54b91519e1f9fde4de94c828` を固定して、このPCの認証で統合。製品の Main マージ SHA は `a7a6b5e5a7861e61e770c2346332d59159d5b850`。基準 Main と試験済み候補が親で、統合 tree `6b0c4caf85166cbb93dc27c113d3e6e9dc10afb9` は候補と一致。共通規定の統合時の最新読取版は適用版と同じ `6adc0e5e1c49d0418e3a06f7a35a48c8c41ce98a` の `AGENTS.md`・`RULES.md`。
+- リモートから新たに取得した PR 先頭と統合 SHA の両方を検証した。隔離ゲストの `node tools/test-portable-build.mjs --task-088` とノートPCの TASK 専用バッジで、配布HTMLと隔離プロファイルを照合し、世帯既定、カテゴリ追加・編集、費目追加・編集、継承・増減など各19件・すべて終了0。統合版 HTML SHA-256 は `1f098cf55812b40a6a7e210ddb60faf7846a6ad6171a66867fb64ca4b2d864d6`。統合後の原票は `a7a6b5e-main-vm-edge.log`、`a7a6b5e-main-local-badge.log`。
+- 手動 Governance CI は起動せず、PR ウォッチも使用していない。終端の `guest-cleanup.log` と `notebook-badge-cleanup.log` で、合成用ディスクの切り離しと専用バッジ領域の撤収を確認。試験・レビュー・統合証拠は TASK 専用 evidence に保存した。
