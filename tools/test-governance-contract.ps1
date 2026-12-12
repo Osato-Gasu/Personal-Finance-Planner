@@ -173,6 +173,9 @@ shared:
     Write-Utf8 $currentPath "---`ntitle: Example`nstatus: DONE`n---`n"
     $bad = Invoke-Failure $validator $fixture
     Assert-Failure $bad 'TASK frontmatter format is unrecognized: docs/ai/tasks/TASK-999.md' 'unknown format is rejected'
+    Write-Utf8 $currentPath (($task -replace 'TASK-020', 'TASK-999') -replace 'formal_ci_subject_sha: null', 'formal_ci_subject_sha: 1234567890abcdef1234567890abcdef12345678')
+    $bad = Invoke-Failure $validator $fixture
+    Assert-Failure $bad 'legacy TASK format is not allowed for this ID: docs/ai/tasks/TASK-999.md' 'new IDs cannot use legacy task_id format'
     Remove-Item -LiteralPath $currentPath -Force
 
     $historicalPath = Join-Path $fixture 'docs/ai/tasks/TASK-075.md'
@@ -192,6 +195,29 @@ shared:
     Write-Utf8 $historicalPath ($historical -replace 'id: TASK-075', "id: TASK-075`nunknown_field: value")
     $bad = Invoke-Failure $validator $fixture
     Assert-Failure $bad 'historical TASK field is not recognized' 'historical unknown fields are rejected'
+    Write-Utf8 $historicalPath ($historical -replace '(?m)^verification: [^\r\n]+', 'verification: PASS')
+    $bad = Invoke-Failure $validator $fixture
+    Assert-Failure $bad 'historical TASK verification is invalid' 'historical inconclusive evidence cannot become PASS'
+    Write-Utf8 $historicalPath ($historical -replace '(?m)^title: [^\r\n]+', 'title: []')
+    $bad = Invoke-Failure $validator $fixture
+    Assert-Failure $bad 'historical TASK title is invalid' 'historical list title is rejected'
+    Write-Utf8 $historicalPath ($historical -replace '(?m)^branch: [^\r\n]+', 'branch:')
+    $bad = Invoke-Failure $validator $fixture
+    Assert-Failure $bad 'historical TASK branch is invalid' 'historical empty branch is rejected'
+    Remove-Item -LiteralPath $historicalPath -Force
+    $historicalPath = Join-Path $fixture 'docs/ai/tasks/TASK-076.md'
+    $historical = [IO.File]::ReadAllText((Join-Path $root 'docs/ai/tasks/TASK-076.md'), $utf8)
+    Write-Utf8 $historicalPath ($historical -replace 'verification: PASS', 'browser_check: PASS')
+    $bad = Invoke-Failure $validator $fixture
+    Assert-Failure $bad 'historical TASK field is missing: docs/ai/tasks/TASK-076.md/verification' 'historical verification cannot be replaced with another field'
+    Assert-True $bad.Output.Contains('historical TASK field is not recognized') 'historical substituted field is rejected'
+    Remove-Item -LiteralPath $historicalPath -Force
+    $historicalPath = Join-Path $fixture 'docs/ai/tasks/TASK-074.md'
+    $historical = [IO.File]::ReadAllText((Join-Path $root 'docs/ai/tasks/TASK-074.md'), $utf8)
+    Write-Utf8 $historicalPath (($historical -replace '(?m)^base: [^\r\n]+', 'base: INVALID') -replace '(?m)^device: [^\r\n]+', 'device: INVALID')
+    $bad = Invoke-Failure $validator $fixture
+    Assert-Failure $bad 'current TASK base is invalid: docs/ai/tasks/TASK-074.md' 'historical full-schema base is validated'
+    Assert-True $bad.Output.Contains('current TASK device is invalid: docs/ai/tasks/TASK-074.md') 'historical full-schema device is validated'
     Remove-Item -LiteralPath $historicalPath -Force
 
     # A matching identity is accepted by the real-root check above. Alter each

@@ -100,6 +100,11 @@ function Assert-CurrentTask([hashtable]$Front, [string]$FileId, [string]$Relativ
         $Front.title -match '\A(?:(?:null|~)(?:[ \t]+#.*)?\z|[\[\{])')) {
         Fail "current TASK title must be a non-empty scalar: $Relative"
     }
+    if ($FileId -ceq 'TASK-074') {
+        foreach ($key in @('base','device')) { if (-not $Front.ContainsKey($key)) { Fail "current TASK field is missing: $Relative/$key" } }
+        if ($Front.ContainsKey('base') -and (Get-CurrentTaskScalar $Front.base) -cnotmatch '\A[0-9a-f]{40}\z') { Fail "current TASK base is invalid: $Relative" }
+        if ($Front.ContainsKey('device') -and (Get-CurrentTaskScalar $Front.device) -cnotin @('true','false')) { Fail "current TASK device is invalid: $Relative" }
+    }
     if ($Front.ContainsKey('touches_paths')) {
         try {
             if ($Front.touches_paths -notmatch '\A(?<array>\[.*\])(?:[ \t]+#.*)?\z') { throw 'expected a list' }
@@ -120,8 +125,17 @@ function Assert-CurrentTask([hashtable]$Front, [string]$FileId, [string]$Relativ
 # These seven records predate the full schema. Limit the compatibility profile
 # to their identities; new records must use the full current contract.
 function Assert-ShortHistoricalTask([hashtable]$Front, [string]$FileId, [string]$Relative) {
-    $allowed = @('id','title','status','branch','base','device','verification','independent_review','browser_check','runtime','ci','next_action')
-    foreach ($key in @('id','title','status','branch','base')) {
+    $profiles = @{
+        'TASK-075' = @('id','title','status','branch','base','device','verification','independent_review','browser_check','next_action')
+        'TASK-076' = @('id','title','status','branch','base','device','verification','runtime','ci','next_action')
+        'TASK-077' = @('id','title','status','branch','base','next_action')
+        'TASK-078' = @('id','title','status','branch','base','next_action')
+        'TASK-079' = @('id','title','status','branch','base','next_action')
+        'TASK-080' = @('id','title','status','branch','base','verification','ci','next_action')
+        'TASK-081' = @('id','title','status','branch','base','ci')
+    }
+    $allowed = @($profiles[$FileId])
+    foreach ($key in $allowed) {
         if (-not $Front.ContainsKey($key)) { Fail "historical TASK field is missing: $Relative/$key" }
     }
     foreach ($key in @($Front.Keys)) {
@@ -130,18 +144,24 @@ function Assert-ShortHistoricalTask([hashtable]$Front, [string]$FileId, [string]
         $Front[$key] = $Front[$key].Trim()
     }
     if ($Front.ContainsKey('id') -and (Get-CurrentTaskScalar $Front.id) -cne $FileId) { Fail "TASK filename and id do not match: $Relative" }
-    if ($Front.ContainsKey('title') -and [string]::IsNullOrWhiteSpace((Get-CurrentTaskScalar $Front.title))) { Fail "historical TASK title is invalid: $Relative" }
-    if ($Front.ContainsKey('status') -and (Get-CurrentTaskScalar $Front.status) -cnotin @('MERGED','DONE')) { Fail "historical TASK status is invalid: $Relative" }
+    if ($Front.ContainsKey('title') -and ([string]::IsNullOrWhiteSpace((Get-CurrentTaskScalar $Front.title)) -or $Front.title -match '\A(?:(?:null|~)(?:[ \t]+#.*)?\z|[\[\{])')) { Fail "historical TASK title is invalid: $Relative" }
+    if ($Front.ContainsKey('branch') -and (Get-CurrentTaskScalar $Front.branch) -cne "work/$FileId") { Fail "historical TASK branch is invalid: $Relative" }
+    $expectedStatus = if ($FileId -ceq 'TASK-075') { 'MERGED' } else { 'DONE' }
+    if ($Front.ContainsKey('status') -and (Get-CurrentTaskScalar $Front.status) -cne $expectedStatus) { Fail "historical TASK status is invalid: $Relative" }
     if ($Front.ContainsKey('base') -and (Get-CurrentTaskScalar $Front.base) -cnotmatch '\A[0-9a-f]{40}\z') { Fail "historical TASK base is invalid: $Relative" }
-    if ($Front.ContainsKey('device') -and (Get-CurrentTaskScalar $Front.device) -cnotin @('true','false')) { Fail "historical TASK device is invalid: $Relative" }
-    if ($Front.ContainsKey('runtime') -and (Get-CurrentTaskScalar $Front.runtime) -cnotin $currentTaskValues.runtime) { Fail "historical TASK runtime is invalid: $Relative" }
-    if ($Front.ContainsKey('ci') -and (Get-CurrentTaskScalar $Front.ci) -cnotin $currentTaskValues.ci) { Fail "historical TASK ci is invalid: $Relative" }
+    if ($Front.ContainsKey('device') -and (Get-CurrentTaskScalar $Front.device) -cne 'true') { Fail "historical TASK device is invalid: $Relative" }
+    if ($Front.ContainsKey('runtime') -and (Get-CurrentTaskScalar $Front.runtime) -cne 'PASS') { Fail "historical TASK runtime is invalid: $Relative" }
+    if ($Front.ContainsKey('ci') -and (Get-CurrentTaskScalar $Front.ci) -cne 'NOT_REQUESTED') { Fail "historical TASK ci is invalid: $Relative" }
     if ($Front.ContainsKey('verification')) {
         $verification = Get-CurrentTaskScalar $Front.verification
-        if ($verification -cne 'PASS' -and -not ($FileId -ceq 'TASK-075' -and $verification -cmatch '\AINCONCLUSIVE\uFF08EVIDENCE_INSUFFICIENT\uFF1A[^\r\n]{1,80}\uFF09\z')) { Fail "historical TASK verification is invalid: $Relative" }
+        if ($FileId -ceq 'TASK-075') {
+            $sha = [Security.Cryptography.SHA256]::Create()
+            try { $digest = ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($verification)))).Replace('-','').ToLowerInvariant() } finally { $sha.Dispose() }
+            if ($digest -cne '1da776b7b8f547f4310558a7b60020bc4ce8593c7f8f5cb29af68c3e38561c49') { Fail "historical TASK verification is invalid: $Relative" }
+        } elseif ($verification -cne 'PASS') { Fail "historical TASK verification is invalid: $Relative" }
     }
-    if ($Front.ContainsKey('independent_review') -and (Get-CurrentTaskScalar $Front.independent_review) -cnotin @('NOT_REQUIRED','PASS','FAIL')) { Fail "historical TASK independent_review is invalid: $Relative" }
-    if ($Front.ContainsKey('browser_check') -and (Get-CurrentTaskScalar $Front.browser_check) -cnotin @('PASS','FAIL','NOT_RUN')) { Fail "historical TASK browser_check is invalid: $Relative" }
+    if ($Front.ContainsKey('independent_review') -and (Get-CurrentTaskScalar $Front.independent_review) -cne 'NOT_REQUIRED') { Fail "historical TASK independent_review is invalid: $Relative" }
+    if ($Front.ContainsKey('browser_check') -and (Get-CurrentTaskScalar $Front.browser_check) -cne 'PASS') { Fail "historical TASK browser_check is invalid: $Relative" }
 }
 
 if (-not (Test-Path -LiteralPath $root -PathType Container)) { throw "ProjectRoot is not a directory: $ProjectRoot" }
@@ -205,6 +225,7 @@ if (Test-Path -LiteralPath $tasksDir -PathType Container) {
         $currentKeysPresent = @($currentOnlyKeys | Where-Object { $front.ContainsKey($_) })
         if ($front.ContainsKey('task_id')) {
             if ($currentKeysPresent.Count -gt 0) { Fail "TASK frontmatter mixes current and legacy formats: $relative"; continue }
+            if ($file.BaseName -cne 'TASK-020') { Fail "legacy TASK format is not allowed for this ID: $relative"; continue }
         } elseif (-not $front.ContainsKey('schema') -and $file.BaseName -cin @('TASK-075','TASK-076','TASK-077','TASK-078','TASK-079','TASK-080','TASK-081')) {
             Assert-ShortHistoricalTask $front $file.BaseName $relative
             continue
