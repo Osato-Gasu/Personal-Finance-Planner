@@ -204,8 +204,11 @@ describe("schema v6 backup metadata", () => {
     ["lastSuccessfulSaveAt", "2026-02-29T00:00:00.000Z"],
     ["lastExportedAt", "2026-04-31T23:00:00-03:00"],
     ["reminderDismissedUntil", "2025-02-29"],
+    ["reminderDismissedUntil", "9999"],
+    ["lastExportedAt", "2026-04"],
+    ["lastSuccessfulSaveAt", "02/29/2025"],
   ] as const)(
-    "rejects nonexistent dates in %s before preview",
+    "rejects invalid dates in %s (%s) before preview",
     (field, value) => {
       const storage = new MemoryStorage();
       const repository = new StorageRepository(storage);
