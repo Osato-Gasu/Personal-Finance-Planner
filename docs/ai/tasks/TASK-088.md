@@ -20,13 +20,13 @@ shared:
 
 - 対象：Personal-Finance-Planner。設計照合は main `663db85697a366db5674ef054e81c6e3d32e4a33` の AGENTS.md、docs/ai/PROJECT.md、BACKLOG、既存TASK・公開枝・PR、製品資料。共通読取・適用版：ai-dev-workflow `6adc0e5e1c49d0418e3a06f7a35a48c8c41ce98a` の AGENTS.md／RULES.md（新方式）。既存の適用済み条件は遡って変更しない。先行TASKなし。
 - 独立実装レビュー：要。PROJECT の `strict_when`（端数処理）に該当。固定・試験済みの候補と証拠で、入力と丸め・全5経路・無効入力時の非保存・既存の継承／保存単位を照合する。設計レビューとは別。
-- Project 既定の委任方式。READY は記録のみ。着手 GO、担当・端末の手配、実装、候補 push、製品 Main 統合の許可確認はそれぞれ運航（ぴぴ）。本記録PRでは製品・試験・配備を変更しない。
+- 新規作業は共通 DEV-03 に従う。方式未指定時は担当セッション方式。READY は記録のみ。着手 GO、担当・端末の手配、実装、候補 push、製品 Main 統合の許可確認はそれぞれ運航（ぴぴ）。本記録PRでは製品・試験・配備を変更しない。
 
 ## 対象と根拠
 
 - `src/modules/budget/budget-view.ts:150–152` の `basisPoints` は 10進入力を `Number` にして100倍し丸める。入力 `1.005` が変換に届くと100.49999999999999から100bpになり、10進の中間値を切り上げた101bpと一致しない。対象は世帯既定（:631）、カテゴリ個別の追加・編集（:741、:858）、費目個別の追加・編集（:1127、:1412）の5経路。現行画面のフォームによっては入力制約が丸めより先に働くため、全経路で誤保存が再現済みとは扱わない。
 - `src/modules/payroll/payroll-view.ts:219–225` から揃えるのは「非負の10進表記・小数4桁以内」という入力規則のみ。給与の時間外倍率は10000倍で、実際には `Number` も使っている。予算では正確な10進→整数bpへの変換を行い、給与側の換算式は流用・変更しない。
-- 既存 [REQUIREMENTS §6.3](../../product/REQUIREMENTS.md)、[CALCULATIONS §3](../../product/CALCULATIONS.md)、[DATA_MODEL](../../product/DATA_MODEL.md) の3階層の優先順位、整数0〜10000bpと、その後の円配分を維持する。給与端数の TASK-077・083、返済の TASK-085、切替の TASK-087 とは別。
+- 既存 [REQUIREMENTS §6.3](../../product/REQUIREMENTS.md)、[CALCULATIONS §3](../../product/CALCULATIONS.md)、[DATA_MODEL](../../product/DATA_MODEL.md) の3階層の優先順位、整数0〜10000bpと、その後の円配分を維持する。給与の雇用保険端数の TASK-077、返済の TASK-085、切替の TASK-087 とは別。
 
 ## 受け入れ条件
 
