@@ -161,6 +161,11 @@ shared:
     Write-Utf8 $currentPath ($current -replace 'runtime: NOT_RUN', 'runtime: INVENTED')
     $bad = Invoke-Failure $validator $fixture
     Assert-Failure $bad 'current TASK runtime is invalid: docs/ai/tasks/TASK-999.md' 'current invalid value is rejected'
+    foreach ($status in @('"AC\0TIVE"', '"ACT\u200BIVE"')) {
+        Write-Utf8 $currentPath ($current.Replace('status: READY', ('status: ' + $status)))
+        $bad = Invoke-Failure $validator $fixture
+        Assert-Failure $bad 'current TASK status is invalid: docs/ai/tasks/TASK-999.md' "current status requires ordinal equality ($status)"
+    }
     Write-Utf8 $currentPath ($current -replace 'branch: work/TASK-999', 'branch: []')
     $bad = Invoke-Failure $validator $fixture
     Assert-Failure $bad 'current TASK branch must be a scalar: docs/ai/tasks/TASK-999.md' 'current list branch is rejected'
@@ -198,6 +203,21 @@ shared:
     Write-Utf8 $historicalPath ($historical -replace 'status: MERGED', 'status: INVENTED')
     $bad = Invoke-Failure $validator $fixture
     Assert-Failure $bad 'historical TASK status is invalid: docs/ai/tasks/TASK-075.md' 'historical invalid value is rejected'
+    Write-Utf8 $historicalPath ($historical.Replace('id: TASK-075', 'id: "TASK-0\075"'))
+    $bad = Invoke-Failure $validator $fixture
+    Assert-Failure $bad 'TASK filename and id do not match: docs/ai/tasks/TASK-075.md' 'short historical id rejects a decoded NUL'
+    $shortFixedValuesWithNul = @{
+        'branch: work/TASK-075' = 'branch: "work/TA\0SK-075"'
+        'device: true' = 'device: "tr\0ue"'
+        'independent_review: NOT_REQUIRED' = 'independent_review: "NO\0T_REQUIRED"'
+        'browser_check: PASS' = 'browser_check: "P\0ASS"'
+    }
+    foreach ($line in $shortFixedValuesWithNul.Keys) {
+        Write-Utf8 $historicalPath ($historical.Replace($line, $shortFixedValuesWithNul[$line]))
+        $bad = Invoke-Failure $validator $fixture
+        $key = ($line -split ':', 2)[0]
+        Assert-Failure $bad "historical TASK $key is invalid: docs/ai/tasks/TASK-075.md" "short historical $key rejects a decoded NUL"
+    }
     Write-Utf8 $historicalPath ($historical -replace 'id: TASK-075', "id: TASK-075`nunknown_field: value")
     $bad = Invoke-Failure $validator $fixture
     Assert-Failure $bad 'historical TASK field is not recognized' 'historical unknown fields are rejected'
@@ -235,6 +255,9 @@ shared:
     $bad = Invoke-Failure $validator $fixture
     Assert-Failure $bad 'historical TASK field is missing: docs/ai/tasks/TASK-076.md/verification' 'historical verification cannot be replaced with another field'
     Assert-True $bad.Output.Contains('historical TASK field is not recognized') 'historical substituted field is rejected'
+    Write-Utf8 $historicalPath ($historical.Replace('verification: PASS', 'verification: "P\0ASS"'))
+    $bad = Invoke-Failure $validator $fixture
+    Assert-Failure $bad 'historical TASK verification is invalid: docs/ai/tasks/TASK-076.md' 'short historical verification rejects a decoded NUL'
     $historicalFull = ($current -replace 'TASK-999', 'TASK-076') -replace 'status: READY', 'status: DONE' -replace 'verification: NOT_RUN', 'verification: FAIL' -replace 'runtime: NOT_RUN', 'runtime: PASS'
     Write-Utf8 $historicalPath $historicalFull
     $bad = Invoke-Failure $validator $fixture
@@ -254,31 +277,38 @@ shared:
     Write-Utf8 $historicalPath ($historical -replace '(?m)^device: [^\r\n]+', 'device: "false"')
     $result = Invoke-Failure $validator $fixture
     Assert-True $result.Output.Contains($overlayReached) 'TASK-074 quoted device string is treated as the same scalar'
-    foreach ($device in @('yes','"True"','""')) {
+    foreach ($device in @('yes','"True"','""','"fa\0lse"')) {
         Write-Utf8 $historicalPath ($historical -replace '(?m)^device: [^\r\n]+', ('device: ' + $device))
         $bad = Invoke-Failure $validator $fixture
         Assert-Failure $bad 'current TASK device is invalid: docs/ai/tasks/TASK-074.md' "TASK-074 non-boolean device is rejected ($device)"
     }
     Remove-Item -LiteralPath $historicalPath -Force
 
-    # Every historical outcome is pinned for a full-schema rewrite. The pinned
-    # set is the positive control; changing any single field is a negative
-    # control (includes the review reproduction TASK-075 ci: PASS and the
-    # TASK-077..079 verification PASS/FAIL ambiguity).
+    # Use the recorded outcomes as positive controls and mutate each field.
+    # For TASK-071/073/074, exercise adding the omitted owner and shared fields
+    # to the actual records, including a rewrite of ci to PASS.
     $pinnedResults = [ordered]@{
         'TASK-062' = [ordered]@{ status = 'DONE'; verification = 'PASS_WITH_KNOWN_HARNESS_ISSUE'; runtime = 'PENDING_USER_TRIAL_LATER'; ci = 'NOT_REQUESTED' }
+        'TASK-071' = [ordered]@{ status = 'DONE'; verification = 'PASS'; runtime = 'PASS'; ci = 'NOT_REQUESTED' }
+        'TASK-073' = [ordered]@{ status = 'MERGED'; verification = 'PASS'; runtime = 'PASS'; ci = 'NOT_REQUESTED' }
+        'TASK-074' = [ordered]@{ status = 'MERGED'; verification = 'PASS'; runtime = 'PASS'; ci = 'NOT_REQUESTED' }
         'TASK-075' = [ordered]@{ status = 'MERGED'; verification = 'INCONCLUSIVE'; runtime = 'PENDING'; ci = 'NOT_REQUESTED' }
         'TASK-076' = [ordered]@{ status = 'DONE'; verification = 'PASS'; runtime = 'PASS'; ci = 'NOT_REQUESTED' }
         'TASK-077' = [ordered]@{ status = 'DONE'; verification = 'PASS'; runtime = 'PENDING'; ci = 'NOT_REQUESTED' }
         'TASK-078' = [ordered]@{ status = 'DONE'; verification = 'PASS'; runtime = 'PENDING'; ci = 'NOT_REQUESTED' }
         'TASK-079' = [ordered]@{ status = 'DONE'; verification = 'PASS'; runtime = 'PENDING'; ci = 'NOT_REQUESTED' }
-        'TASK-080' = [ordered]@{ status = 'DONE'; verification = 'PASS'; runtime = 'PASS'; ci = 'NOT_REQUESTED' }
+        'TASK-080' = [ordered]@{ status = 'DONE'; verification = 'PASS'; runtime = 'PENDING'; ci = 'NOT_REQUESTED' }
         'TASK-081' = [ordered]@{ status = 'DONE'; verification = 'PASS'; runtime = 'PENDING'; ci = 'NOT_REQUESTED' }
     }
     foreach ($id in $pinnedResults.Keys) {
         $pinnedPath = Join-Path $fixture "docs/ai/tasks/$id.md"
-        $full = $current -replace 'TASK-999', $id
-        foreach ($key in $pinnedResults[$id].Keys) { $full = $full -replace "(?m)^$key`: [^\r\n]+", "$key`: $($pinnedResults[$id][$key])" }
+        if ($id -cin @('TASK-071','TASK-073','TASK-074')) {
+            $record = [IO.File]::ReadAllText((Join-Path $root "docs/ai/tasks/$id.md"), $utf8)
+            $full = $record -replace '(?m)^(next_action:[^\r\n]*)(\r?\n)', '${1}${2}owner:${2}shared:${2}'
+        } else {
+            $full = $current -replace 'TASK-999', $id
+            foreach ($key in $pinnedResults[$id].Keys) { $full = $full -replace "(?m)^$key`: [^\r\n]+", "$key`: $($pinnedResults[$id][$key])" }
+        }
         Write-Utf8 $pinnedPath $full
         $result = Invoke-Failure $validator $fixture
         Assert-True $result.Output.Contains($overlayReached) "full schema with the recorded outcomes is accepted ($id)"
@@ -350,6 +380,17 @@ shared:
     Write-Utf8 $currentPath ($current -replace 'title: Example', ('title: "' + $u + '3042\U0010FFFF"') -replace 'next_action: test', 'next_action: ""' -replace 'owner:', "owner: ''")
     $result = Invoke-Failure $validator $fixture
     Assert-True $result.Output.Contains($overlayReached) 'current valid escapes and the existing empty values are accepted'
+    foreach ($paths in @('["\uD800"]', '["\uDC00"]', '["\uD83D\u0041"]', '["a",]', '["\t"]')) {
+        Write-Utf8 $currentPath ($current.Replace('["tools/example.ps1"]', $paths))
+        $bad = Invoke-Failure $validator $fixture
+        Assert-Failure $bad 'current TASK touches_paths must be an array of non-empty strings: docs/ai/tasks/TASK-999.md' "invalid touches_paths is rejected ($paths)"
+    }
+    $unicodePaths = '["tools/\uD83D\uDE00.ps1", "tools/{0}.ps1", "tools/\\uD800.ps1"]' -f [char]::ConvertFromUtf32(0x1F600)
+    foreach ($paths in @($unicodePaths, '[ ] # no paths')) {
+        Write-Utf8 $currentPath ($current.Replace('["tools/example.ps1"]', $paths))
+        $result = Invoke-Failure $validator $fixture
+        Assert-True $result.Output.Contains($overlayReached) "valid touches_paths is accepted ($paths)"
+    }
     Write-Utf8 $currentPath $current
     $result = Invoke-Failure $validator $fixture
     Assert-True $result.Output.Contains($overlayReached) 'current example with empty owner and shared is accepted'

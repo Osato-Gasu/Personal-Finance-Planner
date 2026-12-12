@@ -49,7 +49,14 @@ function Get-Frontmatter([string]$Text, [string]$Relative) {
     return $result
 }
 
-# Current TASK.md frontmatter is flat, with JSON-style touches_paths.
+# Current TASK.md frontmatter is flat, with a JSON string array for touches_paths.
+# Read-NoBom validates literal UTF-8. Check JSON syntax before ConvertFrom-Json
+# so both shells reject unpaired surrogate escapes and trailing commas.
+$jsonBmpEscape = 'u(?![dD][89a-fA-F])[0-9a-fA-F]{4}'
+$jsonSurrogatePair = 'u[dD][89a-bA-B][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}'
+$jsonPathString = '"(?:[^"\\\x00-\x1F]|\\(?:["\\/bfnrt]|' + $jsonBmpEscape + '|' + $jsonSurrogatePair + '))*"'
+$touchesPathsPattern = "\A(?<array>\[[ \t]*(?:$jsonPathString(?:[ \t]*,[ \t]*$jsonPathString)*[ \t]*)?\])(?:[ \t]+#.*)?\z"
+
 $currentTaskValues = @{
     schema = @('1')
     kind = @('chore','fix','feature','spec','risk')
@@ -70,24 +77,29 @@ $currentOnlyKeys = @($currentTaskKeys | Where-Object { $_ -notin @('title','stat
 # rewrite must carry all four with these values. Values that a short record
 # leaves out are taken from that record's body:
 #   TASK-062  front matter as recorded (known harness issue; user trial remains).
+#   TASK-071/073/074  all four outcomes as recorded in front matter.
 #   TASK-075  CI not run (run only on request); laptop post-merge check passed,
 #             development PC unconfirmed -> runtime PENDING.
 #   TASK-077..079  same-SHA tests and independent review passed; CI not started;
 #             development/pushed builds on both PCs and normal-profile operation
 #             not performed -> runtime PENDING.
-#   TASK-080  Windows guest portable test exit 0 and review passed; badge check
-#             excluded by the user; CI not started -> runtime PASS.
+#   TASK-080  Windows guest portable test exit 0 and review passed -> verification
+#             PASS. The user excluded the badge check, and both-device runtime
+#             confirmation is unrecorded -> runtime PENDING. CI not started.
 #   TASK-081  tests and review passed; both PCs' normal Main entry still
 #             unconfirmed -> runtime PENDING; CI not started.
 # Changing any of these requires an explicit, reviewed edit of this table.
 $historicalTaskResults = @{
     'TASK-062' = @{ status = 'DONE'; verification = 'PASS_WITH_KNOWN_HARNESS_ISSUE'; runtime = 'PENDING_USER_TRIAL_LATER'; ci = 'NOT_REQUESTED' }
+    'TASK-071' = @{ status = 'DONE'; verification = 'PASS'; runtime = 'PASS'; ci = 'NOT_REQUESTED' }
+    'TASK-073' = @{ status = 'MERGED'; verification = 'PASS'; runtime = 'PASS'; ci = 'NOT_REQUESTED' }
+    'TASK-074' = @{ status = 'MERGED'; verification = 'PASS'; runtime = 'PASS'; ci = 'NOT_REQUESTED' }
     'TASK-075' = @{ status = 'MERGED'; verification = 'INCONCLUSIVE'; runtime = 'PENDING'; ci = 'NOT_REQUESTED' }
     'TASK-076' = @{ status = 'DONE'; verification = 'PASS'; runtime = 'PASS'; ci = 'NOT_REQUESTED' }
     'TASK-077' = @{ status = 'DONE'; verification = 'PASS'; runtime = 'PENDING'; ci = 'NOT_REQUESTED' }
     'TASK-078' = @{ status = 'DONE'; verification = 'PASS'; runtime = 'PENDING'; ci = 'NOT_REQUESTED' }
     'TASK-079' = @{ status = 'DONE'; verification = 'PASS'; runtime = 'PENDING'; ci = 'NOT_REQUESTED' }
-    'TASK-080' = @{ status = 'DONE'; verification = 'PASS'; runtime = 'PASS'; ci = 'NOT_REQUESTED' }
+    'TASK-080' = @{ status = 'DONE'; verification = 'PASS'; runtime = 'PENDING'; ci = 'NOT_REQUESTED' }
     'TASK-081' = @{ status = 'DONE'; verification = 'PASS'; runtime = 'PENDING'; ci = 'NOT_REQUESTED' }
 }
 
@@ -153,26 +165,32 @@ function Get-CurrentTaskScalar([string]$Value) {
     return $plain
 }
 
+# String equality used by Array.IndexOf is ordinal and case-sensitive.
+function Test-OrdinalMember([string]$Value, [string[]]$Allowed) {
+    return [Array]::IndexOf($Allowed, $Value) -ge 0
+}
+
 function Assert-HistoricalTaskResults([hashtable]$Front, [string]$FileId, [string]$Relative, [switch]$ShortForm) {
     $expected = $historicalTaskResults[$FileId]
     foreach ($key in $expected.Keys) {
         if (-not $Front.ContainsKey($key)) { continue }
         $value = Get-CurrentTaskScalar $Front[$key]
-        if ($ShortForm -and $FileId -ceq 'TASK-075' -and $key -eq 'verification') {
+        if ($ShortForm -and [string]::Equals($FileId, 'TASK-075', [StringComparison]::Ordinal) -and $key -eq 'verification') {
             # The short record includes the reason with the outcome.
             $sha = [Security.Cryptography.SHA256]::Create()
             try { $digest = ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes([string]$value)))).Replace('-','').ToLowerInvariant() } finally { $sha.Dispose() }
             if ($digest -cne '1da776b7b8f547f4310558a7b60020bc4ce8593c7f8f5cb29af68c3e38561c49') { Fail "historical TASK verification is invalid: $Relative" }
-        } elseif ($value -cne $expected[$key]) {
+        } elseif (-not [string]::Equals($value, $expected[$key], [StringComparison]::Ordinal)) {
             Fail "historical TASK $key is invalid: $Relative"
         }
     }
 }
 
 function Assert-CurrentTask([hashtable]$Front, [string]$FileId, [string]$Relative) {
-    $oldFull = $FileId -cin @('TASK-071','TASK-073','TASK-074')
+    $oldFull = Test-OrdinalMember $FileId @('TASK-071','TASK-073','TASK-074')
+    $hasHistoricalBaseAndDevice = [string]::Equals($FileId, 'TASK-074', [StringComparison]::Ordinal)
     $allowedKeys = @($currentTaskKeys)
-    if ($FileId -ceq 'TASK-074') { $allowedKeys += @('base','device') }
+    if ($hasHistoricalBaseAndDevice) { $allowedKeys += @('base','device') }
     foreach ($key in $currentTaskKeys) {
         if (-not $Front.ContainsKey($key) -and -not ($oldFull -and $key -in @('owner','shared'))) { Fail "current TASK field is missing: $Relative/$key" }
     }
@@ -184,7 +202,7 @@ function Assert-CurrentTask([hashtable]$Front, [string]$FileId, [string]$Relativ
     foreach ($key in $currentTaskValues.Keys) {
         if (-not $Front.ContainsKey($key)) { continue }
         $value = if ($key -eq 'schema') { $Front[$key] -replace '[ \t]+#.*$' } else { Get-CurrentTaskScalar $Front[$key] }
-        if ($value -cnotin $currentTaskValues[$key]) { Fail "current TASK $key is invalid: $Relative" }
+        if (-not (Test-OrdinalMember $value $currentTaskValues[$key])) { Fail "current TASK $key is invalid: $Relative" }
     }
     foreach ($key in @('owner','branch','next_action','shared')) {
         if ($Front.ContainsKey($key) -and $null -eq (Get-CurrentTaskScalar $Front[$key])) { Fail "current TASK $key must be a scalar: $Relative" }
@@ -192,24 +210,24 @@ function Assert-CurrentTask([hashtable]$Front, [string]$FileId, [string]$Relativ
     if ($Front.ContainsKey('id')) {
         $id = Get-CurrentTaskScalar $Front.id
         if ($id -cnotmatch '\ATASK-[0-9]{3,6}\z') { Fail "current TASK id is invalid: $Relative" }
-        if ($id -cne $FileId) { Fail "TASK filename and id do not match: $Relative" }
+        if (-not [string]::Equals($id, $FileId, [StringComparison]::Ordinal)) { Fail "TASK filename and id do not match: $Relative" }
     }
     if ($Front.ContainsKey('title') -and ([string]::IsNullOrWhiteSpace((Get-CurrentTaskScalar $Front.title)) -or
         $Front.title -match '\A(?:null|~)(?:[ \t]+#.*)?\z')) {
         Fail "current TASK title must be a non-empty scalar: $Relative"
     }
-    if ($FileId -cin $historicalTaskResults.Keys) { Assert-HistoricalTaskResults $Front $FileId $Relative }
-    if ($FileId -ceq 'TASK-074') {
+    if (Test-OrdinalMember $FileId $historicalTaskResults.Keys) { Assert-HistoricalTaskResults $Front $FileId $Relative }
+    if ($hasHistoricalBaseAndDevice) {
         # device is compared as a YAML scalar's decoded text, so the quoted
         # strings "true"/"false" are accepted as the same values as the booleans
         # (unchanged TASK-074 compatibility); any other text is rejected.
         foreach ($key in @('base','device')) { if (-not $Front.ContainsKey($key)) { Fail "current TASK field is missing: $Relative/$key" } }
         if ($Front.ContainsKey('base') -and (Get-CurrentTaskScalar $Front.base) -cnotmatch '\A(?!0{40}\z)[0-9a-f]{40}\z') { Fail "current TASK base is invalid: $Relative" }
-        if ($Front.ContainsKey('device') -and (Get-CurrentTaskScalar $Front.device) -cnotin @('true','false')) { Fail "current TASK device is invalid: $Relative" }
+        if ($Front.ContainsKey('device') -and -not (Test-OrdinalMember (Get-CurrentTaskScalar $Front.device) @('true','false'))) { Fail "current TASK device is invalid: $Relative" }
     }
     if ($Front.ContainsKey('touches_paths')) {
         try {
-            if ($Front.touches_paths -notmatch '\A(?<array>\[.*\])(?:[ \t]+#.*)?\z') { throw 'expected a list' }
+            if ($Front.touches_paths -cnotmatch $touchesPathsPattern) { throw 'expected a JSON string array with valid Unicode' }
             $json = $Matches['array']
             # Windows PowerShell 5.1 returns the array intact by default.
             $paths = if ($PSEdition -eq 'Core') {
@@ -234,15 +252,15 @@ function Assert-ShortHistoricalTask([hashtable]$Front, [string]$FileId, [string]
         if ($Front[$key] -notmatch '\A(?:[ \t]|\z)') { Fail "historical TASK frontmatter line is malformed: $Relative/$key" }
         $Front[$key] = $Front[$key].Trim()
     }
-    if ($Front.ContainsKey('id') -and (Get-CurrentTaskScalar $Front.id) -cne $FileId) { Fail "TASK filename and id do not match: $Relative" }
+    if ($Front.ContainsKey('id') -and -not [string]::Equals((Get-CurrentTaskScalar $Front.id), $FileId, [StringComparison]::Ordinal)) { Fail "TASK filename and id do not match: $Relative" }
     if ($Front.ContainsKey('title') -and ([string]::IsNullOrWhiteSpace((Get-CurrentTaskScalar $Front.title)) -or $Front.title -match '\A(?:null|~)(?:[ \t]+#.*)?\z')) { Fail "historical TASK title is invalid: $Relative" }
-    if ($Front.ContainsKey('branch') -and (Get-CurrentTaskScalar $Front.branch) -cne "work/$FileId") { Fail "historical TASK branch is invalid: $Relative" }
+    if ($Front.ContainsKey('branch') -and -not [string]::Equals((Get-CurrentTaskScalar $Front.branch), "work/$FileId", [StringComparison]::Ordinal)) { Fail "historical TASK branch is invalid: $Relative" }
     Assert-HistoricalTaskResults $Front $FileId $Relative -ShortForm
     if ($Front.ContainsKey('base') -and (Get-CurrentTaskScalar $Front.base) -cnotmatch '\A(?!0{40}\z)[0-9a-f]{40}\z') { Fail "historical TASK base is invalid: $Relative" }
-    if ($Front.ContainsKey('device') -and (Get-CurrentTaskScalar $Front.device) -cne 'true') { Fail "historical TASK device is invalid: $Relative" }
+    if ($Front.ContainsKey('device') -and -not [string]::Equals((Get-CurrentTaskScalar $Front.device), 'true', [StringComparison]::Ordinal)) { Fail "historical TASK device is invalid: $Relative" }
     if ($Front.ContainsKey('next_action') -and $null -eq (Get-CurrentTaskScalar $Front.next_action)) { Fail "historical TASK next_action must be a scalar: $Relative" }
-    if ($Front.ContainsKey('independent_review') -and (Get-CurrentTaskScalar $Front.independent_review) -cne 'NOT_REQUIRED') { Fail "historical TASK independent_review is invalid: $Relative" }
-    if ($Front.ContainsKey('browser_check') -and (Get-CurrentTaskScalar $Front.browser_check) -cne 'PASS') { Fail "historical TASK browser_check is invalid: $Relative" }
+    if ($Front.ContainsKey('independent_review') -and -not [string]::Equals((Get-CurrentTaskScalar $Front.independent_review), 'NOT_REQUIRED', [StringComparison]::Ordinal)) { Fail "historical TASK independent_review is invalid: $Relative" }
+    if ($Front.ContainsKey('browser_check') -and -not [string]::Equals((Get-CurrentTaskScalar $Front.browser_check), 'PASS', [StringComparison]::Ordinal)) { Fail "historical TASK browser_check is invalid: $Relative" }
 }
 
 if (-not (Test-Path -LiteralPath $root -PathType Container)) { throw "ProjectRoot is not a directory: $ProjectRoot" }
@@ -306,13 +324,13 @@ if (Test-Path -LiteralPath $tasksDir -PathType Container) {
         $currentKeysPresent = @($currentOnlyKeys | Where-Object { $front.ContainsKey($_) })
         if ($front.ContainsKey('task_id')) {
             if ($currentKeysPresent.Count -gt 0) { Fail "TASK frontmatter mixes current and legacy formats: $relative"; continue }
-            if ($file.BaseName -cne 'TASK-020') { Fail "legacy TASK format is not allowed for this ID: $relative"; continue }
-        } elseif (-not $front.ContainsKey('schema') -and $file.BaseName -cin $shortHistoricalProfiles.Keys) {
+            if (-not [string]::Equals($file.BaseName, 'TASK-020', [StringComparison]::Ordinal)) { Fail "legacy TASK format is not allowed for this ID: $relative"; continue }
+        } elseif (-not $front.ContainsKey('schema') -and (Test-OrdinalMember $file.BaseName $shortHistoricalProfiles.Keys)) {
             Assert-ShortHistoricalTask $front $file.BaseName $relative
             continue
         } elseif ($currentKeysPresent.Count -gt 0) {
             Assert-CurrentTask $front $file.BaseName $relative
-            if ((Get-CurrentTaskScalar $front.status) -ceq 'ACTIVE') { $active++ }
+            if ([string]::Equals((Get-CurrentTaskScalar $front.status), 'ACTIVE', [StringComparison]::Ordinal)) { $active++ }
             continue
         } else {
             Fail "TASK frontmatter format is unrecognized: $relative"
@@ -321,7 +339,7 @@ if (Test-Path -LiteralPath $tasksDir -PathType Container) {
         # Retain legacy scalar normalization and all legacy checks below.
         foreach ($key in @($front.Keys)) { $front[$key] = $front[$key].Trim().Trim("'", '"') }
         if (-not $front.ContainsKey('task_id') -or [string]$front.task_id -notmatch '^TASK-\d+$') { Fail "canonical TASK id is invalid: $relative" }
-        if ($front.ContainsKey('task_id') -and [string]$front.task_id -cne $file.BaseName) { Fail "TASK filename and task_id do not match: $relative" }
+        if ($front.ContainsKey('task_id') -and -not [string]::Equals($front.task_id, $file.BaseName, [StringComparison]::Ordinal)) { Fail "TASK filename and task_id do not match: $relative" }
         $taskNumber = if ([string]$front.task_id -match '^TASK-(\d+)$') { [int]$Matches[1] } else { 0 }
         $status = [string]$front.status
         if ($status -notin @('PLANNED','ACTIVE','PENDING_REMOTE_CI','BLOCKED','COMPLETED','CANCELLED','SUPERSEDED')) { Fail "TASK status is invalid: $relative ($status)" }
