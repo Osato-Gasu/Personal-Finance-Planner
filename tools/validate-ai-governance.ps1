@@ -368,7 +368,7 @@ if (Test-Path -LiteralPath $tasksDir -PathType Container) {
         # pending CI evidence independently, even on an outcome mismatch.
         $expected = $legacyTaskResults[$file.BaseName]
         foreach ($key in $expected.Keys) {
-            if (-not $front.ContainsKey($key) -or -not [string]::Equals($front[$key], $expected[$key], [StringComparison]::Ordinal)) {
+            if (-not (Test-OrdinalMember $key @($front.Keys)) -or -not [string]::Equals($front[$key], $expected[$key], [StringComparison]::Ordinal)) {
                 Fail "legacy TASK $key is missing or differs from the recorded result: $relative"
             }
         }

@@ -491,6 +491,8 @@ shared:
         Assert-Failure (Invoke-Failure $validator $fixture) $diagnostic "legacy $key cannot change"
         Write-Utf8 $legacyPath ($legacy -replace "(?m)^${key}: $original\r?\n", '')
         Assert-Failure (Invoke-Failure $validator $fixture) $diagnostic "legacy $key cannot be removed"
+        Write-Utf8 $legacyPath ($legacy.Replace("${key}: $original", "$($key.ToUpperInvariant()): $original"))
+        Assert-Failure (Invoke-Failure $validator $fixture) $diagnostic "legacy $key cannot be replaced with a differently cased key"
     }
     $legacyInvalidValues = @(
         @('task_id: TASK-020', ('task_id: TASK-020' + $nbsp), 'canonical TASK id is invalid'),
