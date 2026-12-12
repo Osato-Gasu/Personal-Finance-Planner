@@ -158,6 +158,9 @@ shared:
     Write-Utf8 $currentPath ($current -replace 'runtime: NOT_RUN', 'runtime: INVENTED')
     $bad = Invoke-Failure $validator $fixture
     Assert-Failure $bad 'current TASK runtime is invalid: docs/ai/tasks/TASK-999.md' 'current invalid value is rejected'
+    Write-Utf8 $currentPath ($current -replace 'branch: work/TASK-999', 'branch: []')
+    $bad = Invoke-Failure $validator $fixture
+    Assert-Failure $bad 'current TASK branch must be a scalar: docs/ai/tasks/TASK-999.md' 'current list branch is rejected'
     Write-Utf8 $currentPath ($current -replace 'id: TASK-999', 'id: TASK-998')
     $bad = Invoke-Failure $validator $fixture
     Assert-Failure $bad 'TASK filename and id do not match: docs/ai/tasks/TASK-999.md' 'current mismatched ID is rejected'
@@ -198,6 +201,24 @@ shared:
     Write-Utf8 $historicalPath ($historical -replace '(?m)^verification: [^\r\n]+', 'verification: PASS')
     $bad = Invoke-Failure $validator $fixture
     Assert-Failure $bad 'historical TASK verification is invalid' 'historical inconclusive evidence cannot become PASS'
+    $historicalFull = ($current -replace 'TASK-999', 'TASK-075') -replace 'status: READY', 'status: MERGED' -replace 'verification: NOT_RUN', 'verification: INCONCLUSIVE'
+    Write-Utf8 $historicalPath $historicalFull
+    $result = Invoke-Failure $validator $fixture
+    Assert-True $result.Output.Contains('required file is missing: docs/ai/PRODUCT_IDENTITIES.yml') 'full schema preserving historical outcomes reaches overlay validation'
+    Write-Utf8 $historicalPath ($historicalFull -replace 'verification: INCONCLUSIVE', 'verification: PASS')
+    $bad = Invoke-Failure $validator $fixture
+    Assert-Failure $bad 'historical TASK verification is invalid: docs/ai/tasks/TASK-075.md' 'full schema cannot turn inconclusive evidence into PASS'
+    Write-Utf8 $historicalPath ($historicalFull -replace 'status: MERGED', 'status: DONE' -replace 'verification: INCONCLUSIVE', 'verification: PASS')
+    $bad = Invoke-Failure $validator $fixture
+    Assert-Failure $bad 'historical TASK status is invalid: docs/ai/tasks/TASK-075.md' 'full schema cannot turn the historical MERGED status into DONE'
+    Write-Utf8 $historicalPath ($historical -replace '(?m)^base: [^\r\n]+', 'base: 0000000000000000000000000000000000000000')
+    $bad = Invoke-Failure $validator $fixture
+    Assert-Failure $bad 'historical TASK base is invalid: docs/ai/tasks/TASK-075.md' 'short historical zero base SHA is rejected'
+    foreach ($action in @('[]','"','"\q"')) {
+        Write-Utf8 $historicalPath ($historical -replace '(?m)^next_action: [^\r\n]+', ('next_action: ' + $action))
+        $bad = Invoke-Failure $validator $fixture
+        Assert-Failure $bad 'historical TASK next_action must be a scalar: docs/ai/tasks/TASK-075.md' "short historical malformed next_action is rejected ($action)"
+    }
     Write-Utf8 $historicalPath ($historical -replace '(?m)^title: [^\r\n]+', 'title: []')
     $bad = Invoke-Failure $validator $fixture
     Assert-Failure $bad 'historical TASK title is invalid' 'historical list title is rejected'
@@ -211,6 +232,10 @@ shared:
     $bad = Invoke-Failure $validator $fixture
     Assert-Failure $bad 'historical TASK field is missing: docs/ai/tasks/TASK-076.md/verification' 'historical verification cannot be replaced with another field'
     Assert-True $bad.Output.Contains('historical TASK field is not recognized') 'historical substituted field is rejected'
+    $historicalFull = ($current -replace 'TASK-999', 'TASK-076') -replace 'status: READY', 'status: DONE' -replace 'verification: NOT_RUN', 'verification: FAIL' -replace 'runtime: NOT_RUN', 'runtime: PASS'
+    Write-Utf8 $historicalPath $historicalFull
+    $bad = Invoke-Failure $validator $fixture
+    Assert-Failure $bad 'historical TASK verification is invalid: docs/ai/tasks/TASK-076.md' 'full schema cannot turn historical PASS into FAIL'
     Remove-Item -LiteralPath $historicalPath -Force
     $historicalPath = Join-Path $fixture 'docs/ai/tasks/TASK-074.md'
     $historical = [IO.File]::ReadAllText((Join-Path $root 'docs/ai/tasks/TASK-074.md'), $utf8)
@@ -218,6 +243,9 @@ shared:
     $bad = Invoke-Failure $validator $fixture
     Assert-Failure $bad 'current TASK base is invalid: docs/ai/tasks/TASK-074.md' 'historical full-schema base is validated'
     Assert-True $bad.Output.Contains('current TASK device is invalid: docs/ai/tasks/TASK-074.md') 'historical full-schema device is validated'
+    Write-Utf8 $historicalPath ($historical -replace '(?m)^base: [^\r\n]+', 'base: 0000000000000000000000000000000000000000')
+    $bad = Invoke-Failure $validator $fixture
+    Assert-Failure $bad 'current TASK base is invalid: docs/ai/tasks/TASK-074.md' 'historical full-schema zero base SHA is rejected'
     Remove-Item -LiteralPath $historicalPath -Force
 
     # A matching identity is accepted by the real-root check above. Alter each
