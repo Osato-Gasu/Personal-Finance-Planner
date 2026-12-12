@@ -3,7 +3,7 @@ schema: 1
 id: TASK-094
 title: "iDeCoの受取目標月が開始月より前の場合に家計連携の掛金・残額を未計算にする"
 kind: fix
-status: READY
+status: ACTIVE
 mode: strict
 risk: high
 owner:
@@ -12,7 +12,7 @@ touches_paths: ["src/domain/investment-contributions.ts", "tests/task-016.test.t
 verification: NOT_RUN
 runtime: PENDING_USER_TRIAL_LATER
 ci: NOT_REQUESTED
-next_action: "初回候補の実装・対象試験・全体試験・独立レビュー・作業枝PR・手動CI起動"
+next_action: "初回候補の対象試験・全体試験・独立レビュー・作業枝PR・手動CI起動"
 shared:
 ---
 
@@ -24,3 +24,4 @@ shared:
 - ノートPCの登録ルート内でGit実体・空きと専用work配下のcheckout、tmp、cache、evidenceを確認。段階別起動はrunの隔離配置。候補・証拠は保全し、統合・後確認と継続用途の解消後に撤収可否を確認。
 - REQUIREMENTS.md の投資後手残り、PROJECTの合計整合、ideco.ts の目標月検証、TASK-016の未確定伝播を維持する。1960年12月生まれ・65歳目標・2026年1月開始の合成計画は保存形式に適合するが目標は2025年12月。開始前・開始月とも掛金0円、残額5万円と確定してしまう（修正前 task-016 31件中2件失敗、終了1、red.log）。
 - 受入条件は、期間の逆転を期間外判定より先に検出し本人・世帯の掛金と投資後残額を未計算にすること。同月開始・終了なら前月0円、当月1万円、翌月0円を維持する。制度・保存・試算式は変更しない。対象、全体、関連スイート、merge_check、Windows file://、独立レビューで確認する。
+初回候補（1／7）｜当担当｜実装済み、判定待ち。自力修正未使用。試験・レビュー前に共通両文書を同版で再照合。証拠は専用 evidence の checks.txt、review.md と段階別ログを参照。
