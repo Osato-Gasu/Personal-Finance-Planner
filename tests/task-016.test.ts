@@ -925,3 +925,52 @@ describe("TASK-016 schema and routes", () => {
     expect(routeFromHash("#/life-plan")).toBe("overview");
   });
 });
+
+describe("受取年齢から決まるiDeCoの掛金期間", () => {
+  function funding(birthDate: string, referenceDate: string) {
+    const state = createInitialState();
+    state.budgetIncomePolicies = state.budgetIncomePolicies.map((policy) => ({
+      ...policy,
+      mode: "legacy",
+    }));
+    required(state.incomeTargets[0], "income target is missing").manualYen =
+      50_000;
+    const member = required(state.members[0], "member is missing");
+    member.birthDate = birthDate;
+    const plan = linkedIdecoPlan();
+    plan.projectionTarget = { type: "receipt-age", age: 65 };
+    plan.taxContributionSnapshots = [];
+    state.investmentScenarios = [investmentScenario()];
+    state.idecoPlans = [plan];
+    validateAppState(state);
+    return selectInvestmentFundingContext(state, referenceDate);
+  }
+
+  it.each(["2025-12-01", "2026-01-01"])(
+    "目標月が開始月より前なら%sの掛金・残額を確定しない",
+    (date) => {
+      const result = funding("1960-12-01", date);
+      for (const row of [result.members[0], result.household])
+        expect(row).toMatchObject({
+          status: "unavailable",
+          idecoContributionYen: null,
+          remainingAfterInvestmentYen: null,
+        });
+    },
+  );
+
+  it.each([
+    ["2025-12-01", 0],
+    ["2026-01-01", 10_000],
+    ["2026-02-01", 0],
+  ] as const)(
+    "目標月と開始月が同じときは%sの掛金を判定する",
+    (date, amount) => {
+      expect(funding("1961-01-01", date).household).toMatchObject({
+        status: "available",
+        idecoContributionYen: amount,
+        remainingAfterInvestmentYen: 50_000 - amount,
+      });
+    },
+  );
+});
