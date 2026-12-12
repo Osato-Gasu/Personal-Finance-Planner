@@ -3,12 +3,12 @@ schema: 1
 id: TASK-092
 title: "履歴保護と不正パスを含むガバナンスCIを回復する"
 kind: fix
-status: READY
+status: ACTIVE
 mode: strict
 risk: high
 owner:
 branch: work/TASK-092
-touches_paths: ["tools/validate-ai-governance.ps1", "tools/test-governance-contract.ps1", "docs/ai/PRODUCT_IDENTITIES.yml", "docs/ai/tasks/TASK-092.md"]
+touches_paths: ["tools/validate-ai-governance.ps1", "tools/test-governance-contract.ps1", "docs/ai/PRODUCT_IDENTITIES.yml", "docs/ai/tasks/TASK-091.md", "docs/ai/tasks/TASK-092.md"]
 verification: NOT_RUN
 runtime: NOT_REQUIRED
 ci: NOT_REQUESTED
@@ -35,3 +35,6 @@ shared:
 - 担当セッション方式。本人の2026-12-13継続指示により、同一会話の担当が正式起票・記録PR統合後に実装・対象試験、独立レビュー起動、push、PR、CI、機械門合格後のMain統合・統合後確認・DONE記録まで行う。PRウォッチは設定しない。
 - 本TASKの候補数はTASK-091とは別に明示して記録し、TASK-091の7件・不合格判定を変更しない。初回・自力修正・所定の支援を共通DEV-03に従って管理する。未合格資産を基点に使う場合はそのSHAと差分、未合格の由来・候補数を証拠に残し、同一内容を合格済みと扱わない。
 - 本記録PRは仕様・経路の固定のみで、製品・検査器・試験・配備は変更しない。
+- 着手解釈：TASK-091の未合格候補を同一内容の実装資産として取り込み、TASK-020の3結果の個別変更・削除と復号後NULを拒否する。既存の正常記録と他の検査を維持し、両PowerShellの正負例・独立レビュー・CIで今回の候補を改めて判定する。記録PR統合後の基点 `7a11e933a0135a4b30f5b4a88dda1aaf4f6a6746` と未合格資産 `a4ef66faec297a050f0d8e48247c18848d64a811` を結び付けて開始。TASK-091は7／7不合格停止として記録する。
+- 両基点の結合コミットは実装資産と記録PRを結ぶ準備であり、試験済み候補でもTASK-091の第8候補でもない。今回の初回候補は追加の修正を固定したSHAとして数え、TASK-092自身の候補数1／上限7とする。
+- 初回候補 `67b49bf4a38e40de089a45ddce11a17d87044312` は両PowerShell各427件合格、全体試験は同時実行中に2件timeout、負荷解消後の同一SHA再試験で904件合格。独立レビューは必須1（旧形式の必須キーの大文字置換を受理）・任意2で不合格。自力修正でキー名の序数照合と負例を追加し、後継発行でTASK-092は2／上限7。TASK-091の7／7不合格停止は変更しない。
