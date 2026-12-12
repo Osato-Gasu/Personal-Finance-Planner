@@ -5354,9 +5354,9 @@ async function testBudgetShares(page, url) {
       has: page.getByRole("heading", { name, exact: true }),
     });
   const openEditor = async (name) => {
-    const details = card(name).locator("details");
-    await details.locator("summary").click();
-    return details.locator("form");
+    const details = card(name).locator(":scope > details");
+    await details.locator(":scope > summary").click();
+    return details.locator(":scope > form");
   };
   const modes = (form) => form.locator('select[name$="-share-mode"]');
   const share = (form) =>
