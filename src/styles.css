@@ -1366,6 +1366,17 @@ select {
   max-inline-size: 100%;
 }
 
+/* The 出所 text field keeps its intrinsic width from `fieldset input` (width: auto).
+   Let the label wrap and the field shrink when the editor is narrow; wide layouts do not change. */
+.month-end-editor label:has(> .month-end-source) {
+  flex-wrap: wrap;
+  min-inline-size: 0;
+}
+
+.month-end-editor .month-end-source {
+  min-inline-size: 0;
+}
+
 @media screen and (max-width: 22rem) {
   .month-end-editor label:has(> input[type="number"]),
   .month-end-editor label > input[type="number"] {
@@ -1397,6 +1408,26 @@ select {
 
 .month-end-loan input {
   min-inline-size: 0;
+}
+
+/* TASK-075: a month-end amount keeps room for the longest 16-digit value (142px of text
+   plus padding and border). When the row is narrow, the unit and steppers wrap below the
+   input; wide rows keep one line. Scoped here so the shared numeric control is unchanged. */
+.month-end-editor .numeric-control-row > .month-end-amount {
+  flex-basis: 10.5rem;
+}
+
+/* The 訂正理由 label keeps its text on one line; only the reason input wraps below it
+   when the editor is narrow, so the label text is never split character by character. */
+.month-end-editor .month-end-reason {
+  flex-wrap: wrap;
+  white-space: nowrap;
+}
+
+.month-end-editor .month-end-reason > input {
+  flex: 1 1 12rem;
+  min-inline-size: 0;
+  width: 100%;
 }
 
 /* Six-tab workspace. Scope the layout to the normal routed shell. */

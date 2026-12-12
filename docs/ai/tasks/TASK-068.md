@@ -3,16 +3,16 @@ schema: 1
 id: TASK-068
 title: "無効プランを採用せず賞与日付の理由を区別する"
 kind: fix
-status: READY
+status: MERGED
 mode: strict
 risk: high
 owner:
 branch: work/TASK-068
 touches_paths: ["src/domain/calculation-pipeline.ts","src/domain/take-home-current-context.ts","src/domain/linked-value.ts","src/domain/payroll.ts","src/modules/take-home/take-home-view.ts","src/modules/payroll/payroll-view.ts","tests/*","Personal-Finance-Planner.html","docs/ai/tasks/TASK-068.md"]
-verification: NOT_RUN
-runtime: NOT_RUN
+verification: PASS
+runtime: PASS
 ci: NOT_REQUESTED
-next_action: "設計確定。運航が着手条件と本人の実装GOを照合（未着手）"
+next_action: "開発PCの統合後 Main 確認の記録を照合"
 shared:
 ---
 
@@ -46,3 +46,12 @@ shared:
 - 候補1（本コミット）｜担当：実装担当｜正式試験・実機・独立レビューの順で照合。対象内の製品不具合が確定した場合のみ次の修正枠へ進む。
 - 候補1 `7a8b19ccf3b919896580410139fe1d9d11c393b2`｜形式検査不合格：追加テストの matcher 戻り値の型が lint の `no-unsafe-assignment` に抵触。期待値・測定境界・製品は変更せず型付きの検査に修正した。
 - 候補2（本コミット）｜担当：実装担当｜同一の製品を正規ビルド・正式試験・実機・独立レビューで照合する。
+
+## 記録の照合（2026-12-10）
+
+統合後に状態欄を実態へ合わせた追記。過去の記述はその時点の記録として残す。今回は試験・実機確認を実行していない。
+
+- 統合：[PR #82](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/82)。候補（PR head）`8b980f05ae8ded4bdaed6c2805de9f18fa280657`、統合コミット `b2090f3f88841ccffe726cc24aa739b67dd4bd19`。head と統合コミットのツリー：同一。
+- 独立実装レビュー：読み取り専用の Astra／Medium 合格・必須0件（PR #82 本文）。
+- 実機：開発PCの未push確認とノートPCの隔離 Edge が合格（PR #82 本文）。統合後はノートPCの Main バッジで総合サマリ、隔離 Chrome で代表操作を確認（担当セッションの返却報告）。
+- 未確認：push済み段階の両機確認、開発PCの統合後 Main 確認。

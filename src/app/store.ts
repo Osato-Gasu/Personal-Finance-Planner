@@ -1,3 +1,4 @@
+import { needsSocialInsuranceRepair } from "../domain/take-home-plan";
 import {
   cloneState,
   deepFreeze,
@@ -13,7 +14,7 @@ export type StoreListener = (state: Readonly<AppState>) => void;
 export type Selector<T> = (state: Readonly<AppState>) => T;
 
 export interface StateWriter {
-  save(state: AppState): void;
+  save(state: AppState, explicitTakeHomeRepair?: boolean): void;
 }
 
 export class Store {
@@ -32,8 +33,12 @@ export class Store {
     now = () => new Date().toISOString(),
     private readonly writeGate?: WriteGate,
     private readonly deferPublish = false,
+    private readonly trustedSavedState = false,
   ) {
-    validateAppState(initialState);
+    validateAppState(
+      initialState,
+      trustedSavedState ? "preserve-saved-pair" : "strict",
+    );
     this.#state = deepFreeze(cloneState(initialState));
     this.#writer = writer;
     this.#now = now;
@@ -99,8 +104,18 @@ export class Store {
 
   dispatch(action: AppAction): void {
     const next = reduceState(cloneState(this.getState()), action);
+    if (
+      action.type === "navigate" &&
+      next.takeHomePlans.some(needsSocialInsuranceRepair)
+    ) {
+      this.#publish(next);
+      return;
+    }
     next.backup.lastSuccessfulSaveAt = this.#now();
-    validateAppState(next);
+    validateAppState(
+      next,
+      this.trustedSavedState ? "preserve-saved-pair" : "strict",
+    );
     if (
       action.type !== "navigate" &&
       action.type !== "rename-member" &&
@@ -108,7 +123,9 @@ export class Store {
     ) {
       assertBudgetCalculable(next);
     }
-    this.#writer?.save(next);
+    if (action.type === "repair-take-home-social-insurance")
+      this.#writer?.save(next, true);
+    else this.#writer?.save(next);
     this.#publish(next);
   }
 

@@ -1,4 +1,13 @@
+import {
+  needsSocialInsuranceRepair,
+  SOCIAL_INSURANCE_PAIR_ERROR,
+} from "./take-home-plan";
 import type { HouseholdMember } from "./state";
+import {
+  bonusInsuranceBlockReason,
+  bonusInsuranceInput,
+  type BonusInsuranceInput,
+} from "./take-home-bonus-insurance";
 import type {
   AppliedBonusBasis,
   AppliedRule,
@@ -79,6 +88,25 @@ function payrollRounded(
   const quotient = scaled / divisor;
   const remainder = scaled % divisor;
   return Number(remainder * 2n <= divisor ? quotient : quotient + 1n);
+}
+
+// Each payment (salary, each bonus) is rounded to yen on its own and the yen
+// amounts are summed; payments are never combined before rounding.
+export function employmentInsuranceForPaymentsYen(
+  paymentsYen: readonly number[],
+  numerator: number,
+  denominator: number,
+): number {
+  return add(
+    paymentsYen.map((payment) =>
+      payrollRounded(
+        checked(payment, "employment wage"),
+        numerator,
+        denominator,
+      ),
+    ),
+    "employment insurance",
+  );
 }
 
 function ruleOn<T>(
@@ -316,12 +344,6 @@ function automaticSocial(plan: CalculatedTakeHomePlan): SocialResult | string {
   if (careFirstCategoryStart <= supportYearEnd) {
     return "65～74歳の介護保険第1号被保険者の保険料は自動計算対象外です。第1号介護保険料を0円として扱っていません。社会保険計算方法を年額手入力へ切り替え、項目別に入力してください";
   }
-  if (
-    plan.compensation.bonuses.filter((bonus) => bonus.socialInsuranceEligible)
-      .length > standardBonusRule2026.value.maximumOrdinaryPaymentsPerYear
-  ) {
-    return "年4回以上の賞与は標準報酬として扱うため自動計算対象外です";
-  }
   const remuneration =
     plan.socialInsurance.standardRemunerationMode ===
     "exact-standard-remuneration"
@@ -491,19 +513,28 @@ function automaticSocial(plan: CalculatedTakeHomePlan): SocialResult | string {
     }
     const date = `2026-${String(month).padStart(2, "0")}-15`;
     const rule = ruleOn(employmentInsuranceRules2026, date);
-    const bonuses = plan.compensation.bonuses
-      .filter(
-        (bonus) =>
-          bonus.employmentInsuranceEligible &&
-          Number(bonus.paymentDate.slice(5, 7)) === month,
-      )
-      .reduce((total, bonus) => total + bonus.grossYen, 0);
-    employment += payrollRounded(
-      add([monthlyWage, bonuses], "employment wage"),
-      rule.value.workerNumeratorByCategory[
-        plan.employment.employmentInsuranceCategory
+    const payments = [
+      monthlyWage,
+      ...plan.compensation.bonuses
+        .filter(
+          (bonus) =>
+            bonus.employmentInsuranceEligible &&
+            Number(bonus.paymentDate.slice(5, 7)) === month,
+        )
+        .map((bonus) => bonus.grossYen),
+    ];
+    employment = add(
+      [
+        employment,
+        employmentInsuranceForPaymentsYen(
+          payments,
+          rule.value.workerNumeratorByCategory[
+            plan.employment.employmentInsuranceCategory
+          ],
+          rule.value.denominator,
+        ),
       ],
-      rule.value.denominator,
+      "employment insurance",
     );
     selected.set(rule.metadata.id, rule);
   }
@@ -648,6 +679,7 @@ export function calculateTakeHome(
     annualContributionYen: number | null;
     message: string;
   }>,
+  bonusInput?: BonusInsuranceInput,
 ): TakeHomeResult {
   try {
     if (plan.memberId !== member.id) {
@@ -666,6 +698,8 @@ export function calculateTakeHome(
         assumptions: ["legacy-manual"],
       };
     }
+    if (needsSocialInsuranceRepair(plan))
+      return emptyResult(plan, "incomplete", SOCIAL_INSURANCE_PAIR_ERROR);
     let annualIdecoContributionYen = plan.deductions.annualIdecoContributionYen;
     if (plan.deductions.idecoContributionMode === "linked") {
       if (!linkedIdeco)
@@ -715,6 +749,11 @@ export function calculateTakeHome(
         "unsupported",
         "給与収入2000万円超は自動計算対象外です",
       );
+    const bonusBlock = bonusInsuranceBlockReason(
+      plan,
+      bonusInput ?? bonusInsuranceInput(plan, member),
+    );
+    if (bonusBlock) return emptyResult(plan, "incomplete", bonusBlock);
     let social: SocialResult;
     if (plan.socialInsurance.mode === "unsupported-uncomputed") {
       return emptyResult(

@@ -1,5 +1,17 @@
 import { migrateToCurrentState } from "../domain/migration";
-import { cloneState, validateAppState, type AppState } from "../domain/state";
+import {
+  assertUnchangedUnrepairedPlans,
+  cloneState,
+  validateAppState,
+  type AppState,
+} from "../domain/state";
+import {
+  needsSocialInsuranceRepair,
+  repairSocialInsurancePairs,
+  SOCIAL_INSURANCE_PAIR_ERROR,
+  type SocialInsurancePairRepair,
+  type TakeHomePairPolicy,
+} from "../domain/take-home-plan";
 
 export const STORAGE_KEY = "personal-finance-planner:state:v10";
 export const SCHEMA_VERSION_9_STORAGE_KEY = "personal-finance-planner:state:v9";
@@ -26,13 +38,70 @@ function serializeStandardJsonUnchecked(state: AppState): string {
   return JSON.stringify(normalized, null, 2);
 }
 
-function serializeStandardJson(state: AppState): string {
-  validateAppState(state);
-  const serialized = serializeStandardJsonUnchecked(state);
+function assertStandardSize(serialized: string): string {
   if (utf8ByteLength(serialized) > MAX_IMPORT_BYTES) {
     throw new Error(STANDARD_JSON_SIZE_LIMIT_ERROR);
   }
   return serialized;
+}
+
+function serializeStandardJson(state: AppState): string {
+  validateAppState(state);
+  return assertStandardSize(serializeStandardJsonUnchecked(state));
+}
+
+export const LEGACY_TAKE_HOME_REPAIR_REQUIRED =
+  "旧保存は変更していません。手取り画面で不整合のある全プランを明示修復するか、確認済みバックアップから復旧してください。";
+
+/**
+ * The input has already passed JSON.parse and saved-state validation. Walk
+ * complete values to retain exact plan slices, including JSON numbers the
+ * application does not understand and cannot re-serialize without rounding.
+ */
+function savedTakeHomePlanSources(bytes: string): Map<string, string> {
+  const tokens = bytes.matchAll(/"(?:[^"\\]|\\.)*"|[{}[\]:,]|[^\s{}[\]:,"]+/gu);
+  const next = (): RegExpExecArray => {
+    const token = tokens.next().value;
+    if (!token) throw new Error(SOCIAL_INSURANCE_PAIR_ERROR);
+    return token;
+  };
+  const valueEnd = (start: RegExpExecArray): number => {
+    let token = start;
+    let depth = 0;
+    do {
+      if (token[0] === "[" || token[0] === "{") depth += 1;
+      if (token[0] === "]" || token[0] === "}") depth -= 1;
+      if (depth > 0) token = next();
+    } while (depth > 0);
+    return token.index + token[0].length;
+  };
+  const expectToken = (value: string): void => {
+    if (next()[0] !== value) throw new Error(SOCIAL_INSURANCE_PAIR_ERROR);
+  };
+  let plans = new Map<string, string>();
+  expectToken("{");
+  let key = next();
+  while (key[0] !== "}") {
+    expectToken(":");
+    const start = next();
+    if (JSON.parse(key[0]) === "takeHomePlans") {
+      if (start[0] !== "[") throw new Error(SOCIAL_INSURANCE_PAIR_ERROR);
+      plans = new Map();
+      let item = next();
+      while (item[0] !== "]") {
+        const raw = bytes.slice(item.index, valueEnd(item));
+        const plan = JSON.parse(raw) as { id: string };
+        plans.set(plan.id, raw);
+        item = next();
+        if (item[0] === ",") item = next();
+      }
+    } else {
+      valueEnd(start);
+    }
+    key = next();
+    if (key[0] === ",") key = next();
+  }
+  return plans;
 }
 
 export interface StorageLike {
@@ -40,6 +109,7 @@ export interface StorageLike {
   setItem(key: string, value: string): void;
   removeItem(key: string): void;
   revision?(): string | null;
+  isLegacyRead?(): boolean;
 }
 
 export interface PreparedImport {
@@ -82,7 +152,7 @@ export type LoadResult =
       readonly state: AppState;
       readonly sourceKey: string;
       readonly persisted: false;
-      readonly saveFailure: MigrationSaveFailure;
+      readonly saveFailure?: MigrationSaveFailure;
     };
 
 const LEGACY_STORAGE_KEYS = [
@@ -201,10 +271,23 @@ function assertImportEnvelope(value: unknown): void {
   }
 }
 
+interface ObservedRepair {
+  bytes: string;
+  state: AppState;
+  legacyKey: string | null;
+}
+
 export class StorageRepository {
   readonly #storage: StorageLike;
   readonly #migrationHook: MigrationHook;
   readonly #previews = new WeakMap<PreparedImport, string | null>();
+  #observedRepair: ObservedRepair | undefined;
+  #pendingRepairWrite:
+    { bytes: string; after: ObservedRepair | undefined } | undefined;
+
+  requiresLegacyTakeHomeRepair(): boolean {
+    return (this.#observedRepair?.legacyKey ?? null) !== null;
+  }
 
   constructor(
     storage: StorageLike,
@@ -221,10 +304,22 @@ export class StorageRepository {
 
   loadWithStatus(): LoadResult {
     const current = this.#storage.getItem(STORAGE_KEY);
+    this.#observedRepair = undefined;
+    this.#pendingRepairWrite = undefined;
     if (current !== null) {
+      const legacyRead = this.#storage.isLegacyRead?.();
+      const state = this.#readSaved(current, legacyRead ? STORAGE_KEY : null);
+      if (legacyRead) {
+        return {
+          status: "migrated-unsaved",
+          state,
+          sourceKey: STORAGE_KEY,
+          persisted: false,
+        };
+      }
       return {
         status: "current",
-        state: this.#parseAndValidate(current),
+        state,
         sourceKey: STORAGE_KEY,
         persisted: true,
       };
@@ -232,7 +327,7 @@ export class StorageRepository {
     for (const key of LEGACY_STORAGE_KEYS) {
       const legacy = this.#storage.getItem(key);
       if (legacy === null) continue;
-      const migrated = this.#parseAndValidate(legacy);
+      const migrated = this.#readSaved(legacy, key);
       const saveFailure = this.#tryPersistMigrated(migrated);
       if (saveFailure === null) {
         return {
@@ -258,9 +353,96 @@ export class StorageRepository {
     };
   }
 
-  save(state: AppState): void {
-    const serialized = this.#assertSavable(state);
+  // Same precedence and validation as load(), without migration persistence
+  // or any change to the repair observation held by this repository.
+  #peekSaved(): AppState | null {
+    for (const key of [STORAGE_KEY, ...LEGACY_STORAGE_KEYS]) {
+      const bytes = this.#storage.getItem(key);
+      if (bytes !== null)
+        return this.#parseAndValidate(bytes, "preserve-saved-pair");
+    }
+    return null;
+  }
+
+  #readSaved(bytes: string, legacyKey: string | null): AppState {
+    const state = this.#parseAndValidate(bytes, "preserve-saved-pair");
+    if (state.takeHomePlans.some(needsSocialInsuranceRepair)) {
+      this.#observedRepair = { bytes, state: cloneState(state), legacyKey };
+    }
+    return state;
+  }
+
+  #checkPendingRepairWrite(): void {
+    const pending = this.#pendingRepairWrite;
+    if (!pending) return;
+    // An IndexedDB transaction can still abort after staging a write.
+    if (this.#storage.getItem(STORAGE_KEY) === pending.bytes)
+      this.#observedRepair = pending.after;
+    this.#pendingRepairWrite = undefined;
+  }
+
+  save(state: AppState, explicitTakeHomeRepair = false): void {
+    this.#checkPendingRepairWrite();
+    const previous = this.#observedRepair;
+    if (previous) {
+      const source = previous.legacyKey ?? STORAGE_KEY;
+      if (
+        this.#storage.getItem(source) !== previous.bytes ||
+        (source !== STORAGE_KEY && this.#storage.getItem(STORAGE_KEY) !== null)
+      )
+        throw new Error(
+          "保存内容が変更されました。再読込して確認してください。",
+        );
+      assertUnchangedUnrepairedPlans(previous.state, state);
+    }
+    const hasUnrepaired = state.takeHomePlans.some(needsSocialInsuranceRepair);
+    if (
+      this.requiresLegacyTakeHomeRepair() &&
+      (!explicitTakeHomeRepair || hasUnrepaired)
+    )
+      throw new Error(LEGACY_TAKE_HOME_REPAIR_REQUIRED);
+    let serialized: string;
+    if (hasUnrepaired) {
+      if (!previous) throw new Error(SOCIAL_INSURANCE_PAIR_ERROR);
+      validateAppState(state, "preserve-saved-pair");
+      const savedPlans = savedTakeHomePlanSources(previous.bytes);
+      const { takeHomePlans, ...rest } = state;
+      const plans = takeHomePlans.map((plan) => {
+        if (!needsSocialInsuranceRepair(plan)) return JSON.stringify(plan);
+        const original = savedPlans.get(plan.id);
+        if (original === undefined)
+          throw new Error(SOCIAL_INSURANCE_PAIR_ERROR);
+        return original;
+      });
+      const payload = { ...rest, monthEnds: state.monthEnds ?? [] };
+      serialized =
+        JSON.stringify(payload).slice(0, -1) +
+        ',"takeHomePlans":[' +
+        plans.join(",") +
+        "]}";
+      assertStandardSize(serialized);
+      assertStandardSize(serializeStandardJsonUnchecked(state));
+
+      // A historical raw plan can omit identity fields and read them from
+      // its member. Refuse a save if replay with the new member would change
+      // that plan. The person may repair the plan before editing the profile.
+      const replay = this.#parseAndValidate(serialized, "preserve-saved-pair");
+      assertUnchangedUnrepairedPlans(state, replay);
+    } else {
+      serialized = this.#assertSavable(state);
+    }
     this.#setAtomically(STORAGE_KEY, serialized);
+    if (previous?.legacyKey) {
+      // Legacy-key recovery is committed through the web storage gate.
+      this.#observedRepair = undefined;
+    } else if (previous) {
+      this.#pendingRepairWrite = {
+        bytes: serialized,
+        after: hasUnrepaired
+          ? { bytes: serialized, state: cloneState(state), legacyKey: null }
+          : undefined,
+      };
+    }
   }
 
   #assertSavable(state: AppState): string {
@@ -324,8 +506,22 @@ export class StorageRepository {
   }
 
   // Legacy handoff checks the actual input and compact backup, not pretty JSON.
-  normalizeLegacyHandoffJson(bytes: string | Uint8Array): string {
-    return JSON.stringify(this.#parseImportBytes(bytes));
+  normalizeLegacyHandoffJson(
+    bytes: string | Uint8Array,
+    repairs?: readonly SocialInsurancePairRepair[],
+  ): string {
+    if (!repairs) return JSON.stringify(this.#parseImportBytes(bytes));
+    const saved = this.inspectLegacyHandoffForRepair(bytes);
+    const repaired = {
+      ...saved,
+      takeHomePlans: repairSocialInsurancePairs(saved.takeHomePlans, repairs),
+    };
+    validateAppState(repaired);
+    return assertStandardSize(JSON.stringify(repaired));
+  }
+
+  inspectLegacyHandoffForRepair(bytes: string | Uint8Array): AppState {
+    return this.#parseImportBytes(bytes, "preserve-saved-pair");
   }
 
   prepareImport(bytes: string | Uint8Array): PreparedImport {
@@ -340,7 +536,10 @@ export class StorageRepository {
     return prepared;
   }
 
-  #parseImportBytes(bytes: string | Uint8Array): AppState {
+  #parseImportBytes(
+    bytes: string | Uint8Array,
+    pairPolicy: TakeHomePairPolicy = "strict",
+  ): AppState {
     const byteLength =
       typeof bytes === "string" ? utf8ByteLength(bytes) : bytes.byteLength;
     if (byteLength > MAX_IMPORT_BYTES)
@@ -349,7 +548,7 @@ export class StorageRepository {
       typeof bytes === "string"
         ? bytes
         : new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    return this.#parseAndValidate(serialized);
+    return this.#parseAndValidate(serialized, pairPolicy);
   }
 
   commitImport(prepared: PreparedImport): AppState {
@@ -365,10 +564,14 @@ export class StorageRepository {
     if (
       !this.allowMonthEndRestore &&
       ((state.monthEnds?.length ?? 0) > 0 ||
-        (this.load()?.monthEnds?.length ?? 0) > 0)
+        (this.#peekSaved()?.monthEnds?.length ?? 0) > 0)
     )
       throw new Error("この環境では月末実績を含む保存を復元できません。");
-    this.save(state);
+    const serialized = this.#assertSavable(state);
+    this.#setAtomically(STORAGE_KEY, serialized);
+    if (this.#observedRepair?.legacyKey) this.#observedRepair = undefined;
+    else if (this.#observedRepair)
+      this.#pendingRepairWrite = { bytes: serialized, after: undefined };
     return cloneState(state);
   }
 
@@ -390,7 +593,10 @@ export class StorageRepository {
     }
   }
 
-  #parseAndValidate(serialized: string): AppState {
+  #parseAndValidate(
+    serialized: string,
+    pairPolicy: TakeHomePairPolicy = "strict",
+  ): AppState {
     let parsed: unknown;
     try {
       parsed = JSON.parse(serialized) as unknown;
@@ -401,6 +607,6 @@ export class StorageRepository {
     assertImportEnvelope(parsed);
     const prepared = this.#migrationHook(parsed);
     assertNoDangerousKeys(prepared);
-    return migrateToCurrentState(prepared);
+    return migrateToCurrentState(prepared, pairPolicy);
   }
 }

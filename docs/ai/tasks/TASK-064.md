@@ -3,7 +3,7 @@ schema: 1
 id: TASK-064
 title: "負の法定控除後手取りを連携しない"
 kind: fix
-status: IN_PROGRESS
+status: MERGED
 mode: strict
 risk: high
 owner: "担当セッション（Gemini 4 Neon / Low）"
@@ -12,7 +12,7 @@ touches_paths: ["src/domain/take-home-calculator.ts","src/domain/take-home-curre
 verification: PASS
 runtime: PASS
 ci: NOT_REQUESTED
-next_action: "独立実装レビュー（Astra/Medium）照合・バッジ段階確認"
+next_action: "統合済み。両機の統合後 Main 確認の残りを照合"
 shared:
 ---
 
@@ -52,3 +52,12 @@ shared:
 - 独立実装レビュー R1（Astra/Medium、候補1 `afdbb793e6a3465abff0ee2d078b5212bc692122`）：不合格（必須指摘1件：`budget-view.ts` の `broken-link` 時に月間手取り欄へ `manualYen` が表示される）。
 - 自力修正（1/1、DEV-03）：`src/modules/budget/budget-view.ts` の本人・相手月間手取り欄を `broken-link` 時は空欄＋`placeholder="未算出"`・`required=false` とし、保存済み `manualYen` を保持したまま未算出と分かる表示に修正。`tests/task-064-negative-take-home.test.ts` に自動連携・明示リンク双方の画面表示回帰（正常→控除超過→正常）を追加。
 - 検証結果（候補2）：`typecheck` / `lint` / `format:check` / `test`（36 files / 727 tests）/ `verify:launcher`（416409 bytes）/ `git diff --check` すべて PASS。
+
+## 記録の照合（2026-12-10）
+
+統合後に状態欄を実態へ合わせた追記。過去の記述はその時点の記録として残す。今回は試験・実機確認を実行していない。
+
+- 統合：[PR #74](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/74)。候補（PR head）`5d4f84a7b0cdd52154d7018cc8ff1abe991246ef`、統合コミット `2662dcd06f90ab15ffe37c9097c871b06067a4b8`。head と統合コミットのツリー：差分あり（取り込み先の別変更によるもので、自動マージの結果と一致）。
+- 独立実装レビュー：R2（Astra／Medium）合格・必須0件（PR #74 本文）。
+- 実機：統合前の未push段階はノートPCと自宅PCで合格（PR #74 本文）。統合後はノートPCで test:portable 合格（担当セッションの返却報告）。
+- 未確認：push済み段階の両機確認、ノートPC以外の統合後 Main 確認、ノートPCの Main バッジ起動。

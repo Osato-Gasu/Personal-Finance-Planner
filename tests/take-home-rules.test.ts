@@ -1,7 +1,10 @@
+import { bonusInsuranceInput } from "../src/domain/take-home-bonus-insurance";
 import { describe, expect, it } from "vitest";
+import { adaptAnnualBonuses } from "../src/domain/payroll";
 import {
   basicDeductionYen2026,
   calculateTakeHome,
+  employmentInsuranceForPaymentsYen,
   nationalIncomeTaxYen2026,
   salaryIncomeYen2026,
   socialInsuranceEligibilityMonths2026,
@@ -20,6 +23,73 @@ const member = {
   birthDate: "1990-01-01",
   residencePrefecture: "JP-13",
 };
+
+describe("annual payroll bonus edits", () => {
+  const bonus = {
+    id: "summer",
+    paymentDate: "2026-06-30",
+    grossYen: 200_000,
+    socialInsuranceEligible: false,
+    employmentInsuranceEligible: true,
+  };
+  const options = {
+    referenceDate: "2026-08-24",
+    createId: () => "new-bonus",
+    allowMultipleReplacement: false,
+  };
+
+  it("removes the existing bonus when the annual amount is set to zero", () => {
+    expect(
+      adaptAnnualBonuses({ ...options, bonuses: [bonus], annualBonusYen: 0 }),
+    ).toEqual([]);
+  });
+
+  it("requires confirmation before removing multiple bonuses", () => {
+    const bonuses = [
+      bonus,
+      { ...bonus, id: "winter", paymentDate: "2026-12-10" },
+    ];
+    expect(() =>
+      adaptAnnualBonuses({ ...options, bonuses, annualBonusYen: 0 }),
+    ).toThrow("requires confirmation");
+    expect(
+      adaptAnnualBonuses({
+        ...options,
+        bonuses,
+        annualBonusYen: 0,
+        allowMultipleReplacement: true,
+      }),
+    ).toEqual([]);
+  });
+
+  it("keeps an empty list empty when the annual amount is zero", () => {
+    expect(
+      adaptAnnualBonuses({ ...options, bonuses: [], annualBonusYen: 0 }),
+    ).toEqual([]);
+  });
+
+  it("preserves a single bonus's details on positive and unchanged edits", () => {
+    const bonuses = [bonus];
+    expect(
+      adaptAnnualBonuses({ ...options, bonuses, annualBonusYen: 300_000 }),
+    ).toEqual([{ ...bonus, grossYen: 300_000 }]);
+    expect(
+      adaptAnnualBonuses({
+        ...options,
+        bonuses,
+        annualBonusYen: bonus.grossYen,
+      }),
+    ).toEqual(bonuses);
+    const existingZero = [{ ...bonus, grossYen: 0 }];
+    expect(
+      adaptAnnualBonuses({
+        ...options,
+        bonuses: existingZero,
+        annualBonusYen: 0,
+      }),
+    ).toEqual(existingZero);
+  });
+});
 
 function manualPlan(salaryYen: number) {
   const plan = createCalculatedTakeHomePlan({
@@ -331,6 +401,8 @@ describe("2026 fixed rule package", () => {
   it("requires actual monthly employment-insurance wages in annual mode", () => {
     const plan = manualPlan(6_000_000);
     plan.socialInsurance.mode = "kyokai-auto";
+    plan.socialInsurance.standardRemunerationMode =
+      "estimate-from-remuneration";
     plan.socialInsurance.employerPrefecture = "JP-13";
     plan.socialInsurance.monthlyRemunerationYen = 300_000;
     expect(calculateTakeHome(plan, member)).toMatchObject({
@@ -342,6 +414,8 @@ describe("2026 fixed rule package", () => {
   it("uses month-specific employment wages, eligible bonuses, and statutory rounding", () => {
     const plan = manualPlan(2_300_000);
     plan.socialInsurance.mode = "kyokai-auto";
+    plan.socialInsurance.standardRemunerationMode =
+      "estimate-from-remuneration";
     plan.socialInsurance.employerPrefecture = "JP-13";
     plan.socialInsurance.monthlyRemunerationYen = 200_000;
     plan.compensation.annualOtherTaxableSalaryYen = 100_000;
@@ -354,17 +428,21 @@ describe("2026 fixed rule package", () => {
         id: "eligible",
         paymentDate: "2026-01-31",
         grossYen: 100_000,
-        socialInsuranceEligible: false,
+        socialInsuranceEligible: true,
         employmentInsuranceEligible: true,
       },
       {
         id: "not-eligible",
         paymentDate: "2026-04-30",
         grossYen: 100_000,
-        socialInsuranceEligible: false,
+        socialInsuranceEligible: true,
         employmentInsuranceEligible: false,
       },
     ];
+    plan.bonusInsuranceConfirmation = {
+      treatment: "ordinary",
+      scope: bonusInsuranceInput(plan, member).scope,
+    };
     expect(calculateTakeHome(plan, member).employmentInsuranceYen).toBe(11_200);
   });
 
@@ -396,6 +474,10 @@ describe("2026 fixed rule package", () => {
         employmentInsuranceEligible: true,
       },
     ];
+    plan.bonusInsuranceConfirmation = {
+      treatment: "ordinary",
+      scope: bonusInsuranceInput(plan, member).scope,
+    };
     const result = calculateTakeHome(plan, member);
     expect(result.status).toBe("complete");
     expect(result.socialInsuranceBasis.bonuses).toEqual([
@@ -415,6 +497,8 @@ describe("2026 fixed rule package", () => {
   it("starts care insurance in the month containing the day before age 40", () => {
     const plan = manualPlan(6_000_000);
     plan.socialInsurance.mode = "kyokai-auto";
+    plan.socialInsurance.standardRemunerationMode =
+      "estimate-from-remuneration";
     plan.socialInsurance.employerPrefecture = "JP-13";
     plan.socialInsurance.monthlyRemunerationYen = 300_000;
     plan.compensation.monthlyTaxableSalaryYen = 500_000;
@@ -439,6 +523,10 @@ describe("2026 fixed rule package", () => {
       },
     ];
     plan.birthDate = "1986-06-02";
+    plan.bonusInsuranceConfirmation = {
+      treatment: "ordinary",
+      scope: bonusInsuranceInput(plan, member).scope,
+    };
     const result = calculateTakeHome(plan, member);
     expect(result.careInsuranceYen).toBe(17_820);
   });
@@ -462,6 +550,8 @@ describe("2026 fixed rule package", () => {
     const plan = manualPlan(6_000_000);
     plan.birthDate = "1956-06-02";
     plan.socialInsurance.mode = "kyokai-auto";
+    plan.socialInsurance.standardRemunerationMode =
+      "estimate-from-remuneration";
     plan.socialInsurance.employerPrefecture = "JP-13";
     plan.socialInsurance.monthlyRemunerationYen = 300_000;
     plan.compensation.monthlyEmploymentInsuranceWagesYen = Array.from(
@@ -484,6 +574,10 @@ describe("2026 fixed rule package", () => {
         employmentInsuranceEligible: false,
       },
     ];
+    plan.bonusInsuranceConfirmation = {
+      treatment: "ordinary",
+      scope: bonusInsuranceInput(plan, member).scope,
+    };
     expect(calculateTakeHome(plan, member)).toMatchObject({
       status: "unsupported",
       pensionYen: null,
@@ -498,6 +592,8 @@ describe("2026 fixed rule package", () => {
     const plan = manualPlan(6_000_000);
     plan.birthDate = "1951-06-02";
     plan.socialInsurance.mode = "kyokai-auto";
+    plan.socialInsurance.standardRemunerationMode =
+      "estimate-from-remuneration";
     plan.socialInsurance.employerPrefecture = "JP-13";
     plan.socialInsurance.monthlyRemunerationYen = 300_000;
     plan.compensation.monthlyEmploymentInsuranceWagesYen = Array.from(
@@ -520,6 +616,10 @@ describe("2026 fixed rule package", () => {
         employmentInsuranceEligible: false,
       },
     ];
+    plan.bonusInsuranceConfirmation = {
+      treatment: "ordinary",
+      scope: bonusInsuranceInput(plan, member).scope,
+    };
     expect(calculateTakeHome(plan, member)).toMatchObject({
       status: "unsupported",
       annualTakeHomeYen: null,
@@ -543,6 +643,8 @@ describe("2026 fixed rule package", () => {
     const age70 = manualPlan(6_000_000);
     age70.birthDate = "1955-12-31";
     age70.socialInsurance.mode = "kyokai-auto";
+    age70.socialInsurance.standardRemunerationMode =
+      "estimate-from-remuneration";
     age70.socialInsurance.employerPrefecture = "JP-13";
     age70.socialInsurance.monthlyRemunerationYen = 300_000;
     age70.compensation.monthlyEmploymentInsuranceWagesYen = Array.from(
@@ -577,6 +679,8 @@ describe("2026 fixed rule package", () => {
   it("does not complete the age-65 transition year without later care premiums", () => {
     const plan = manualPlan(6_000_000);
     plan.socialInsurance.mode = "kyokai-auto";
+    plan.socialInsurance.standardRemunerationMode =
+      "estimate-from-remuneration";
     plan.socialInsurance.employerPrefecture = "JP-13";
     plan.socialInsurance.monthlyRemunerationYen = 300_000;
     plan.compensation.monthlyEmploymentInsuranceWagesYen = Array.from(
@@ -600,6 +704,10 @@ describe("2026 fixed rule package", () => {
       },
     ];
     plan.birthDate = "1961-06-02";
+    plan.bonusInsuranceConfirmation = {
+      treatment: "ordinary",
+      scope: bonusInsuranceInput(plan, member).scope,
+    };
     expect(calculateTakeHome(plan, member)).toMatchObject({
       status: "unsupported",
       annualTakeHomeYen: null,
@@ -632,6 +740,8 @@ describe("2026 fixed rule package", () => {
     const plan = manualPlan(6_000_000);
     plan.birthDate = birthDate;
     plan.socialInsurance.mode = "kyokai-auto";
+    plan.socialInsurance.standardRemunerationMode =
+      "estimate-from-remuneration";
     plan.socialInsurance.employerPrefecture = "JP-13";
     plan.socialInsurance.monthlyRemunerationYen = 300_000;
     plan.compensation.monthlyEmploymentInsuranceWagesYen = Array.from(
@@ -663,6 +773,8 @@ describe("2026 fixed rule package", () => {
     const plan = manualPlan(6_000_000);
     plan.birthDate = "1962-01-02";
     plan.socialInsurance.mode = "kyokai-auto";
+    plan.socialInsurance.standardRemunerationMode =
+      "estimate-from-remuneration";
     plan.socialInsurance.employerPrefecture = "JP-13";
     plan.socialInsurance.monthlyRemunerationYen = 300_000;
     plan.compensation.monthlyEmploymentInsuranceWagesYen = Array.from(
@@ -739,6 +851,7 @@ describe("2026 fixed rule package", () => {
   it("keeps unsupported social insurance distinct with a concrete condition", () => {
     const plan = manualPlan(6_000_000);
     plan.socialInsurance.mode = "unsupported-uncomputed";
+    plan.socialInsurance.standardRemunerationMode = "unsupported-uncomputed";
     const result = calculateTakeHome(plan, member);
     expect(result.status).toBe("unsupported");
     expect(result.unsupportedConditions).toEqual([
@@ -763,5 +876,81 @@ describe("2026 fixed rule package", () => {
       annualTakeHomeYen: 3_852_000,
       averageMonthlyTakeHomeYen: 321_000,
     });
+  });
+});
+
+describe("TASK-077 雇用保険料は支給ごとに丸める", () => {
+  const bonus = (
+    id: string,
+    paymentDate: string,
+    grossYen: number,
+    employmentInsuranceEligible: boolean,
+  ) => ({
+    id,
+    paymentDate,
+    grossYen,
+    socialInsuranceEligible: true,
+    employmentInsuranceEligible,
+    paymentDetails: "entered" as const,
+  });
+  const calculate = (bonuses: ReturnType<typeof bonus>[]) => {
+    const plan = manualPlan(2_400_000);
+    plan.socialInsurance.mode = "kyokai-auto";
+    plan.socialInsurance.standardRemunerationMode =
+      "estimate-from-remuneration";
+    plan.socialInsurance.employerPrefecture = "JP-13";
+    plan.socialInsurance.monthlyRemunerationYen = 200_000;
+    plan.compensation.monthlyEmploymentInsuranceWagesYen = Array.from(
+      { length: 12 },
+      () => 200_100,
+    );
+    plan.compensation.bonuses = bonuses;
+    plan.bonusInsuranceConfirmation = {
+      treatment: "ordinary",
+      scope: bonusInsuranceInput(plan, member).scope,
+    };
+    return calculateTakeHome(plan, member);
+  };
+  const employmentFor = (bonuses: ReturnType<typeof bonus>[]) => {
+    const result = calculate(bonuses);
+    expect(result.status).toBe("complete");
+    return result.employmentInsuranceYen ?? Number.NaN;
+  };
+
+  it("rounds the salary and an eligible bonus of the same month separately", () => {
+    // April: 200,100 -> 1,000 and 100,100 -> 500 (combined rounding gave 1,501).
+    expect(
+      employmentFor([bonus("april", "2026-04-30", 100_100, true)]) -
+        employmentFor([]),
+    ).toBe(500);
+  });
+
+  it("does not add a bonus outside employment insurance", () => {
+    expect(
+      employmentFor([
+        bonus("eligible", "2026-04-30", 100_100, true),
+        bonus("ineligible", "2026-05-29", 500_000, false),
+      ]) - employmentFor([]),
+    ).toBe(500);
+  });
+
+  it("rounds several payments of one month one by one", () => {
+    // Combined rounding would give 2,502.
+    expect(
+      employmentInsuranceForPaymentsYen(
+        [200_100, 100_100, 100_100, 100_100],
+        5,
+        1_000,
+      ),
+    ).toBe(2_500);
+  });
+
+  it("keeps refusing automatic calculation for two bonuses in one month", () => {
+    expect(
+      calculate([
+        bonus("first", "2026-04-10", 100_100, true),
+        bonus("second", "2026-04-20", 100_100, true),
+      ]),
+    ).toMatchObject({ status: "incomplete", employmentInsuranceYen: null });
   });
 });

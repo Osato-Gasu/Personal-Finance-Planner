@@ -23,6 +23,7 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { chromium } from "playwright-core";
 import { numericFields } from "../src/app/numeric-definitions.ts";
+import { includeProcessDescendants } from "./portable-edge-process-tree.mjs";
 import {
   assertPortableHitArea,
   proveBrowserHitAreaNegative,
@@ -335,7 +336,8 @@ async function r8EdgeProcesses() {
       "-Command",
       "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); " +
         "Get-CimInstance Win32_Process -ErrorAction Stop | " +
-        "Select-Object ProcessId,ParentProcessId,CreationDate," +
+        "Select-Object ProcessId,ParentProcessId," +
+        "@{Name='CreationDate';Expression={if ($null -ne $_.CreationDate) { $_.CreationDate.ToUniversalTime().Ticks.ToString([Globalization.CultureInfo]::InvariantCulture) }}}," +
         "@{Name='Edge';Expression={$_.Name -match '^(msedge.*|crashpad_handler)\\.exe$'}}," +
         "@{Name='CommandLine';Expression={if ($_.Name -match '^(msedge.*|crashpad_handler)\\.exe$') {$_.CommandLine}}} | " +
         "ConvertTo-Json -Compress",
@@ -346,6 +348,49 @@ async function r8EdgeProcesses() {
   return Array.isArray(rows) ? rows : [rows];
 }
 
+// A process that exits while Windows is being queried can be listed without its
+// command line. Take a new snapshot so that it drops out. A snapshot is only
+// accepted when every Edge row is complete.
+async function r8CompleteEdgeProcesses(evidence) {
+  const attempts = 5;
+  for (let attempt = 1; ; attempt++) {
+    const all = await r8EdgeProcesses();
+    const incomplete = all.filter(
+      (p) => p.Edge && (!p.CreationDate || typeof p.CommandLine !== "string"),
+    ).length;
+    if (incomplete === 0) return all;
+    // Without command lines we cannot rule out a detached profile process.
+    if (attempt === attempts)
+      throw new Error(
+        "Edge process inventory incomplete: " +
+          incomplete +
+          " process(es) still incomplete after " +
+          attempts +
+          " attempts",
+      );
+    evidence.inventoryRetries++;
+    await delay(200);
+  }
+}
+
+// Only the first line: no PID, command line or profile path in the evidence.
+function r8Reason(error) {
+  return String(error?.message ?? error)
+    .split(/\r?\n/u)[0]
+    .slice(0, 200);
+}
+
+// Signal 0 only asks whether the process exists. Any other answer than
+// "no such process" counts as still running.
+function r8ProcessExists(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code !== "ESRCH";
+  }
+}
+
 async function closeR8Edge(child, done, browser, directory, report) {
   const evidence = {
     cdp: "not-sent",
@@ -354,18 +399,18 @@ async function closeR8Edge(child, done, browser, directory, report) {
     exitCode: null,
     signal: null,
     processes: { before: null, observed: null, remaining: null },
+    inventoryRetries: 0,
+    exitedBeforeInventory: 0,
+    preflightFailure: null,
+    remainingFailure: null,
     normal: false,
   };
   const profile = path.resolve(directory).toLowerCase();
   const seen = new Map();
   const scan = async (rootPid, cdpPids = []) => {
-    const all = await r8EdgeProcesses();
+    const all = await r8CompleteEdgeProcesses(evidence);
     const owned = new Set();
     for (const p of all) {
-      if (p.Edge && (!p.CreationDate || typeof p.CommandLine !== "string")) {
-        // Without command lines we cannot rule out a detached profile process.
-        throw new Error("Edge process inventory incomplete");
-      }
       const command = typeof p.CommandLine === "string" ? p.CommandLine : "";
       const args = command.matchAll(
         /(?:"--(user-data-dir|database)=([^"]+)"|--(user-data-dir|database)="([^"]+)"|--(user-data-dir|database)=([^\s"]+))/giu,
@@ -383,21 +428,13 @@ async function closeR8Edge(child, done, browser, directory, report) {
       if (
         p.ProcessId === rootPid ||
         cdpPids.includes(p.ProcessId) ||
-        seen.get(p.ProcessId) === p.CreationDate
+        (seen.has(p.ProcessId) && seen.get(p.ProcessId) === p.CreationDate)
       )
         owned.add(p.ProcessId);
     }
-    // Traverse descendants before the browser exits. After exit the stored
-    // creation time prevents a recycled PID counting as a live profile process.
-    for (let size = -1; size !== owned.size;) {
-      size = owned.size;
-      for (const p of all)
-        if (owned.has(p.ParentProcessId)) owned.add(p.ProcessId);
-    }
+    includeProcessDescendants(all, owned);
     for (const p of all) {
       if (!owned.has(p.ProcessId)) continue;
-      if (!p.CreationDate)
-        throw new Error("Profile process identity incomplete");
       seen.set(p.ProcessId, p.CreationDate);
     }
     evidence.processes.observed = seen.size;
@@ -425,17 +462,25 @@ async function closeR8Edge(child, done, browser, directory, report) {
         const pids = processInfo.map(({ id }) => id);
         const before = await scan(child.pid, pids);
         evidence.processes.before = before.size;
-        preflight =
-          before.has(child.pid) &&
-          pids.length > 0 &&
-          processInfo.some(
+        // A child can exit between the CDP answer and the Windows query.
+        const missing = pids.filter((pid) => !before.has(pid));
+        const running = missing.filter(r8ProcessExists);
+        evidence.exitedBeforeInventory = missing.length - running.length;
+        const failed = [
+          !before.has(child.pid) && "browser process not in inventory",
+          pids.length === 0 && "CDP reported no process",
+          !processInfo.some(
             ({ type, id }) => type === "browser" && id === child.pid,
-          ) &&
-          pids.every((pid) => before.has(pid));
-      } catch {
+          ) && "CDP browser process does not match the launched process",
+          running.length > 0 && "running CDP process missing from inventory",
+        ].filter(Boolean);
+        preflight = failed.length === 0;
+        if (!preflight) evidence.preflightFailure = failed.join("; ");
+      } catch (error) {
         evidence.processes.before = null;
+        evidence.preflightFailure = r8Reason(error);
       }
-    }
+    } else evidence.preflightFailure = "browser was not connected";
     if (session) {
       evidence.cdp = "attempted";
       try {
@@ -465,8 +510,9 @@ async function closeR8Edge(child, done, browser, directory, report) {
         if (evidence.processes.remaining === 0) break;
         await delay(150);
       } while (globalThis.performance.now() < deadline);
-    } catch {
+    } catch (error) {
       evidence.processes.remaining = null;
+      evidence.remainingFailure = r8Reason(error);
     }
     evidence.normal =
       preflight &&
@@ -476,6 +522,13 @@ async function closeR8Edge(child, done, browser, directory, report) {
       evidence.signal === null &&
       evidence.processes.remaining === 0;
   } finally {
+    // The main portable run does not save the evidence, so print it here.
+    if (
+      !evidence.normal ||
+      evidence.inventoryRetries > 0 ||
+      evidence.exitedBeforeInventory > 0
+    )
+      console.log("R8 Edge exit " + JSON.stringify(evidence));
     report(evidence);
   }
 }
@@ -1804,6 +1857,333 @@ async function testTransactionalFile(directory, channel, observe, legacyBytes) {
   );
 }
 
+async function readTask073DefaultFixture(browser, web) {
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    await page.goto(web + "#/settings");
+    await page
+      .getByLabel("本人の表示名", { exact: true })
+      .fill("TASK-073 synthetic fixture");
+    await page.getByRole("button", { name: "表示名を保存" }).first().click();
+    await page.getByText("人物設定を保存しました。", { exact: true }).waitFor();
+    return await page.evaluate(() => {
+      const raw = globalThis.localStorage.getItem(
+        "personal-finance-planner:monthly:v1",
+      );
+      if (!raw) throw new Error("TASK-073 synthetic fixture was not saved");
+      return JSON.parse(JSON.parse(raw).state);
+    });
+  } finally {
+    await context.close();
+  }
+}
+
+async function testSocialInsurancePairRepair(browser, url, observe) {
+  const html = await readFile(builtHtml);
+  assertPinnedBytes(html, "TASK-073 HTTP response");
+  const server = createServer((_request, response) => {
+    response.setHeader("Content-Type", "text/html; charset=utf-8");
+    response.end(html);
+  });
+  server.listen({ host: "127.0.0.1", port: 0 });
+  await once(server, "listening");
+  const web = "http://127.0.0.1:" + server.address().port + "/";
+  // Do not inherit the intentionally overflowing budget fixture from the
+  // preceding regression. Use a fresh context with only synthetic defaults.
+  try {
+    const state = await readTask073DefaultFixture(browser, web);
+    const owner = state.members.find((member) => member.role === "self");
+    const plan = {
+      id: "task073-synthetic",
+      memberId: owner.id,
+      targetYear: 2026,
+      mode: "calculated",
+      inputMode: "annual",
+      active: true,
+      birthDate: "1990-01-01",
+      residencePrefecture: "JP-13",
+      compensation: {
+        annualTaxableSalaryYen: 6_000_000,
+        annualNonTaxableCommutingYen: 0,
+        monthlyTaxableSalaryYen: 0,
+        monthlyNonTaxableCommutingYen: 0,
+        annualOtherTaxableSalaryYen: 0,
+        bonuses: [],
+        monthlyEmploymentInsuranceWagesYen: null,
+        employmentInsuranceWageOverrideYen: null,
+      },
+      employment: {
+        employmentType: "employee",
+        oneEmployerFullYearConfirmed: true,
+        salaryIncomeOnlyConfirmed: true,
+        employmentInsuranceCategory: "general",
+        note: "",
+      },
+      socialInsurance: {
+        mode: "manual",
+        standardRemunerationMode: "estimate-from-remuneration",
+        employerPrefecture: null,
+        standardMonthlyRemunerationYen: null,
+        monthlyRemunerationYen: null,
+        healthBonusPriorFiscalYearCumulativeYen: 0,
+        manual: {
+          annualHealthInsuranceYen: 90_000,
+          annualCareInsuranceYen: 0,
+          annualAdditionalInsuranceYen: 0,
+          annualPensionYen: 0,
+          annualEmploymentInsuranceYen: 0,
+          annualOtherStatutoryDeductionYen: 0,
+        },
+      },
+      residentTax: {
+        mode: "manual-annual",
+        assessmentYear: 2026,
+        annualResidentTaxYen: 100_000,
+        zeroYenConfirmed: false,
+        municipalityNote: "",
+      },
+      deductions: {
+        annualIdecoContributionYen: 0,
+        idecoContributionMode: "manual",
+        linkedIdecoPlanId: null,
+        annualOtherIncomeDeductionsYen: 0,
+        otherIncomeDeductionsNote: "",
+      },
+    };
+    const other = {
+      id: "task073-unrelated",
+      memberId: owner.id,
+      targetYear: 2025,
+      mode: "legacy-manual",
+      manualAverageMonthlyTakeHomeYen: 234567,
+      active: true,
+    };
+    Object.assign(state, {
+      schemaVersion: 10,
+      monthEnds: [],
+      activeRoute: "take-home",
+      payrollPlans: [],
+      takeHomePlans: [plan, other],
+      links: [],
+      takeHomeCompensationBindings: [],
+    });
+    const current = JSON.stringify({
+      ...state,
+      takeHomePlans: [{ ...plan, futureField: "exact-token" }, other],
+    }).replace('"exact-token"', "9007199254740993");
+    const old = JSON.stringify({ ...state, schemaVersion: 9 });
+    const legacyKey = "personal-finance-planner:state:v9";
+    const httpKey = "personal-finance-planner:monthly:v1";
+    const names = Array.from(
+      { length: 10 },
+      (_, index) => "personal-finance-planner:state:v" + String(10 - index),
+    );
+    for (const [file, legacy] of [
+      [false, false],
+      [false, true],
+      [true, false],
+      [true, true],
+    ]) {
+      const caseName =
+        (file ? "file" : "HTTP") + " / " + (legacy ? "legacy" : "current");
+      console.log("TASK-073 pair repair start: " + caseName);
+      const context = await browser.newContext({ acceptDownloads: true });
+      try {
+        const page = await context.newPage();
+        const location = file ? url : web;
+        if (file) await observe(page, url);
+        else await page.addInitScript(installStateReader);
+        await page.clock.setFixedTime(new Date("2026-08-13T03:00:00.000Z"));
+        const key = file ? currentStateKey(location) : httpKey;
+        const route = location + "#/take-home";
+        if (file && legacy) {
+          await page.goto(new globalThis.URL("fixture.html", url).href);
+          await page.evaluate(
+            ({ legacyKey, old }) =>
+              globalThis.localStorage.setItem(legacyKey, old),
+            { legacyKey, old },
+          );
+          await page.goto(route);
+          await authorizePortable(page, "migrate");
+        } else if (file) {
+          await page.goto(route);
+          await authorizePortable(page, "create");
+          await evaluateAfterWrites(
+            page,
+            ({ key, current }) => globalThis.seedPortableState(key, current),
+            { key, current },
+          );
+          await page.reload();
+        } else {
+          await page.addInitScript(
+            ({ httpKey, names, legacy, legacyKey, old, current }) => {
+              if (globalThis.sessionStorage.getItem("task073-seeded")) return;
+              globalThis.sessionStorage.setItem("task073-seeded", "yes");
+              if (legacy) globalThis.localStorage.setItem(legacyKey, old);
+              else
+                globalThis.localStorage.setItem(
+                  httpKey,
+                  JSON.stringify({
+                    generation: 1,
+                    state: current,
+                    legacy: names.map(() => null),
+                  }),
+                );
+            },
+            { httpKey, names, legacy, legacyKey, old, current },
+          );
+          await page.goto(route);
+        }
+        const raw = () => readRaw(page, key);
+        const assertOldUnchanged = async () =>
+          assert.equal(
+            await page.evaluate(
+              (key) => globalThis.localStorage.getItem(key),
+              legacyKey,
+            ),
+            old,
+          );
+        const pair = page.getByLabel(/修復する組合せ/);
+        await pair.waitFor();
+        assert.equal(await pair.inputValue(), "");
+        if (legacy) {
+          assert.equal(await raw(), null);
+          await assertOldUnchanged();
+        }
+        if (!(file && legacy)) {
+          const before = await raw();
+          await page
+            .getByRole("heading", { name: "概算結果: incomplete", exact: true })
+            .waitFor();
+          await assertContains(
+            page.getByTestId("take-home-result-average-monthly"),
+            "未計算",
+          );
+          await page.getByRole("link", { name: "設定", exact: true }).click();
+          await page
+            .getByRole("heading", { name: "設定", exact: true })
+            .waitFor();
+          for (const invalid of [current, old]) {
+            await page.locator('input[name="backup-import"]').setInputFiles({
+              name: "synthetic-task073.json",
+              mimeType: "application/json",
+              buffer: Buffer.from(invalid),
+            });
+            await page
+              .getByRole("alert")
+              .filter({ hasText: "組合せが不整合" })
+              .waitFor();
+            assert.equal(
+              await page.getByRole("button", { name: "確認して復元" }).count(),
+              0,
+            );
+          }
+          await page
+            .getByRole("button", { name: "JSONバックアップを保存" })
+            .click();
+          await page
+            .getByRole("alert")
+            .filter({ hasText: "組合せが不整合" })
+            .waitFor();
+          assert.equal(await raw(), before);
+          if (!legacy) {
+            await page
+              .getByLabel("本人の表示名", { exact: true })
+              .fill("TASK-073 synthetic rename");
+            await page
+              .getByRole("button", { name: "表示名を保存" })
+              .first()
+              .click();
+            await page
+              .getByText("人物設定を保存しました。", { exact: true })
+              .waitFor();
+            const carried = JSON.parse(await raw()).state;
+            assert.match(carried, /"futureField":9007199254740993/u);
+            const [unrepaired, retained] = JSON.parse(carried).takeHomePlans;
+            const { futureField, ...unchanged } = unrepaired;
+            assert.equal(typeof futureField, "number");
+            assert.deepEqual([unchanged, retained], [plan, other]);
+          }
+          await page
+            .getByRole("link", { name: "手取り計算", exact: true })
+            .click();
+        }
+        await pair.selectOption({ label: "年額を手入力" });
+        await page
+          .getByRole("button", {
+            name:
+              file && legacy
+                ? "この場所に引き継ぐ"
+                : "選択した組合せを保存して修復",
+            exact: true,
+          })
+          .click();
+        try {
+          await pair.waitFor({ state: "detached" });
+        } catch (error) {
+          console.log(
+            "TASK-073 pair repair alerts",
+            caseName,
+            await page.getByRole("alert").allTextContents(),
+          );
+          throw error;
+        }
+        await page.reload();
+        await page
+          .getByRole("heading", { name: "概算結果", exact: true })
+          .waitFor();
+        assert.equal(await pair.count(), 0);
+        const repaired = JSON.parse(JSON.parse(await raw()).state);
+        assert.deepEqual(repaired.takeHomePlans, [
+          {
+            ...plan,
+            socialInsurance: {
+              ...plan.socialInsurance,
+              standardRemunerationMode: "manual-total",
+            },
+          },
+          other,
+        ]);
+        if (legacy) await assertOldUnchanged();
+        await page.getByRole("link", { name: "設定", exact: true }).click();
+        const downloadPromise = page.waitForEvent("download");
+        await page
+          .getByRole("button", { name: "JSONバックアップを保存" })
+          .click();
+        const backup = await downloadPromise;
+        const bytes = await readFile(await backup.path());
+        assert.deepEqual(
+          JSON.parse(bytes).takeHomePlans,
+          repaired.takeHomePlans,
+        );
+        await page.locator('input[name="backup-import"]').setInputFiles({
+          name: "repaired-task073.json",
+          mimeType: "application/json",
+          buffer: bytes,
+        });
+        await page
+          .getByRole("button", { name: "確認して復元", exact: true })
+          .click();
+        await page
+          .getByText("バックアップを復元しました。", { exact: true })
+          .waitFor();
+        assert.deepEqual(
+          JSON.parse(JSON.parse(await raw()).state).takeHomePlans,
+          repaired.takeHomePlans,
+        );
+        console.log("TASK-073 pair repair PASS: " + caseName);
+      } finally {
+        await context.close();
+      }
+    }
+  } finally {
+    await new Promise((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
+}
+
 async function testWebAndPortableBoundary(browser, url, observe) {
   const buffer = await readFile(builtHtml);
   assertPinnedBytes(buffer, "web/portable boundary response");
@@ -2036,6 +2416,132 @@ async function testRepaymentNumeric(page, seen) {
   );
 }
 
+async function testRepaymentRegularOverrides(page, readLedger) {
+  const before = await readLedger();
+  await page.getByRole("link", { name: "返済計画", exact: true }).click();
+  const repayment = page.locator(".repayment-view");
+  await repayment
+    .getByRole("heading", { name: "月別の積立・返済シミュレーション" })
+    .waitFor();
+
+  const fill = async (group, values) => {
+    for (const [name, value] of Object.entries(values))
+      await group.locator(`input[name="${name}"]`).fill(String(value));
+  };
+  await fill(repayment.getByRole("group", { name: "両案の開始条件" }), {
+    cutoff: "2026-02-28",
+    cash: 300000,
+  });
+  await fill(repayment.getByRole("group", { name: /通常月の既定値/u }), {
+    income: 0,
+    living: 0,
+    nisa: 0,
+    ideco: 0,
+    regularBudget: 60000,
+    extraBudget: 0,
+  });
+  const lenders = repayment.getByRole("group", { name: "借入先", exact: true });
+  await lenders.getByRole("button", { name: "借入先を追加" }).click();
+  for (const [index, monthly] of [40000, 20000].entries()) {
+    await fill(lenders.getByRole("group", { name: String(index + 1) }), {
+      name: `合成借入先${index + 1}`,
+      principal: 300000,
+      rate: 0,
+      confirmed: 0,
+      accrued: 0,
+      monthly,
+      first: "2026-03-01",
+      day: 31,
+    });
+  }
+
+  const overrides = repayment.getByRole("group", {
+    name: "通常返済の月額上書き",
+    exact: true,
+  });
+  const add = overrides.getByRole("button", {
+    name: "通常返済の月額上書きを追加",
+  });
+  const run = repayment.getByRole("button", { name: "月別に試算する" });
+  const results = repayment.locator(".repayment-results");
+  const error = repayment.locator(":scope > [role=status]");
+  const runWith = async (rows) => {
+    const remove = overrides.getByRole("button", { name: "末尾の行を削除" });
+    while ((await remove.count()) > rows.length) await remove.last().click();
+    while ((await remove.count()) < rows.length) await add.click();
+    for (const [index, row] of rows.entries())
+      await fill(overrides.getByRole("group", { name: String(index + 1) }), {
+        loan: 1,
+        month: "2026-03",
+        ...row,
+      });
+    await run.click();
+  };
+  const regularPaid = async (month, lender) => {
+    assert.equal(await results.count(), 1, await error.innerText());
+    await repayment.getByLabel("表示する年月").selectOption(month);
+    await repayment.getByLabel("表示する借入先").selectOption(lender);
+    return results
+      .getByText("通常返済の実充当", { exact: true })
+      .locator("xpath=following-sibling::dd")
+      .innerText();
+  };
+
+  let passed = 0;
+  for (const [first, second, expected] of [
+    ["", "", "40,000円"],
+    ["", "12000", "12,000円"],
+    ["12000", "", "12,000円"],
+    ["", "0", "0円"],
+    ["0", "", "0円"],
+  ]) {
+    await runWith([{ amount: first }, { amount: second }]);
+    assert.equal(await regularPaid("2026-03", "0"), expected);
+    assert.equal(await regularPaid("2026-04", "0"), "40,000円");
+    console.log(
+      `PASS TASK-085 ${JSON.stringify([first, second])}: ${expected}, 翌月40,000円`,
+    );
+    passed++;
+  }
+  for (const [first, second] of [
+    ["12000", "0"],
+    ["0", "12000"],
+    ["12000", "12000"],
+  ]) {
+    await runWith([{ amount: first }, { amount: second }]);
+    assert.equal(await results.count(), 0);
+    await assertContains(error, "同じ借入先・年月の上書きが重複しています。");
+    console.log(`PASS TASK-085 ${JSON.stringify([first, second])}: 重複エラー`);
+    passed++;
+  }
+  await runWith([
+    { amount: "12000" },
+    { loan: 2, amount: "8000" },
+    { month: "2026-04", amount: "17000" },
+  ]);
+  assert.equal(await regularPaid("2026-03", "0"), "12,000円");
+  assert.equal(await regularPaid("2026-03", "1"), "8,000円");
+  assert.equal(await regularPaid("2026-04", "0"), "17,000円");
+  assert.equal(await regularPaid("2026-04", "1"), "20,000円");
+  console.log("PASS TASK-085 別の借入先と年月の上書きを受理");
+  passed++;
+
+  await runWith([{ loan: 3, amount: "" }]);
+  assert.equal(await results.count(), 0);
+  await assertContains(error, "入力済みの借入先番号を指定してください。");
+  console.log("PASS TASK-085 空欄行でも借入先番号の参照を検証");
+  passed++;
+
+  await repayment.getByRole("button", { name: "総合サマリーへ戻る" }).click();
+  assert.equal(
+    await readLedger(),
+    before,
+    "repayment trial changed the ledger",
+  );
+  console.log("PASS TASK-085 試算前後で台帳が同一");
+  return passed + 1;
+}
+
 async function testMonthEndNumericLedger(browser, url, observe) {
   const context = await browser.newContext({ offline: true });
   try {
@@ -2155,6 +2661,731 @@ async function testMonthEndNumericLedger(browser, url, observe) {
     assert.equal(state.monthEnds[0].revisions.length, 2);
     console.log(
       "TASK-055 month-end numeric on TASK-057 ledger: no step writes, explicit draft and history, stale tab and month rejected",
+    );
+
+    await month(a).fill("2024-02");
+    await setAmount(a, "1020");
+    await a.getByRole("button", { name: "下書きを保存", exact: true }).click();
+    await a.getByText("保存済み下書きあり", { exact: true }).waitFor();
+    const readLedger = () =>
+      evaluateAfterWrites(a, () => globalThis.portableRootRead());
+    const savedLedger = await readLedger();
+    const saved = (await records(a)).monthEnds[0];
+    assert.equal(saved.draft.cash.yen, 1020);
+    const cashGroup = a.getByRole("group", { name: "現預金", exact: true });
+    const source = cashGroup.getByLabel("出所", { exact: true });
+    const confirmed = cashGroup.getByLabel("確認済み", { exact: true });
+    const reason = a.getByLabel("訂正理由", { exact: true });
+    const history = a.getByLabel("確定版の履歴", { exact: true });
+    const cashDetails = (shown, origin) =>
+      a.getByText(`現預金：${shown} 円／${origin}／確認済み`, {
+        exact: true,
+      });
+    await a.evaluate(() => {
+      const prototype = globalThis.IDBObjectStore.prototype;
+      globalThis.monthEndLedgerWrites = [];
+      for (const method of ["put", "add", "delete", "clear"]) {
+        const native = prototype[method];
+        prototype[method] = function (...args) {
+          const request = Reflect.apply(native, this, args);
+          if (this.name !== "ledger") return request;
+          globalThis.monthEndLedgerWrites.push(method);
+          const onWrite = globalThis.beforeMonthEndCommit;
+          globalThis.beforeMonthEndCommit = undefined;
+          onWrite?.(this.transaction);
+          return request;
+        };
+      }
+    });
+    const writes = () => a.evaluate(() => globalThis.monthEndLedgerWrites);
+    assert.equal(await history.inputValue(), saved.revisions[1].id);
+    await setAmount(a, "1030");
+    await source.fill("合成の入力中明細");
+    await confirmed.check();
+    await a.getByRole("button", { name: "借入を追加", exact: true }).click();
+    const loan = a.locator(".month-end-loan");
+    const loanName = loan.getByLabel("借入先名", { exact: true });
+    const principal = loan.getByRole("group", { name: "元本", exact: true });
+    const loanAmount = principal.getByLabel("金額（円）", { exact: true });
+    const loanSource = principal.getByLabel("出所", { exact: true });
+    const loanConfirmed = principal.getByLabel("確認済み", { exact: true });
+    await loanName.fill("合成の入力中借入");
+    await loanAmount.fill("400");
+    await loanSource.fill("合成の借入明細");
+    await loanConfirmed.check();
+    await reason.fill("合成の入力中訂正理由");
+
+    for (const [revision, shown] of [
+      ["Rev1（旧版）", "1,000"],
+      ["Rev2（有効）", "1,010"],
+    ]) {
+      await history.selectOption({ label: revision });
+      await cashDetails(shown, "合成月末記録").waitFor();
+      assert.equal(await amount(a).inputValue(), "1030");
+      assert.equal(await source.inputValue(), "合成の入力中明細");
+      assert.equal(await confirmed.isChecked(), true);
+      assert.equal(await loanName.inputValue(), "合成の入力中借入");
+      assert.equal(await loanAmount.inputValue(), "400");
+      assert.equal(await loanSource.inputValue(), "合成の借入明細");
+      assert.equal(await loanConfirmed.isChecked(), true);
+      assert.equal(await reason.inputValue(), "合成の入力中訂正理由");
+      assert.deepEqual(
+        await readLedger(),
+        savedLedger,
+        "history wrote to the ledger",
+      );
+    }
+    await history.selectOption({ label: "Rev1（旧版）" });
+    assert.deepEqual(await writes(), [], "history requested a ledger write");
+    await a.getByRole("button", { name: "下書きを保存", exact: true }).click();
+    const afterDraft = (await records(a)).monthEnds[0];
+    assert.equal((await readLedger()).revision, savedLedger.revision + 1);
+    assert.equal(await history.inputValue(), saved.revisions[0].id);
+    await cashDetails("1,000", "合成月末記録").waitFor();
+    assert.deepEqual(await writes(), ["put"]);
+    assert.deepEqual(afterDraft.revisions, saved.revisions);
+    assert.deepEqual(afterDraft.draft.cash, {
+      yen: 1030,
+      source: "合成の入力中明細",
+      confirmed: true,
+    });
+    assert.equal(afterDraft.draft.debts[0].name, "合成の入力中借入");
+    assert.deepEqual(afterDraft.draft.debts[0].principal, {
+      yen: 400,
+      source: "合成の借入明細",
+      confirmed: true,
+    });
+
+    await reason.fill("合成の旧版閲覧中の訂正");
+    const finalize = a.getByRole("button", {
+      name: "訂正版を確定",
+      exact: true,
+    });
+    const beforeFailure = await readLedger();
+    await a.evaluate(() => {
+      globalThis.beforeMonthEndCommit = (transaction) => transaction.abort();
+    });
+    await finalize.click();
+    await a.locator("#month-end-save-status").getByText(/.+/u).waitFor();
+    assert.deepEqual(await readLedger(), beforeFailure);
+    assert.equal(await history.inputValue(), saved.revisions[0].id);
+    await cashDetails("1,000", "合成月末記録").waitFor();
+    assert.equal(await reason.inputValue(), "合成の旧版閲覧中の訂正");
+    assert.deepEqual(await writes(), ["put", "put"]);
+
+    await finalize.click();
+    await a.getByText("有効版 Rev3", { exact: true }).waitFor();
+    const finalized = (await records(a)).monthEnds[0];
+    const [rev1, rev2, rev3] = finalized.revisions;
+    assert.deepEqual([rev1, rev2], saved.revisions);
+    assert.equal(rev3.parentId, rev2.id);
+    assert.equal(rev3.reason, "合成の旧版閲覧中の訂正");
+    assert.deepEqual(rev3.values, afterDraft.draft);
+    assert.equal((await readLedger()).revision, savedLedger.revision + 2);
+    assert.equal(await history.inputValue(), rev3.id);
+    await cashDetails("1,030", "合成の入力中明細").waitFor();
+    assert.deepEqual(await writes(), ["put", "put", "put"]);
+
+    await history.selectOption({ label: "Rev1（旧版）" });
+    await reason.fill("合成の確定処理中の月切替");
+    await a.evaluate(() => {
+      globalThis.beforeMonthEndCommit = () => {
+        const input = globalThis.document.querySelector(
+          '.month-end-editor input[type="month"]',
+        );
+        input.value = "2024-03";
+        input.dispatchEvent(new globalThis.Event("change", { bubbles: true }));
+      };
+    });
+    await finalize.click();
+    const switched = (await records(a)).monthEnds[0].revisions.at(-1);
+    assert.equal(switched.number, 4);
+    assert.equal(switched.parentId, rev3.id);
+    assert.equal(await month(a).inputValue(), "2024-03");
+    await a.getByText("有効版なし", { exact: true }).waitFor();
+    await month(a).fill("2024-02");
+    assert.equal(await history.inputValue(), switched.id);
+    assert.deepEqual(await writes(), ["put", "put", "put", "put"]);
+    console.log(
+      "TASK-082 month-end history: Rev2 → Rev1 → Rev2 preserved draft fields; ledger writes=0 until explicit save",
+    );
+    console.log(
+      "TASK-083 month-end correction: 4 cases passed (draft retains Rev1, abort retains Rev1, commit shows Rev3 with Rev2 parent, in-flight month switch stays on target); history writes=0",
+    );
+  } finally {
+    await context.close();
+  }
+}
+
+async function testMonthEndLateSave(page) {
+  const month = page.getByLabel("対象年月", { exact: true });
+  const history = page.getByLabel("確定版の履歴", { exact: true });
+  const cash = page.getByRole("group", { name: "現預金", exact: true });
+  const amount = cash.getByLabel("金額（円）", { exact: true });
+  const source = cash.getByLabel("出所", { exact: true });
+  const confirmed = cash.getByLabel("確認済み", { exact: true });
+  const reason = page.getByLabel("訂正理由", { exact: true });
+  const draft = page.getByRole("button", { name: "下書きを保存", exact: true });
+  const finalize = (name) => page.getByRole("button", { name, exact: true });
+  const status = page.locator("#month-end-save-status");
+  const previous = page.locator("#month-end-previous-save-status");
+  const ledger = async () => {
+    await waitForWrites(page);
+    return page.evaluate(() => globalThis.portableRootRead());
+  };
+  const setCash = async (value, origin) => {
+    await amount.fill(value);
+    await source.fill(origin);
+    await confirmed.check();
+  };
+
+  await month.fill("2024-03");
+  await setCash("2000", "合成・月B初版");
+  await finalize("初版を確定").click();
+  await page.getByText("有効版 Rev1", { exact: true }).waitFor();
+  await setCash("2010", "合成・月B訂正版");
+  await reason.fill("合成の訂正");
+  await finalize("訂正版を確定").click();
+  await page.getByText("有効版 Rev2", { exact: true }).waitFor();
+  const stored = await ledger();
+  const monthBRevision = await history.inputValue();
+
+  await month.fill("2024-02");
+  await setCash("1000", "合成・月A");
+  const oldButton = await draft.elementHandle();
+  const lock = "personal-finance-planner:file-write:v1";
+  await page.evaluate(
+    (name) =>
+      new Promise((acquired) => {
+        void globalThis.navigator.locks.request(
+          name,
+          () =>
+            new Promise((release) => {
+              globalThis.releaseTask086Lock = release;
+              acquired();
+            }),
+        );
+      }),
+    lock,
+  );
+  try {
+    await draft.click();
+    await page.waitForFunction(
+      async (name) =>
+        (await globalThis.navigator.locks.query()).pending.some(
+          (entry) => entry.name === name,
+        ),
+      lock,
+    );
+    await month.fill("2024-03");
+    await setCash("2999", "合成・月B編集中");
+    await reason.fill("月Bの訂正理由を入力中");
+    await history.selectOption({ label: "Rev1（旧版）" });
+    const older = await history.inputValue();
+    await page.evaluate(() => globalThis.releaseTask086Lock());
+    await previous
+      .getByText(
+        "2024-02 の下書きは保存されませんでした。対象年月が変わりました。表示を確認して再操作してください。",
+        { exact: true },
+      )
+      .waitFor({ timeout: 5000 });
+    assert.equal(await previous.getAttribute("role"), "status");
+    assert.equal(await status.textContent(), "");
+    assert.equal(await month.inputValue(), "2024-03");
+    assert.equal(await history.inputValue(), older);
+    await page.getByText("現預金：2,000 円／合成・月B初版／確認済み").waitFor();
+    assert.equal(await amount.inputValue(), "2999");
+    assert.equal(await source.inputValue(), "合成・月B編集中");
+    assert.equal(await confirmed.isChecked(), true);
+    assert.equal(await reason.inputValue(), "月Bの訂正理由を入力中");
+    assert.ok(await draft.isEnabled());
+    assert.ok(await finalize("訂正版を確定").isEnabled());
+    assert.deepEqual(await ledger(), stored);
+    console.log(
+      "PASS TASK-086 ロック待ち拒否と月Bの入力・履歴・操作可否・台帳の保持",
+    );
+
+    await oldButton.evaluate((button) => button.click());
+    await status.getByText(/対象年月が変わりました/u).waitFor();
+    assert.deepEqual(await ledger(), stored);
+    console.log("PASS TASK-086 月切替後に押した旧ボタンの拒否と既存通知");
+  } finally {
+    await page.evaluate(() => globalThis.releaseTask086Lock?.());
+    await oldButton.dispose();
+  }
+
+  // Run inside the real write, before the transaction can commit.
+  const abortNextWrite = (nextMonth) =>
+    page.evaluate((target) => {
+      const prototype = globalThis.IDBObjectStore.prototype;
+      const put = prototype.put;
+      prototype.put = function (...args) {
+        const request = Reflect.apply(put, this, args);
+        if (
+          this.name === "ledger" &&
+          this.transaction.db.name === "personal-finance-planner:portable:v1"
+        ) {
+          prototype.put = put;
+          if (target) {
+            const selector = globalThis.document.querySelector(
+              'select[aria-label="保存済み対象年月"]',
+            );
+            selector.value = target;
+            selector.dispatchEvent(
+              new globalThis.Event("change", { bubbles: true }),
+            );
+          }
+          this.transaction.abort();
+        }
+        return request;
+      };
+    }, nextMonth);
+  await month.fill("2024-02");
+  await setCash("1010", "合成・月A確定中");
+  await abortNextWrite("2024-03");
+  await finalize("初版を確定").click();
+  await previous
+    .getByText(
+      /^2024-02 の確定内容は保存されませんでした。新版の保存を確認できません。/u,
+    )
+    .waitFor({ timeout: 5000 });
+  assert.equal(await month.inputValue(), "2024-03");
+  assert.equal(await history.inputValue(), monthBRevision);
+  assert.equal(await amount.inputValue(), "2010");
+  assert.equal(await status.textContent(), "");
+  assert.ok(await finalize("訂正版を確定").isEnabled());
+  assert.deepEqual(await ledger(), stored);
+  console.log("PASS TASK-086 台帳の実書込み中断後に元の月と失敗理由を通知");
+
+  await month.fill("2024-02");
+  await setCash("1020", "合成・月A再操作前");
+  await abortNextWrite(null);
+  await finalize("初版を確定").click();
+  await status.getByText(/^新版の保存を確認できません。/u).waitFor();
+  assert.equal(await previous.textContent(), "");
+  assert.equal(await amount.inputValue(), "1020");
+  assert.deepEqual(await ledger(), stored);
+  await setCash("1030", "合成・月A再操作");
+  await finalize("初版を確定").click();
+  await page.getByText("有効版 Rev1", { exact: true }).waitFor();
+  await page.getByText("現預金：1,030 円／合成・月A再操作／確認済み").waitFor();
+  assert.equal((await ledger()).revision, stored.revision + 1);
+  console.log("PASS TASK-086 同月での失敗理由、入力訂正、再確定");
+}
+
+const narrowLongName =
+  "合成の借入先名（長い単一行入力の確認用、全文を選択して確認する）";
+const narrowLongSource =
+  "合成の出所表示が長い場合の折返し確認用テキスト（月末編集）";
+
+async function assertMonthEndFits(page, width, label, reports) {
+  const report = await page.evaluate(() => {
+    // Overflow is judged at the natural horizontal position; never scroll sideways here.
+    const scrollRoot = globalThis.document.documentElement;
+    const scrollTo = (y) =>
+      globalThis.scrollTo({ left: 0, top: y, behavior: "instant" });
+    scrollTo(globalThis.scrollY);
+    const clientWidth = scrollRoot.clientWidth;
+    const editor = globalThis.document.querySelector(".month-end-editor");
+    const outside = [];
+    for (const el of editor.querySelectorAll("*")) {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) continue;
+      if (r.left < -0.5 || r.right > clientWidth + 0.5)
+        outside.push({
+          tag: el.tagName.toLowerCase(),
+          cls: typeof el.className === "string" ? el.className : "",
+          text: (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 30),
+          left: +r.left.toFixed(2),
+          right: +r.right.toFixed(2),
+        });
+    }
+    const scrollWidth = scrollRoot.scrollWidth;
+    const controls = [
+      ...editor.querySelectorAll("input, select, textarea, button"),
+    ].filter((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && !el.disabled;
+    });
+    const unhittable = [];
+    const unfocusable = [];
+    for (const el of controls) {
+      const before = globalThis.scrollY;
+      const r0 = el.getBoundingClientRect();
+      if (r0.top < 0 || r0.bottom > globalThis.innerHeight)
+        scrollTo(before + r0.top + r0.height / 2 - globalThis.innerHeight / 2);
+      const r = el.getBoundingClientRect();
+      const hit = globalThis.document.elementFromPoint(
+        r.left + r.width / 2,
+        r.top + r.height / 2,
+      );
+      const name =
+        el.tagName.toLowerCase() +
+        (el.getAttribute("aria-label") || el.textContent || el.value || "")
+          .trim()
+          .slice(0, 24);
+      if (!hit || (hit !== el && !el.contains(hit))) unhittable.push(name);
+      el.focus({ preventScroll: true });
+      if (globalThis.document.activeElement !== el) unfocusable.push(name);
+    }
+    scrollTo(globalThis.scrollY);
+    return {
+      clientWidth,
+      scrollWidth,
+      scrollX: globalThis.scrollX,
+      sourceWidths: [...editor.querySelectorAll("label")]
+        .filter((label) => label.textContent.trim() === "出所")
+        .map(
+          (label) =>
+            +label
+              .querySelector("input")
+              .getBoundingClientRect()
+              .width.toFixed(2),
+        ),
+      outsideCount: outside.length,
+      outside: outside.slice(0, 8),
+      controlCount: controls.length,
+      unhittable: unhittable.slice(0, 8),
+      unfocusable: unfocusable.slice(0, 8),
+    };
+  });
+  const entry = { label, width, ...report };
+  reports.push(entry);
+  console.log("TASK074-FIT " + JSON.stringify(entry));
+  assert.equal(
+    report.clientWidth,
+    width,
+    "viewport width not applied: " + label,
+  );
+  assert.equal(report.scrollX, 0, "horizontal scroll position moved: " + label);
+  assert.ok(
+    report.scrollWidth <= width && report.outsideCount === 0,
+    "month-end editor overflows at " + label + ": " + JSON.stringify(entry),
+  );
+  assert.deepEqual(
+    report.unhittable,
+    [],
+    "month-end control not hittable at " + label,
+  );
+  assert.deepEqual(
+    report.unfocusable,
+    [],
+    "month-end control not focusable at " + label,
+  );
+}
+
+// TASK-075: a month-end amount must show its whole value inside the field, right after
+// typing and after focus leaves it. The text advance width is compared with the input's
+// content box; the field's outer size and the DOM value alone are not evidence.
+function measureMonthEndAmount(input) {
+  const style = globalThis.getComputedStyle(input);
+  const probe = globalThis.document.createElement("span");
+  for (const name of [
+    "fontFamily",
+    "fontSize",
+    "fontWeight",
+    "fontStyle",
+    "letterSpacing",
+    "fontVariantNumeric",
+    "fontFeatureSettings",
+    "wordSpacing",
+  ])
+    probe.style[name] = style[name];
+  probe.style.whiteSpace = "pre";
+  probe.style.position = "absolute";
+  probe.style.visibility = "hidden";
+  probe.style.top = "-9999px";
+  probe.textContent = input.value;
+  globalThis.document.body.append(probe);
+  const textWidth = probe.getBoundingClientRect().width;
+  probe.remove();
+  const box = input.getBoundingClientRect();
+  const inset = [
+    "borderLeftWidth",
+    "borderRightWidth",
+    "paddingLeft",
+    "paddingRight",
+  ].reduce((sum, name) => sum + Number.parseFloat(style[name]), 0);
+  return {
+    value: input.value,
+    textWidth: +textWidth.toFixed(2),
+    contentWidth: +(box.width - inset).toFixed(2),
+    scrollLeft: input.scrollLeft,
+  };
+}
+
+async function assertMonthEndAmounts(
+  page,
+  width,
+  kind,
+  group,
+  values,
+  reports,
+) {
+  const input = group.locator('input[type="number"]').first();
+  for (const value of values) {
+    await input.fill(value);
+    for (const phase of ["typed", "blurred"]) {
+      if (phase === "blurred") await input.press("Tab");
+      const measured = await input.evaluate(measureMonthEndAmount);
+      const entry = {
+        width,
+        kind,
+        value,
+        phase,
+        ...measured,
+        fits: measured.textWidth <= measured.contentWidth,
+      };
+      reports.push(entry);
+      console.log("TASK075-AMOUNT " + JSON.stringify(entry));
+      assert.equal(measured.value, value, `${kind} amount changed at ${width}`);
+      assert.ok(
+        entry.fits,
+        `${kind} amount text is clipped at ${width} (${phase}, ${value}): ${JSON.stringify(entry)}`,
+      );
+      assert.equal(
+        measured.scrollLeft,
+        0,
+        `${kind} amount text scrolled inside the field at ${width} (${phase}, ${value})`,
+      );
+    }
+  }
+}
+
+// TASK-075: 訂正理由 keeps its text on one row; only the input may wrap below it.
+async function assertReasonRow(page, width, reports) {
+  const report = await page
+    .getByLabel("訂正理由", { exact: true })
+    .evaluate((input) => {
+      const text = input.closest("label").firstChild;
+      const rows = new Set();
+      for (let i = 0; i < text.textContent.length; i++) {
+        const range = globalThis.document.createRange();
+        range.setStart(text, i);
+        range.setEnd(text, i + 1);
+        rows.add(Math.round(range.getBoundingClientRect().top));
+      }
+      return {
+        label: text.textContent,
+        glyphRows: rows.size,
+        inputWidth: +input.getBoundingClientRect().width.toFixed(2),
+      };
+    });
+  const entry = { width, ...report };
+  reports.push(entry);
+  console.log("TASK075-REASON " + JSON.stringify(entry));
+  assert.equal(report.label, "訂正理由");
+  assert.equal(
+    report.glyphRows,
+    1,
+    `訂正理由 is split across rows at ${width}: ${JSON.stringify(entry)}`,
+  );
+}
+
+async function testMonthEndNarrowLayout(browser, url, observe) {
+  const context = await browser.newContext({ offline: true });
+  const reports = [];
+  try {
+    const page = await context.newPage();
+    await observe(page, url);
+    await page.goto(url + "#/overview");
+    await authorizePortable(page, "create");
+    await page.getByRole("link", { name: "設定", exact: true }).click();
+    await page
+      .getByRole("button", { name: "通知間隔を保存", exact: true })
+      .click();
+    await page
+      .getByText("バックアップ通知間隔を保存しました。", { exact: true })
+      .waitFor();
+    await page.getByRole("link", { name: "総合サマリ", exact: true }).click();
+    const month = () => page.getByLabel("対象年月", { exact: true });
+    const loanGroups = () => page.locator(".month-end-loan");
+    const cashGroup = () =>
+      page.getByRole("group", { name: "現預金", exact: true });
+    const saveDraft = async () => {
+      await page
+        .getByRole("button", { name: "下書きを保存", exact: true })
+        .click();
+      await page.waitForFunction(
+        () =>
+          !globalThis.document.querySelector(
+            ".month-end-editor fieldset:disabled",
+          ),
+      );
+      assert.equal(
+        (await page.locator("#month-end-save-status").textContent()).trim(),
+        "",
+        "draft save reported an error",
+      );
+    };
+    await month().fill("2024-02");
+    await page
+      .locator('[data-numeric-key="month-end-cash"]')
+      .locator("input")
+      .fill("997");
+    await cashGroup().getByLabel("出所", { exact: true }).fill("合成月末記録");
+    await cashGroup().getByLabel("確認済み", { exact: true }).check();
+    await saveDraft();
+    await page.getByRole("button", { name: "初版を確定", exact: true }).click();
+    await page.getByText("有効版 Rev1", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "借入を追加", exact: true }).click();
+    await loanGroups()
+      .last()
+      .getByLabel("借入先名", { exact: true })
+      .fill(narrowLongName);
+    await loanGroups()
+      .last()
+      .getByLabel("出所", { exact: true })
+      .first()
+      .fill(narrowLongSource);
+    // TASK-075: the saved loan carries principal 1001 (its first 出所 belongs to the principal).
+    await loanGroups()
+      .last()
+      .locator('input[type="number"]')
+      .first()
+      .fill("1001");
+    await saveDraft();
+    assert.equal(
+      await loanGroups().count(),
+      1,
+      "fixture requires one saved loan",
+    );
+    let revision = 1;
+    for (const width of [320, 360, 375, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.reload({ waitUntil: "load" });
+      await page.getByRole("heading", { name: "世帯サマリー" }).waitFor();
+      await month().fill("2024-02");
+      await page
+        .getByRole("button", { name: "借入を追加", exact: true })
+        .waitFor();
+      // Every width starts from the same saved state: exactly one loan,
+      // restored from the saved draft or from the active revision.
+      assert.equal(
+        await loanGroups().count(),
+        1,
+        `width ${width} did not restore the one saved loan`,
+      );
+      await assertMonthEndFits(
+        page,
+        width,
+        `${width} initial with saved loan`,
+        reports,
+      );
+      // TASK-075: the saved loan's principal, typed and after focus leaves, at every width.
+      await assertMonthEndAmounts(
+        page,
+        width,
+        "existing",
+        loanGroups().first(),
+        ["1001", "8888888", "9007199254740991", "1001"],
+        reports,
+      );
+      await assertReasonRow(page, width, reports);
+      await page
+        .getByRole("button", { name: "借入を追加", exact: true })
+        .click();
+      assert.equal(await loanGroups().count(), 2, "loan add did not render");
+      const added = loanGroups().last();
+      await assertMonthEndFits(page, width, `${width} after loan add`, reports);
+      await assertMonthEndAmounts(
+        page,
+        width,
+        "added",
+        added,
+        ["1001", "8888888", "9007199254740991"],
+        reports,
+      );
+      await added.getByLabel("借入先名", { exact: true }).fill("合成追加借入");
+      await added
+        .getByLabel("出所", { exact: true })
+        .first()
+        .fill(narrowLongSource);
+      const principal = added.locator('input[type="number"]').first();
+      await principal.fill("1000");
+      await principal.press("Tab");
+      await added.locator('[data-numeric-direction="1"]').first().click();
+      assert.notEqual(
+        await principal.inputValue(),
+        "1000",
+        "stepper did not change the amount",
+      );
+      await assertMonthEndFits(
+        page,
+        width,
+        `${width} after edit and step`,
+        reports,
+      );
+      await saveDraft();
+      await assertMonthEndFits(
+        page,
+        width,
+        `${width} after draft save`,
+        reports,
+      );
+      // The saved draft must keep the added loan and its name after a reload.
+      await page.reload({ waitUntil: "load" });
+      await page.getByRole("heading", { name: "世帯サマリー" }).waitFor();
+      await month().fill("2024-02");
+      await page
+        .getByRole("button", { name: "借入を追加", exact: true })
+        .waitFor();
+      assert.equal(
+        await loanGroups().count(),
+        2,
+        "saved draft did not keep the added loan",
+      );
+      assert.equal(
+        await loanGroups()
+          .last()
+          .getByLabel("借入先名", { exact: true })
+          .inputValue(),
+        "合成追加借入",
+        "saved draft did not keep the added loan name",
+      );
+      await loanGroups()
+        .last()
+        .getByRole("button", { name: "この借入を下書きから外す", exact: true })
+        .click();
+      assert.equal(
+        await loanGroups().count(),
+        1,
+        "remove did not restore loan count",
+      );
+      await assertMonthEndFits(page, width, `${width} after remove`, reports);
+      // Persist the one-loan state so the next width starts from the same data.
+      await saveDraft();
+      await page.getByRole("link", { name: "返済計画", exact: true }).click();
+      await page.getByRole("button", { name: "総合サマリーへ戻る" }).click();
+      await page.getByRole("link", { name: "返済計画", exact: true }).waitFor();
+      await month().fill("2024-02");
+      // Finalize a corrected revision at this width.
+      const next = revision + 1;
+      await page
+        .getByLabel("訂正理由", { exact: true })
+        .fill(`合成訂正 ${width}`);
+      await page
+        .getByRole("button", { name: "訂正版を確定", exact: true })
+        .click();
+      await page.getByText(`有効版 Rev${next}`, { exact: true }).waitFor();
+      assert.equal(
+        (await page.locator("#month-end-save-status").textContent()).trim(),
+        "",
+        "finalize reported an error",
+      );
+      revision = next;
+      await assertMonthEndFits(
+        page,
+        width,
+        `${width} after finalize Rev${next}`,
+        reports,
+      );
+    }
+    console.log(
+      "TASK-074 month-end narrow layout passed: widths=320,360,375,1280, each with initial, loan add, edit, draft save, remove, corrected finalize to Rev" +
+        revision +
+        "; checks=" +
+        reports.length,
     );
   } finally {
     await context.close();
@@ -3912,6 +5143,209 @@ async function runR8Formal() {
   }
 }
 
+async function testPayrollOvertimeSettings(root, channel, observe) {
+  const dir = path.join(root, "task-062");
+  await mkdir(dir);
+  const files = [path.join(dir, "A.html"), path.join(dir, "B.html")];
+  const urls = files.map((file) => pathToFileURL(file).href);
+  await Promise.all(
+    files.map((file, i) => copyPortableHtml(file, "TASK-062 route " + i)),
+  );
+  const profile = path.join(dir, "profile");
+  const proof = {};
+  const open = () =>
+    channel === "msedge"
+      ? r8Open(profile, proof)
+      : launchSystemChromium(profile, channel);
+  const close = (runtime) =>
+    channel === "msedge" ? r8Close(runtime, proof) : runtime?.close();
+  let runtime;
+  const entry = async (i, create = false) => {
+    const page = await runtime.profile.newPage();
+    await observe(page, urls[i]);
+    await r8FileEntry(
+      page,
+      urls[i],
+      "payroll",
+      "給与計算",
+      proof,
+      "route-" + i,
+      create,
+    );
+    return page;
+  };
+  const key = "payroll-overtime";
+  const defaultLabel = "刻み幅：約0.0167 時間（1分）";
+  const inheritedLabel = "刻み幅：約0.5167 時間（31分）";
+  const halfHourLabel = "刻み幅：0.5 時間";
+  const hint = (page) => page.locator("#payroll-overtime-effective-step");
+  const expectHint = async (page, expected) => {
+    await page
+      .locator("#payroll-overtime-effective-step")
+      .filter({ hasText: expected })
+      .waitFor();
+    assert.equal(await hint(page).textContent(), expected);
+    assert.equal(await hint(page).isVisible(), true);
+  };
+  const target = r8StepKey(r8Route(urls[0]), key);
+  const step = (page, direction) =>
+    page.locator(
+      `[data-numeric-key="${key}"] [data-numeric-direction="${direction}"]`,
+    );
+  const verifyMinutes = async (page, minutes) => {
+    assert.equal(
+      await page.locator("#payroll-overtime").inputValue(),
+      String(minutes / 60),
+    );
+  };
+  try {
+    runtime = await open();
+    let page = await entry(0, true);
+    await expectHint(page, defaultLabel);
+    const overtime = page.getByLabel("残業（月平均）", { exact: true });
+    assert.match(
+      await overtime.getAttribute("aria-describedby"),
+      /\bpayroll-overtime-effective-step\b/u,
+    );
+    await page.getByLabel("基本給（月）", { exact: true }).fill("320000");
+    await overtime.fill("0.5");
+    await overtime.press("Tab");
+    await step(page, 1).click();
+    await verifyMinutes(page, 31);
+    await page.getByRole("button", { name: "給与計画を保存" }).click();
+    await page.getByRole("button", { name: "給与計画を更新" }).waitFor();
+    // Register both disposable launch routes before taking the no-write
+    // baseline. The first launch of B legitimately creates its ledger entry.
+    await (await entry(1)).close();
+    const finance = r8Financial(await r8Snapshot(page));
+
+    let editor = await r8Field(page, key);
+    assert.equal(
+      await editor.p
+        .getByLabel("残業（月平均）の刻み幅（時間）", { exact: true })
+        .count(),
+      1,
+    );
+    const saved = async (panel) => {
+      await panel
+        .getByRole("status")
+        .getByText("刻み幅を保存しました。", { exact: true })
+        .waitFor();
+    };
+    // An untouched approximation explicitly saved creates the exact item override.
+    await editor.input.press("Enter");
+    await saved(editor.p);
+    assert.deepEqual((await r8Snapshot(page)).values[target], {
+      version: 1,
+      value: 1,
+    });
+    for (const value of ["", "0", "-1", "0.51", "150119987579017"]) {
+      await editor.input.fill(value);
+      await editor.save.click();
+      await assertContains(
+        editor.p,
+        "正の数を、項目の精度と範囲内で入力してください。",
+      );
+      await expectHint(page, defaultLabel);
+      assert.deepEqual((await r8Snapshot(page)).values[target], {
+        version: 1,
+        value: 1,
+      });
+    }
+    for (const [value, label] of [
+      ["0.25", "刻み幅：0.25 時間"],
+      ["1", "刻み幅：1 時間"],
+      ["0.5", halfHourLabel],
+    ]) {
+      await editor.input.fill(value);
+      await editor.save.click();
+      await saved(editor.p);
+      await expectHint(page, label);
+    }
+    assert.deepEqual((await r8Snapshot(page)).values[target], {
+      version: 1,
+      value: 30,
+    });
+    await editor.p.locator("summary").click();
+    await expectHint(page, halfHourLabel);
+    await step(page, 1).click();
+    await verifyMinutes(page, 61);
+    await step(page, -1).press("Enter");
+    await verifyMinutes(page, 31);
+    await r8FileEntry(page, urls[0], "payroll", "給与計算", proof, "A:reload");
+    await expectHint(page, halfHourLabel);
+    await verifyMinutes(page, 31);
+    await close(runtime);
+    runtime = undefined;
+    runtime = await open();
+
+    page = await entry(0);
+    await expectHint(page, halfHourLabel);
+    await verifyMinutes(page, 31);
+    await step(page, 1).click();
+    await verifyMinutes(page, 61);
+    await step(page, -1).click();
+    await verifyMinutes(page, 31);
+    const separate = await entry(1);
+    await expectHint(separate, defaultLabel);
+    await separate.close();
+    assert.deepEqual(r8Financial(await r8Snapshot(page)), finance);
+
+    // Route navigation itself persists activeRoute. Measure each sequence of
+    // settings and step operations without including these navigation writes.
+    await expectRoute(page, urls[0], "settings", "設定", { create: false });
+    const settingsFinance = r8Financial(await r8Snapshot(page));
+    await page.locator(".settings-step-group > summary").click();
+    const common = page.locator('[data-step-unit="時間／月"]');
+    await common.locator("summary").click();
+    const commonSave = common.getByRole("button", {
+      name: "刻み幅を確定",
+      exact: true,
+    });
+    await commonSave.and(common.locator('[aria-disabled="false"]')).waitFor();
+    await common.locator("input").fill("0.5");
+    await common.locator('[data-step-direction="1"]').press("Enter");
+    await commonSave.click();
+    await saved(common);
+    const commonTarget = JSON.stringify([r8Route(urls[0]), "unit:時間／月"]);
+    assert.deepEqual((await r8Snapshot(page)).values[commonTarget], {
+      version: 1,
+      value: 31,
+    });
+    assert.deepEqual(r8Financial(await r8Snapshot(page)), settingsFinance);
+    await r8FileEntry(page, urls[0], "payroll", "給与計算", proof, "A:common");
+    const inheritedFinance = r8Financial(await r8Snapshot(page));
+    await expectHint(page, halfHourLabel);
+    editor = await r8Field(page, key);
+    await editor.reset.click();
+    await saved(editor.p);
+    await expectHint(page, inheritedLabel);
+    assert.equal((await r8Snapshot(page)).values[target], undefined);
+    await editor.save.click();
+    await saved(editor.p);
+    assert.deepEqual((await r8Snapshot(page)).values[target], {
+      version: 1,
+      value: 31,
+    });
+    await editor.p.locator("summary").click();
+    await step(page, 1).click();
+    await verifyMinutes(page, 62);
+    await step(page, -1).click();
+    await verifyMinutes(page, 31);
+    assert.deepEqual(r8Financial(await r8Snapshot(page)), inheritedFinance);
+  } finally {
+    try {
+      await close(runtime);
+    } finally {
+      console.log(
+        "TASK-062 overtime settings evidence: " +
+          JSON.stringify({ channel, ...proof }),
+      );
+    }
+  }
+  console.log("TASK-062 overtime settings passed");
+}
+
 if (process.argv.includes("--task-056-r8")) {
   await runR8Formal();
   process.exit(0);
@@ -3998,6 +5432,11 @@ try {
       unexpectedRequests.push(`${request.resourceType()} ${request.url()}`);
     });
   };
+  await testPayrollOvertimeSettings(
+    temporaryDirectory,
+    launched.channel,
+    observeRuntimePage,
+  );
   await observeRuntimePage(page);
   const expandedKeys = new Set();
 
@@ -4476,6 +5915,46 @@ try {
   for (const width of [320, 360, 375, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     await assertPortableHitArea(overtimePlus, "payroll-overtime-plus", width);
+    const fields = await page
+      .locator(".payroll-form > .payroll-field")
+      .evaluateAll((nodes) =>
+        nodes.map((field) => {
+          const { left, right, top, bottom } = field.getBoundingClientRect();
+          return {
+            id: field.querySelector("label").htmlFor,
+            left,
+            right,
+            top,
+            bottom,
+          };
+        }),
+      );
+    assert.deepEqual(
+      fields.map(({ id }) => id),
+      [
+        "payroll-base",
+        "payroll-allowance",
+        "payroll-overtime",
+        "payroll-annual-bonus",
+        "payroll-car-commute",
+        "payroll-workdays",
+      ],
+    );
+    if (width === 1280) {
+      for (let row = 0; row < 3; row++) {
+        const [left, right] = fields.slice(row * 2, row * 2 + 2);
+        assert.ok(left.right <= right.left && left.top === right.top);
+        if (row > 0) assert.ok(fields[row * 2 - 2].bottom <= left.top);
+      }
+    } else {
+      for (const [i, field] of fields.entries()) {
+        assert.equal(field.left, fields[0].left);
+        if (i > 0) assert.ok(fields[i - 1].bottom <= field.top);
+      }
+    }
+    console.log(
+      "TASK-062 payroll grid " + width + " CSS px: " + JSON.stringify(fields),
+    );
     assert.equal(
       await page.evaluate(
         () =>
@@ -5693,7 +7172,10 @@ try {
   await assertContains(page.locator("main"), "本人 / 2026年（自動）");
   await assertContains(page.locator("main"), "給与: 給与計算から取得");
   await assertContains(page.locator("main"), "就業前提: 概算のため仮定");
-  await assertContains(page.locator("main"), "住民税: 2026年支払額を自動概算");
+  await assertContains(
+    page.locator("main"),
+    "賞与の社会保険区分を勤務先に確認",
+  );
   await assertContains(page.locator("main"), "月収（給与計算から）");
   await assertContains(page.locator("main"), "年間総支給（賞与込）");
   await assertContains(page.locator("main"), "通勤手当（月）");
@@ -5716,9 +7198,137 @@ try {
   );
 
   const employerPrefecture = page.getByLabel("事業所都道府県（計算に必要）");
+  const bonusTreatment = page.getByLabel("賞与の社会保険区分（勤務先に確認）");
+  const seedPreviewBonuses = async (bonuses) => {
+    await evaluateAfterWrites(
+      page,
+      ({ key, bytes, bonuses }) => {
+        if (bonuses === null) {
+          globalThis.seedPortableState(key, bytes);
+        } else {
+          const state = JSON.parse(bytes);
+          state.payrollPlans[0].bonuses = bonuses;
+          globalThis.seedPortableState(key, JSON.stringify(state));
+        }
+      },
+      { key: storageKey, bytes: stateBeforeTransientPreview, bonuses },
+    );
+    await page.reload({ waitUntil: "load" });
+  };
+  for (const treatment of ["included-in-monthly", "unknown-or-mixed"]) {
+    await seedPreviewBonuses([]);
+    await bonusTreatment.selectOption(treatment);
+    await employerPrefecture.selectOption("JP-13");
+    await assertContains(
+      page.locator("main"),
+      "申告済みの賞与の扱いを勤務先に再確認",
+    );
+    assert.equal(await bonusTreatment.inputValue(), "");
+    await page.getByRole("heading", { name: "概算結果: incomplete" }).waitFor();
+    await bonusTreatment.selectOption("ordinary");
+    await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
+  }
+  await seedPreviewBonuses(null);
   await employerPrefecture.selectOption("JP-13");
   await waitForWrites(page);
+  await bonusTreatment.selectOption("ordinary");
+  await assertContains(page.locator("main"), "給与連携の賞与が年額1行");
+  await page.getByRole("heading", { name: "概算結果: incomplete" }).waitFor();
+  await page
+    .getByRole("button", { name: "給与連携を保存して社会保険料を手入力" })
+    .waitFor();
+  assert.equal(
+    await evaluateAfterWrites(
+      page,
+      (key) => globalThis.portableStateBytes(key),
+      storageKey,
+    ),
+    stateBeforeTransientPreview,
+  );
+
+  const manualSave = page.getByRole("button", {
+    name: "給与連携を保存して社会保険料を手入力",
+  });
+  page.once("dialog", (dialog) => dialog.accept());
+  await manualSave.click();
+  await waitForWrites(page);
+  const annualDetails = page.locator("details.take-home-details");
+  await annualDetails.locator(":scope > summary").click();
+  const annualSource = annualDetails.getByLabel("給与情報の入力元");
+  await annualSource.selectOption("");
+  await waitForWrites(page);
+  await page.reload({ waitUntil: "load" });
+  await annualDetails.locator(":scope > summary").click();
+  assert.equal(await annualSource.inputValue(), "");
+  assert.equal(
+    await annualDetails.getByLabel("社会保険計算方法").inputValue(),
+    "manual",
+  );
+  await annualDetails
+    .getByLabel("社会保険計算方法")
+    .selectOption("kyokai-auto");
+  await waitForWrites(page);
+  await bonusTreatment.selectOption("ordinary");
+  await waitForWrites(page);
+  await assertContains(page.locator("main"), "実際の支給日・金額が未確認");
+  await page.getByRole("heading", { name: "概算結果: incomplete" }).waitFor();
+  const actualDate = annualDetails.getByLabel("実際の賞与支給日");
+  const actualAmount = annualDetails.getByLabel("実際の賞与額", {
+    exact: true,
+  });
+  assert.equal(await actualDate.inputValue(), "");
+  assert.equal(await actualAmount.inputValue(), "");
+  await actualDate.fill("2026-12-18");
+  await actualAmount.fill(
+    String(transientState.payrollPlans[0].bonuses[0].grossYen),
+  );
+  await annualDetails.getByRole("button", { name: "実支給明細を保存" }).click();
+  await waitForWrites(page);
+  assert.equal(await bonusTreatment.inputValue(), "");
+  await bonusTreatment.selectOption("ordinary");
+  await waitForWrites(page);
   await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
+
+  // Restore the untouched preview with two actual payment months.
+  await seedPreviewBonuses(savedPayroll.bonuses);
+  await employerPrefecture.selectOption("JP-13");
+  assert.equal(await bonusTreatment.inputValue(), "");
+  await bonusTreatment.selectOption("included-in-monthly");
+  await assertContains(page.locator("main"), "組入れ額・適用月");
+  await bonusTreatment.selectOption("ordinary");
+  await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
+  const payrollNav = page.getByRole("link", { name: "給与計算", exact: true });
+  const takeHomeNav = page.getByRole("link", { name: "手取り計算" });
+  await payrollNav.click();
+  await waitForWrites(page);
+  await takeHomeNav.click();
+  await waitForWrites(page);
+  assert.equal(await bonusTreatment.inputValue(), "ordinary");
+  await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
+
+  await payrollNav.click();
+  await waitForWrites(page);
+  const baseSalary = page.locator("#payroll-base");
+  const originalSalary = await baseSalary.inputValue();
+  for (const value of [String(Number(originalSalary) + 1000), originalSalary]) {
+    await baseSalary.fill(value);
+    await page.getByRole("button", { name: "給与計画を更新" }).click();
+    const committedSalary = await evaluateAfterWrites(
+      page,
+      (key) =>
+        JSON.parse(globalThis.portableStateBytes(key)).payrollPlans[0]
+          .baseMonthlyYen,
+      storageKey,
+    );
+    assert.equal(committedSalary, Number(value));
+  }
+  await takeHomeNav.click();
+  await waitForWrites(page);
+  assert.equal(await bonusTreatment.inputValue(), "");
+  await page.getByRole("heading", { name: "概算結果: incomplete" }).waitFor();
+  await bonusTreatment.selectOption("ordinary");
+  await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
+  await assertContains(page.locator("main"), "住民税: 2026年支払額を自動概算");
   await assertContains(
     page.locator("main"),
     "勤務先都道府県（健康保険用）: 東京都（今回の入力・保存前）",
@@ -5978,6 +7588,7 @@ try {
     "take-home-monthly-salary",
     "take-home-monthly-commute",
     "take-home-bonus",
+    "take-home-bonus",
     "take-home-prior-health-bonus",
     "take-home-monthly-remuneration",
   ]);
@@ -5996,6 +7607,7 @@ try {
     ...wageFields,
     "take-home-annual-salary",
     "take-home-annual-commute",
+    "take-home-bonus",
     "take-home-bonus",
     "take-home-prior-health-bonus",
     "take-home-standard-remuneration",
@@ -6023,6 +7635,7 @@ try {
     "take-home-annualAdditionalInsuranceYen",
     "take-home-annualPensionYen",
     "take-home-annualEmploymentInsuranceYen",
+    "take-home-bonus",
     "take-home-bonus",
     "take-home-bonus",
   ]);
@@ -6054,7 +7667,7 @@ try {
   assert.equal(await storedHealth(), 1);
   const bonusGroups = advanced.locator('[data-numeric-key="take-home-bonus"]');
   const retainedBonusInstance = await bonusGroups
-    .nth(1)
+    .nth(2)
     .getAttribute("data-numeric-instance");
   const bonusesBefore = await evaluateAfterWrites(
     page,
@@ -6063,6 +7676,11 @@ try {
         .compensation.bonuses,
     storageKey,
   );
+  await advanced
+    .getByRole("button", { name: "削除", exact: true })
+    .first()
+    .click();
+  await waitForWrites(page);
   await advanced
     .getByRole("button", { name: "削除", exact: true })
     .first()
@@ -6084,7 +7702,7 @@ try {
     storageKey,
   );
   assert.deepEqual(bonusesAfter, [
-    { ...bonusesBefore[1], grossYen: bonusesBefore[1].grossYen + 1 },
+    { ...bonusesBefore[2], grossYen: bonusesBefore[2].grossYen + 1 },
   ]);
   for (const width of [320, 360, 375, 1280]) {
     await page.setViewportSize({ width, height: 900 });
@@ -6134,6 +7752,17 @@ try {
     planCount: 1,
     bindingCount: 1,
   });
+  assert.equal(await bonusTreatment.inputValue(), "ordinary");
+  await bonusTreatment.selectOption("unknown-or-mixed");
+  await waitForWrites(page);
+  await page.getByRole("heading", { name: "概算結果: incomplete" }).waitFor();
+  await assertContains(
+    page.getByTestId("take-home-result-average-monthly"),
+    "未計算",
+  );
+  await bonusTreatment.selectOption("ordinary");
+  await waitForWrites(page);
+  await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
 
   await page.getByRole("link", { name: "家計簿", exact: true }).click();
   await waitForWrites(page);
@@ -6390,6 +8019,8 @@ try {
     ({ currentKey, previousKey }) => {
       const current = JSON.parse(globalThis.portableStateBytes(currentKey));
       current.schemaVersion = 8;
+      for (const plan of current.takeHomePlans)
+        delete plan.bonusInsuranceConfirmation;
       for (const payrollPlan of current.payrollPlans) {
         delete payrollPlan.commutingFuelEstimate;
         delete payrollPlan.commutingAllowanceMode;
@@ -6428,6 +8059,17 @@ try {
     migratedV10.payrollPlans[0].nonTaxableCommutingAllowanceYenPerWorkday,
     800,
   );
+  assert.equal(
+    migratedV10.takeHomePlans[0].bonusInsuranceConfirmation,
+    undefined,
+  );
+  await page.getByRole("link", { name: "手取り計算" }).click();
+  await waitForWrites(page);
+  await page.getByRole("heading", { name: "概算結果: incomplete" }).waitFor();
+  assert.equal(await bonusTreatment.inputValue(), "");
+  await bonusTreatment.selectOption("ordinary");
+  await waitForWrites(page);
+  await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
 
   await page.getByRole("link", { name: "総合サマリ" }).click();
   await waitForWrites(page);
@@ -6672,6 +8314,7 @@ try {
     );
   }
   await testRepaymentNumeric(page, expandedKeys);
+  await testRepaymentRegularOverrides(page, () => readRaw(page, storageKey));
   await page.setViewportSize({ width: 360, height: 800 });
   await page.getByRole("button", { name: "借入を追加", exact: true }).click();
   await auditNumericInputs(page, expandedKeys);
@@ -6930,6 +8573,22 @@ try {
       for (const member of previous.members)
         if (member.role === "partner") member.active = false;
       previous.schemaVersion = 6;
+      for (const plan of previous.takeHomePlans) {
+        delete plan.bonusInsuranceConfirmation;
+        if (plan.mode === "calculated") {
+          // Keep this life-plan arithmetic fixture independent of automatic
+          // bonus classification. Historical v6 accepts explicit premiums.
+          plan.socialInsurance.mode = "manual";
+          plan.socialInsurance.standardRemunerationMode = "manual-total";
+          Object.assign(plan.socialInsurance.manual, {
+            annualHealthInsuranceYen: 200_000,
+            annualCareInsuranceYen: 0,
+            annualAdditionalInsuranceYen: 3_000,
+            annualPensionYen: 350_000,
+            annualEmploymentInsuranceYen: 20_000,
+          });
+        }
+      }
       delete previous.lifePlan;
       delete previous.payrollPlans;
       delete previous.takeHomeCompensationBindings;
@@ -7287,6 +8946,21 @@ try {
   );
   await testWebAndPortableBoundary(browser, standaloneUrl, observeRuntimePage);
   await testMonthEndNumericLedger(browser, standaloneUrl, observeRuntimePage);
+  const lateSaveContext = await browser.newContext({ offline: true });
+  try {
+    const monthEnd = await lateSaveContext.newPage();
+    await observeRuntimePage(monthEnd);
+    await expectRoute(monthEnd, standaloneUrl, "overview", "総合サマリ");
+    await testMonthEndLateSave(monthEnd);
+  } finally {
+    await lateSaveContext.close();
+  }
+  await testMonthEndNarrowLayout(browser, standaloneUrl, observeRuntimePage);
+  await testSocialInsurancePairRepair(
+    browser,
+    standaloneUrl,
+    observeRuntimePage,
+  );
   assert.deepEqual(consoleErrors, []);
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(unexpectedRequests, []);
@@ -7306,7 +8980,7 @@ try {
     );
   }
   console.log(
-    `Portable file:// browser test passed: channel=${launched.channel}, checks=TASK053-advanced-details-and-TASK019-transient-no-write-confirm-cancel-atomic-persist-reload-explicit-link-manual-off-safe-unlink-plus-TASK018-TASK017-TASK016-regressions, routes=${routes.length}, payrollContext=self-current-year, payrollPrimaryResults=3, task019CurrentContext=passed, task019AutomaticPayrollBinding=passed, task019ExplicitLink=passed, task019BudgetAndOverviewDownstream=passed, task019Viewport=360px, unsupportedYear2027=zero-write, unsupportedBindingImport=blocked, userOverride=passed, compactChoices=${String(compactChoiceCount)}, legacyNames=lossless-explicit-edit, legacyLocalStorage=preserved, runtimeRequests=0, consoleErrors=0, pageErrors=0.`,
+    `Portable file:// browser test passed: channel=${launched.channel}, checks=TASK071-workplace-confirmation-and-annual-row-fail-closed-and-TASK053-advanced-details-and-TASK019-transient-no-write-confirm-cancel-atomic-persist-reload-explicit-link-manual-off-safe-unlink-plus-TASK018-TASK017-TASK016-regressions, routes=${routes.length}, payrollContext=self-current-year, payrollPrimaryResults=3, task019CurrentContext=passed, task019AutomaticPayrollBinding=passed, task019ExplicitLink=passed, task019BudgetAndOverviewDownstream=passed, task019Viewport=360px, unsupportedYear2027=zero-write, unsupportedBindingImport=blocked, userOverride=passed, compactChoices=${String(compactChoiceCount)}, legacyNames=lossless-explicit-edit, legacyLocalStorage=preserved, runtimeRequests=0, consoleErrors=0, pageErrors=0.`,
   );
 } finally {
   await closeBrowser?.();

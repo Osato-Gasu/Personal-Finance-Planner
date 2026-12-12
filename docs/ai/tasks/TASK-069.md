@@ -3,7 +3,7 @@ schema: 1
 id: TASK-069
 title: "家計按分の整数円境界を正確にする"
 kind: fix
-status: IN_PROGRESS
+status: MERGED
 mode: strict
 risk: high
 owner:
@@ -12,7 +12,7 @@ touches_paths: ["src/domain/checked-arithmetic.ts","src/domain/budget.ts","tests
 verification: PASS
 runtime: PASS
 ci: NOT_REQUESTED
-next_action: "独立実装レビュー（読み取り専用・GPT-6.2 Astra／Medium）の判定待ち（push/PR/main統合は未許可）"
+next_action: "統合済み。両機確認の残りを照合"
 shared:
 ---
 
@@ -48,3 +48,12 @@ shared:
   - 候補5 `c50fa75f93628c720399ef685d4b7fcc2cec4718`｜担当：実装担当｜判定：独立レビュー R5 FAIL（必須1件：`monthlyExpenseYen` の浮動小数点丸め上がりにより範囲内の日次明細が追加・更新で誤拒否される）｜次：`state.ts` の検証を `monthlyExpenseRational` に統一し、`monthlyExpenseYen` の浮動小数点丸め上がりを是正。
   - 候補6 `46a15098372b122b4b59afb457461674b86aa1b7`｜担当：実装担当｜判定：独立レビュー R6 FAIL（必須1件：`budget-view.ts` の月換算額ソートが `monthlyExpenseYenOrNull` の近似値比較のままだったため、MAX_SAFE_INTEGER近傍で表示額が1円大きい明細が先に残る）｜次：`compareMonthlyExpense` による厳密有理数比較へ変更。
   - 候補7（本コミット）｜担当：実装担当｜検証（合成データのみ）：`npm run build` PASS（`Personal-Finance-Planner.html` 418,324 bytes）・`typecheck` PASS・`lint` PASS・`format:check` PASS・`npm test` PASS（37 files / 779 tests）・`verify:launcher` PASS・`git diff --check` PASS・`test:portable` PASS（Windows 標準 Edge `158.0.4370.45` 隔離プロファイル、`runtimeRequests=0`・`consoleErrors=0`・`pageErrors=0`）｜次：独立レビュー R7（読み取り専用・GPT-6.2 Astra／Medium）。
+
+## 記録の照合（2026-12-10）
+
+統合後に状態欄を実態へ合わせた追記。過去の記述はその時点の記録として残す。今回は試験・実機確認を実行していない。
+
+- 統合：[PR #81](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/81)。候補（PR head）`1f99bba3f40335fbf903960772165137e2ff639b`、統合コミット `3fcdeaef867e30e20588d57ab1650ef98e25399f`。head と統合コミットのツリー：同一。
+- 独立実装レビュー：R7（Astra／Medium）合格・必須0件（候補 3cebfd7、PR #81 本文）。
+- 実機：ノートPCの隔離 Edge で統合前・統合後の test:portable 合格（PR #81 本文と担当セッションの返却報告）。
+- 未確認：ノートPC以外の各段階の確認、ノートPCの Main バッジ起動。

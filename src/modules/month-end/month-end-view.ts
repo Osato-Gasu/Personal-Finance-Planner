@@ -29,6 +29,7 @@ export function createMonthEndRenderer({
 }: Options) {
   let month = jstDate(now()).slice(0, 7);
   let selectedRevision: string | null = null;
+  const pendingFinalizations = new Set<string>();
   const make = <K extends keyof HTMLElementTagNameMap>(
     tag: K,
     text?: string,
@@ -38,10 +39,20 @@ export function createMonthEndRenderer({
     return node;
   };
 
+  const previousSaveStatus = make("div");
+  previousSaveStatus.id = "month-end-previous-save-status";
+  previousSaveStatus.setAttribute("role", "status");
+
   return (main: HTMLElement): void => {
     const section = make("section");
     section.className = "month-end-editor";
-    main.append(section);
+    main.append(previousSaveStatus, section);
+    const selectMonth = (nextMonth: string): void => {
+      if (nextMonth !== month) previousSaveStatus.textContent = "";
+      month = nextMonth;
+      selectedRevision = null;
+      refresh();
+    };
     const refresh = (): void => {
       section.replaceChildren();
       const state = store.getState();
@@ -67,9 +78,7 @@ export function createMonthEndRenderer({
           inputMonth.value = month;
           return;
         }
-        month = inputMonth.value;
-        selectedRevision = null;
-        refresh();
+        selectMonth(inputMonth.value);
       });
       monthLabel.append(inputMonth);
       section.append(monthLabel);
@@ -87,13 +96,14 @@ export function createMonthEndRenderer({
       if (entry) savedMonths.value = month;
       savedMonths.addEventListener("change", () => {
         if (entries.some((item) => item.month === savedMonths.value)) {
-          month = savedMonths.value;
-          selectedRevision = null;
-          refresh();
+          selectMonth(savedMonths.value);
         }
       });
       section.append(savedMonths);
       const active = entry?.revisions.at(-1);
+      // A portable save publishes its new state only after the ledger commits.
+      if (active && pendingFinalizations.has(active.id))
+        selectedRevision = null;
       section.append(
         make("p", active ? `有効版 Rev${String(active.number)}` : "有効版なし"),
       );
@@ -104,26 +114,25 @@ export function createMonthEndRenderer({
           "li",
           `${label}：${value.yen === null ? "未入力" : `${value.yen.toLocaleString("ja-JP")} 円`}／${value.source || "出所なし"}／${value.confirmed ? "確認済み" : "未確認"}`,
         );
-      const showRevision = (revision: MonthEndRevision): void => {
-        const details = make("div");
-        details.append(
-          make(
-            "p",
-            `Rev${String(revision.number)} ／ 確定日時 ${revision.finalizedAt}${revision.reason ? ` ／ 訂正理由 ${revision.reason}` : ""}`,
-          ),
-        );
-        const values = make("ul");
-        for (const [key, label] of actualFields)
-          values.append(describe(label, revision.values[key]));
-        for (const debt of revision.values.debts)
-          for (const [key, label] of debtFields)
-            values.append(
-              describe(`${debt.name} [${debt.id}] ${label}`, debt[key]),
-            );
-        details.append(values);
-        section.append(details);
-      };
       if (entry && active) {
+        const details = make("div");
+        const showRevision = (revision: MonthEndRevision): void => {
+          const values = make("ul");
+          for (const [key, label] of actualFields)
+            values.append(describe(label, revision.values[key]));
+          for (const debt of revision.values.debts)
+            for (const [key, label] of debtFields)
+              values.append(
+                describe(`${debt.name} [${debt.id}] ${label}`, debt[key]),
+              );
+          details.replaceChildren(
+            make(
+              "p",
+              `Rev${String(revision.number)} ／ 確定日時 ${revision.finalizedAt}${revision.reason ? ` ／ 訂正理由 ${revision.reason}` : ""}`,
+            ),
+            values,
+          );
+        };
         const history = make("select");
         history.setAttribute("aria-label", "確定版の履歴");
         for (const revision of entry.revisions) {
@@ -140,10 +149,14 @@ export function createMonthEndRenderer({
           ) ?? active;
         history.value = show.id;
         history.addEventListener("change", () => {
-          selectedRevision = history.value;
-          refresh();
+          const revision = entry.revisions.find(
+            ({ id }) => id === history.value,
+          );
+          if (!revision) return;
+          selectedRevision = revision.id;
+          showRevision(revision);
         });
-        section.append(history);
+        section.append(history, details);
         showRevision(show);
       }
       if (!writable) {
@@ -177,11 +190,13 @@ export function createMonthEndRenderer({
         const group = make("fieldset");
         group.append(make("legend", label));
         const amount = make("input");
+        amount.className = "month-end-amount";
         amount.type = "number";
         amount.min = "0";
         amount.step = "1";
         amount.value = value.yen === null ? "" : String(value.yen);
         const source = make("input");
+        source.className = "month-end-source";
         source.value = value.source;
         const confirmed = make("input");
         confirmed.type = "checkbox";
@@ -304,6 +319,7 @@ export function createMonthEndRenderer({
         renderLoans();
       });
       const reasonLabel = make("label", "訂正理由");
+      reasonLabel.className = "month-end-reason";
       const reason = make("input");
       reasonLabel.append(reason);
       const status = make("p");
@@ -327,6 +343,8 @@ export function createMonthEndRenderer({
               }
             : {}),
         };
+        const finalizationId = change.finalization?.id;
+        if (finalizationId) pendingFinalizations.add(finalizationId);
         void store
           .write(
             () => {
@@ -340,15 +358,21 @@ export function createMonthEndRenderer({
             editGeneration,
           )
           .catch((error: unknown) => {
-            const notice = status.isConnected
-              ? status
-              : document.getElementById("month-end-save-status");
-            if (notice)
-              notice.textContent =
-                error instanceof Error
-                  ? error.message
-                  : "保存できませんでした。";
+            const message =
+              error instanceof Error ? error.message : "保存できませんでした。";
+            if (requestedFromEditor && month !== editMonth) {
+              const subject = finalize ? "確定内容" : "下書き";
+              previousSaveStatus.textContent = `${editMonth} の${subject}は保存されませんでした。${message}`;
+            } else {
+              const notice = status.isConnected
+                ? status
+                : document.getElementById("month-end-save-status");
+              if (notice) notice.textContent = message;
+            }
             editing.disabled = false;
+          })
+          .finally(() => {
+            if (finalizationId) pendingFinalizations.delete(finalizationId);
           });
       };
       const draft = make("button", "下書きを保存");

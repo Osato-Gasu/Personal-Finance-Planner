@@ -153,7 +153,7 @@ describe("賞与の基準日は新しい行で使うときだけ検証する", (
     expect(createId).not.toHaveBeenCalled();
   });
 
-  it("does not reject an unused date when a single existing record is kept or changed", () => {
+  it("does not reject an unused date when a single existing record is kept, changed, or removed", () => {
     const createId = vi.fn(() => "unused");
     expect(
       adapt({
@@ -178,7 +178,7 @@ describe("賞与の基準日は新しい行で使うときだけ検証する", (
         referenceDate: "bad",
         createId,
       }),
-    ).toEqual([{ ...summer, grossYen: 0 }]);
+    ).toEqual([]);
     expect(createId).not.toHaveBeenCalled();
   });
 

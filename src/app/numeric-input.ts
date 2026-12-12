@@ -6,6 +6,7 @@ import {
 import {
   attachStepEditor,
   configuredStep,
+  formatHourlyStep,
   onStepSettingsChanged,
 } from "./numeric-step-view";
 export {
@@ -84,6 +85,7 @@ interface Options {
   preserveInputConstraints?: boolean;
   unit?: () => string;
   unitSource?: HTMLElement;
+  showHourlyStep?: boolean;
   onLocalStep?: () => void;
   lockReason?: () => string | undefined;
 
@@ -125,14 +127,23 @@ export function numericControl(options: Options) {
   if (!options.editorDefinition) group.dataset.numericKey = options.key;
   group.dataset.numericInstance = options.instance;
   group.dataset.numericMode = model.save;
-  input.setAttribute(
-    "aria-describedby",
-    [unit.id, note.id, reason.id].join(" "),
-  );
+  const descriptions = [unit.id, note.id, reason.id];
   if (!options.editorDefinition)
     input.dataset.numericFocus = identity + ":input";
   row.append(input, unit);
   group.append(row, note, reason, localStatus);
+  if (options.showHourlyStep && !options.editorDefinition) {
+    const stepHint = document.createElement("small");
+    stepHint.id = input.id + "-effective-step";
+    descriptions.push(stepHint.id);
+    const update = () => {
+      stepHint.textContent = "刻み幅：" + formatHourlyStep(step());
+    };
+    update();
+    onStepSettingsChanged(stepHint, update);
+    group.append(stepHint);
+  }
+  input.setAttribute("aria-describedby", descriptions.join(" "));
   let retained = options.initialStored;
   let retainedText = input.value;
   let dirty = false;
@@ -305,6 +316,7 @@ export function numericControl(options: Options) {
       options.label,
       getUnit,
       options.unitSource,
+      options.showHourlyStep,
     );
   return {
     group,

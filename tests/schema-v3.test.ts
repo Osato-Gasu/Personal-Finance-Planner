@@ -166,8 +166,10 @@ describe("schema version 3 migration and storage", () => {
     const v2Bytes = JSON.stringify(v2Fixture());
     storage.values.set(PREVIOUS_STORAGE_KEY, v2Bytes);
     const result = new StorageRepository(storage).loadWithStatus();
-    if (result.status !== "migrated-unsaved") {
-      throw new Error(`expected migrated-unsaved, got ${result.status}`);
+    if (result.status !== "migrated-unsaved" || !result.saveFailure) {
+      throw new Error(
+        `expected migrated-unsaved with saveFailure, got ${result.status}`,
+      );
     }
     expect(result.persisted).toBe(false);
     expect(result.state.schemaVersion).toBe(10);
@@ -565,6 +567,8 @@ describe("schema version 3 migration and storage", () => {
       "unsupported",
       (plan: ReturnType<typeof completeCalculatedSelfPlan>) => {
         plan.socialInsurance.mode = "unsupported-uncomputed";
+        plan.socialInsurance.standardRemunerationMode =
+          "unsupported-uncomputed";
       },
     ],
     [

@@ -204,6 +204,10 @@ export class MonthEndStorage implements StorageLike {
     return this.#envelope()?.state ?? this.#legacy;
   }
 
+  isLegacyRead(): boolean {
+    return this.#expected === null && this.#legacy !== null;
+  }
+
   revision(): string | null {
     return this.#expected;
   }

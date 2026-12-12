@@ -1,3 +1,4 @@
+import { bonusInsuranceInput } from "../src/domain/take-home-bonus-insurance";
 import { describe, expect, it } from "vitest";
 import { Store } from "../src/app/store";
 import { createInitialState, type AppState } from "../src/domain/state";
@@ -80,6 +81,7 @@ function buildLinkedFixture(options?: {
   takeHomePlan.employment.oneEmployerFullYearConfirmed = true;
   takeHomePlan.employment.salaryIncomeOnlyConfirmed = true;
   takeHomePlan.socialInsurance.mode = "manual";
+  takeHomePlan.socialInsurance.standardRemunerationMode = "manual-total";
   takeHomePlan.socialInsurance.manual = {
     annualHealthInsuranceYen: 300_000,
     annualCareInsuranceYen: 0,
@@ -214,6 +216,49 @@ describe("TASK-067 (#6): resident tax estimate includes other statutory deductio
 });
 
 describe("TASK-067 (#5): iDeCo tax benefit comparison and opt-in resident tax estimate", () => {
+  it("TASK-071 does not derive iDeCo tax benefits from an unconfirmed automatic bonus", () => {
+    const { state, idecoPlan, member } = buildLinkedFixture({
+      manualResidentTaxYen: null,
+    });
+    const plan = required(state.takeHomePlans[0], "take-home fixture missing");
+    if (plan.mode !== "calculated") throw new Error("calculated plan required");
+    plan.inputMode = "monthly";
+    plan.socialInsurance.mode = "kyokai-auto";
+    plan.socialInsurance.standardRemunerationMode =
+      "estimate-from-remuneration";
+    plan.socialInsurance.employerPrefecture = "JP-13";
+    plan.compensation.monthlyTaxableSalaryYen = 450_000;
+    plan.compensation.bonuses = [
+      {
+        id: "independent-bonus",
+        paymentDetails: "entered",
+        paymentDate: "2026-06-20",
+        grossYen: 250_000,
+        socialInsuranceEligible: true,
+        employmentInsuranceEligible: true,
+      },
+    ];
+    const compare = () =>
+      calculateIdecoTaxBenefitComparison(
+        state,
+        idecoPlan,
+        member,
+        "2026-06-01",
+        { includeResidentTaxEstimate: true },
+      );
+    expect(compare()).toMatchObject({
+      incomeTaxBenefitYen: null,
+      residentTaxBenefitYen: null,
+      totalTaxBenefitYen: null,
+      messages: [expect.stringContaining("賞与の社会保険区分")],
+    });
+    plan.bonusInsuranceConfirmation = {
+      treatment: "ordinary",
+      scope: bonusInsuranceInput(plan, member).scope,
+    };
+    expect(compare().totalTaxBenefitYen).toBeGreaterThan(0);
+  });
+
   it("keeps resident tax and total uncomputed until opted in, then computes both independently of manual resident tax", () => {
     const { state, idecoPlan, member } = buildLinkedFixture({
       manualResidentTaxYen: 250_000,
