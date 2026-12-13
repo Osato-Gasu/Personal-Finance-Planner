@@ -1,4 +1,6 @@
 import "./style.css";
+import "./savings.css";
+import { showSavings } from "./savings-view";
 import {
   previewMigration,
   migrationInventory,
@@ -28,6 +30,10 @@ function element(selector: string) {
 }
 const status = element("#status"),
   details = element("#details");
+const savingsLink = document.createElement("a");
+savingsLink.href = "#/savings";
+savingsLink.textContent = "貯金表";
+element("nav").append(savingsLink);
 let epoch = 0;
 let viewingOffline = false;
 function clear(message: string) {
@@ -175,6 +181,24 @@ function display(copy: Copy, online: boolean) {
     }
     return;
   }
+  if (location.hash === "#/savings") {
+    const id = epoch;
+    showSavings(
+      details,
+      state,
+      online
+        ? (scenario) => {
+            if (id !== epoch) return;
+            void save(
+              "save",
+              current.revision,
+              JSON.stringify({ ...state, savingsScenarios: [scenario] }),
+            );
+          }
+        : null,
+    );
+    return;
+  }
   for (const member of state.members) {
     add("p", member.displayName);
     if (online) {
@@ -276,7 +300,11 @@ async function load(optIn?: { selected: string | null }, reachable = false) {
   window.clearTimeout(retry);
   const id = clear("接続を確認しています。");
   element("h1").textContent =
-    location.hash === "#/device" ? "端末設定" : "ホーム";
+    location.hash === "#/device"
+      ? "端末設定"
+      : location.hash === "#/savings"
+        ? "貯金シミュレーション"
+        : "ホーム";
   try {
     if ("serviceWorker" in navigator) {
       const refused =

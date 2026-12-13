@@ -1,0 +1,191 @@
+/* global document */
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+
+export async function checkSavings(browser, origin, readState) {
+  const context = await browser.newContext({
+    viewport: { width: 320, height: 740 },
+  });
+  const page = await context.newPage();
+  const peer = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+  });
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const button = (name, tab = page) =>
+    tab.getByRole("button", { name, exact: true });
+  const field = (name, tab = page) => tab.getByLabel(name, { exact: true });
+  const text = (s, tab = page) =>
+    tab.getByText(s, { exact: false }).first().waitFor({ timeout: 8000 });
+  const fits = async () =>
+    assert.equal(
+      await page.evaluate(
+        () =>
+          document.documentElement.scrollWidth <=
+          document.documentElement.clientWidth,
+      ),
+      true,
+    );
+  async function submit(fragment, tab = page, conflict = false) {
+    const before = readState().revision;
+    const dialog = tab.waitForEvent("dialog", { timeout: 5000 });
+    const click = button("保存内容を確認", tab).click();
+    const d = await dialog;
+    const msg = d.message();
+    await d.accept();
+    await click;
+    assert.ok(msg.includes(fragment), msg);
+    await text(conflict ? "別の端末で更新" : "確定版 " + (before + 1), tab);
+    assert.equal(readState().revision, before + Number(!conflict));
+  }
+  const row = (month, label, tab = page) =>
+    tab
+      .getByRole("table", { name: month + " の収支" })
+      .getByRole("button", { name: label, exact: true });
+  try {
+    await page.goto(origin + "/#/device");
+    await button("この端末で有効化").click();
+    await text("オフライン閲覧 オン");
+    await page.getByRole("link", { name: "貯金表" }).click();
+    await button("計算条件").click();
+    await field("基準日（当日終了時）").fill("2023-12-01");
+    await field("開始残高（円）").fill("100");
+    await field("警告ライン（円）").fill("80");
+    await fits();
+    await submit("計算条件");
+    await button("繰り返しを追加").click();
+    await field("費目").fill("支払");
+    await field("毎月の日（1〜31）").fill("10");
+    await field("金額の入力方法").selectOption("breakdown");
+    await field("内訳名").fill("甲");
+    await field("内訳額（円）").fill("20");
+    await button("内訳を追加").click();
+    await field("内訳名").last().fill("乙");
+    await field("内訳額（円）").last().fill("10");
+    await text("内訳合計 30円");
+    await fits();
+    await submit("2023-12 から");
+    await button("繰り返しを追加").click();
+    await field("費目").fill("給与");
+    await field("収支").selectOption("income");
+    await field("毎月の日（1〜31）").fill("31");
+    await field("金額（円）").fill("50");
+    await submit("収入 50円");
+    await page.getByText("内訳", { exact: true }).first().click();
+    await text("甲 20円");
+    await text("乙 10円");
+    await fits();
+    await row("2024-03", "支払").click();
+    assert.equal(await field("適用範囲").inputValue(), "month");
+    await field("適用範囲").selectOption("forward");
+    await field("金額の入力方法").selectOption("direct");
+    await field("金額（円）").fill("70");
+    await submit("2024-03 から");
+    await row("2024-04", "支払").click();
+    await field("適用範囲").selectOption("forward");
+    await field("操作").selectOption("stop");
+    await submit("停止");
+    await row("2024-02", "支払").click();
+    await field("金額の入力方法").selectOption("direct");
+    await field("金額（円）").fill("15");
+    await submit("2024-02 のみ");
+    await row("2024-01", "支払").click();
+    await field("適用範囲").selectOption("forward");
+    await text("2024-01 から 2024-02 まで");
+    await text("除外：2024-02");
+    await field("金額の入力方法").selectOption("direct");
+    await field("金額（円）").fill("40");
+    await submit("除外：2024-02");
+    const before = readState().revision;
+    await row("2024-02", "支払").click();
+    await field("適用範囲").selectOption("original");
+    assert.equal(await field("金額（円）").inputValue(), "40");
+    await field("金額（円）").fill("99");
+    await button("取消").click();
+    assert.equal(readState().revision, before);
+    await row("2024-02", "支払").click();
+    await field("適用範囲").selectOption("original");
+    await field("金額（円）").fill("41");
+    await submit("2024-01 から 2024-02 まで");
+    await text("月末 129円");
+    await row("2024-01", "支払").click();
+    await field("適用範囲").selectOption("original");
+    await field("金額（円）").fill("40");
+    await submit("除外：2024-02");
+    await button("単発を追加").click();
+    await field("取引日").fill("2024-02-29");
+    await field("費目").fill('=合成,"引用"\n単発');
+    await field("金額（円）").fill("60");
+    await submit("2024-02-29");
+    await page.reload();
+    await text("月末 185円");
+    const expected = [
+      ["12/10", "−30", "70"],
+      ["12/31", "+50", "120"],
+      ["01/10", "−40", "80"],
+      ["01/31", "+50", "130"],
+      ["02/10", "−15", "115"],
+      ["02/29", "−60", "55"],
+      ["02/29", "+50", "105"],
+      ["03/10", "−70", "35"],
+      ["03/31", "+50", "85"],
+      ["04/30", "+50", "135"],
+      ["05/31", "+50", "185"],
+    ];
+    const rows = async (tab) =>
+      tab
+        .locator(".savings tbody tr")
+        .evaluateAll((rs) =>
+          rs.map((r) => [0, 2, 3].map((i) => r.cells[i].textContent)),
+        );
+    assert.deepEqual(await rows(page), expected);
+    assert.equal(
+      await page.getByText("警告ライン未満", { exact: false }).count(),
+      3,
+    );
+    await text("最低 55円（2024-02-29）");
+    await fits();
+    await field("表示終了月").fill("2024-02");
+    await field("表示終了月").blur();
+    await page.waitForFunction(
+      () => document.querySelectorAll(".savings table").length === 3,
+    );
+    const downloading = page.waitForEvent("download");
+    await button("表示中の表をCSV保存").click();
+    const csv = await readFile(await (await downloading).path(), "utf8");
+    assert.ok(csv.includes('"2024-02-29","\'=合成,""引用""\n単発",-60,55\r\n'));
+    assert.equal(csv.split("\r\n").length, 9);
+    assert.ok(!csv.includes("2024-03"));
+    await peer.goto(origin + "/#/savings");
+    await text("月末 185円", peer);
+    assert.deepEqual(await rows(peer), expected);
+    await row("2023-12", "支払", peer).click();
+    await field("費目", peer).fill("未確定");
+    await row("2023-12", "支払").click();
+    await field("費目").fill("確定費目");
+    await submit("2023-12 のみ");
+    await submit("2023-12 のみ", peer, true);
+    assert.ok(!readState().payload.includes("未確定"));
+    await context.setOffline(true);
+    await page.reload();
+    await text("閲覧のみ");
+    await text("確定費目");
+    assert.equal(
+      await page
+        .locator(
+          ".savings input,.savings select,.savings textarea,.savings .label-edit",
+        )
+        .count(),
+      0,
+    );
+    assert.equal(await button("計算条件").count(), 0);
+    await fits();
+    assert.deepEqual(errors, []);
+    console.log(
+      "TASK-112 savings: 320px, six months, 11 rows, edits, CSV, two profiles, 409, offline OK",
+    );
+  } finally {
+    await context.close();
+    await peer.close();
+  }
+}

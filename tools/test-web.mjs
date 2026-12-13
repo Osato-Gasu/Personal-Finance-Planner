@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
 import { join, extname } from "node:path";
+import { checkSavings } from "./test-savings-web.mjs";
 import { chromium } from "playwright-core";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -142,6 +143,12 @@ async function check(kind) {
   const context = await browser.newContext();
   try {
     const origin = "http://127.0.0.1:" + server.address().port;
+    if (kind === "sync") {
+      const initial = current;
+      await checkSavings(browser, origin, () => current);
+      current = initial;
+      requests.length = 0;
+    }
     let page = await context.newPage();
     const show = async (text) =>
       page

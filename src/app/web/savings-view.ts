@@ -1,0 +1,596 @@
+import { savingsFor, type AppState } from "../../domain/state";
+import {
+  simulateSavings,
+  validateSavings,
+  type SavingsScenario,
+  type Schedule,
+  type Rule,
+} from "../../domain/savings";
+import {
+  changeRule,
+  origin,
+  savingsCsv,
+  shiftMonth,
+  type Scope,
+  type Table,
+} from "./savings-edit";
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  parent: HTMLElement,
+  tag: K,
+  text = "",
+  style = "",
+) {
+  const item = document.createElement(tag);
+  item.textContent = text;
+  item.className = style;
+  parent.append(item);
+  return item;
+}
+function action(
+  parent: HTMLElement,
+  title: string,
+  run: () => void,
+  style = "",
+) {
+  const b = el(parent, "button", title, style);
+  b.type = "button";
+  b.onclick = run;
+  return b;
+}
+function field(parent: HTMLElement, title: string, value = "", type = "text") {
+  const label = el(parent, "label", title);
+  const input = el(label, "input");
+  input.type = type;
+  input.value = value;
+  return input;
+}
+function choice(
+  parent: HTMLElement,
+  title: string,
+  options: string[][],
+  value: string,
+) {
+  const select = el(el(parent, "label", title), "select");
+  for (const [key, label] of options) select.add(new Option(label, key));
+  select.value = value;
+  return select;
+}
+function number(value: string) {
+  if (!/^-?\d+$/.test(value) || !Number.isSafeInteger(Number(value)))
+    throw Error("金額・日付は整数で入力してください。");
+  return Number(value);
+}
+const money = (n: number) => n.toLocaleString("ja-JP") + "円";
+const amount = (a: Schedule["amount"]) =>
+  a.mode === "direct" ? a.yen : a.items.reduce((n, i) => n + i.yen, 0);
+function exportFile(months: Table) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(
+    new Blob([savingsCsv(months)], { type: "text/csv;charset=utf-8" }),
+  );
+  a.download = "貯金シミュレーション.csv";
+  a.click();
+  window.setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+function amountFields(
+  box: HTMLElement,
+  initial: Schedule["amount"],
+  flat: boolean,
+) {
+  const mode = flat
+    ? null
+    : choice(
+        box,
+        "金額の入力方法",
+        [
+          ["direct", "直接入力"],
+          ["breakdown", "内訳の合計"],
+        ],
+        initial.mode,
+      );
+  const direct = field(
+    box,
+    "金額（円）",
+    initial.mode === "direct" ? String(initial.yen) : "",
+  );
+  direct.inputMode = "numeric";
+  const parts = el(box, "div");
+  const lines = el(parts, "div");
+  const total = el(parts, "p");
+  function read() {
+    return Array.from(lines.children, (line) => {
+      const [name, price] = line.querySelectorAll("input");
+      if (!name || !price) throw Error();
+      return { label: name.value, yen: number(price.value) };
+    });
+  }
+  function update() {
+    try {
+      const n = read().reduce((sum, i) => sum + i.yen, 0);
+      total.textContent = Number.isSafeInteger(n)
+        ? "内訳合計 " + money(n)
+        : "合計額を確認してください。";
+    } catch {
+      total.textContent = "内訳の金額を入力してください。";
+    }
+  }
+  function append(label = "", yen = "") {
+    const line = el(lines, "div", "", "part");
+    field(line, "内訳名", label);
+    field(line, "内訳額（円）", yen).inputMode = "numeric";
+    action(
+      line,
+      "内訳を削除",
+      () => {
+        line.remove();
+        update();
+      },
+      "quiet",
+    );
+    update();
+  }
+  if (initial.mode === "breakdown")
+    for (const i of initial.items) append(i.label, String(i.yen));
+  action(parts, "内訳を追加", () => append(), "quiet");
+  parts.oninput = update;
+  function toggle() {
+    const detailed = mode?.value === "breakdown";
+    parts.hidden = !detailed;
+    if (direct.parentElement) direct.parentElement.hidden = detailed;
+    if (detailed && !lines.childElementCount) append();
+  }
+  if (mode) mode.onchange = toggle;
+  toggle();
+  return (): Schedule["amount"] =>
+    mode?.value === "breakdown"
+      ? { mode: "breakdown", items: read() }
+      : { mode: "direct", yen: number(direct.value) };
+}
+
+type Single = SavingsScenario["singles"][number];
+type Entry =
+  | { kind: "rule"; rule: Rule; month: string }
+  | { kind: "new"; month: string }
+  | { kind: "single"; month: string; single?: Single };
+type Proposal = { scenario: SavingsScenario; impact: string };
+export function showSavings(
+  root: HTMLElement,
+  state: AppState,
+  commit: ((scenario: SavingsScenario) => void) | null,
+) {
+  const [s] = savingsFor(state);
+  const start = s.opening;
+  const member = state.members.find((m) => m.id === s.memberId);
+  const box = el(root, "div", "", "savings");
+  const top = el(box, "div", "", "actions");
+  const editor = el(box, "div", "", "editor");
+  editor.hidden = true;
+  const content = el(box, "div");
+  let end = start.mode === "manual" ? start.date.slice(0, 7) : "";
+  if (end) end = end > "9999-07" ? "9999-12" : shiftMonth(end, 5);
+  function cancel() {
+    editor.replaceChildren();
+    editor.hidden = true;
+    content.hidden = false;
+    top.hidden = false;
+  }
+  function begin(title: string) {
+    editor.replaceChildren();
+    top.hidden = true;
+    content.hidden = true;
+    editor.hidden = false;
+    el(editor, "h2", title);
+    el(editor, "p", "編集中・まだ保存されていません。", "impact");
+    editor.scrollIntoView({ block: "start" });
+  }
+  function submit(parent: HTMLElement, proposal: () => Proposal) {
+    const impact = el(parent, "p", "", "impact");
+    const error = el(parent, "p", "", "alert");
+    error.setAttribute("role", "alert");
+    const bar = el(parent, "div", "", "actions");
+    action(bar, "保存内容を確認", () => {
+      try {
+        const plan = proposal();
+        validateSavings([plan.scenario]);
+        if (plan.scenario.opening.mode === "manual") {
+          const first = plan.scenario.opening.date.slice(0, 7);
+          simulateSavings(
+            plan.scenario,
+            start.mode === "manual" &&
+              plan.scenario.opening.date === start.date &&
+              end >= first
+              ? end
+              : first > "9999-07"
+                ? "9999-12"
+                : shiftMonth(first, 5),
+          );
+        }
+        error.textContent = "";
+        impact.textContent = plan.impact;
+        if (confirm(plan.impact + "\nこの内容で保存しますか？"))
+          commit?.(plan.scenario);
+      } catch (e) {
+        error.textContent =
+          e instanceof Error ? e.message : "入力を確認してください。";
+      }
+    });
+    action(bar, "取消", cancel, "quiet");
+    return impact;
+  }
+  function settings() {
+    begin("計算条件");
+    const person = choice(
+      editor,
+      "対象メンバー",
+      state.members.map((m) => [m.id, m.displayName]),
+      s.memberId,
+    );
+    el(
+      editor,
+      "p",
+      "確定実績の自動参照は未連携です。手動の開始残高を設定してください。",
+    );
+    const date = field(
+      editor,
+      "基準日（当日終了時）",
+      start.mode === "manual" ? start.date : "",
+      "date",
+    );
+    const balance = field(
+      editor,
+      "開始残高（円）",
+      start.mode === "manual" ? String(start.yen) : "",
+    );
+    const warning = field(editor, "警告ライン（円）", String(s.warningYen));
+    submit(editor, () => ({
+      scenario: {
+        ...s,
+        memberId: person.value,
+        opening: {
+          mode: "manual",
+          date: date.value,
+          yen: number(balance.value),
+        },
+        warningYen: number(warning.value),
+      },
+      impact:
+        "貯金表全体の計算条件を変更します。基準日までの収支は残高に含めます。",
+    }));
+  }
+  function edit(entry: Entry) {
+    const { month } = entry;
+    begin(
+      entry.kind === "single"
+        ? "単発の収支"
+        : entry.kind === "new"
+          ? "繰り返しを追加"
+          : month + " の繰り返し",
+    );
+    const rule = entry.kind === "rule" ? entry.rule : null;
+    const base = rule && origin(rule, month);
+    const override =
+      rule &&
+      s.overrides.find((o) => o.month === month && o.ruleId === rule.id);
+    const single = entry.kind === "single" ? entry.single : undefined;
+    const scope = rule
+      ? choice(
+          editor,
+          "適用範囲",
+          [
+            ["month", "この月だけ"],
+            ["forward", "この月以降"],
+            ["original", "元ルール"],
+          ],
+          "month",
+        )
+      : null;
+    if (scope)
+      el(
+        editor,
+        "p",
+        "適用範囲を切り替えると、選択した範囲の保存済みの値を読み直します。",
+      );
+    const body = el(editor, "div");
+    function form() {
+      body.replaceChildren();
+      const range = (scope?.value ?? "month") as Scope;
+      const source =
+        range === "month" && override
+          ? override.schedule
+          : base?.isActive
+            ? base.schedule
+            : undefined;
+      const active = rule
+        ? choice(
+            body,
+            "操作",
+            range === "month"
+              ? override
+                ? [
+                    ["set", "月別設定"],
+                    ["remove", "月別設定を解除"],
+                  ]
+                : [["set", "月別設定"]]
+              : [
+                  ["set", "繰り返しを設定"],
+                  ["stop", "停止"],
+                ],
+            "set",
+          )
+        : null;
+      const remove = single
+        ? choice(
+            body,
+            "操作",
+            [
+              ["set", "変更"],
+              ["remove", "単発を削除"],
+            ],
+            "set",
+          )
+        : null;
+      const inputs = el(body, "div");
+      const from =
+        entry.kind === "new" ? field(inputs, "開始月", month, "month") : null;
+      const date =
+        entry.kind === "single"
+          ? field(
+              inputs,
+              "取引日",
+              single?.date ??
+                (start.mode === "manual" && month === start.date.slice(0, 7)
+                  ? ""
+                  : month + "-01"),
+              "date",
+            )
+          : null;
+      const day = date
+        ? null
+        : field(inputs, "毎月の日（1〜31）", String(source?.day ?? 1));
+      const label = el(el(inputs, "label", "費目"), "textarea");
+      label.rows = 2;
+      label.value = source?.label ?? single?.label ?? "";
+      const direction = choice(
+        inputs,
+        "収支",
+        [
+          ["expense", "支出"],
+          ["income", "収入"],
+        ],
+        source?.direction ?? single?.direction ?? "expense",
+      );
+      const read = amountFields(
+        inputs,
+        source?.amount ?? { mode: "direct", yen: single?.yen ?? 0 },
+        !!date,
+      );
+      const proposal = (): Proposal => {
+        const scenario = structuredClone(s);
+        if (rule && active?.value !== "set")
+          return changeRule(s, rule.id, month, range, null);
+        if (single && remove?.value === "remove") {
+          scenario.singles = scenario.singles.filter((i) => i.id !== single.id);
+          return { scenario, impact: single.date + " の単発を削除します。" };
+        }
+        const a = read();
+        const schedule: Schedule = {
+          day: day ? number(day.value) : 1,
+          label: label.value,
+          direction: direction.value === "income" ? "income" : "expense",
+          amount: a,
+        };
+        if (rule) return changeRule(s, rule.id, month, range, schedule);
+        if (date && a.mode === "direct") {
+          if (start.mode === "manual" && date.value <= start.date)
+            throw Error("単発は基準日より後の日付を指定してください。");
+          const item = {
+            id: single?.id ?? crypto.randomUUID(),
+            date: date.value,
+            label: label.value,
+            direction: schedule.direction,
+            yen: a.yen,
+          };
+          scenario.singles = scenario.singles.filter((i) => i.id !== item.id);
+          scenario.singles.push(item);
+          return {
+            scenario,
+            impact:
+              (single ? single.date + " → " : "") + date.value + " の単発",
+          };
+        }
+        if (!from) throw Error("開始月を確認してください。");
+        if (start.mode === "manual" && from.value < start.date.slice(0, 7))
+          throw Error("開始月は基準月以降を指定してください。");
+        scenario.rules.push({
+          id: crypto.randomUUID(),
+          revisions: [{ effectiveFrom: from.value, isActive: true, schedule }],
+        });
+        return { scenario, impact: from.value + " から（終了なし）" };
+      };
+      const impact = submit(body, () => {
+        const plan = proposal();
+        const desc = inputs.hidden
+          ? active?.value === "stop"
+            ? "停止"
+            : "削除・解除"
+          : label.value +
+            " " +
+            (direction.value === "income" ? "収入" : "支出") +
+            " " +
+            money(amount(read()));
+        return { ...plan, impact: desc + "\n" + plan.impact };
+      });
+      function explain() {
+        inputs.hidden = !!(
+          (active && active.value !== "set") ||
+          (remove && remove.value !== "set")
+        );
+        if (rule)
+          impact.textContent = changeRule(
+            s,
+            rule.id,
+            month,
+            range,
+            null,
+          ).impact.replace(
+            "（月別設定を解除）",
+            active?.value === "remove" ? "（月別設定を解除）" : "（月別設定）",
+          );
+        else
+          impact.textContent = date
+            ? date.value + " の単発"
+            : (from?.value ?? "") + " から（終了なし）";
+      }
+      body.oninput = explain;
+      explain();
+    }
+    if (scope) scope.onchange = form;
+    form();
+  }
+  if (commit) action(top, "計算条件", settings, "quiet");
+  if (start.mode === "auto") {
+    el(content, "p", "対象：" + (member?.displayName ?? ""));
+    el(
+      content,
+      "p",
+      "開始残高を取得できません。計算条件で手動の金額と基準日を設定してください。",
+    );
+    return;
+  }
+  el(
+    content,
+    "p",
+    (member?.displayName ?? "") +
+      " ｜ " +
+      start.date +
+      " 終了時 " +
+      money(start.yen) +
+      " ｜ 警告 " +
+      money(s.warningYen) +
+      " 未満",
+  );
+  const first = start.date.slice(0, 7);
+  const period = commit ? field(content, "表示終了月", end, "month") : null;
+  if (period) period.min = first;
+  const output = el(content, "div");
+  function draw() {
+    output.replaceChildren();
+    let months: Table;
+    try {
+      const through = period?.value ?? end;
+      months = simulateSavings(s, through).months;
+      end = through;
+    } catch {
+      el(output, "p", "期間または金額を確認してください。", "alert");
+      return;
+    }
+    const actions = el(output, "div", "", "actions");
+    if (commit) {
+      action(actions, "繰り返しを追加", () =>
+        edit({ kind: "new", month: first }),
+      );
+      action(actions, "単発を追加", () =>
+        edit({ kind: "single", month: first }),
+      );
+    }
+    action(actions, "表示中の表をCSV保存", () => exportFile(months), "quiet");
+    for (const m of months) {
+      const panel = el(output, "article");
+      el(panel, "h2", m.month);
+      el(
+        panel,
+        "p",
+        "最低 " +
+          money(m.minimum) +
+          "（" +
+          m.minimumDate +
+          "）" +
+          (m.warning ? " ・ 警告ライン未満" : ""),
+        m.warning ? "alert" : "",
+      );
+      el(
+        panel,
+        "p",
+        "月初 " + money(m.opening) + " ／ 月末 " + money(m.closing),
+      );
+      const table = el(panel, "table");
+      table.setAttribute("aria-label", m.month + " の収支");
+      const heading = el(el(table, "thead"), "tr");
+      for (const text of ["月日", "費目", "収支", "残高"])
+        el(heading, "th", text);
+      const tbody = el(table, "tbody");
+      for (const row of m.rows) {
+        const tr = el(tbody, "tr");
+        el(tr, "td", row.date.slice(5).replace("-", "/"));
+        const cell = el(tr, "td");
+        const rule =
+          row.source === "rule"
+            ? s.rules.find((r) => r.id === row.id)
+            : undefined;
+        const single =
+          row.source === "single"
+            ? s.singles.find((i) => i.id === row.id)
+            : undefined;
+        const change = () => {
+          if (rule) edit({ kind: "rule", rule, month: m.month });
+          else if (single) edit({ kind: "single", single, month: m.month });
+        };
+        if (commit) action(cell, row.label, change, "label-edit");
+        else el(cell, "span", row.label);
+        if (rule) {
+          const rev = origin(rule, m.month);
+          const snapshot = s.overrides.find(
+            (o) => o.ruleId === rule.id && o.month === m.month,
+          );
+          if (snapshot) el(cell, "small", "月別");
+          const a = (
+            snapshot?.schedule ?? (rev?.isActive ? rev.schedule : undefined)
+          )?.amount;
+          if (a?.mode === "breakdown") {
+            const details = el(cell, "details");
+            el(details, "summary", "内訳");
+            for (const part of a.items)
+              el(details, "div", part.label + " " + money(part.yen));
+          }
+        }
+        el(
+          tr,
+          "td",
+          (row.direction === "income" ? "+" : "−") +
+            row.yen.toLocaleString("ja-JP"),
+          row.direction,
+        );
+        el(tr, "td", row.balance.toLocaleString("ja-JP"));
+      }
+      if (!m.rows.length) el(panel, "p", "収支なし");
+      if (commit) {
+        const list = el(panel, "details");
+        el(list, "summary", "この月のルールを管理");
+        for (const r of s.rules) {
+          const rev = origin(r, m.month);
+          if (!rev) continue;
+          const previous = r.revisions
+            .filter((v) => v.isActive && v.effectiveFrom <= m.month)
+            .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))[0];
+          action(
+            list,
+            (rev.isActive ? "" : "停止中：") +
+              (previous?.isActive ? previous.schedule.label : r.id),
+            () => edit({ kind: "rule", rule: r, month: m.month }),
+            "quiet",
+          );
+        }
+        action(
+          list,
+          "単発を追加（" + m.month + "）",
+          () => edit({ kind: "single", month: m.month }),
+          "quiet",
+        );
+      }
+    }
+  }
+  if (period) period.oninput = draw;
+  draw();
+}
