@@ -353,7 +353,11 @@ export function readCutoverRecord(
   const issuedAt = string(o.issuedAt);
   const sha256 = string(o.sha256);
   // Check the written day before any timezone conversion or date rollover.
-  const day = /^\d{4}-\d{2}-\d{2}(?=T)/i.exec(issuedAt)?.[0];
+  // Date.parse can ignore a NUL suffix. Match the entire timestamp first.
+  const day =
+    /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$/i.exec(
+      issuedAt,
+    )?.[1];
   if (
     !day ||
     !Number.isFinite(Date.parse(issuedAt)) ||

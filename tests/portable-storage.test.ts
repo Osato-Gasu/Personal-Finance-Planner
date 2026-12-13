@@ -44,6 +44,7 @@ const hash = async (bytes: string) =>
 
 describe("TASK-057 cutover and complete archive", () => {
   it.each([
+    "2026-04-30T00:00Z\u0000garbage",
     "2026-02-29T00:00:00Z",
     "2026-04-31T23:00:00-03:00",
     "12/06/2026",
