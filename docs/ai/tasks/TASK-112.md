@@ -3,16 +3,16 @@ schema: 1
 id: TASK-112
 title: "貯金シミュレーション表と個別編集・CSVを追加する"
 kind: feature
-status: ACTIVE
+status: DONE
 mode: strict
 risk: high
 owner:
 branch: work/TASK-112
 touches_paths: ["docs/ai/PRODUCT_IDENTITIES.yml","docs/product/**","src/modules/**","src/app/**","src/styles/**","tests/**","tools/**","Personal-Finance-Planner.html","docs/ai/tasks/TASK-112.md"]
-verification: NOT_RUN
+verification: PASS
 runtime: PENDING_USER_TRIAL_LATER
-ci: NOT_REQUESTED
-next_action: "本人専用Webで貯金表・編集・CSVを合成検証"
+ci: PASS
+next_action: "user_trial：本人原表照合、iPhone実機、通常入口・バッジ・本人試用を後確認"
 shared:
 ---
 
@@ -29,3 +29,11 @@ shared:
 - 担当セッションで実装、指定の独立レビュー、作業枝push、PR・必須CI、全門合格後の統合とDONE記録を実施。初回1、自力1、支援5が上限。登録領域の専用checkout・tmp・evidenceを分離し証拠保全後に専用資材を撤収。合成のみ。実機・通常入口・バッジ・本人試用はuser_trial。実績の自動解決と既存連携は113。
 - 初回 d16c67cb7d999ec86b6b2e37103b3e0c2bf2d3a7 はローカル15検査が終了0。Windows VMは他接続と空き約34MBのため、ブラウザー試験は共通既定のLinux VMで実行。Chromium 158.0.8127.107 で金額入力方法の厳密なラベル検索が30秒で失敗（終了1）。自力修正で選択欄の名前を明示し、同一試験が終了0。検査条件の緩和なし。Windows固有の判定は必須CIで確認。
 - 自力修正 b34779a17c5c23159c5bf18b68bca37933d86060 は対象51件・全体1026件・VM合格、指定独立レビューで必須1件、任意1件。表示終了月を短縮すると翌月の残高超過を見逃すため未push。支援第1枠（GPT-6.3 Astra／Medium）の隔離差分を担当が取り込み、保存確認前に初期6か月・表示終了月・全改定・確定月別設定・単発の最終月まで検査。境界試験7件追加。任意は繰り返し初回の実計上月の併記。
+
+## 完了記録（2026-12-14）
+
+- 候補 bf37c8c9e986bc10dfe389c3485124fe9011d758（3/7、支援1/5）。[製品PR #179](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/179) を Main b032d9f7aaf1509127a65861440587639adab6d9 に統合。候補と統合版のツリーはともに 1efbe430d0c2422ea4a27a5b73c7ce44a5e7c2af。
+- 対象58件、全体1033件、規約・型・整形・単一HTML照合等の15検査すべて終了0。合成データでLinux VMのChromiumを使用し、320px・6か月11行、折りたたみ、三範囲の編集、CSV、別プロファイル、409・切断時の閲覧を確認。独立再レビュー（GPT-6.3 Astra／Medium、読み取り専用、--ephemeral）終了0、必須0件。任意1件は適用開始月と実際の初回計上月が異なる場合の併記で、今回は適用開始月を表示。
+- [必須CI 49127276567](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/49127276567) は候補SHA一致、成功29ステップ・スキップ1・失敗0、照合終了0。統合版で差分検査・対象58件・全体1033件・単一HTML照合・同期版ビルド、VMで同じブラウザー試験を再確認し、すべて終了0。VMと統合版の試験2本・JS・CSS・サービスワーカーのハッシュ一致。
+- 候補別証跡のSHA-256。results.txt E049ACB6B3A478372D7BE8346B1AD9F4B48D4922C98DEC596EB1BF5E9C259D52、review.txt A4154F66A370623007A4700EAF1DE1B067630666A7301981F023F0DCAB147D38、ci-completed.json 591AA568AC2C13ACE56A3525E99F11AE117E36A5B5C3F0E263AAC94B17BA6EEB、post.txt 9E4D155993CB91E865BBCD898E293D44D2184183247AE9358B328DCF7744CDAD、post-vm.log 85BEB9E2A93081F5B73CCFB7EE5EAACC58B3ADC291651660731483874427846E。
+- 実データ移行・本配備・課金・外部サービスへのデータ送信なし。本人原表と実機等は user_trial で後確認。次段113の着手は別途運航判断。
