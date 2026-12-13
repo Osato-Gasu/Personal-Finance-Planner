@@ -555,11 +555,16 @@ export function showSavings(
       "p",
       "同じ種類の取込ルールに反映します。基準日までの収支は計上しません。月別設定は維持します。",
     );
-    submit(editor, () => {
+    const impact = submit(editor, () => {
       if (from.value < first)
         throw Error("基準月以降の適用月を指定してください。");
       return adopt(s, v, from.value, number(day.value));
     });
+    const clearImpact = () => {
+      impact.textContent = "";
+    };
+    from.oninput = clearImpact;
+    day.oninput = clearImpact;
   }
   if (commit) {
     if (s.comparison)
