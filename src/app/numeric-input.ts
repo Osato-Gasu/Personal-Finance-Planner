@@ -42,6 +42,14 @@ export function exactStorageInteger(
   return Number.isSafeInteger(result) ? result : null;
 }
 
+// Dividing a large integer by ten can round adjacent tenths to the same value.
+export function formatStepValue(stored: number, scale: number): string {
+  if (scale !== 10) return String(stored / scale);
+  const digits = String(stored).padStart(2, "0");
+  const whole = digits.slice(0, -1);
+  return digits.endsWith("0") ? whole : whole + "." + digits.slice(-1);
+}
+
 export function formatBasisPoints(stored: number): string {
   // A floating-point division can lose the last digit near MAX_SAFE_INTEGER.
   const digits = String(stored).padStart(5, "0");
@@ -106,7 +114,7 @@ export function numericControl(options: Options) {
   const displayValue = (value: number) =>
     model.format === "basis-points"
       ? formatBasisPoints(value)
-      : String(value / model.scale);
+      : formatStepValue(value, model.scale);
   const step = () =>
     options.editorDefinition
       ? model.step
@@ -230,7 +238,7 @@ export function numericControl(options: Options) {
       const stepLabel =
         model.scale === 60
           ? String(step()) + "分（" + model.unit + "）"
-          : String(step() / model.scale) + " " + getUnit();
+          : formatStepValue(step(), model.scale) + " " + getUnit();
       button.setAttribute(
         "aria-label",
         options.label +

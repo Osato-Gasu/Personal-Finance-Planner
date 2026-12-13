@@ -3,7 +3,11 @@ import {
   type NumericDefinition,
   type NumericKey,
 } from "./numeric-definitions";
-import { exactStorageInteger, numericControl } from "./numeric-input";
+import {
+  exactStorageInteger,
+  formatStepValue,
+  numericControl,
+} from "./numeric-input";
 import {
   NumericStepStore,
   numericStepRoute,
@@ -260,7 +264,7 @@ function editor(
       "実効刻み：" +
         (showHourlyStep
           ? formatHourlyStep(step)
-          : String(step / d.scale) +
+          : formatStepValue(step, d.scale) +
             " " +
             getUnit() +
             (d.scale === 60 ? "（" + String(step) + "分）" : "")) +

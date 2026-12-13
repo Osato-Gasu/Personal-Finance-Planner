@@ -2,10 +2,25 @@ import { describe, expect, it } from "vitest";
 import {
   exactStorageInteger,
   formatBasisPoints,
+  formatStepValue,
   numericFields,
   readNumericStep,
 } from "../src/app/numeric-input";
 import { formatHourlyStep } from "../src/app/numeric-step-view";
+
+describe("TASK-114 commuting tenths", () => {
+  it.each([
+    [0, "0"],
+    [1, "0.1"],
+    [200, "20"],
+    [6_000_000_000_000_003, "600000000000000.3"],
+    [6_000_000_000_000_007, "600000000000000.7"],
+    [Number.MAX_SAFE_INTEGER, "900719925474099.1"],
+  ])("displays %i tenths without losing a step", (stored, text) => {
+    expect(formatStepValue(stored, 10)).toBe(text);
+    expect(exactStorageInteger(text, 10)).toBe(stored);
+  });
+});
 
 describe("TASK-106 payroll rate", () => {
   it.each([
