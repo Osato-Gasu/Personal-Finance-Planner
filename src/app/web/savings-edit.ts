@@ -44,6 +44,8 @@ export function changeRule(
         month + " のみ" + (schedule ? "（月別設定）" : "（月別設定を解除）"),
     };
   }
+  if (s.imports?.some((a) => a.ruleId === id))
+    throw Error("取込ルールは月別設定または再取込で変更してください。");
   const effectiveFrom = scope === "original" ? base.effectiveFrom : month;
   const { scenario, from, until } = revise(
     s,
@@ -89,8 +91,10 @@ export function initialEnd(date: string) {
 export function validateSavingsForSave(
   s: SavingsScenario,
   displayedEnd: string,
+  resolved = s.opening,
 ) {
   validateSavings([s]);
+  s = { ...s, opening: resolved };
   if (s.opening.mode !== "manual") return;
   let through = initialEnd(s.opening.date);
   function include(month: string) {

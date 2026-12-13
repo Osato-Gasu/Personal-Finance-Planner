@@ -568,6 +568,40 @@ export function renderRepaymentView(
       };
       month.addEventListener("change", show);
       lender.addEventListener("change", show);
+      const target = select(filters, "貯金表に出す案（全借入先）");
+      option(target, "0", "基準案");
+      if (comparisonInput) option(target, "1", "比較案");
+      const send = button("貯金表へ出力", () => {
+        const plan = plans[Number(target.value)];
+        if (!plan) return;
+        if (plan.months.some((m) => m.paid > BigInt(Number.MAX_SAFE_INTEGER))) {
+          error.textContent = "月別支払額が出力範囲を超えています。";
+          return;
+        }
+        const data = {
+          memberId:
+            person.value || state.members.find((m) => m.role === "self")?.id,
+          plan: target.value === "0" ? "基準案" : "比較案",
+          rows: plan.months.map((m) => ({
+            month: m.month,
+            yen: Number(m.paid),
+          })),
+        };
+        const link = el("a");
+        link.href = URL.createObjectURL(
+          new Blob([JSON.stringify(data)], { type: "application/json" }),
+        );
+        link.download = "repayment.json";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      });
+      filters.append(
+        el(
+          "p",
+          "全期間・全借入先の月別支払額を端末に保存します。対象人物未選択時は本人用です。貯金表で比較用に読み込んでください。",
+        ),
+        send,
+      );
       output.append(filters, results);
       show();
       month.focus();

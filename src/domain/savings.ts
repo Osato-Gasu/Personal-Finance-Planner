@@ -15,7 +15,24 @@ export type Revision = { effectiveFrom: string } & (
 export type Rule = { id: string; revisions: Revision[] };
 type Override = { ruleId: string; month: string; schedule: Schedule };
 type Single = Item & { id: string; date: string; direction: Direction };
+export type Payments = {
+  memberId: string;
+  plan: "基準案" | "比較案";
+  rows: { month: string; yen: number }[];
+};
+export type Source =
+  | { kind: "budget" | "salary"; id: string; yen: number }
+  | { kind: "repayment"; data: Payments };
+export type Adoption = {
+  ruleId: string;
+  source: Source;
+  from: string;
+  day: number;
+  at: string;
+};
 export type SavingsScenario = {
+  imports?: Adoption[];
+  comparison?: Payments;
   memberId: string;
   opening: { mode: "auto" } | ({ mode: "manual" } & Opening);
   warningYen: number;
@@ -131,7 +148,13 @@ export function validateSavings(
   const scenarios = list(value);
   check(scenarios.length === 1);
   const s = scenarios[0];
-  shape(s, "memberId opening warningYen rules overrides singles");
+  record(s);
+  shape(
+    s,
+    "memberId opening warningYen rules overrides singles" +
+      (Object.hasOwn(s, "imports") ? " imports" : "") +
+      (Object.hasOwn(s, "comparison") ? " comparison" : ""),
+  );
   text(s.memberId);
   integer(s.warningYen);
   const start = s.opening;
@@ -145,6 +168,7 @@ export function validateSavings(
   }
   const ids = new Set<string>();
   const first = new Map<string, string>();
+  const periods = new Map<string, Set<string>>();
   for (const r of list(s.rules)) {
     shape(r, "id revisions");
     unique(ids, r.id);
@@ -165,6 +189,41 @@ export function validateSavings(
     const earliest = [...dates].sort()[0];
     check(earliest);
     first.set(r.id, earliest);
+    periods.set(r.id, dates);
+  }
+  if (Object.hasOwn(s, "comparison"))
+    validatePayments(s.comparison, s.memberId);
+  if (Object.hasOwn(s, "imports")) {
+    const byKind = new Map<string, string>();
+    const byRule = new Map<string, string>();
+    const seen = new Set<string>();
+    for (const a of list(s.imports)) {
+      shape(a, "ruleId source from day at");
+      text(a.ruleId);
+      check(ids.has(a.ruleId));
+      month(a.from);
+      integer(a.day);
+      check(a.day >= 1 && a.day <= 31);
+      text(a.at);
+      check(Number.isFinite(Date.parse(a.at)));
+      const v = a.source;
+      record(v);
+      if (v.kind === "repayment") {
+        shape(v, "kind data");
+        validatePayments(v.data, s.memberId);
+      } else {
+        shape(v, "kind id yen");
+        check(v.kind === "salary" || v.kind === "budget");
+        text(v.id);
+        yen(v.yen);
+      }
+      unique(seen, a.from + a.ruleId);
+      check(!byKind.has(v.kind) || byKind.get(v.kind) === a.ruleId);
+      check(!byRule.has(a.ruleId) || byRule.get(a.ruleId) === v.kind);
+      byKind.set(v.kind, a.ruleId);
+      byRule.set(a.ruleId, v.kind);
+      check(periods.get(a.ruleId)?.has(a.from));
+    }
   }
   const keys = new Set<string>();
   for (const o of list(s.overrides)) {
@@ -184,6 +243,26 @@ export function validateSavings(
     direction(e.direction);
     date(e.date);
     yen(e.yen);
+  }
+}
+
+export function validatePayments(
+  v: unknown,
+  memberId: string,
+): asserts v is Payments {
+  shape(v, "memberId plan rows");
+  check(
+    v.memberId === memberId && (v.plan === "基準案" || v.plan === "比較案"),
+  );
+  const rows = list(v.rows);
+  check(rows.length > 0 && rows.length <= 360);
+  let last = "";
+  for (const r of rows) {
+    shape(r, "month yen");
+    month(r.month);
+    yen(r.yen);
+    check(!last || r.month === nextMonth(last));
+    last = r.month;
   }
 }
 

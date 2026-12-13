@@ -2404,6 +2404,14 @@ async function testRepaymentNumeric(page, seen) {
   const run = repayment.getByRole("button", { name: "月別に試算する" });
   await run.click();
   await assertContains(repayment.locator(".repayment-results"), "123,459円");
+  const exportWait = page.waitForEvent("download");
+  await repayment.getByRole("button", { name: "貯金表へ出力" }).click();
+  const exported = JSON.parse(
+    await readFile(await (await exportWait).path(), "utf8"),
+  );
+  assert.equal(exported.plan, "基準案");
+  assert.equal(exported.rows.length, 360);
+  assert.equal(exported.rows[0].month, "2026-09");
   await override.locator("input").fill("");
   await run.click();
   await assertContains(repayment.locator(".repayment-results"), "123,464円");

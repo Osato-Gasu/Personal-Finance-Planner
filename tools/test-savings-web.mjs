@@ -1,4 +1,5 @@
 /* global document */
+import { Buffer } from "node:buffer";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
@@ -48,6 +49,7 @@ export async function checkSavings(browser, origin, readState) {
     await text("オフライン閲覧 オン");
     await page.getByRole("link", { name: "貯金表" }).click();
     await button("計算条件").click();
+    await field("開始残高の参照").selectOption("manual");
     await field("基準日（当日終了時）").fill("2023-12-01");
     await field("開始残高（円）").fill("100");
     await field("警告ライン（円）").fill("80");
@@ -166,6 +168,44 @@ export async function checkSavings(browser, origin, readState) {
     await submit("2023-12 のみ");
     await submit("2023-12 のみ", peer, true);
     assert.ok(!readState().payload.includes("未確定"));
+    const openImports = async () => {
+      await page.locator(".savings .imports summary").click();
+      await fits();
+    };
+    async function compare(yen) {
+      await openImports();
+      await button("返済ファイルを比較用に読み込む").click();
+      await field("返済計画（JSON）").setInputFiles({
+        name: "plan.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(
+          JSON.stringify({
+            memberId: JSON.parse(readState().payload).savingsScenarios[0]
+              .memberId,
+            plan: "基準案",
+            rows: [{ month: "2024-01", yen }],
+          }),
+        ),
+      });
+      await text("基準案 2024-01");
+      await submit("比較用に保存");
+    }
+    await compare(7);
+    await openImports();
+    await page
+      .getByRole("button", { name: /返済（月別支払）.*を反映/ })
+      .click();
+    await field("適用月").fill("2024-01");
+    await submit("2024-01 7円");
+    await row("2024-01", "返済（月別支払）").click();
+    await text("取込行の手動変更");
+    assert.equal(await field("適用範囲").count(), 0);
+    await button("取消").click();
+    await compare(8);
+    await text("差分あり・未反映");
+    await peer.reload();
+    await text("差分あり・未反映", peer);
+    await fits();
     await context.setOffline(true);
     await page.reload();
     await text("閲覧のみ");
