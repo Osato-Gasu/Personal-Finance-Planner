@@ -182,6 +182,10 @@ export async function checkSavings(browser, origin, readState) {
         buffer: Buffer.from("{"),
       });
       await text("対象メンバーと返済ファイルを確認してください。");
+      const invalid = "有効な返済ファイルを選択してください。";
+      const revision = readState().revision;
+      await button("保存内容を確認").click();
+      await text(invalid);
       // Delay another read of the invalid file until the new preview is ready.
       const pending = await input.evaluateHandle((element) => {
         let release;
@@ -212,6 +216,8 @@ export async function checkSavings(browser, origin, readState) {
       });
       await pending.dispose();
       await text("基準案 2024-01");
+      assert.equal(await page.getByText(invalid).count(), 0);
+      assert.equal(readState().revision, revision);
       const before = readState().revision;
       await dismissConfirmation("基準案 を比較用に保存");
       await input.setInputFiles(planFile("比較案"));
