@@ -2372,6 +2372,11 @@ async function testRepaymentNumeric(page, seen) {
   ])
     await fill(group(key), "0");
   const rate = group("rate");
+  await fill(rate, "80000000000000.03");
+  await plus(rate).click();
+  assert.equal(await rate.locator("input").inputValue(), "80000000000000.13");
+  await rate.locator('[data-numeric-direction="-1"]').click();
+  assert.equal(await rate.locator("input").inputValue(), "80000000000000.03");
   await fill(rate, "2.35");
   await plus(rate).click();
   assert.equal(await rate.locator("input").inputValue(), "2.45");

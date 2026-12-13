@@ -8,6 +8,21 @@ import {
 } from "../src/app/numeric-input";
 import { formatHourlyStep } from "../src/app/numeric-step-view";
 
+describe("TASK-115 repayment rate", () => {
+  it.each([
+    [0, "0"],
+    [1, "0.01"],
+    [10, "0.1"],
+    [100, "1"],
+    [245, "2.45"],
+    [8_000_000_000_000_013, "80000000000000.13"],
+    [Number.MAX_SAFE_INTEGER, "90071992547409.91"],
+  ])("round-trips %i hundredths", (stored, text) => {
+    expect(formatStepValue(stored, 100)).toBe(text);
+    expect(exactStorageInteger(text, 100)).toBe(stored);
+  });
+});
+
 describe("TASK-114 commuting tenths", () => {
   it.each([
     [0, "0"],

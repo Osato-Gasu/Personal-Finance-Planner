@@ -42,12 +42,17 @@ export function exactStorageInteger(
   return Number.isSafeInteger(result) ? result : null;
 }
 
-// Dividing a large integer by ten can round adjacent tenths to the same value.
+// Floating-point division can lose the last decimal place for large steps.
 export function formatStepValue(stored: number, scale: number): string {
-  if (scale !== 10) return String(stored / scale);
-  const digits = String(stored).padStart(2, "0");
-  const whole = digits.slice(0, -1);
-  return digits.endsWith("0") ? whole : whole + "." + digits.slice(-1);
+  if (scale !== 10 && scale !== 100) return String(stored / scale);
+  const places = scale === 10 ? 1 : 2;
+  const digits = String(Math.abs(stored)).padStart(places + 1, "0");
+  const fraction = digits.slice(-places).replace(/0+$/u, "");
+  return (
+    (stored < 0 ? "-" : "") +
+    digits.slice(0, -places) +
+    (fraction ? "." + fraction : "")
+  );
 }
 
 export function formatBasisPoints(stored: number): string {
