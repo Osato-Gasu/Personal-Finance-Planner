@@ -117,3 +117,7 @@ profiles: {"saving": {"roles": {}, "loop_on": ""}, "normal": {"roles": {}, "loop
 - 2026-10-17 担当とモデル・負荷の更新（ユーザー決定。Shared 6137fac の ROLES に合わせる）: 大きな実装・修正は、オーケストレーター（Main）が呼ぶ Luna のサブ（high）に任せ、Main（Sol・medium）は着手前の調査・採否・統合の判断と、小さな修正（目安: 1〜2ファイル・数十行以内で、手元の検査ですぐ確かめられるもの）だけを行う。直行は小さなTASKだけ。検証は Luna・xhigh、リスクhigh以上は Sol・high。独立レビューは Sol・medium。調査のサブ（範囲が広く判断の幅が小さいときだけ）は Luna・medium。頭脳は Sonnet・medium が既定（ユーザーが毎回選べる）。これは 2026-10-16 の「Mainが実装・修正を兼ねる」を更新する。
 - 2026-10-17 訂正（ユーザー決定。Shared 1fc78ba の ROLES・RULES に合わせる）: 検証はリスクが高くても Luna・xhigh のままにする（`roles.verify` の `high_risk_*` を削除）。厳格モードでは Sol・medium の独立レビューが上位モデルの別の目になる。検証を強めるのは、INCONCLUSIVE が続く、同じ問題で詰まるときだけ。直行は変更目的全体の累積規模が小さな修正の目安に収まる TASK だけ。TASK の risk が high 以上なら標準以上、critical なら厳格。完了時の実行表は廃止した。上の「リスクhigh以上は Sol・high」は取り消す。
 - 2026-10-17 Claudeで回すときの規則（ユーザー決定。Shared 3fd6da1 に合わせる）: Claudeが実装する場面（UI/UX刷新、Sharedの改修に付随する規則整合性の確認、週制限枠が余ったとき）では、頭脳を担当しているセッションがそのままオーケストレーター（窓口を兼ねる）になり、実装まで行う。規則はCodexと同じで、モデルは Sol 相当=Sonnet 5.5、Luna 相当=Haiku 5.5。検証と独立レビューは実装に関わらない別の実行。診断モデルは 6.0 Astra と版を明記した。
+
+## 本人専用Webの同期（TASK-110）
+
+本人専用HTTPS版だけに、同一オリジンのWorkers・Access・D1を使用する。npm run build:sync の dist/sync を独立配備する。従来のローカル経路と通常Webの制限は維持する。合成環境は専用の新しいホスト・Accessアプリ・D1を使う。既存対象を変更しない。Accessで本人のメールだけを許可し、全パスで保護を先に確認する。公開経路・previewは無効。隔離した非公開設定に専用ルートとDBバインドを指定し、ORIGIN、ISSUER、AUDIENCE、OWNER_EMAILは環境ごとに許可された秘密注入経路で設定する。worker/schema.sql は空の専用DBにだけ適用する。機械門前の配備、試験での本番接続、実家計投入は禁止。

@@ -1,0 +1,373 @@
+import "./style.css";
+import {
+  previewMigration,
+  migrationInventory,
+} from "../../data/migration-preview";
+import {
+  restoreArchive,
+  maxPortableArchiveBytes,
+} from "../../data/portable-storage";
+import { reduceState } from "../../domain/state";
+import { businessState, limit } from "../../sync/state";
+import {
+  exchange,
+  forget,
+  invalidation,
+  key,
+  onRevoke,
+  readLatest,
+  remember,
+  Revoked,
+  type Copy,
+} from "../../sync/client";
+
+function element(selector: string) {
+  const node = document.querySelector<HTMLElement>(selector);
+  if (!node) throw Error();
+  return node;
+}
+const status = element("#status"),
+  details = element("#details");
+let epoch = 0;
+let viewingOffline = false;
+function clear(message: string) {
+  ++epoch;
+  viewingOffline = false;
+  status.textContent = message;
+  details.replaceChildren();
+  return epoch;
+}
+function add<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  details.append(node);
+  return node;
+}
+function fail(e: unknown) {
+  clear(
+    e instanceof Error &&
+      !(e instanceof TypeError) &&
+      !(e instanceof SyntaxError) &&
+      e.message
+      ? e.message
+      : "確定を確認できません。再読込して保存内容を確認してください。",
+  );
+  button("再読込", load);
+}
+// Stale results are dropped, except a revocation, which always hides.
+function report(id: number, e: unknown) {
+  if (id === epoch || e instanceof Revoked) fail(e);
+}
+function button(label: string, act: () => void | Promise<void>) {
+  const b = add("button", label);
+  b.type = "button";
+  const id = epoch;
+  b.onclick = () => {
+    if (id !== epoch) return;
+    b.disabled = true;
+    try {
+      void Promise.resolve(act()).catch((e: unknown) => {
+        report(id, e);
+      });
+    } catch (e) {
+      fail(e);
+    }
+  };
+}
+async function save(
+  action: "import" | "save" | "restore",
+  revision: number,
+  body: string,
+) {
+  // Only authenticated screens offer writes. A stale OS flag must not
+  // discard the edit. Make one conditional request and verify it by GET.
+  const id = clear("保存を確認しています。");
+  try {
+    await exchange(localStorage, { action, revision, body });
+    if (id === epoch) await load(undefined, true);
+  } catch (e) {
+    report(id, e);
+  }
+}
+function choose() {
+  add(
+    "p",
+    "旧保存は変更しません。完全復旧用アーカイブを選び、元の件数と月末履歴を照合してください。通常JSONは照合のみです。",
+  );
+  const file = add("input");
+  file.type = "file";
+  file.setAttribute("aria-label", "移行元");
+  button("選択したファイルを確認", async () => {
+    const id = epoch;
+    const selected = file.files?.[0];
+    if (!selected || selected.size > maxPortableArchiveBytes)
+      throw Error("ファイルを確認してください。");
+    const text = await selected.text();
+    const json: unknown = JSON.parse(text);
+    const archive = !!json && typeof json === "object" && "format" in json;
+    const paths = archive
+      ? Object.keys((await restoreArchive(crypto, text)).paths)
+      : [];
+    if (id !== epoch) return;
+    clear("照合する保存先を選択してください。");
+    for (const path of archive ? paths : [""]) {
+      const href = path.slice("personal-finance-planner:file-state:v1:".length);
+      button(href || "通常JSONを照合", async () => {
+        const attempt = clear("照合中");
+        try {
+          const preview = await previewMigration(
+            archive ? { kind: "archive", text, href } : { kind: "json", text },
+          );
+          if (attempt !== epoch) return;
+          status.textContent = "旧保存と照合してください。";
+          add("pre", preview.display);
+          if (!archive) {
+            add("p", "通常JSONから完全移行はできません。");
+            return;
+          }
+          if (preview.bytes > limit)
+            throw Error("容量上限を超えています。旧保存を保持してください。");
+          add("p", "旧保存で確認した確定履歴の総件数を入力してください。");
+          const count = add("input");
+          count.inputMode = "numeric";
+          count.setAttribute("aria-label", "確定履歴の総件数");
+          button("件数と履歴を照合済み・一度だけ取り込む", async () => {
+            if (count.value !== String(preview.inventory.確定履歴))
+              throw Error("件数が一致しません。");
+            const body = await preview.confirm({
+              ...preview.inventory,
+              確定履歴: Number(count.value),
+            });
+            if (attempt === epoch) await save("import", 0, body);
+          });
+        } catch (e) {
+          if (attempt === epoch) fail(e);
+        }
+      });
+    }
+  });
+}
+function display(copy: Copy, online: boolean) {
+  const { current, syncedAt } = copy;
+  const state = businessState(current.payload);
+  add(
+    "p",
+    "最終同期 " +
+      new Date(syncedAt).toLocaleString("ja-JP") +
+      " ・ 確定版 " +
+      String(current.revision),
+  );
+  if (location.hash === "#/device") {
+    const enabled = !!localStorage.getItem(key);
+    add("p", "オフライン閲覧 " + (enabled ? "オン" : "オフ"));
+    if (enabled)
+      button("無効化して副本を消去", async () => {
+        await forget(localStorage);
+        return load();
+      });
+    else if (online) {
+      add(
+        "p",
+        "本人専用端末にのみ保存してください。切断中は認証を取り消しても遠隔で消去できません。",
+      );
+      const selected = localStorage.getItem(invalidation);
+      button("この端末で有効化", () => load({ selected }));
+    }
+    return;
+  }
+  for (const member of state.members) {
+    add("p", member.displayName);
+    if (online) {
+      const name = add("input");
+      name.value = member.displayName;
+      name.setAttribute("aria-label", member.displayName + "の表示名");
+      button("表示名を保存", () =>
+        save(
+          "save",
+          current.revision,
+          JSON.stringify(
+            reduceState(state, {
+              type: "rename-member",
+              memberId: member.id,
+              displayName: name.value,
+            }),
+          ),
+        ),
+      );
+    }
+  }
+  const inventory = migrationInventory(state);
+  add(
+    "p",
+    "確定月 " + String(inventory.確定月) + " ・ 訂正 " + String(inventory.訂正),
+  );
+  const summary = add("details");
+  const label = document.createElement("summary");
+  label.textContent = "確定した全項目を見る";
+  const data = document.createElement("pre");
+  data.textContent = JSON.stringify(state, null, 2);
+  summary.append(label, data);
+  if (!online) return;
+  button("再読込", load);
+  if (current.history.length) {
+    add("p", "復元すると現在の内容も履歴に残ります。");
+    const list = add("select");
+    list.setAttribute("aria-label", "復元する版");
+    for (const revision of current.history)
+      list.add(new Option("確定版 " + String(revision), String(revision)));
+    button("選択した版を復元", () => {
+      if (confirm("版 " + list.value + " を新しい確定版として保存しますか？"))
+        return save("restore", current.revision, list.value);
+      return load();
+    });
+  }
+}
+// Edge can misreport connectivity after a cached navigation or a network
+// transition. Check the origin before reading a local copy in either case.
+let cachedStart = document.documentElement.hasAttribute("data-offline-shell");
+let retry: number | undefined;
+let pendingProbe: Promise<boolean> | undefined;
+onRevoke(() => {
+  window.clearTimeout(retry);
+  clear("端末内の副本を消去しています。");
+});
+function checkShell() {
+  // Concurrent pageshow, online and hash changes share one decision.
+  return (pendingProbe ??= probeShell().finally(() => {
+    pendingProbe = undefined;
+  }));
+}
+async function probeShell() {
+  let response: Response;
+  try {
+    // HEAD bypasses the service worker's static GET cache.
+    response = await fetch("/sw.js", {
+      method: "HEAD",
+      cache: "no-store",
+      redirect: "manual",
+      mode: "same-origin",
+    });
+  } catch (e) {
+    if (e instanceof TypeError) return false;
+    throw e;
+  }
+  const type = response.headers.get("Content-Type");
+  if (
+    response.status === 401 ||
+    response.status === 403 ||
+    response.type === "opaqueredirect" ||
+    (response.ok && type?.includes("text/html"))
+  ) {
+    await forget(localStorage);
+    throw new Revoked("認証を確認できないため副本を消去しました。");
+  }
+  if (!response.ok || !type?.includes("javascript"))
+    throw Error("認証を確認できないため表示できません。");
+  cachedStart = false;
+  return true;
+}
+const navigationDenial = "pfp-private-revoked-v1";
+async function eraseAfterDenial() {
+  await forget(localStorage);
+  await caches.delete(navigationDenial);
+  throw new Revoked("認証を確認できないため副本を消去しました。");
+}
+async function load(optIn?: { selected: string | null }, reachable = false) {
+  window.clearTimeout(retry);
+  const id = clear("接続を確認しています。");
+  element("h1").textContent =
+    location.hash === "#/device" ? "端末設定" : "ホーム";
+  try {
+    if ("serviceWorker" in navigator) {
+      const refused =
+        document.documentElement.hasAttribute("data-revoked-shell") ||
+        (await caches.has(navigationDenial));
+      if (id !== epoch) return;
+      if (refused) {
+        document.documentElement.removeAttribute("data-revoked-shell");
+        await eraseAfterDenial();
+      }
+    }
+    const connected =
+      reachable || (!cachedStart && navigator.onLine) || (await checkShell());
+    if (id !== epoch) return;
+    if (!connected) {
+      viewingOffline = true;
+      const copy = await readLatest(localStorage);
+      if (id !== epoch) return;
+      status.textContent = copy
+        ? "オフライン・閲覧のみ"
+        : "オフライン用の副本はありません。";
+      if (copy) display(copy, false);
+      // A failed background check must not replace the open read-only details.
+      const watchConnection = async () => {
+        if (id !== epoch) return;
+        try {
+          const restored = await checkShell();
+          if (id !== epoch) return;
+          if (restored) await load(undefined, true);
+          else schedule();
+        } catch (e) {
+          report(id, e);
+        }
+      };
+      function schedule() {
+        retry = window.setTimeout(() => void watchConnection(), 1500);
+      }
+      schedule();
+      return;
+    }
+    const expected = localStorage.getItem(invalidation);
+    if (optIn && expected !== optIn.selected)
+      throw Error("端末設定が変更されました。再読込してください。");
+    const current = await exchange(localStorage);
+    if (id !== epoch) return;
+    button("サインアウト", async () => {
+      clear("サインアウト中");
+      // A failed erase is a Revoked error and is shown by the button.
+      await forget(localStorage);
+      location.replace("/cdn-cgi/access/logout");
+    });
+    if (!current) {
+      if (localStorage.getItem(key)) throw Error("保存先が一致しません。");
+      status.textContent = "初回取込";
+      choose();
+      return;
+    }
+    const copy = { current, syncedAt: new Date().toISOString() };
+    await remember(localStorage, copy, expected, !!optIn);
+    if (id !== epoch) return;
+    status.textContent = "確定済み";
+    display(copy, true);
+  } catch (e) {
+    report(id, e);
+  }
+}
+for (const event of ["online", "offline", "hashchange", "pageshow"])
+  window.addEventListener(event, () => void load());
+window.addEventListener("pagehide", () => {
+  window.clearTimeout(retry);
+  clear("");
+});
+window.addEventListener("storage", (e) => {
+  if (
+    e.key === invalidation ||
+    e.key === null ||
+    (e.key === key && !e.newValue)
+  ) {
+    fail(Error("端末設定が変更されました。再読込してください。"));
+    return;
+  }
+  // Only an offline view depends on a changed copy. Authenticated tabs
+  // must not fetch again in response to one another's sync timestamps.
+  if (e.key === key && viewingOffline) void load();
+});
+if ("serviceWorker" in navigator)
+  navigator.serviceWorker.addEventListener("message", (event) => {
+    if (event.data === navigationDenial)
+      void eraseAfterDenial().catch((e: unknown) => fail(e));
+  });
+if ("serviceWorker" in navigator)
+  void navigator.serviceWorker.register("/sw.js").catch(() => {
+    add("p", "オフライン起動を準備できませんでした。");
+  });
