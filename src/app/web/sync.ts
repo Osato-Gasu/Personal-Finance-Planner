@@ -253,7 +253,9 @@ async function probeShell() {
   }
   if (!response.ok || !type?.includes("javascript"))
     throw Error("認証を確認できないため表示できません。");
-  cachedStart = false;
+  // A stale offline flag must not turn a static response back into the
+  // local copy: keep probing so every load reaches the authenticated API.
+  if (navigator.onLine) cachedStart = false;
   return true;
 }
 async function load(optIn?: { selected: string | null }) {

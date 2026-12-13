@@ -275,9 +275,75 @@ async function check(kind) {
       await click("確定した全項目を見る");
       await delay(1800);
       assert.equal(await page.locator("details[open]").count(), 1);
+      // Edge can keep navigator.onLine false and omit the online event even
+      // after the static origin answers again.
+      const stuckOffline = () =>
+        page.evaluate(() => {
+          Object.defineProperty(navigator, "onLine", {
+            configurable: true,
+            get: () => false,
+          });
+          window.addEventListener(
+            "online",
+            (e) => e.stopImmediatePropagation(),
+            true,
+          );
+          window.exposedSnapshot = false;
+        });
+      const reads = () =>
+        requests.filter(
+          ([method, url]) => method === "GET" && url === "/api/state",
+        ).length;
+      await stuckOffline();
+      let before = reads();
+      disconnected = false;
+      await context.setOffline(false);
+      await show("確定済み");
+      assert.ok(reads() > before, "静的応答後に認証APIを未照合");
+      await page.evaluate(() => {
+        for (const event of ["offline", "hashchange", "pageshow"])
+          window.dispatchEvent(new Event(event));
+      });
+      await delay(1800);
+      await show("確定済み");
+      assert.equal(await page.getByText("閲覧のみ").count(), 0);
+      await offline(true);
+      await page.reload();
+      await show("閲覧のみ");
       denied = true;
       await offline(false);
       await show("認証を確認できない");
+      assert.equal(await savedCopy(), null);
+      assert.equal(
+        requests.filter(([method]) => method === "POST").length,
+        writes,
+      );
+      // The same stale flag with a denial must erase without showing the copy.
+      denied = false;
+      await page.goto(origin + "/#/device");
+      await click("この端末で有効化");
+      await show("オフライン閲覧 オン");
+      await click("ホーム");
+      await show("合成携帯");
+      assert.ok(await savedCopy());
+      await offline(true);
+      await page.reload();
+      await show("閲覧のみ");
+      await stuckOffline();
+      before = reads();
+      denied = true;
+      disconnected = false;
+      await context.setOffline(false);
+      await show("認証を確認できない");
+      assert.ok(reads() > before, "静的応答後に認証APIを未照合");
+      assert.equal(await savedCopy(), null);
+      await page.evaluate(() => {
+        for (const event of ["offline", "hashchange", "pageshow"])
+          window.dispatchEvent(new Event(event));
+      });
+      await delay(1800);
+      await show("認証を確認できない");
+      assert.equal(await page.evaluate(() => window.exposedSnapshot), false);
       assert.equal(await savedCopy(), null);
       assert.equal(
         requests.filter(([method]) => method === "POST").length,
