@@ -192,24 +192,36 @@ export async function checkSavings(browser, origin, readState) {
         const done = element.onchange();
         return { release, done };
       });
-      await input.setInputFiles({
+      const planFile = (plan) => ({
         name: "plan.json",
         mimeType: "application/json",
         buffer: Buffer.from(
           JSON.stringify({
             memberId: JSON.parse(readState().payload).savingsScenarios[0]
               .memberId,
-            plan: "基準案",
+            plan,
             rows: [{ month: "2024-01", yen }],
           }),
         ),
       });
+      await input.setInputFiles(planFile("基準案"));
       await text("基準案 2024-01");
       await pending.evaluate(async ({ release, done }) => {
         release("{");
         await done;
       });
       await pending.dispose();
+      await text("基準案 2024-01");
+      const before = readState().revision;
+      await dismissConfirmation("基準案 を比較用に保存");
+      await input.setInputFiles(planFile("比較案"));
+      await text("比較案 2024-01");
+      assert.equal(await page.getByText("基準案 を比較用に保存").count(), 0);
+      await dismissConfirmation("比較案 を比較用に保存");
+      await input.setInputFiles([]);
+      assert.equal(await page.getByText("比較案 を比較用に保存").count(), 0);
+      assert.equal(readState().revision, before);
+      await input.setInputFiles(planFile("基準案"));
       await text("基準案 2024-01");
       await submit("比較用に保存");
     }
@@ -221,7 +233,7 @@ export async function checkSavings(browser, origin, readState) {
     await field("適用月").fill("2024-01");
     const beforeImport = readState().revision;
     const day = field("計上日（1〜31）");
-    async function dismissImport(expected) {
+    async function dismissConfirmation(expected) {
       const dialog = page.waitForEvent("dialog", { timeout: 5000 });
       const click = button("保存内容を確認").click();
       const prompt = await dialog;
@@ -232,10 +244,10 @@ export async function checkSavings(browser, origin, readState) {
       await text(expected);
     }
     await day.fill("30");
-    await dismissImport("2024-01 から毎月30日");
+    await dismissConfirmation("2024-01 から毎月30日");
     await day.fill("31");
     assert.equal(await page.getByText("から毎月30日").count(), 0);
-    await dismissImport("2024-01 から毎月31日");
+    await dismissConfirmation("2024-01 から毎月31日");
     await field("適用月").fill("2024-02");
     assert.equal(await page.getByText("から毎月31日").count(), 0);
     assert.equal(readState().revision, beforeImport);
