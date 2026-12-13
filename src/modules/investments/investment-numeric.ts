@@ -1,4 +1,8 @@
-import { numericField, type NumericKey } from "../../app/numeric-input";
+import {
+  exactStorageInteger,
+  numericField,
+  type NumericKey,
+} from "../../app/numeric-input";
 import type { Store } from "../../app/store";
 
 export function investmentNumber(
@@ -24,7 +28,12 @@ export function investmentNumber(
   input.placeholder = placeholder;
   if (testId) input.dataset.testid = testId;
   input.addEventListener("change", () => {
-    void onChange(input.value === "" ? null : Number(input.value));
+    const next = exactStorageInteger(input.value, 1);
+    if (input.validity.badInput || (input.value !== "" && next === null)) {
+      announce(`${name}は保存できる範囲の整数で入力してください。`);
+      return;
+    }
+    void onChange(next);
   });
   const generation = store.getSaveGeneration();
   return numericField(
