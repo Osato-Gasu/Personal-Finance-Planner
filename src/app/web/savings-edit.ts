@@ -1,6 +1,6 @@
 import {
   revise,
-  type simulateSavings,
+  simulateSavings,
   validateSavings,
   type Rule,
   type Schedule,
@@ -81,6 +81,27 @@ export function shiftMonth(month: string, offset: number) {
     "-" +
     String((index % 12) + 1).padStart(2, "0")
   );
+}
+export function initialEnd(date: string) {
+  const first = date.slice(0, 7);
+  return first > "9999-07" ? "9999-12" : shiftMonth(first, 5);
+}
+export function validateSavingsForSave(
+  s: SavingsScenario,
+  displayedEnd: string,
+) {
+  validateSavings([s]);
+  if (s.opening.mode !== "manual") return;
+  let through = initialEnd(s.opening.date);
+  function include(month: string) {
+    if (month > through) through = month;
+  }
+  include(displayedEnd);
+  for (const rule of s.rules)
+    for (const revision of rule.revisions) include(revision.effectiveFrom);
+  for (const override of s.overrides) include(override.month);
+  for (const single of s.singles) include(single.date.slice(0, 7));
+  simulateSavings(s, through);
 }
 export function signed(row: SavingsRow) {
   return row.direction === "expense" ? -row.yen : row.yen;

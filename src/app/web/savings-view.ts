@@ -1,16 +1,16 @@
 import { savingsFor, type AppState } from "../../domain/state";
 import {
   simulateSavings,
-  validateSavings,
   type SavingsScenario,
   type Schedule,
   type Rule,
 } from "../../domain/savings";
 import {
   changeRule,
+  initialEnd,
+  validateSavingsForSave,
   origin,
   savingsCsv,
-  shiftMonth,
   type Scope,
   type Table,
 } from "./savings-edit";
@@ -169,8 +169,7 @@ export function showSavings(
   const editor = el(box, "div", "", "editor");
   editor.hidden = true;
   const content = el(box, "div");
-  let end = start.mode === "manual" ? start.date.slice(0, 7) : "";
-  if (end) end = end > "9999-07" ? "9999-12" : shiftMonth(end, 5);
+  let end = start.mode === "manual" ? initialEnd(start.date) : "";
   function cancel() {
     editor.replaceChildren();
     editor.hidden = true;
@@ -194,20 +193,7 @@ export function showSavings(
     action(bar, "保存内容を確認", () => {
       try {
         const plan = proposal();
-        validateSavings([plan.scenario]);
-        if (plan.scenario.opening.mode === "manual") {
-          const first = plan.scenario.opening.date.slice(0, 7);
-          simulateSavings(
-            plan.scenario,
-            start.mode === "manual" &&
-              plan.scenario.opening.date === start.date &&
-              end >= first
-              ? end
-              : first > "9999-07"
-                ? "9999-12"
-                : shiftMonth(first, 5),
-          );
-        }
+        validateSavingsForSave(plan.scenario, end);
         error.textContent = "";
         impact.textContent = plan.impact;
         if (confirm(plan.impact + "\nこの内容で保存しますか？"))
