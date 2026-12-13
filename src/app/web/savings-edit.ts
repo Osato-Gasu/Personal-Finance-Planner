@@ -89,8 +89,10 @@ export function initialEnd(date: string) {
 export function validateSavingsForSave(
   s: SavingsScenario,
   displayedEnd: string,
+  resolved = s.opening,
 ) {
   validateSavings([s]);
+  s = { ...s, opening: resolved };
   if (s.opening.mode !== "manual") return;
   let through = initialEnd(s.opening.date);
   function include(month: string) {

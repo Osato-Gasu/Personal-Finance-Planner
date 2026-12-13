@@ -1,3 +1,15 @@
+import {
+  adopt,
+  labels,
+  sources,
+  matches,
+  resolveStart,
+} from "../../domain/savings-import";
+import {
+  validatePayments,
+  type Source,
+  type Payments,
+} from "../../domain/savings";
 import { savingsFor, type AppState } from "../../domain/state";
 import {
   simulateSavings,
@@ -162,7 +174,7 @@ export function showSavings(
   commit: ((scenario: SavingsScenario) => void) | null,
 ) {
   const [s] = savingsFor(state);
-  const start = s.opening;
+  const start = resolveStart(state, s);
   const member = state.members.find((m) => m.id === s.memberId);
   const box = el(root, "div", "", "savings");
   const top = el(box, "div", "", "actions");
@@ -193,7 +205,16 @@ export function showSavings(
     action(bar, "保存内容を確認", () => {
       try {
         const plan = proposal();
-        validateSavingsForSave(plan.scenario, end);
+        if (
+          plan.scenario.memberId !== s.memberId &&
+          (s.imports?.length || s.comparison)
+        )
+          throw Error("取込済みデータの対象メンバーは変更できません。");
+        validateSavingsForSave(
+          plan.scenario,
+          end,
+          resolveStart(state, plan.scenario),
+        );
         error.textContent = "";
         impact.textContent = plan.impact;
         if (confirm(plan.impact + "\nこの内容で保存しますか？"))
@@ -214,10 +235,19 @@ export function showSavings(
       state.members.map((m) => [m.id, m.displayName]),
       s.memberId,
     );
+    const mode = choice(
+      editor,
+      "開始残高の参照",
+      [
+        ["auto", "最新の確定月末"],
+        ["manual", "手動"],
+      ],
+      start.mode === "auto" ? "manual" : s.opening.mode,
+    );
     el(
       editor,
       "p",
-      "確定実績の自動参照は未連携です。手動の開始残高を設定してください。",
+      "自動では対象者の最新確定月末の現預金を使います。手動の場合のみ以下の基準日と金額を使用します。",
     );
     const date = field(
       editor,
@@ -230,16 +260,24 @@ export function showSavings(
       "開始残高（円）",
       start.mode === "manual" ? String(start.yen) : "",
     );
+    const toggle = () => {
+      date.disabled = balance.disabled = mode.value === "auto";
+    };
+    mode.onchange = toggle;
+    toggle();
     const warning = field(editor, "警告ライン（円）", String(s.warningYen));
     submit(editor, () => ({
       scenario: {
         ...s,
         memberId: person.value,
-        opening: {
-          mode: "manual",
-          date: date.value,
-          yen: number(balance.value),
-        },
+        opening:
+          mode.value === "auto"
+            ? { mode: "auto" }
+            : {
+                mode: "manual",
+                date: date.value,
+                yen: number(balance.value),
+              },
         warningYen: number(warning.value),
       },
       impact:
@@ -459,6 +497,126 @@ export function showSavings(
       " 未満",
   );
   const first = start.date.slice(0, 7);
+  el(
+    content,
+    "p",
+    s.opening.mode === "auto"
+      ? "最新の確定月末を自動参照：" + first
+      : "手動の開始残高",
+  );
+  const available = sources(state, s);
+  const section = el(content, "details", "", "imports");
+  el(section, "summary", "予算・給与・返済の取り込み");
+  el(
+    section,
+    "p",
+    "反映するまで表は変わりません。給与は控除前の総支給額です。予算に返済を含めている場合は二重計上にご注意ください。",
+  );
+  for (const a of s.imports ?? []) {
+    const changed = !available.some((v) => matches(a.source, v));
+    const info =
+      labels[a.source.kind] +
+      " " +
+      a.from +
+      " から反映済み " +
+      (a.source.kind === "repayment"
+        ? a.source.data.plan
+        : money(a.source.yen));
+    el(section, "p", info + "（採用 " + a.at.slice(0, 10) + " UTC）");
+    if (changed)
+      el(
+        content,
+        "p",
+        labels[a.source.kind] +
+          " 差分あり・未反映" +
+          (available.some((v) => v.kind === a.source.kind)
+            ? ""
+            : "（参照元なし）"),
+        "impact",
+      );
+  }
+  function applySource(v: Source) {
+    begin(labels[v.kind] + "の取り込み");
+    const from = field(editor, "適用月", "", "month");
+    from.min = first;
+    const day = field(editor, "計上日（1〜31）", "31");
+    el(
+      editor,
+      "p",
+      "同じ種類の取込ルールに反映します。基準日までの収支は計上しません。月別設定は維持します。",
+    );
+    submit(editor, () => {
+      if (from.value < first)
+        throw Error("基準月以降の適用月を指定してください。");
+      return adopt(s, v, from.value, number(day.value));
+    });
+  }
+  if (commit) {
+    action(
+      section,
+      "返済ファイルを比較用に読み込む",
+      () => {
+        begin("返済計画の比較");
+        const file = field(editor, "返済計画（JSON）", "", "file");
+        file.accept = ".json";
+        const preview = el(editor, "p");
+        let data: Payments | undefined;
+        file.onchange = async () => {
+          data = undefined;
+          preview.textContent = "";
+          const selected = file.files?.[0];
+          if (!selected) return;
+          try {
+            if (selected.size > 100000) throw Error();
+            const raw = await selected.text();
+            const parsed: unknown = JSON.parse(raw);
+            if (JSON.stringify(parsed) !== raw.trim()) throw Error();
+            if (file.files?.[0] !== selected) return;
+            validatePayments(parsed, s.memberId);
+            data = parsed;
+            preview.textContent =
+              parsed.plan +
+              " " +
+              String(parsed.rows[0]?.month) +
+              " から " +
+              String(parsed.rows.at(-1)?.month) +
+              " まで";
+          } catch {
+            preview.textContent =
+              "対象メンバーと返済ファイルを確認してください。";
+          }
+        };
+        submit(editor, () => {
+          if (!data) throw Error("有効な返済ファイルを選択してください。");
+          return {
+            scenario: { ...s, comparison: data },
+            impact: data.plan + " を比較用に保存します。収支には反映しません。",
+          };
+        });
+      },
+      "quiet",
+    );
+    for (const v of available) {
+      const detail =
+        v.kind === "repayment"
+          ? v.data.plan +
+            " " +
+            String(v.data.rows[0]?.month) +
+            "〜" +
+            String(v.data.rows.at(-1)?.month)
+          : (v.kind === "salary"
+              ? String(
+                  state.payrollPlans.find((p) => p.id === v.id)?.targetYear,
+                ) +
+                "年 " +
+                v.id +
+                " "
+              : "") + money(v.yen);
+      action(section, labels[v.kind] + " " + detail + " を反映", () =>
+        applySource(v),
+      );
+    }
+  }
   const period = commit ? field(content, "表示終了月", end, "month") : null;
   if (period) period.min = first;
   const output = el(content, "div");
@@ -467,7 +625,7 @@ export function showSavings(
     let months: Table;
     try {
       const through = period?.value ?? end;
-      months = simulateSavings(s, through).months;
+      months = simulateSavings({ ...s, opening: start }, through).months;
       end = through;
     } catch {
       el(output, "p", "期間または金額を確認してください。", "alert");
