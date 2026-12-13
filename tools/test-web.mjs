@@ -1,10 +1,11 @@
-/* global navigator, localStorage, caches, fetch */
+/* global navigator, localStorage, caches, fetch, document, window, MutationObserver, Event */
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { readFile, readdir } from "node:fs/promises";
 import { extname } from "node:path";
 import { chromium } from "playwright-core";
+import { setTimeout as delay } from "node:timers/promises";
 
 const browser = await chromium.launch({
   channel: process.env.PORTABLE_BROWSER_CHANNEL || "msedge",
@@ -29,6 +30,7 @@ async function check(kind) {
   let disconnected = false;
   let update = false;
   const requests = [];
+  let delayedProbe;
   const server = createServer((req, res) => {
     if (disconnected) {
       req.socket.destroy();
@@ -36,6 +38,20 @@ async function check(kind) {
     }
     const url = req.url === "/" ? "/index.html" : req.url;
     requests.push([req.method, url]);
+    if (delayedProbe && url === "/index.html") {
+      // Fail only the navigation. The static origin can still deny access.
+      req.socket.destroy();
+      return;
+    }
+    if (
+      delayedProbe &&
+      url === "/sw.js" &&
+      req.headers["service-worker"] !== "script" &&
+      req.headers["sec-fetch-dest"] !== "serviceworker"
+    ) {
+      delayedProbe.resolve(res);
+      return;
+    }
     const body = files.get(url);
     if (!body) {
       res.writeHead(404).end();
@@ -185,6 +201,51 @@ async function check(kind) {
     await page.reload();
     await show("認証を確認できない");
     assert.equal(await copy(), null);
+    await page.evaluate(() => localStorage.setItem("fixture-session", "next"));
+    await page.reload();
+    await click("この端末で有効化");
+    await click("ホーム");
+    await show("2,300 円");
+    assert.equal(await copy(), latest);
+    await page.addInitScript(() => {
+      window.exposedSnapshot = false;
+      new MutationObserver((records) => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (/残高|最終同期|2,300/.test(node.textContent ?? ""))
+              window.exposedSnapshot = true;
+          }
+        }
+      }).observe(document, { childList: true, subtree: true });
+    });
+    for (const code of [503, 403]) {
+      delayedProbe = Promise.withResolvers();
+      await page.reload({ waitUntil: "domcontentloaded" });
+      const response = await Promise.race([
+        delayedProbe.promise,
+        delay(10000, null, { ref: false }),
+      ]);
+      assert.ok(response, "接続確認リクエスト未到達");
+      await show("接続を確認しています");
+      assert.equal(
+        await page.evaluate(() =>
+          document.documentElement.hasAttribute("data-offline-shell"),
+        ),
+        true,
+      );
+      await page.evaluate(() => {
+        for (const event of ["online", "storage", "hashchange", "pageshow"])
+          window.dispatchEvent(new Event(event));
+      });
+      assert.equal(await page.evaluate(() => window.exposedSnapshot), false);
+      assert.equal(await copy(), latest);
+      delayedProbe = undefined;
+      response.writeHead(code).end();
+      await show("認証を確認できない");
+      assert.equal(await page.evaluate(() => window.exposedSnapshot), false);
+      assert.equal(await copy(), code === 403 ? null : latest);
+      console.log("cached navigation: no snapshot before or after", code);
+    }
     console.log(
       "offline default, opt-in, last confirmation, read-only, update, disable, sign-out, denial OK",
     );

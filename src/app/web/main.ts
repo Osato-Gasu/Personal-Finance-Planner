@@ -24,17 +24,31 @@ function clear() {
   status.textContent = "";
   details.replaceChildren();
 }
-let fromCache = document.documentElement.hasAttribute("data-offline-shell");
+const cachedStart =
+  session.synthetic &&
+  document.documentElement.hasAttribute("data-offline-shell");
+let connection: "checking" | "offline" | "resolved" = cachedStart
+  ? "checking"
+  : "resolved";
+let blocked: "denied" | "unknown" | undefined;
 function render(action?: "enable" | "disable") {
   clear();
   const settings = location.hash === "#/device";
   if (!settings && location.hash !== "#/")
     history.replaceState(null, "", "/#/");
   element("h1").textContent = settings ? "端末設定" : "ホーム";
+  // Gate every render, including pageshow, storage and route changes.
+  if (connection === "checking") {
+    status.textContent = "接続を確認しています。";
+    return;
+  }
   try {
+    const restriction = blocked;
     const view = resolveView(
-      session,
-      !fromCache && navigator.onLine,
+      restriction
+        ? { ...session, read: () => ({ state: restriction }) }
+        : session,
+      !!restriction || (connection === "resolved" && navigator.onLine),
       localStorage,
       action,
     );
@@ -74,30 +88,38 @@ function render(action?: "enable" | "disable") {
 }
 // Edge may also omit the online event after a cached navigation.
 // Only the synthetic build probes its own static origin, never a write endpoint.
+let retry: number | undefined;
+let probing = false;
 async function checkConnection() {
-  if (!fromCache || !session.synthetic) return;
+  if (probing || connection === "resolved") return;
+  probing = true;
+  window.clearTimeout(retry);
   try {
     const response = await fetch("/sw.js", {
       cache: "no-store",
       redirect: "manual",
     });
-    fromCache = false;
-    if (response.status === 401 || response.status === 403)
-      session.read = () => ({ state: "denied" });
+    if (response.status === 401 || response.status === 403) blocked = "denied";
     else if (
       !response.ok ||
       !response.headers.get("Content-Type")?.includes("javascript")
-    ) {
-      session.read = () => ({ state: "unknown" });
-    }
-    render();
+    )
+      blocked = "unknown";
+    connection = "resolved";
   } catch {
-    window.setTimeout(() => void checkConnection(), 1500);
+    connection = "offline";
+    retry = window.setTimeout(() => void checkConnection(), 1500);
+  } finally {
+    probing = false;
   }
+  render();
 }
 void checkConnection();
 window.addEventListener("online", () => {
-  fromCache = false;
+  if (connection !== "resolved") {
+    connection = "checking";
+    void checkConnection();
+  }
   render();
 });
 for (const event of ["hashchange", "offline", "pageshow", "storage"])
