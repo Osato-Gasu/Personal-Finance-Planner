@@ -3,15 +3,15 @@ schema: 1
 id: TASK-100
 title: "NISA・iDeCoの整数欄で端数が丸められて保存されるのを防ぐ"
 kind: fix
-status: IN_PROGRESS
+status: ACTIVE
 mode: strict
 risk: high
 owner:
 branch: work/TASK-100
 touches_paths: ["src/modules/investments/investment-numeric.ts", "tools/test-portable-build.mjs", "Personal-Finance-Planner.html", "docs/ai/tasks/TASK-100.md"]
-verification: PENDING
+verification: NOT_RUN
 runtime: PENDING_USER_TRIAL_LATER
-ci: PENDING
+ci: NOT_REQUESTED
 next_action: "候補の試験と独立レビュー、CI、統合後確認"
 shared:
 ---
