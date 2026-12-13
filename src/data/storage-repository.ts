@@ -155,7 +155,7 @@ export type LoadResult =
       readonly saveFailure?: MigrationSaveFailure;
     };
 
-const LEGACY_STORAGE_KEYS = [
+export const LEGACY_STORAGE_KEYS = [
   SCHEMA_VERSION_9_STORAGE_KEY,
   SCHEMA_VERSION_8_STORAGE_KEY,
   SCHEMA_VERSION_7_STORAGE_KEY,
@@ -362,6 +362,15 @@ export class StorageRepository {
         return this.#parseAndValidate(bytes, "preserve-saved-pair");
     }
     return null;
+  }
+
+  // Durable data has no per-file import limit. Never run migration writes or
+  // change the repair observation when inspecting a selected snapshot.
+  inspectSaved(
+    bytes: string,
+    pairPolicy: TakeHomePairPolicy = "strict",
+  ): AppState {
+    return this.#parseAndValidate(bytes, pairPolicy);
   }
 
   #readSaved(bytes: string, legacyKey: string | null): AppState {
