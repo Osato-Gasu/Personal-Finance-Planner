@@ -1,4 +1,8 @@
-import { numericField, type NumericKey } from "../../app/numeric-input";
+import {
+  exactStorageInteger,
+  numericField,
+  type NumericKey,
+} from "../../app/numeric-input";
 import {
   normalizeLiving,
   simulateRepayment,
@@ -127,11 +131,12 @@ export function renderRepaymentView(
   ): number | undefined {
     const f = field(root, key);
     if (optional && f.value === "" && f.validity.valid) return undefined;
-    if (!f.validity.valid || !Number.isSafeInteger(f.valueAsNumber))
+    const parsed = exactStorageInteger(f.value, 1);
+    if (!f.validity.valid || parsed === null)
       throw new Error(
         `${f.labels?.[0]?.textContent ?? key}を入力してください（なしは0）。`,
       );
-    return f.valueAsNumber;
+    return parsed;
   }
   const required = (root: HTMLElement, key: string) =>
     amount(root, key) as number;

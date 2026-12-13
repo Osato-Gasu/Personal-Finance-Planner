@@ -2510,6 +2510,27 @@ async function testRepaymentRegularOverrides(page, readLedger) {
       .innerText();
   };
 
+  const principal = lenders.locator('input[name="principal"]').first();
+  for (const value of ["1200.00000000000001", "1e-400"]) {
+    await principal.fill(value);
+    assert.equal(await principal.inputValue(), value);
+    await run.click();
+    assert.equal(await results.count(), 0, value);
+    await assertContains(error, "前月末の元本");
+  }
+  for (const [value, expected] of [
+    ["0", "0円"],
+    ["1.2e3", "1,200円"],
+  ]) {
+    await principal.fill(value);
+    await run.click();
+    assert.equal(await regularPaid("2026-03", "0"), expected);
+  }
+  await principal.fill("300000");
+  console.log(
+    "PASS TASK-107 元本の端数・アンダーフローを拒否し、0円・整数の指数表記を受理",
+  );
+
   let passed = 0;
   for (const [first, second, expected] of [
     ["", "", "40,000円"],
