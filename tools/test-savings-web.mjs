@@ -206,6 +206,43 @@ export async function checkSavings(browser, origin, readState) {
     await peer.reload();
     await text("差分あり・未反映", peer);
     await fits();
+    const savedRows = await rows(page);
+    const adopted = () => JSON.parse(readState().payload).savingsScenarios[0];
+    const { comparison, ...savedPlan } = adopted();
+    assert.equal(comparison.rows[0].yen, 8);
+    await openImports();
+    await button("比較用の返済ファイルを解除").click();
+    await submit("比較用ファイルだけ解除");
+    assert.deepEqual(adopted(), savedPlan);
+    const missing = "参照元なし・照合不可";
+    const changed = "差分あり・未反映";
+    const checkMissing = async (tab) => {
+      await row("2024-01", "返済（月別支払）", tab).waitFor();
+      const badges = await tab
+        .locator(".savings .impact:visible")
+        .allTextContents();
+      assert.ok(
+        badges.some((s) => s.includes(missing)),
+        JSON.stringify(badges),
+      );
+      assert.ok(!badges.some((s) => s.includes(changed)));
+      assert.deepEqual(await rows(tab), savedRows);
+    };
+    await checkMissing(page);
+    await fits();
+    await peer.reload();
+    await checkMissing(peer);
+    await page.reload();
+    await checkMissing(page);
+    await compare(7);
+    assert.equal(await page.getByText(missing, { exact: false }).count(), 0);
+    assert.equal(await page.getByText(changed, { exact: false }).count(), 0);
+    await compare(8);
+    await text(changed);
+    assert.deepEqual(await rows(page), savedRows);
+    console.log(
+      "TASK-117: comparison removed, restored, changed; two profiles and adopted rows OK",
+    );
     await context.setOffline(true);
     await page.reload();
     await text("閲覧のみ");
