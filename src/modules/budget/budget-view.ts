@@ -1,4 +1,8 @@
-import { numericField, type NumericKey } from "../../app/numeric-input";
+import {
+  exactStorageInteger,
+  numericField,
+  type NumericKey,
+} from "../../app/numeric-input";
 import type { Store } from "../../app/store";
 import {
   compareMonthlyExpense,
@@ -135,17 +139,15 @@ function yen(value: number | null): string {
   return value === null ? "未計算" : `${value.toLocaleString("ja-JP")}円`;
 }
 
-function numberValue(input: HTMLInputElement, label: string): number {
-  if (input.value.trim() === "") throw new Error(`${label}を入力してください`);
-  const value = Number(input.value);
-  if (!Number.isFinite(value)) throw new Error(`${label}が不正です`);
-  return value;
-}
-
-function integerValue(input: HTMLInputElement, label: string): number {
-  const value = numberValue(input, label);
-  if (!Number.isSafeInteger(value))
-    throw new Error(`${label}は整数で入力してください`);
+function integerValue(input: HTMLInputElement, label: string): number | null {
+  const value = exactStorageInteger(input.value, 1);
+  if (value === null) {
+    input.setCustomValidity(
+      `${label}は保存できる範囲の整数で入力してください。`,
+    );
+    input.reportValidity();
+    input.setCustomValidity("");
+  }
   return value;
 }
 
@@ -662,6 +664,14 @@ export function createBudgetRenderer(options: {
       event.preventDefault();
       const globalSelfShareBasisPoints = basisPoints(globalShare.input);
       if (globalSelfShareBasisPoints === null) return;
+      const selfManualYen = selfLinked
+        ? undefined
+        : integerValue(selfIncome.input, "本人の月間手取り");
+      if (selfManualYen === null) return;
+      const partnerManualYen = partnerLinked
+        ? undefined
+        : integerValue(partnerIncome.input, "相手の月間手取り");
+      if (partnerManualYen === null) return;
       performAction({
         type: "update-household",
         selfName: selfNameTouched
@@ -671,12 +681,8 @@ export function createBudgetRenderer(options: {
           ? displayNameFromEditor(partnerName.input.value)
           : partner.displayName,
         partnerActive: partnerCheckbox.checked,
-        selfManualYen: selfLinked
-          ? undefined
-          : integerValue(selfIncome.input, "本人の月間手取り"),
-        partnerManualYen: partnerLinked
-          ? undefined
-          : integerValue(partnerIncome.input, "相手の月間手取り"),
+        selfManualYen,
+        partnerManualYen,
         globalSelfShareBasisPoints,
       });
     });
@@ -732,10 +738,9 @@ export function createBudgetRenderer(options: {
     simpleForm.append(button);
     simpleForm.addEventListener("submit", (event) => {
       event.preventDefault();
-      performAction({
-        type: "set-simple-expense",
-        amountYen: integerValue(simple.input, "月間世帯生活費"),
-      });
+      const amountYen = integerValue(simple.input, "月間世帯生活費");
+      if (amountYen === null) return;
+      performAction({ type: "set-simple-expense", amountYen });
     });
     section.append(simpleForm);
     main.append(section);
@@ -1157,16 +1162,22 @@ export function createBudgetRenderer(options: {
       const selfShareBasisPoints =
         selectedShare === "custom" ? basisPoints(share.percentage) : undefined;
       if (selfShareBasisPoints === null) return;
+      const amountYen = integerValue(amount.input, "1回あたり出費");
+      if (amountYen === null) return;
+      const cycleValue = integerValue(cycle.input, "周期値");
+      if (cycleValue === null) return;
+      const occurrencesPerCycle = integerValue(occurrences.input, "周期内回数");
+      if (occurrencesPerCycle === null) return;
       const item: ExpenseItem = {
         id: options.createId(),
         categoryId: category.select.value,
         purpose: purpose.input.value,
         kind: "living-expense",
         scope: selectedScope,
-        amountYen: integerValue(amount.input, "1回あたり出費"),
-        cycleValue: integerValue(cycle.input, "周期値"),
+        amountYen,
+        cycleValue,
         cycleUnit: unit.select.value as CycleUnit,
-        occurrencesPerCycle: integerValue(occurrences.input, "周期内回数"),
+        occurrencesPerCycle,
         shareMode: selectedShare,
         source: { type: "manual" },
         memo: memo.input.value,
@@ -1411,6 +1422,7 @@ export function createBudgetRenderer(options: {
         ),
         "1回あたり出費",
       );
+      if (amountYen === null) return;
       const cycleValue = integerValue(
         required(
           replacement.querySelector<HTMLInputElement>('[name="expense-cycle"]'),
@@ -1418,6 +1430,7 @@ export function createBudgetRenderer(options: {
         ),
         "周期値",
       );
+      if (cycleValue === null) return;
       const cycleUnit = required(
         replacement.querySelector<HTMLSelectElement>('[name="expense-unit"]'),
         "unit control is missing",
@@ -1431,6 +1444,7 @@ export function createBudgetRenderer(options: {
         ),
         "周期内回数",
       );
+      if (occurrencesPerCycle === null) return;
       const scope = required(
         replacement.querySelector<HTMLSelectElement>('[name="expense-scope"]'),
         "scope control is missing",
