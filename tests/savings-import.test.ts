@@ -288,3 +288,25 @@ it("取込行の手動改定は月別に限定し、返済の変更は担当期�
   ]);
   expect(adopt(next, source, "2024-01", 20).scenario).toEqual(next);
 });
+
+it("採用した給与案がなければ別案の金額にかかわらず照合不可", () => {
+  const { s } = setup();
+  const salary: Source = { kind: "salary", id: "adopted", yen: 300000 };
+  const next = adopt(s, salary, "2024-01", 25).scenario;
+  const entry = next.imports?.[0];
+  if (!entry) throw Error();
+  expect(hasDifference(next, entry, [])).toBeNull();
+  expect(hasDifference(next, entry, [{ ...salary, id: "other" }])).toBeNull();
+  expect(hasDifference(next, entry, [salary])).toBe(false);
+  expect(hasDifference(next, entry, [{ ...salary, yen: 310000 }])).toBe(true);
+});
+it("予算と返済の参照元欠落は差分と区別する", () => {
+  const { s, state } = setup();
+  for (const source of sources(state, s).filter((v) => v.kind !== "salary")) {
+    const next = adopt(s, source, "2023-12", 20).scenario;
+    const entry = next.imports?.[0];
+    if (!entry) throw Error();
+    expect(hasDifference(next, entry, [])).toBeNull();
+    expect(hasDifference(next, entry, [source])).toBe(false);
+  }
+});

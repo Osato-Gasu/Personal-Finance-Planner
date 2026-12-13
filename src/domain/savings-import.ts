@@ -71,8 +71,15 @@ export function hasDifference(
   available: Source[],
 ) {
   const source = a.source;
-  if (source.kind !== "repayment")
-    return !available.some((v) => matches(source, v));
+  // Missing sources cannot establish whether the adopted value changed.
+  if (source.kind !== "repayment") {
+    const current = available.find(
+      (v) => v.kind === source.kind && v.id === source.id,
+    );
+    return current ? !matches(source, current) : null;
+  }
+  const current = available.find((v) => v.kind === "repayment");
+  if (!current) return null;
   const end = s.imports
     ?.filter((x) => x.ruleId === a.ruleId && x.from > a.from)
     .map((x) => x.from)
@@ -85,11 +92,7 @@ export function hasDifference(
       ),
     };
   }
-  return !available.some(
-    (v) =>
-      v.kind === "repayment" &&
-      samePayments(period(source.data), period(v.data)),
-  );
+  return !samePayments(period(source.data), period(current.data));
 }
 export function adopt(
   s: SavingsScenario,

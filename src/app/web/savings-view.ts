@@ -532,17 +532,16 @@ export function showSavings(
         : (a.source.kind === "salary" ? a.source.id + " " : "") +
           money(a.source.yen));
     el(section, "p", info + "（採用 " + a.at.slice(0, 10) + " UTC）");
-    if (changed)
+    if (changed !== false)
       el(
         content,
         "p",
         labels[a.source.kind] +
           " " +
           a.from +
-          " からの採用分に差分あり・未反映" +
-          (available.some((v) => v.kind === a.source.kind)
-            ? ""
-            : "（参照元なし）"),
+          (changed === null
+            ? " からの採用分は参照元なし・照合不可"
+            : " からの採用分に差分あり・未反映"),
         "impact",
       );
   }
