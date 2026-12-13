@@ -219,6 +219,27 @@ export async function checkSavings(browser, origin, readState) {
       .getByRole("button", { name: /返済（月別支払）.*を反映/ })
       .click();
     await field("適用月").fill("2024-01");
+    const beforeImport = readState().revision;
+    const day = field("計上日（1〜31）");
+    async function dismissImport(expected) {
+      const dialog = page.waitForEvent("dialog", { timeout: 5000 });
+      const click = button("保存内容を確認").click();
+      const prompt = await dialog;
+      const message = prompt.message();
+      await prompt.dismiss();
+      await click;
+      assert.ok(message.includes(expected), message);
+      await text(expected);
+    }
+    await day.fill("30");
+    await dismissImport("2024-01 から毎月30日");
+    await day.fill("31");
+    assert.equal(await page.getByText("から毎月30日").count(), 0);
+    await dismissImport("2024-01 から毎月31日");
+    await field("適用月").fill("2024-02");
+    assert.equal(await page.getByText("から毎月31日").count(), 0);
+    assert.equal(readState().revision, beforeImport);
+    await field("適用月").fill("2024-01");
     await submit("2024-01 7円");
     await row("2024-01", "返済（月別支払）").click();
     await text("取込行の手動変更");
