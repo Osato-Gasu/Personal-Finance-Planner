@@ -47,6 +47,8 @@ async function check(kind) {
   let update = false;
   const requests = [];
   let delayedProbe;
+  let dropProbe = false;
+  let heldState;
   const server = createServer((req, res) => {
     if (disconnected) {
       req.socket.destroy();
@@ -54,6 +56,10 @@ async function check(kind) {
     }
     const url = req.url === "/" ? "/index.html" : req.url;
     requests.push([req.method, url]);
+    if (dropProbe && url === "/sw.js" && req.method === "HEAD") {
+      req.socket.destroy();
+      return;
+    }
     if (delayedProbe && url === "/index.html") {
       // Fail only the navigation. The static origin can still deny access.
       req.socket.destroy();
@@ -70,6 +76,11 @@ async function check(kind) {
     }
     if (current && url.startsWith("/api/")) {
       res.setHeader("Content-Type", "application/json");
+      if (heldState && url === "/api/state" && req.method === "GET") {
+        heldState.resolve(res);
+        heldState = undefined;
+        return;
+      }
       if (denied) {
         res.writeHead(403).end("null");
         return;
@@ -394,6 +405,36 @@ async function check(kind) {
       } finally {
         await peer.close();
       }
+      // A denial answered after this tab switched to the read-only copy must
+      // hide it although no storage event reaches the same tab.
+      const held = Promise.withResolvers();
+      heldState = held;
+      await page.evaluate(() => window.dispatchEvent(new Event("hashchange")));
+      const pending = await Promise.race([
+        held.promise,
+        delay(10000, null, { ref: false }),
+      ]);
+      assert.ok(pending, "遅延させる認証GETが未到達");
+      dropProbe = true;
+      await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+      await show("閲覧のみ");
+      await show("最終同期");
+      pending.writeHead(403).end("null");
+      await show("認証を確認できない");
+      assert.equal(await page.getByText("最終同期").count(), 0);
+      assert.equal(await savedCopy(), null);
+      await page.evaluate(() => {
+        for (const event of ["offline", "hashchange", "pageshow"])
+          window.dispatchEvent(new Event(event));
+      });
+      await delay(1800);
+      assert.equal(await page.getByText("最終同期").count(), 0);
+      assert.equal(await savedCopy(), null);
+      assert.equal(
+        requests.filter(([method]) => method === "POST").length,
+        writes + 1,
+      );
+      dropProbe = false;
       console.log("sync: two profiles, conflict, offline read-only, denial OK");
       return;
     }

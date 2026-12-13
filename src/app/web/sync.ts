@@ -14,8 +14,10 @@ import {
   forget,
   invalidation,
   key,
-  readOffline,
+  onRevoke,
+  readLatest,
   remember,
+  Revoked,
   type Copy,
 } from "../../sync/client";
 
@@ -52,6 +54,10 @@ function fail(e: unknown) {
   );
   button("再読込", load);
 }
+// Stale results are dropped, except a revocation, which always hides.
+function report(id: number, e: unknown) {
+  if (id === epoch || e instanceof Revoked) fail(e);
+}
 function button(label: string, act: () => void | Promise<void>) {
   const b = add("button", label);
   b.type = "button";
@@ -61,7 +67,7 @@ function button(label: string, act: () => void | Promise<void>) {
     b.disabled = true;
     try {
       void Promise.resolve(act()).catch((e: unknown) => {
-        if (id === epoch) fail(e);
+        report(id, e);
       });
     } catch (e) {
       fail(e);
@@ -80,7 +86,7 @@ async function save(
     await exchange(localStorage, { action, revision, body });
     if (id === epoch) await load(undefined, true);
   } catch (e) {
-    if (id === epoch) fail(e);
+    report(id, e);
   }
 }
 function choose() {
@@ -221,6 +227,10 @@ function display(copy: Copy, online: boolean) {
 let cachedStart = document.documentElement.hasAttribute("data-offline-shell");
 let retry: number | undefined;
 let pendingProbe: Promise<boolean> | undefined;
+onRevoke(() => {
+  window.clearTimeout(retry);
+  clear("端末内の副本を消去しています。");
+});
 function checkShell() {
   // Concurrent pageshow, online and hash changes share one decision.
   return (pendingProbe ??= probeShell().finally(() => {
@@ -249,7 +259,7 @@ async function probeShell() {
     (response.ok && type?.includes("text/html"))
   ) {
     await forget(localStorage);
-    throw Error("認証を確認できないため副本を消去しました。");
+    throw new Revoked("認証を確認できないため副本を消去しました。");
   }
   if (!response.ok || !type?.includes("javascript"))
     throw Error("認証を確認できないため表示できません。");
@@ -267,7 +277,8 @@ async function load(optIn?: { selected: string | null }, reachable = false) {
     if (id !== epoch) return;
     if (!connected) {
       viewingOffline = true;
-      const copy = readOffline(localStorage);
+      const copy = await readLatest(localStorage);
+      if (id !== epoch) return;
       status.textContent = copy
         ? "オフライン・閲覧のみ"
         : "オフライン用の副本はありません。";
@@ -281,7 +292,7 @@ async function load(optIn?: { selected: string | null }, reachable = false) {
           if (restored) await load(undefined, true);
           else schedule();
         } catch (e) {
-          if (id === epoch) fail(e);
+          report(id, e);
         }
       };
       function schedule() {
@@ -296,13 +307,9 @@ async function load(optIn?: { selected: string | null }, reachable = false) {
     const current = await exchange(localStorage);
     if (id !== epoch) return;
     button("サインアウト", async () => {
-      const logout = clear("サインアウト中");
-      try {
-        await forget(localStorage);
-      } catch {
-        if (logout === epoch) fail(Error("副本を消去できません。"));
-        return;
-      }
+      clear("サインアウト中");
+      // A failed erase is a Revoked error and is shown by the button.
+      await forget(localStorage);
       location.replace("/cdn-cgi/access/logout");
     });
     if (!current) {
@@ -317,7 +324,7 @@ async function load(optIn?: { selected: string | null }, reachable = false) {
     status.textContent = "確定済み";
     display(copy, true);
   } catch (e) {
-    if (id === epoch) fail(e);
+    report(id, e);
   }
 }
 for (const event of ["online", "offline", "hashchange", "pageshow"])

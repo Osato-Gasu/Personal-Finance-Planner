@@ -43,11 +43,28 @@ export function readOffline(storage: Storage): Copy | null {
   return { current: checked(copy.current), syncedAt: copy.syncedAt };
 }
 export const invalidation = key + ":invalidated";
+// A revocation must hide the screen even when an older request observed it.
+export class Revoked extends Error {}
+let hide = () => {};
+// The observing tab gets no storage event. Hide it before the erase, which
+// can wait for another tab's lock.
+export function onRevoke(listener: () => void) {
+  hide = listener;
+}
 export async function forget(storage: Storage) {
-  await navigator.locks.request(key, () => {
-    storage.removeItem(key);
-    storage.setItem(invalidation, crypto.randomUUID());
-  });
+  hide();
+  try {
+    await navigator.locks.request(key, () => {
+      storage.removeItem(key);
+      storage.setItem(invalidation, crypto.randomUUID());
+    });
+  } catch {
+    throw new Revoked("副本を消去できません。");
+  }
+}
+// Queue behind a pending erase so a copy being revoked is never read.
+export function readLatest(storage: Storage) {
+  return navigator.locks.request(key, () => readOffline(storage));
 }
 // Do not resurrect data after a concurrent sign-out, or let a slow tab
 // overwrite a newer confirmation. Serialize the comparison and the write.
@@ -97,7 +114,7 @@ export async function exchange(
     response.headers.get("Content-Type")?.includes("text/html")
   ) {
     await forget(storage);
-    throw Error("認証を確認できないため副本を消去しました。");
+    throw new Revoked("認証を確認できないため副本を消去しました。");
   }
   if (response.status === 409)
     throw Error("別の端末で更新されました。再読込して内容を確認してください。");
