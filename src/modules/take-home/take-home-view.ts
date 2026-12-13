@@ -1482,11 +1482,23 @@ export function createTakeHomeRenderer(
           actualAmount.required = true;
           actualAmount.min = "1";
           actualAmount.max = String(Number.MAX_SAFE_INTEGER);
+          const amountError = node(document, "span");
+          amountError.className = "form-error";
+          amountError.setAttribute("role", "alert");
+          actualAmount.addEventListener("input", () => amountError.remove());
           const save = node(document, "button", "実支給明細を保存");
           save.type = "submit";
           details.addEventListener("submit", (event) => {
             event.preventDefault();
             if (!details.reportValidity()) return;
+            const grossYen = exactStorageInteger(actualAmount.value, 1);
+            if (grossYen === null || grossYen < 1) {
+              amountError.textContent =
+                "実際の賞与額は1円以上の整数で入力してください。";
+              amount.append(amountError);
+              actualAmount.focus();
+              return;
+            }
             dispatch({
               type: "update-bonus",
               planId: plan.id,
@@ -1494,7 +1506,7 @@ export function createTakeHomeRenderer(
               bonus: {
                 ...bonus,
                 paymentDate: dateInput.value,
-                grossYen: actualAmount.valueAsNumber,
+                grossYen,
                 paymentDetails: "entered",
               },
             });

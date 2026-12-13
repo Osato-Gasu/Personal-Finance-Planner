@@ -7670,11 +7670,35 @@ try {
   assert.equal(await actualDate.inputValue(), "");
   assert.equal(await actualAmount.inputValue(), "");
   await actualDate.fill("2026-12-18");
+  const readBonusState = () =>
+    evaluateAfterWrites(
+      page,
+      (key) => globalThis.portableStateBytes(key),
+      storageKey,
+    );
+  const beforeBonusEntry = await readBonusState();
+  await actualAmount.fill("100.000000000000001");
+  await annualDetails.getByRole("button", { name: "実支給明細を保存" }).click();
+  assert.equal(await readBonusState(), beforeBonusEntry);
+  await assertContains(
+    annualDetails,
+    "実際の賞与額は1円以上の整数で入力してください。",
+  );
+  assert.equal(await actualDate.inputValue(), "2026-12-18");
   await actualAmount.fill(
     String(transientState.payrollPlans[0].bonuses[0].grossYen),
   );
   await annualDetails.getByRole("button", { name: "実支給明細を保存" }).click();
   await waitForWrites(page);
+  await page.reload({ waitUntil: "load" });
+  const enteredBonus = JSON.parse(await readBonusState()).takeHomePlans[0]
+    .compensation.bonuses[0];
+  assert.equal(
+    enteredBonus.grossYen,
+    transientState.payrollPlans[0].bonuses[0].grossYen,
+  );
+  assert.equal(enteredBonus.paymentDate, "2026-12-18");
+  assert.equal(enteredBonus.paymentDetails, "entered");
   assert.equal(await bonusTreatment.inputValue(), "");
   await bonusTreatment.selectOption("ordinary");
   await waitForWrites(page);
