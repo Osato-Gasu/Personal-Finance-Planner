@@ -175,7 +175,24 @@ export async function checkSavings(browser, origin, readState) {
     async function compare(yen) {
       await openImports();
       await button("返済ファイルを比較用に読み込む").click();
-      await field("返済計画（JSON）").setInputFiles({
+      const input = field("返済計画（JSON）");
+      await input.setInputFiles({
+        name: "invalid.json",
+        mimeType: "application/json",
+        buffer: Buffer.from("{"),
+      });
+      await text("対象メンバーと返済ファイルを確認してください。");
+      // Delay another read of the invalid file until the new preview is ready.
+      const pending = await input.evaluateHandle((element) => {
+        let release;
+        const delayed = new Promise((resolve) => {
+          release = resolve;
+        });
+        element.files[0].text = () => delayed;
+        const done = element.onchange();
+        return { release, done };
+      });
+      await input.setInputFiles({
         name: "plan.json",
         mimeType: "application/json",
         buffer: Buffer.from(
@@ -187,6 +204,12 @@ export async function checkSavings(browser, origin, readState) {
           }),
         ),
       });
+      await text("基準案 2024-01");
+      await pending.evaluate(async ({ release, done }) => {
+        release("{");
+        await done;
+      });
+      await pending.dispose();
       await text("基準案 2024-01");
       await submit("比較用に保存");
     }
