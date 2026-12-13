@@ -352,7 +352,18 @@ export function readCutoverRecord(
     invalid();
   const issuedAt = string(o.issuedAt);
   const sha256 = string(o.sha256);
-  if (!Number.isFinite(Date.parse(issuedAt)) || !/^[a-f0-9]{64}$/.test(sha256))
+  // Check the written day before any timezone conversion or date rollover.
+  // Date.parse can ignore a NUL suffix. Match the entire timestamp first.
+  const day =
+    /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$/i.exec(
+      issuedAt,
+    )?.[1];
+  if (
+    !day ||
+    !Number.isFinite(Date.parse(issuedAt)) ||
+    new Date(day).toISOString().slice(0, 10) !== day ||
+    !/^[a-f0-9]{64}$/.test(sha256)
+  )
     invalid();
   return {
     format: recordType,

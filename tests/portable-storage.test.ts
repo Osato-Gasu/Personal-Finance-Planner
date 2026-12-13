@@ -43,6 +43,30 @@ const hash = async (bytes: string) =>
     .join("");
 
 describe("TASK-057 cutover and complete archive", () => {
+  it.each([
+    "2026-04-30T00:00Z\u0000garbage",
+    "2026-02-29T00:00:00Z",
+    "2026-04-31T23:00:00-03:00",
+    "12/06/2026",
+    "2026",
+    "2026-12-06",
+  ])("rejects invalid cutover issuance %s", (issuedAt) => {
+    const approval = { ...record("create", "a".repeat(64)), issuedAt };
+    expect(() =>
+      readCutoverRecord(JSON.stringify(approval), key, approval.challenge),
+    ).toThrow();
+  });
+
+  it.each([
+    "2024-02-29T00:00:00.000Z",
+    "2024-03-01T00:30:00+09:00",
+    "2024-02-29T23:30-0300",
+  ])("preserves cutover issuance %s", (issuedAt) => {
+    const approval = { ...record("restore", "a".repeat(64)), issuedAt };
+    expect(
+      readCutoverRecord(JSON.stringify(approval), key, approval.challenge),
+    ).toEqual(approval);
+  });
   it("has no implicit initial authorization and rejects a replayed record", async () => {
     const approval = record("create", await hash("{}"));
     expect(
