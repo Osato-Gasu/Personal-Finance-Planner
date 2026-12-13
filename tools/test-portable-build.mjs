@@ -7152,6 +7152,33 @@ try {
     await page.getByTestId(testId).press("Tab");
     await waitForWrites(page);
   }
+  async function checkInvestmentBalance(balance) {
+    await balance.fill("234");
+    await balance.press("Tab");
+    await waitForWrites(page);
+    const saved = await readRaw(page, storageKey);
+    assert.ok(saved);
+    for (const invalid of [
+      "100.000000000000001",
+      "1e-400",
+      "9007199254740992",
+    ]) {
+      await balance.fill(invalid);
+      await balance.press("Tab");
+      await waitForWrites(page);
+      assert.equal(await readRaw(page, storageKey), saved);
+      assert.equal(await balance.inputValue(), invalid);
+    }
+    await balance.fill("2.5e2");
+    await balance.press("Tab");
+    await waitForWrites(page);
+    assert.equal(await balance.inputValue(), "250");
+    assert.notEqual(await readRaw(page, storageKey), saved);
+    await balance.fill("0");
+    await balance.press("Tab");
+    await waitForWrites(page);
+  }
+  await checkInvestmentBalance(page.getByTestId("nisa-current-balance"));
   await page.getByTestId("nisa-monthly-tsumitate").fill("100000");
   await page.getByTestId("nisa-monthly-tsumitate").press("Tab");
   await waitForWrites(page);
@@ -7282,6 +7309,7 @@ try {
     await idecoCard.getByTestId(testId).press("Tab");
     await waitForWrites(page);
   }
+  await checkInvestmentBalance(idecoCard.getByTestId("ideco-current-balance"));
   await idecoCard
     .getByLabel("開始月直前までの本人拠出元本累計", { exact: true })
     .fill("0");
