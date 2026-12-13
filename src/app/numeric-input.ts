@@ -42,6 +42,13 @@ export function exactStorageInteger(
   return Number.isSafeInteger(result) ? result : null;
 }
 
+export function formatBasisPoints(stored: number): string {
+  // A floating-point division can lose the last digit near MAX_SAFE_INTEGER.
+  const digits = String(stored).padStart(5, "0");
+  const fraction = digits.slice(-4).replace(/0+$/u, "");
+  return digits.slice(0, -4) + (fraction ? "." + fraction : "");
+}
+
 export function readNumericStep(
   model: NumericDefinition,
   text: string,
@@ -96,6 +103,10 @@ interface Options {
 export function numericControl(options: Options) {
   const { document, input } = options;
   const model = options.editorDefinition ?? numericFields[options.key];
+  const displayValue = (value: number) =>
+    model.format === "basis-points"
+      ? formatBasisPoints(value)
+      : String(value / model.scale);
   const step = () =>
     options.editorDefinition
       ? model.step
@@ -271,7 +282,7 @@ export function numericControl(options: Options) {
         return;
       }
       reason.textContent = "";
-      const display = String(result / model.scale);
+      const display = displayValue(result);
       const exact = options.displayPrecision?.(result);
       const announcement =
         options.label +
@@ -323,7 +334,7 @@ export function numericControl(options: Options) {
     currentStored,
     isComposing: () => composing,
     setCommitted(value: number) {
-      input.value = String(value / model.scale);
+      input.value = displayValue(value);
       retainedText = input.value;
       retained = value;
       dirty = false;

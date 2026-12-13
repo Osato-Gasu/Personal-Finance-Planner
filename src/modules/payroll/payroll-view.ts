@@ -1,5 +1,6 @@
 import {
   exactStorageInteger,
+  formatBasisPoints,
   numericControl,
   type NumericKey,
 } from "../../app/numeric-input";
@@ -219,9 +220,8 @@ function hoursToMinutes(value: string, label: string): number {
 function basisPoints(value: string, label: string): number {
   if (!/^\d+(?:\.\d{1,4})?$/u.test(value))
     throw new Error(`${label}は0以上、小数4桁以内で入力してください。`);
-  const result = Math.round(Number(value) * 10_000);
-  if (!Number.isSafeInteger(result))
-    throw new Error(`${label}が入力範囲を超えています。`);
+  const result = exactStorageInteger(value, 10_000);
+  if (result === null) throw new Error(`${label}が入力範囲を超えています。`);
   return result;
 }
 
@@ -474,7 +474,7 @@ export function createPayrollRenderer(
     const rate = input(
       document,
       "number",
-      String((selected?.overtimeRateBasisPoints ?? 12_500) / 10_000),
+      formatBasisPoints(selected?.overtimeRateBasisPoints ?? 12_500),
     );
     const dailyCommutingAllowance = input(
       document,
