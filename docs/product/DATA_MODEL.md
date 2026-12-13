@@ -349,3 +349,7 @@ interface BackupMetadata {
 ## 本人専用Webの同期（TASK-110）
 
 本人専用Webの app_state は単一行。schemaVersion 10 の AppState 全体をUTF-8のpayloadにし、revisionは初回1、以後保存・復元ごとに1増やす。savedAtはサーバーUTC。条件付き更新とトリガーで直前の確定版を app_state_history に退避し現行を除く30世代を同時に残す。月末訂正履歴はpayload内で別に保持する。競合・再取込・対象世代消失は409で無変更。D1行の付随列等に1,000バイトを確保し、業務JSONの上限は1,999,000バイト。超過時は413で保存を拒否する。通常JSONの上限は従来どおり。
+
+## 貯金シナリオ（TASK-111）
+
+v10 の savingsScenarios は未設定または1要素。memberId、opening（auto または manual と date、yen）、warningYen、rules、overrides、singles を持つ。各 rule は固定 id と effectiveFrom（YYYY-MM）ごとに一意な revisions を持つ。有効時は schedule、停止時は isActive=false のみを効力月とともに保持する。overrides は ruleId と month の組ごとの独立した schedule。schedule は label、direction、day（1〜31）、amount（direct と yen または breakdown と label、yen の明細配列 items）。singles は id、label、direction、date、yen。日付は YYYY-MM-DD。direction は expense または income。

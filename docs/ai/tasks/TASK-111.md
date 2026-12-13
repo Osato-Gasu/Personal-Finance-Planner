@@ -8,7 +8,7 @@ mode: strict
 risk: high
 owner:
 branch: work/TASK-111
-touches_paths: ["docs/product/**","src/domain/**","src/data/**","tests/**","Personal-Finance-Planner.html","docs/ai/tasks/TASK-111.md"]
+touches_paths: ["docs/ai/PRODUCT_IDENTITIES.yml","docs/product/**","src/domain/**","src/data/**","tests/**","Personal-Finance-Planner.html","docs/ai/tasks/TASK-111.md"]
 verification: NOT_RUN
 runtime: NOT_REQUIRED
 ci: NOT_REQUESTED
@@ -26,3 +26,4 @@ shared:
 
 - Main 146fc3914702ab30c962cf48c2bcbe6636139c41 で入口、PROJECT、BACKLOG、枝・PR・稼働と固定設計を照合。108・109はDONE。110の停止判定は維持し、後継116の製品PR #175、記録PR #176統合・DONEで同期依存を充足。運航の着手GOにより担当セッションで実装、指定独立レビュー、作業枝push、PR・必須CI、合格後のMain統合と完了記録統合を行う。
 - 適用版は上記のまま。最新読取 695ca726d07518c27cb5a9759599df3df69d489a の AGENTS.md・RULES.md は適用版と同内容。担当専用の登録領域にcheckout、tmp、evidenceを分離し、確認後は証拠を保全して専用作業木を撤収。初回1、自力修正1、支援5の上限を維持。独立レビューは計算、保存互換、二重計上を対象に必須。合成のみ。VMは空き確認後に使用し再起動・停止しない。画面は112、確定実績の解決・明示取込は113。実機と本人試用は後確認。
+- 初回 40289f1e68a09a6d62b985fb82625e62065d5415 は対象38・全体1006合格、規約検査で製品文書のハッシュ不一致（終了1）。自力修正でモデル・計算の正本に記載し、製品文書更新に必須の照合表を対象へ明記して更新。製品コード・試験は不変。
