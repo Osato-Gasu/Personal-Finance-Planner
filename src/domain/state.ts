@@ -1,3 +1,8 @@
+import {
+  initialSavings,
+  validateSavings,
+  type SavingsScenario,
+} from "./savings";
 import { monthlyExpenseRational } from "./checked-arithmetic";
 import { bonusInsuranceInputFromState } from "./take-home-bonus-insurance";
 import {
@@ -185,6 +190,7 @@ export interface BudgetIncomePolicy {
 export interface AppState {
   schemaVersion: 10;
   monthEnds?: MonthEnd[];
+  savingsScenarios?: [SavingsScenario];
   activeRoute: RouteId;
   members: HouseholdMember[];
   payrollPlans: PayrollPlan[];
@@ -964,6 +970,13 @@ export function validateAppState(
   validateLifePlanState(state.lifePlan);
   validateBackupMetadata(state.backup);
   validateCurrentMembersAndIncome(state, pairPolicy);
+  if (state.savingsScenarios !== undefined) {
+    validateSavings(state.savingsScenarios);
+    if (
+      !state.members.some((m) => m.id === state.savingsScenarios?.[0].memberId)
+    )
+      throw new Error("貯金の対象メンバーが存在しません。");
+  }
   if (state.monthEnds !== undefined)
     validateMonthEnds(
       state.monthEnds,
@@ -1398,6 +1411,8 @@ export function parseAppState(
   if (!isRecord(value) || value.schemaVersion !== SCHEMA_VERSION)
     throw new Error("unsupported schema version");
   const members = parseMembers(value, true);
+  const savings = value.savingsScenarios;
+  if (savings !== undefined) validateSavings(savings);
   const monthEnds: unknown = Object.hasOwn(value, "monthEnds")
     ? value.monthEnds
     : [];
@@ -1409,6 +1424,9 @@ export function parseAppState(
   const state: AppState = {
     schemaVersion: 10,
     monthEnds,
+    ...(savings === undefined
+      ? {}
+      : { savingsScenarios: structuredClone(savings) }),
     activeRoute: (() => {
       if (
         typeof value.activeRoute !== "string" ||
@@ -3063,10 +3081,24 @@ function assertExpenseDestination(state: AppState, item: ExpenseItem): void {
     throw new Error("partner expense requires an active partner");
 }
 
+// Older v10 saves keep their exact shape until a scenario is explicitly saved.
+export function savingsFor(state: AppState): [SavingsScenario] {
+  return (
+    state.savingsScenarios ??
+    initialSavings(
+      requirePresent(
+        state.members.find((m) => m.role === "self"),
+        "owner is missing",
+      ).id,
+    )
+  );
+}
+
 export function createInitialState(): AppState {
   return {
     schemaVersion: 10,
     monthEnds: [],
+
     activeRoute: "overview",
     members: [
       { id: "member-self", role: "self", displayName: "本人", active: true },
