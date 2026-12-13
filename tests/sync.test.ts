@@ -1,0 +1,203 @@
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { beforeAll, afterAll, expect, it, vi } from "vitest";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import worker, { type Env } from "../src/sync/worker";
+import { limit, type Current } from "../src/sync/state";
+import { exchange, key, readOffline, remember } from "../src/sync/client";
+import { syntheticHistory } from "./fixtures/migration";
+import {
+  previewMigration,
+  migrationInventory,
+} from "../src/data/migration-preview";
+
+const db = new DatabaseSync(":memory:");
+db.exec(readFileSync(new URL("../worker/schema.sql", import.meta.url), "utf8"));
+const env: Env = {
+  ORIGIN: "https://synthetic.invalid",
+  ISSUER: "https://synthetic.cloudflareaccess.com",
+  AUDIENCE: "synthetic",
+  OWNER_EMAIL: "owner@example.invalid",
+  DB: {
+    prepare(sql) {
+      const query = db.prepare(sql);
+      let values: (string | number)[] = [];
+      return {
+        bind(...args) {
+          values = args;
+          return this;
+        },
+        first<T>() {
+          return Promise.resolve((query.get(...values) ?? null) as T | null);
+        },
+      };
+    },
+  },
+  ASSETS: { fetch: () => Promise.resolve(new Response("asset")) },
+};
+const pair = await generateKeyPair("RS256");
+function sign(
+  email = env.OWNER_EMAIL,
+  aud = env.AUDIENCE,
+  exp = "5m",
+  issuer = env.ISSUER,
+) {
+  return new SignJWT({ email, type: "app" })
+    .setProtectedHeader({ alg: "RS256", kid: "synthetic" })
+    .setSubject("synthetic")
+    .setIssuedAt()
+    .setExpirationTime(exp)
+    .setAudience(aud)
+    .setIssuer(issuer)
+    .sign(pair.privateKey);
+}
+const valid = await sign();
+beforeAll(async () => {
+  const jwk = await exportJWK(pair.publicKey);
+  vi.stubGlobal("fetch", () =>
+    Promise.resolve(Response.json({ keys: [{ ...jwk, kid: "synthetic" }] })),
+  );
+});
+afterAll(() => {
+  db.close();
+  vi.unstubAllGlobals();
+});
+function call(
+  path = "state",
+  revision = 0,
+  body?: string,
+  token = valid,
+  origin = env.ORIGIN,
+) {
+  return worker.fetch(
+    new Request(env.ORIGIN + "/api/" + path, {
+      headers: {
+        "Cf-Access-Jwt-Assertion": token,
+        Origin: origin,
+        "If-Match": '"' + String(revision) + '"',
+        "Content-Type": "application/json",
+      },
+      ...(body === undefined ? {} : { method: "POST", body }),
+    }),
+    env,
+  );
+}
+const current = async () => (await (await call()).json()) as Current;
+const history = syntheticHistory();
+const raw = JSON.stringify(history);
+it("isolates the origin, validates signed identities and denies anonymous assets", async () => {
+  for (const token of [
+    "",
+    "invalid",
+    await sign("other@example.invalid"),
+    await sign(undefined, "another"),
+    await sign(undefined, undefined, "-1h"),
+    await sign(undefined, undefined, undefined, "https://wrong.invalid"),
+    valid.slice(0, -5) + "aaaaa",
+  ]) {
+    const result = await call("state", 0, undefined, token);
+    expect(result.status).toBe(403);
+    expect(await result.json()).toBeNull();
+    expect(result.headers.get("Cache-Control")).toContain("no-store");
+  }
+  expect((await worker.fetch(new Request(env.ORIGIN), env)).status).toBe(403);
+  expect(
+    (
+      await worker.fetch(
+        new Request("https://preview.invalid", {
+          headers: { "Cf-Access-Jwt-Assertion": valid },
+        }),
+        env,
+      )
+    ).status,
+  ).toBe(403);
+  expect(
+    (await call("import", 0, raw, valid, "https://other.invalid")).status,
+  ).toBe(403);
+});
+it("imports once, serializes concurrent writers, restores and rolls back failed history writes", async () => {
+  expect(await current()).toBeNull();
+  const source = await previewMigration({
+    kind: "localStorage",
+    key: "personal-finance-planner:state:v10",
+    storage: {
+      getItem: () => raw,
+      setItem() {
+        throw Error();
+      },
+      removeItem() {
+        throw Error();
+      },
+    },
+  });
+  const payload = await source.confirm(migrationInventory(history));
+  expect((await call("import", 0, payload)).status).toBe(200);
+  expect((await call("import", 0, raw)).status).toBe(409);
+  expect(JSON.parse((await current()).payload)).toEqual(history);
+  const a = raw.replace("本人", "合成PC"),
+    b = raw.replace("本人", "合成携帯");
+  const results = await Promise.all([call("save", 1, a), call("save", 1, b)]);
+  expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+  const winner = await current();
+  expect(winner.payload).toBe(results[0].ok ? a : b);
+  expect(winner.history).toEqual([1]);
+  expect((await call("save", 1, raw)).status).toBe(409);
+  expect(await current()).toEqual(winner);
+  db.exec(
+    "CREATE TRIGGER fail BEFORE INSERT ON app_state_history BEGIN SELECT RAISE(ABORT,'test'); END;",
+  );
+  expect((await call("save", 2, raw)).status).toBe(503);
+  db.exec("DROP TRIGGER fail");
+  expect(await current()).toEqual(winner);
+  for (let n = 2; n < 33; n++)
+    expect((await call("save", n, n % 2 ? b : a)).status).toBe(200);
+  const before = await current();
+  expect(before.history).toEqual(Array.from({ length: 30 }, (_, i) => 32 - i));
+  expect((await call("restore", 33, "2")).status).toBe(409);
+  expect((await call("restore", 32, "3")).status).toBe(409);
+  expect(await current()).toEqual(before);
+  expect((await call("restore", 33, "4")).status).toBe(200);
+  expect(await current()).toMatchObject({ revision: 34, payload: b });
+  expect((await current()).history).toHaveLength(30);
+  const full = raw + " ".repeat(limit - new TextEncoder().encode(raw).length);
+  expect((await call("save", 34, full)).status).toBe(200);
+  const after = await current();
+  expect((await call("save", 35, full + "あ")).status).toBe(413);
+  expect((await call("save", 35, '{"invalid":true}')).status).toBe(400);
+  expect(await current()).toEqual(after);
+});
+it("keeps only an opted-in confirmed copy and makes no automatic retry", async () => {
+  const items = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => items.get(k) ?? null,
+    setItem: (k: string, v: string) => items.set(k, v),
+    removeItem: (k: string) => items.delete(k),
+  } as unknown as Storage;
+  const copy = {
+    current: {
+      payload: raw,
+      revision: 2,
+      history: [1],
+      savedAt: "2026-12-10T00:00:00.000Z",
+    },
+    syncedAt: new Date().toISOString(),
+  };
+  remember(storage, copy);
+  expect(readOffline(storage)).toBeNull();
+  remember(storage, copy, true);
+  expect(readOffline(storage)).toEqual(copy);
+  const fetcher = vi
+    .fn()
+    .mockRejectedValueOnce(new TypeError())
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(new Response(null, { status: 403 }));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(
+    exchange(storage, { action: "save", revision: 2, body: raw }),
+  ).rejects.toThrow();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  await expect(exchange(storage)).rejects.toThrow();
+  expect(readOffline(storage)).toEqual(copy);
+  await expect(exchange(storage)).rejects.toThrow();
+  expect(items.has(key)).toBe(false);
+});

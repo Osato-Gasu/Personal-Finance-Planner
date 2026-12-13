@@ -5,9 +5,24 @@ import path from "node:path";
 
 const root = path.resolve("src/app/web");
 const fixture = process.argv.includes("--synthetic");
-const outDir = path.resolve(fixture ? "dist/synthetic" : "dist/web");
+const sync = process.argv.includes("--sync");
+if (sync && fixture) throw Error("専用ビルドを選択してください");
+const outDir = path.resolve(
+  sync ? "dist/sync" : fixture ? "dist/synthetic" : "dist/web",
+);
 await build({
   configFile: false,
+  plugins: sync
+    ? [
+        {
+          name: "private-sync",
+          transformIndexHtml: {
+            order: "pre",
+            handler: (html) => html.replace("./main.ts", "./sync.ts"),
+          },
+        },
+      ]
+    : [],
   root,
   publicDir: "static",
   resolve: {
@@ -39,3 +54,13 @@ await writeFile(
     "';\n" +
     worker,
 );
+if (fixture)
+  await build({
+    configFile: false,
+    build: {
+      ssr: path.resolve("tests/fixtures/migration.ts"),
+      outDir: "dist/test-only",
+      emptyOutDir: true,
+      rollupOptions: { output: { entryFileNames: "migration.mjs" } },
+    },
+  });

@@ -1,0 +1,13 @@
+name = "pfp-task110-synthetic"
+main = "src/sync/worker.ts"
+compatibility_date = "2026-11-01"
+workers_dev = false
+preview_urls = false
+[assets]
+directory = "./dist/sync"
+binding = "ASSETS"
+run_worker_first = true
+html_handling = "none"
+[observability]
+enabled = false
+# Add the isolated DB binding and protected route to a private deployment copy.

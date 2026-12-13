@@ -12,7 +12,7 @@ const browser = await chromium.launch({
   headless: true,
 });
 try {
-  for (const kind of ["web", "synthetic"]) await check(kind);
+  for (const kind of ["web", "synthetic", "sync"]) await check(kind);
 } finally {
   await browser.close();
 }
@@ -27,6 +27,18 @@ async function check(kind) {
         await readFile(root + "/" + file),
       );
   }
+  let current;
+  if (kind === "sync") {
+    const { syntheticHistory } =
+      await import("../dist/test-only/migration.mjs");
+    current = {
+      revision: 1,
+      savedAt: new Date().toISOString(),
+      history: [],
+      payload: JSON.stringify(syntheticHistory()),
+    };
+  }
+  let denied = false;
   let disconnected = false;
   let update = false;
   const requests = [];
@@ -50,6 +62,35 @@ async function check(kind) {
       req.headers["sec-fetch-dest"] !== "serviceworker"
     ) {
       delayedProbe.resolve(res);
+      return;
+    }
+    if (current && url.startsWith("/api/")) {
+      res.setHeader("Content-Type", "application/json");
+      if (denied) {
+        res.writeHead(403).end("null");
+        return;
+      }
+      if (url === "/api/state" && req.method === "GET") {
+        res.end(JSON.stringify(current));
+        return;
+      }
+      if (url === "/api/save" && req.method === "POST") {
+        let payload = "";
+        req.setEncoding("utf8");
+        req.on("data", (part) => {
+          payload += part;
+        });
+        req.on("end", () => {
+          if (req.headers["if-match"] !== '"' + current.revision + '"') {
+            res.writeHead(409).end("null");
+            return;
+          }
+          current = { ...current, payload, revision: current.revision + 1 };
+          res.end(JSON.stringify({ revision: current.revision }));
+        });
+        return;
+      }
+      res.writeHead(404).end();
       return;
     }
     const body = files.get(url);
@@ -136,6 +177,53 @@ async function check(kind) {
       "SPA reload, manifest, icons, static-only cache OK",
       browser.version(),
     );
+    if (kind === "sync") {
+      const savedCopy = () =>
+        page.evaluate(() => localStorage.getItem("pfp:private:confirmed:v1"));
+      assert.equal(await savedCopy(), null);
+      await click("この端末で有効化");
+      await show("オフライン閲覧 オン");
+      await click("ホーム");
+      await show("確定版 1");
+      const other = await browser.newPage();
+      try {
+        await other.goto(origin + "/#/");
+        await other.getByText("確定版 1", { exact: false }).waitFor();
+        await page.getByRole("textbox").first().fill("合成PC");
+        await page.getByText("表示名を保存").first().click();
+        await show("確定版 2");
+        await other.getByRole("textbox").first().fill("合成携帯");
+        await other.getByText("表示名を保存").first().click();
+        await other.getByText("別の端末で更新", { exact: false }).waitFor();
+        await other.reload();
+        await other.getByText("合成PC", { exact: true }).waitFor();
+        await other.getByRole("textbox").first().fill("合成携帯");
+        await other.getByText("表示名を保存").first().click();
+        await other.getByText("確定版 3", { exact: false }).waitFor();
+        assert.equal(
+          await other.evaluate(() =>
+            localStorage.getItem("pfp:private:confirmed:v1"),
+          ),
+          null,
+        );
+      } finally {
+        await other.close();
+      }
+      await page.reload();
+      await show("合成携帯");
+      assert.equal(JSON.parse(await savedCopy()).current.revision, 3);
+      await offline(true);
+      await page.reload();
+      await show("閲覧のみ");
+      await show("合成携帯");
+      assert.equal(await page.locator("input,button").count(), 0);
+      denied = true;
+      await offline(false);
+      await show("認証を確認できない");
+      assert.equal(await savedCopy(), null);
+      console.log("sync: two profiles, conflict, offline read-only, denial OK");
+      return;
+    }
     if (kind === "web") {
       await show("認証を確認できない");
       assert.equal(await page.locator("button").count(), 0);
