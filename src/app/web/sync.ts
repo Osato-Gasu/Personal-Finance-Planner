@@ -266,12 +266,28 @@ async function probeShell() {
   cachedStart = false;
   return true;
 }
+const navigationDenial = "pfp-private-revoked-v1";
+async function eraseAfterDenial() {
+  await forget(localStorage);
+  await caches.delete(navigationDenial);
+  throw new Revoked("認証を確認できないため副本を消去しました。");
+}
 async function load(optIn?: { selected: string | null }, reachable = false) {
   window.clearTimeout(retry);
   const id = clear("接続を確認しています。");
   element("h1").textContent =
     location.hash === "#/device" ? "端末設定" : "ホーム";
   try {
+    if ("serviceWorker" in navigator) {
+      const refused =
+        document.documentElement.hasAttribute("data-revoked-shell") ||
+        (await caches.has(navigationDenial));
+      if (id !== epoch) return;
+      if (refused) {
+        document.documentElement.removeAttribute("data-revoked-shell");
+        await eraseAfterDenial();
+      }
+    }
     const connected =
       reachable || (!cachedStart && navigator.onLine) || (await checkShell());
     if (id !== epoch) return;
@@ -346,6 +362,11 @@ window.addEventListener("storage", (e) => {
   // must not fetch again in response to one another's sync timestamps.
   if (e.key === key && viewingOffline) void load();
 });
+if ("serviceWorker" in navigator)
+  navigator.serviceWorker.addEventListener("message", (event) => {
+    if (event.data === navigationDenial)
+      void eraseAfterDenial().catch((e: unknown) => fail(e));
+  });
 if ("serviceWorker" in navigator)
   void navigator.serviceWorker.register("/sw.js").catch(() => {
     add("p", "オフライン起動を準備できませんでした。");

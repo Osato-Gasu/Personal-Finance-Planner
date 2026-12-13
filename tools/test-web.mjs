@@ -47,6 +47,7 @@ async function check(kind) {
   let update = false;
   const requests = [];
   let delayedProbe;
+  let navigationStatus = 200;
   let dropProbe = false;
   let heldState;
   const server = createServer((req, res) => {
@@ -56,6 +57,10 @@ async function check(kind) {
     }
     const url = req.url === "/" ? "/index.html" : req.url;
     requests.push([req.method, url]);
+    if (navigationStatus !== 200 && url === "/index.html") {
+      res.writeHead(navigationStatus).end("denied");
+      return;
+    }
     if (dropProbe && url === "/sw.js" && req.method === "HEAD") {
       req.socket.destroy();
       return;
@@ -196,6 +201,24 @@ async function check(kind) {
       const savedCopy = () =>
         page.evaluate(() => localStorage.getItem("pfp:private:confirmed:v1"));
       assert.equal(await savedCopy(), null);
+      for (const code of [401, 403]) {
+        await click("この端末で有効化");
+        await show("オフライン閲覧 オン");
+        assert.ok(await savedCopy());
+        navigationStatus = code;
+        const refusal = await page.reload();
+        assert.equal(refusal.status(), code);
+        await show("認証を確認できない");
+        assert.equal(await savedCopy(), null);
+        navigationStatus = 200;
+        await offline(true);
+        await page.reload();
+        await show("副本はありません");
+        assert.equal(await page.getByText("最終同期").count(), 0);
+        await offline(false);
+        await page.reload();
+        await show("オフライン閲覧 オフ");
+      }
       const sibling = await context.newPage();
       await sibling.goto(origin + "/#/device");
       await sibling.getByText("サインアウト").click();

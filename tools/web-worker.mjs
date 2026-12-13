@@ -1,4 +1,4 @@
-/* global version, self, caches, files, fetch, crypto, Response, URL */
+/* global privateSync, version, self, caches, files, fetch, crypto, Response, URL */
 // files and version are injected by build-web.mjs.
 const prefix = "pfp-web-shell-";
 const name = prefix + version;
@@ -38,13 +38,48 @@ self.addEventListener("activate", (event) => {
     })(),
   );
 });
+// A refused navigation never starts the app. Persist only an empty marker,
+// not the response. A later launch must clear the local copy before reading it.
+async function handleNavigation(request, cached) {
+  let response;
+  try {
+    response = await fetch(request);
+  } catch (error) {
+    if (!cached) throw error;
+    return renderShell(cached, "data-offline-shell", 200);
+  }
+  if (
+    privateSync &&
+    (response.status === 401 ||
+      response.status === 403 ||
+      response.type === "opaqueredirect")
+  ) {
+    await caches.open("pfp-private-revoked-v1");
+    for (const client of await self.clients.matchAll({ type: "window" }))
+      client.postMessage("pfp-private-revoked-v1");
+    // Preserve the Access login redirect and its destination.
+    if (cached && response.type !== "opaqueredirect")
+      return renderShell(cached, "data-revoked-shell", response.status);
+  }
+  return response;
+}
+async function renderShell(cached, flag, status) {
+  const shell = await cached.text();
+  return new Response(shell.replace("<html ", "<html " + flag + " "), {
+    status,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+    },
+  });
+}
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);
   if (
     request.method !== "GET" ||
     url.origin !== self.location.origin ||
-    url.search
+    (url.search && !(privateSync && request.mode === "navigate"))
   )
     return;
   const key = url.pathname === "/" ? "/index.html" : url.pathname;
@@ -52,21 +87,11 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(
     (async () => {
       const cached = await (await caches.open(name)).match(key);
-      if (request.mode === "navigate") {
-        try {
-          return await fetch(request);
-        } catch (error) {
-          if (!cached || key !== "/index.html") throw error;
-          // A new document can report online even on a failed navigation.
-          const shell = await cached.text();
-          return new Response(
-            shell.replace("<html ", "<html data-offline-shell "),
-            {
-              headers: { "Content-Type": "text/html; charset=utf-8" },
-            },
-          );
-        }
-      }
+      if (request.mode === "navigate")
+        return handleNavigation(
+          request,
+          key === "/index.html" && !url.search ? cached : null,
+        );
       return cached || fetch(request);
     })(),
   );

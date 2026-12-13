@@ -40,7 +40,11 @@ for (const name of (await readdir(outDir, { recursive: true })).sort()) {
     .update(await readFile(path.join(outDir, name)))
     .digest("hex");
 }
-const worker = await readFile("tools/web-worker.mjs", "utf8");
+const worker =
+  "const privateSync = " +
+  String(sync) +
+  ";\n" +
+  (await readFile("tools/web-worker.mjs", "utf8"));
 const version = createHash("sha256")
   .update(JSON.stringify(files))
   .update(worker)
