@@ -1,10 +1,25 @@
 import { describe, expect, it } from "vitest";
 import {
   exactStorageInteger,
+  formatBasisPoints,
   numericFields,
   readNumericStep,
 } from "../src/app/numeric-input";
 import { formatHourlyStep } from "../src/app/numeric-step-view";
+
+describe("TASK-106 payroll rate", () => {
+  it.each([
+    [0, "0"],
+    [1, "0.0001"],
+    [10_000, "1"],
+    [12_500, "1.25"],
+    [6_000_000_000_000_003, "600000000000.0003"],
+    [Number.MAX_SAFE_INTEGER, "900719925474.0991"],
+  ])("round-trips %i basis points", (stored, text) => {
+    expect(formatBasisPoints(stored)).toBe(text);
+    expect(exactStorageInteger(text, 10_000)).toBe(stored);
+  });
+});
 
 describe("TASK-062 overtime step display", () => {
   it.each([

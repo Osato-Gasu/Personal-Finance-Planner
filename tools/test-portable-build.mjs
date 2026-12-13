@@ -6270,6 +6270,11 @@ try {
   assert.equal(await storedRate(), 6_000_000_000_000_003);
   assert.equal(await rateInput.inputValue(), "600000000000.0003");
   await page.locator("details.payroll-details > summary").click();
+  const rateControl = payrollInputs.filter({ has: rateInput });
+  await rateControl.locator('[data-numeric-direction="1"]').click();
+  assert.equal(await rateInput.inputValue(), "600000000000.0004");
+  await rateControl.locator('[data-numeric-direction="-1"]').click();
+  assert.equal(await rateInput.inputValue(), "600000000000.0003");
   await rateInput.fill(originalRate);
   await baseInput.fill("320001");
   const scheduledPlus = payrollInputs

@@ -3,15 +3,15 @@ schema: 1
 id: TASK-106
 title: "給与計画の時間外倍率を小数4桁まで正確に保存・再表示する"
 kind: fix
-status: IN_PROGRESS
+status: ACTIVE
 mode: strict
 risk: high
 owner:
 branch: work/TASK-106
-touches_paths: ["src/modules/payroll/payroll-view.ts", "src/app/numeric-input.ts", "tools/test-portable-build.mjs", "Personal-Finance-Planner.html", "docs/ai/tasks/TASK-106.md"]
-verification: PENDING
+touches_paths: ["src/modules/payroll/payroll-view.ts", "src/app/numeric-input.ts", "tests/numeric-input.test.ts", "tools/test-portable-build.mjs", "Personal-Finance-Planner.html", "docs/ai/tasks/TASK-106.md"]
+verification: NOT_RUN
 runtime: PENDING_USER_TRIAL_LATER
-ci: PENDING
+ci: NOT_REQUESTED
 next_action: "候補の試験と独立レビュー"
 shared:
 ---
