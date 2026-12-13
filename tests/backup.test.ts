@@ -205,6 +205,9 @@ describe("schema v6 backup metadata", () => {
     ["lastExportedAt", "2026-04-31T23:00:00-03:00"],
     ["reminderDismissedUntil", "2025-02-29"],
     ["reminderDismissedUntil", "9999"],
+    ["lastSuccessfulSaveAt", "9999-01-01T00:00:00Z\0bad"],
+    ["lastExportedAt", "9999-01-01T00:00:00Z\0bad"],
+    ["reminderDismissedUntil", "9999-01-01T00:00:00Z\0bad"],
     ["lastExportedAt", "2026-04"],
     ["lastSuccessfulSaveAt", "02/29/2025"],
   ] as const)(
@@ -221,6 +224,20 @@ describe("schema v6 backup metadata", () => {
       expect(write).not.toHaveBeenCalled();
     },
   );
+
+  it("honors a valid dismissal until its expiry after import preview", () => {
+    const incoming = createFixtureState();
+    incoming.backup.lastSuccessfulSaveAt = "2026-12-01T00:00:00.000Z";
+    incoming.backup.lastExportedAt = null;
+    incoming.backup.reminderDismissedUntil = "2026-12-13T09:00:00+09:00";
+    const repository = new StorageRepository(new MemoryStorage());
+    const { backup } = repository.prepareImport(
+      JSON.stringify(incoming),
+    ).preview;
+    expect(backup).toEqual(incoming.backup);
+    expect(selectBackupReminder(backup, "2026-12-12").due).toBe(false);
+    expect(selectBackupReminder(backup, "2026-12-13").due).toBe(true);
+  });
 
   it("preserves valid local calendar dates across UTC day boundaries", () => {
     const incoming = createFixtureState();
