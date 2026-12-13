@@ -3,7 +3,7 @@ schema: 1
 id: TASK-115
 title: "返済計画の固定年利を増減した際に小数第2位を保つ"
 kind: fix
-status: IN_PROGRESS
+status: ACTIVE
 mode: strict
 risk: high
 owner:
@@ -11,7 +11,7 @@ branch: work/TASK-115
 touches_paths: ["src/app/numeric-input.ts", "tests/numeric-input.test.ts", "tools/test-portable-build.mjs", "Personal-Finance-Planner.html", "docs/ai/tasks/TASK-115.md"]
 verification: NOT_RUN
 runtime: PENDING_USER_TRIAL_LATER
-ci: NOT_RUN
+ci: NOT_REQUESTED
 next_action: "増減表示の修正、試験と独立レビュー"
 shared:
 ---
