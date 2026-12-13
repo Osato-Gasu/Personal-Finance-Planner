@@ -6964,7 +6964,20 @@ try {
     JSON.parse(exportedBytes).backup.lastExportedAt,
     "2026-08-13T03:00:00.000Z",
   );
-  await page.getByLabel("通知間隔（日）", { exact: true }).fill("14");
+  const reminderDays = page.getByLabel("通知間隔（日）", { exact: true });
+  const saveDays = page.getByRole("button", { name: "通知間隔を保存" });
+  const beforeFraction = await readRaw(page, storageKey);
+  assert.ok(beforeFraction);
+  await reminderDays.fill("100.000000000000001");
+  await saveDays.click();
+  await assertContains(page.getByRole("alert"), "通知間隔は1〜365の整数");
+  assert.equal(await readRaw(page, storageKey), beforeFraction);
+  await reminderDays.fill("1.5e1");
+  await saveDays.click();
+  await page.getByText("バックアップ通知間隔を保存しました。").waitFor();
+  await page.reload({ waitUntil: "load" });
+  assert.equal(await reminderDays.inputValue(), "15");
+  await reminderDays.fill("14");
 
   await page.evaluate(() => {
     void globalThis.navigator.locks.request(
