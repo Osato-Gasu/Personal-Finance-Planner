@@ -3,16 +3,16 @@ schema: 1
 id: TASK-108
 title: "永続化の境界と既存データの移行を整える"
 kind: feature
-status: ACTIVE
+status: DONE
 mode: strict
 risk: high
 owner:
 branch: work/TASK-108
 touches_paths: ["src/data/**","src/domain/**","src/app/**","tests/**","tools/**","Personal-Finance-Planner.html","docs/ai/tasks/TASK-108.md"]
-verification: NOT_RUN
+verification: PASS
 runtime: PENDING_USER_TRIAL_LATER
 ci: NOT_REQUESTED
-next_action: "合成データで保存・移送の互換性を確認"
+next_action: "user_trial：通常バッジ確認と本人試用を後確認"
 shared:
 ---
 
@@ -34,3 +34,12 @@ shared:
 1. 本人と運航で使用中のプロファイルと入口を特定し、編集を止めて元の完全復旧用アーカイブを保全する。旧共有キーは版を、月末保存はHTTPまたは対象ファイルを、IndexedDB／アーカイブは台帳内の対象ファイルを一つ指定する。別候補の自動探索・合成はしない。通常JSONは既存の復元用で、ここでは照合専用。
 2. 元画面・原本のモジュール別件数、月別対象・下書き・確定・全訂正と有効版を控えて照合する。migrationSelection の一つの操作で一つの移行元を選び、表示を確認する。不一致・未修復・破損・取消・競合なら破棄し旧正本を維持する。通常起動には組み込まない。
 3. v1〜9は既存変換でv10へ、v10は再検証のみ。AppState全体（世帯・給与・手取り・収入・家計・連携・積立・投資・年次計画・月末全履歴・画面・バックアップ設定）を移送対象とし、台帳の端末識別子、パス、消費記録、照合情報、保存世代・revisionは元だけに残す。クラウドrevisionは発行しない。切替は110で別途許可・照合し、成功後の旧バッジは復旧専用とする。
+
+## 統合と確認結果
+
+- 初回候補 6f9a38ccf45fb42f5f29b88f12859c88a4b31db6（当担当 GPT-6.3 Astra／Medium、1/7）合格。自力修正・支援なし。正式試験・レビュー・統合前に共通 AGENTS.md・RULES.md の読取版と適用版の一致を確認。
+- 合成データで旧localStorage、月末保存、現行IndexedDB、通常JSON、完全アーカイブを照合。単独選択、再変換、全訂正履歴と有効版、取消・破損・履歴不足・同件数の別版・競合時の保全を確認。対象8ファイル160件、全体44ファイル951件、制度77件、NISA68件、iDeCo86件、総合28件、型・lint・書式・配布HTML鮮度・ガバナンス・差分が各終了0（候補SHA別 results.txt と各ログ）。手動CIは未依頼・未実行。
+- Windows隔離Edgeの移行試験と既存ポータブル版試験が各終了0。6画面で外部通信・コンソールエラー・画面エラー各0件、root・dist・7コピーのSHA-256は 9a18372984b93c6ea95cdad663da57192b3f0e6a64f73ec165f5c157707e7383（edge.log、portable.log）。
+- 指定の codex exec で独立した読み取り専用 GPT-6.3 Astra／Medium（ephemeral）が試験済み候補の全10ファイルと証拠を照合し合格、必須0件（review.txt）。任意1件は月ごとの下書き有無の表示。集計表示と月別内部照合は実施済みで、候補は維持した。
+- [製品PR #166](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/166) を 5f1c95292781d542eacb61eb61ffbcec995f027c でMain統合。候補と統合版のtreeは 3524947068cec593a18581896f78a6f074a0442f で一致。統合版でも対象160件・全体951件・Windows隔離Edge移行・配布HTML鮮度が各終了0（統合SHA別 results.txt）。DONE記録は本票のみで製品判定を再利用する。
+- 通常バッジ確認・本人試用は依頼どおり user_trial。実データの選択・実移行・切替は未実施。後続TASK・資源作成・配備は対象外。
