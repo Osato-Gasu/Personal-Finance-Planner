@@ -1,0 +1,55 @@
+body {
+  margin: 0;
+  background: #f5f7f4;
+  color: #18362f;
+  font:
+    1rem/1.7 system-ui,
+    sans-serif;
+}
+header {
+  background: #154f49;
+  color: white;
+  padding: 1.2rem;
+  font-weight: bold;
+}
+main {
+  max-width: 38rem;
+  margin: 2rem auto;
+  padding: 0 1.2rem;
+}
+nav,
+section {
+  display: flex;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+section {
+  background: white;
+  border-radius: 1rem;
+  padding: 1.5rem;
+}
+section:empty {
+  display: none;
+}
+p {
+  width: 100%;
+  margin: 0.5rem 0;
+}
+a {
+  color: #14554c;
+  padding: 0.6rem 0;
+}
+button {
+  border: 0;
+  border-radius: 0.5rem;
+  padding: 0.8rem;
+  background: #154f49;
+  color: white;
+  font: inherit;
+}
+button:disabled {
+  opacity: 0.55;
+}
+h1 {
+  font-size: 1.4rem;
+}

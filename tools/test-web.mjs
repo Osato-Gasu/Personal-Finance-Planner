@@ -1,0 +1,257 @@
+/* global navigator, localStorage, caches, fetch, document, window, MutationObserver, Event */
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { readFile, readdir } from "node:fs/promises";
+import { extname } from "node:path";
+import { chromium } from "playwright-core";
+import { setTimeout as delay } from "node:timers/promises";
+
+const browser = await chromium.launch({
+  channel: process.env.PORTABLE_BROWSER_CHANNEL || "msedge",
+  headless: true,
+});
+try {
+  for (const kind of ["web", "synthetic"]) await check(kind);
+} finally {
+  await browser.close();
+}
+
+async function check(kind) {
+  const root = "dist/" + kind;
+  const files = new Map();
+  for (const file of await readdir(root, { recursive: true })) {
+    if (file !== "assets")
+      files.set(
+        "/" + file.replaceAll("\\", "/"),
+        await readFile(root + "/" + file),
+      );
+  }
+  let disconnected = false;
+  let update = false;
+  const requests = [];
+  let delayedProbe;
+  const server = createServer((req, res) => {
+    if (disconnected) {
+      req.socket.destroy();
+      return;
+    }
+    const url = req.url === "/" ? "/index.html" : req.url;
+    requests.push([req.method, url]);
+    if (delayedProbe && url === "/index.html") {
+      // Fail only the navigation. The static origin can still deny access.
+      req.socket.destroy();
+      return;
+    }
+    if (
+      delayedProbe &&
+      url === "/sw.js" &&
+      req.headers["service-worker"] !== "script" &&
+      req.headers["sec-fetch-dest"] !== "serviceworker"
+    ) {
+      delayedProbe.resolve(res);
+      return;
+    }
+    const body = files.get(url);
+    if (!body) {
+      res.writeHead(404).end();
+      return;
+    }
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader(
+      "Content-Type",
+      {
+        ".js": "text/javascript",
+        ".html": "text/html",
+        ".css": "text/css",
+        ".webmanifest": "application/manifest+json",
+        ".png": "image/png",
+      }[extname(url)],
+    );
+    res.end(
+      update && url === "/sw.js"
+        ? body
+            .toString()
+            .replace("const version = '", "const version = 'updated-")
+        : body,
+    );
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const context = await browser.newContext();
+  try {
+    const origin = "http://127.0.0.1:" + server.address().port;
+    let page = await context.newPage();
+    const show = async (text) =>
+      page
+        .getByText(text, { exact: false })
+        .first()
+        .waitFor({ timeout: 10000 });
+    const click = async (name) =>
+      page.getByText(name, { exact: true }).click({ timeout: 10000 });
+    const offline = async (value) => {
+      disconnected = value;
+      await context.setOffline(value);
+      await page.waitForFunction((v) => navigator.onLine !== v, value);
+    };
+    const copy = () =>
+      page.evaluate(() => localStorage.getItem("pfp:synthetic:confirmed:v1"));
+    await page.goto(origin + "/#/device");
+    await show("オフライン閲覧 オフ");
+    await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+    await page.reload();
+    await show("オフライン閲覧 オフ");
+    const client = await context.newCDPSession(page);
+    await client.send("Page.enable");
+    const manifest = await client.send("Page.getAppManifest");
+    assert.deepEqual(
+      manifest.errors.filter((error) => error.critical),
+      [],
+    );
+    const info = JSON.parse(manifest.data);
+    assert.equal(info.start_url, "/#/");
+    assert.equal(info.display, "standalone");
+    assert.deepEqual(
+      info.icons.map((i) => files.get(i.src).readUInt32BE(16)),
+      [192, 512],
+    );
+    await page.evaluate(async () => {
+      await fetch("/api/state");
+      await fetch("/cdn-cgi/access/login");
+    });
+    const keys = await page.evaluate(async () => {
+      const [key] = await caches.keys();
+      return (await (await caches.open(key)).keys()).map((r) => r.url).sort();
+    });
+    assert.deepEqual(
+      keys,
+      [...files.keys()]
+        .filter((x) => x !== "/sw.js")
+        .map((x) => origin + x)
+        .sort(),
+    );
+    assert.equal(await copy(), null);
+    console.log(
+      kind,
+      "SPA reload, manifest, icons, static-only cache OK",
+      browser.version(),
+    );
+    if (kind === "web") {
+      await show("認証を確認できない");
+      assert.equal(await page.locator("button").count(), 0);
+      await offline(true);
+      await page.reload();
+      await show("認証を確認できない");
+      assert.equal(await copy(), null);
+      return;
+    }
+    await offline(true);
+    await page.reload();
+    await show("副本はありません");
+    await offline(false);
+    await show("遠隔で消去できません");
+    await click("この端末で有効化");
+    const saved = await copy();
+    assert.ok(saved);
+    await page.evaluate(() => localStorage.setItem("fixture-session", "next"));
+    await page.reload();
+    await show("オフライン閲覧 オン");
+    const latest = await copy();
+    assert.notEqual(latest, saved);
+    await click("ホーム");
+    await offline(true);
+    await page.reload();
+    await show("閲覧のみ");
+    await show("2,300 円");
+    await show("2026-12-13T02:00:00.000Z");
+    assert.equal(
+      await page.locator("input,textarea,button,form,select").count(),
+      0,
+    );
+    assert.equal(await copy(), latest);
+    await offline(false);
+    await show("確定済み");
+    assert.ok(requests.every(([method]) => method === "GET"));
+    update = true;
+    await page.evaluate(async () => {
+      await (await navigator.serviceWorker.ready).update();
+    });
+    await page.waitForFunction(
+      async () => !!(await navigator.serviceWorker.ready).waiting,
+    );
+    await page.close();
+    page = await context.newPage();
+    await page.goto(origin);
+    await page.waitForFunction(async () =>
+      (await caches.keys()).some((k) => k.startsWith("pfp-web-shell-updated-")),
+    );
+    assert.equal(await copy(), latest);
+    await click("端末設定");
+    await click("無効化して副本を消去");
+    assert.equal(await copy(), null);
+    await click("この端末で有効化");
+    await click("サインアウト");
+    assert.equal(await copy(), null);
+    await page.evaluate(() => localStorage.removeItem("fixture-session"));
+    await page.reload();
+    await click("この端末で有効化");
+    await page.evaluate(() =>
+      localStorage.setItem("fixture-session", "denied"),
+    );
+    await page.reload();
+    await show("認証を確認できない");
+    assert.equal(await copy(), null);
+    await page.evaluate(() => localStorage.setItem("fixture-session", "next"));
+    await page.reload();
+    await click("この端末で有効化");
+    await click("ホーム");
+    await show("2,300 円");
+    assert.equal(await copy(), latest);
+    await page.addInitScript(() => {
+      window.exposedSnapshot = false;
+      new MutationObserver((records) => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (/残高|最終同期|2,300/.test(node.textContent ?? ""))
+              window.exposedSnapshot = true;
+          }
+        }
+      }).observe(document, { childList: true, subtree: true });
+    });
+    for (const code of [503, 403]) {
+      delayedProbe = Promise.withResolvers();
+      await page.reload({ waitUntil: "domcontentloaded" });
+      const response = await Promise.race([
+        delayedProbe.promise,
+        delay(10000, null, { ref: false }),
+      ]);
+      assert.ok(response, "接続確認リクエスト未到達");
+      await show("接続を確認しています");
+      assert.equal(
+        await page.evaluate(() =>
+          document.documentElement.hasAttribute("data-offline-shell"),
+        ),
+        true,
+      );
+      await page.evaluate(() => {
+        for (const event of ["online", "storage", "hashchange", "pageshow"])
+          window.dispatchEvent(new Event(event));
+      });
+      assert.equal(await page.evaluate(() => window.exposedSnapshot), false);
+      assert.equal(await copy(), latest);
+      delayedProbe = undefined;
+      response.writeHead(code).end();
+      await show("認証を確認できない");
+      assert.equal(await page.evaluate(() => window.exposedSnapshot), false);
+      assert.equal(await copy(), code === 403 ? null : latest);
+      console.log("cached navigation: no snapshot before or after", code);
+    }
+    console.log(
+      "offline default, opt-in, last confirmation, read-only, update, disable, sign-out, denial OK",
+    );
+  } finally {
+    await context.close();
+    server.close();
+    server.closeAllConnections();
+  }
+}
