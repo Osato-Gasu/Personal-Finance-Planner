@@ -8341,6 +8341,23 @@ try {
   await page.getByRole("button", { name: "簡易生活費を保存" }).click();
   await waitForWrites(page);
   await assertContains(page.getByTestId("household-expense"), "50,000円");
+  const simpleExpense = page.getByLabel("月間世帯生活費", { exact: true });
+  const beforeInvalid = await readRaw(page, storageKey);
+  assert.ok(beforeInvalid);
+  for (const invalid of ["100.000000000000001", "1e-400", "9007199254740992"]) {
+    await simpleExpense.fill(invalid);
+    await page.getByRole("button", { name: "簡易生活費を保存" }).click();
+    await waitForWrites(page);
+    assert.equal(await readRaw(page, storageKey), beforeInvalid);
+    assert.equal(await simpleExpense.inputValue(), invalid);
+  }
+  await simpleExpense.fill("2.5e2");
+  await page.getByRole("button", { name: "簡易生活費を保存" }).click();
+  await waitForWrites(page);
+  await assertContains(page.getByTestId("household-expense"), "250円");
+  await simpleExpense.fill("50000");
+  await page.getByRole("button", { name: "簡易生活費を保存" }).click();
+  await waitForWrites(page);
   await page.getByLabel("詳細集計").check();
   await waitForWrites(page);
   await assertContains(page.getByTestId("household-expense"), "108,772円");
