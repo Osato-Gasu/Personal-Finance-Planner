@@ -601,6 +601,7 @@ export function showSavings(
         let data: Payments | undefined;
         file.onchange = async () => {
           data = undefined;
+          impact.textContent = "";
           preview.textContent = "";
           const selected = file.files?.[0];
           if (!selected) return;
@@ -625,7 +626,7 @@ export function showSavings(
               "対象メンバーと返済ファイルを確認してください。";
           }
         };
-        submit(editor, () => {
+        const impact = submit(editor, () => {
           if (!data) throw Error("有効な返済ファイルを選択してください。");
           return {
             scenario: { ...s, comparison: data },
