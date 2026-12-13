@@ -1121,7 +1121,12 @@ export function validateAppState(
 
 function assertIsoTimestamp(value: string | null, field: string): void {
   if (value === null) return;
-  if (typeof value !== "string" || !Number.isFinite(Date.parse(value)))
+  // Date.parse can silently ignore a NUL and everything following it.
+  if (
+    typeof value !== "string" ||
+    value.includes("\0") ||
+    !Number.isFinite(Date.parse(value))
+  )
     throw new Error(`${field} must be an ISO timestamp or null`);
   // Date.parse normalizes short-month overflow. Check the written date
   // separately so a timezone offset cannot change the calendar day.
