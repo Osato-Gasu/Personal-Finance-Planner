@@ -65,6 +65,32 @@ export function matches(a: Source, b: Source) {
     return b.kind === "repayment" && samePayments(a.data, b.data);
   return a.kind === b.kind && a.id === b.id && a.yen === b.yen;
 }
+export function hasDifference(
+  s: SavingsScenario,
+  a: NonNullable<SavingsScenario["imports"]>[number],
+  available: Source[],
+) {
+  const source = a.source;
+  if (source.kind !== "repayment")
+    return !available.some((v) => matches(source, v));
+  const end = s.imports
+    ?.filter((x) => x.ruleId === a.ruleId && x.from > a.from)
+    .map((x) => x.from)
+    .sort()[0];
+  function period(data: Payments) {
+    return {
+      ...data,
+      rows: data.rows.filter(
+        (r) => r.month >= a.from && (!end || r.month < end),
+      ),
+    };
+  }
+  return !available.some(
+    (v) =>
+      v.kind === "repayment" &&
+      samePayments(period(source.data), period(v.data)),
+  );
+}
 export function adopt(
   s: SavingsScenario,
   source: Source,
@@ -72,12 +98,15 @@ export function adopt(
   day: number,
 ) {
   const next = structuredClone(s);
-  const previous = next.imports?.find((a) => a.source.kind === source.kind);
-  const rule: Rule = next.rules.find((r) => r.id === previous?.ruleId) ?? {
+  const existing = next.imports?.find((a) => a.source.kind === source.kind);
+  const previous = next.imports?.find(
+    (a) => a.source.kind === source.kind && a.from === from,
+  );
+  const rule: Rule = next.rules.find((r) => r.id === existing?.ruleId) ?? {
     id: crypto.randomUUID(),
     revisions: [],
   };
-  if (!previous) next.rules.push(rule);
+  if (!existing) next.rules.push(rule);
   const label = labels[source.kind];
   const schedule = (yen: number) => ({
     label,
@@ -134,7 +163,11 @@ export function adopt(
     )
     .map((o) => o.month);
   next.imports = [
-    ...(next.imports ?? []).filter((a) => a.ruleId !== rule.id),
+    ...(next.imports ?? []).filter(
+      (a) =>
+        a.ruleId !== rule.id ||
+        (source.kind === "repayment" ? a.from < from : a.from !== from),
+    ),
     {
       ruleId: rule.id,
       source: structuredClone(source),
@@ -149,6 +182,9 @@ export function adopt(
           : new Date().toISOString(),
     },
   ];
+  next.imports.sort(
+    (a, b) => a.from.localeCompare(b.from) || a.ruleId.localeCompare(b.ruleId),
+  );
   validateSavings([next]);
   return {
     scenario: next,

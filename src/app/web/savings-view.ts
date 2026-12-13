@@ -2,7 +2,7 @@ import {
   adopt,
   labels,
   sources,
-  matches,
+  hasDifference,
   resolveStart,
 } from "../../domain/savings-import";
 import {
@@ -299,18 +299,26 @@ export function showSavings(
       rule &&
       s.overrides.find((o) => o.month === month && o.ruleId === rule.id);
     const single = entry.kind === "single" ? entry.single : undefined;
-    const scope = rule
-      ? choice(
-          editor,
-          "適用範囲",
-          [
-            ["month", "この月だけ"],
-            ["forward", "この月以降"],
-            ["original", "元ルール"],
-          ],
-          "month",
-        )
-      : null;
+    const imported = rule && s.imports?.some((a) => a.ruleId === rule.id);
+    if (imported)
+      el(
+        editor,
+        "p",
+        "取込行の手動変更はこの月だけに保存し、再取込後も維持します。以後の変更は取り込みから行ってください。",
+      );
+    const scope =
+      rule && !imported
+        ? choice(
+            editor,
+            "適用範囲",
+            [
+              ["month", "この月だけ"],
+              ["forward", "この月以降"],
+              ["original", "元ルール"],
+            ],
+            "month",
+          )
+        : null;
     if (scope)
       el(
         editor,
@@ -513,7 +521,7 @@ export function showSavings(
     "反映するまで表は変わりません。給与は控除前の総支給額です。予算に返済を含めている場合は二重計上にご注意ください。",
   );
   for (const a of s.imports ?? []) {
-    const changed = !available.some((v) => matches(a.source, v));
+    const changed = hasDifference(s, a, available);
     const info =
       labels[a.source.kind] +
       " " +
@@ -521,14 +529,17 @@ export function showSavings(
       " から反映済み " +
       (a.source.kind === "repayment"
         ? a.source.data.plan
-        : money(a.source.yen));
+        : (a.source.kind === "salary" ? a.source.id + " " : "") +
+          money(a.source.yen));
     el(section, "p", info + "（採用 " + a.at.slice(0, 10) + " UTC）");
     if (changed)
       el(
         content,
         "p",
         labels[a.source.kind] +
-          " 差分あり・未反映" +
+          " " +
+          a.from +
+          " からの採用分に差分あり・未反映" +
           (available.some((v) => v.kind === a.source.kind)
             ? ""
             : "（参照元なし）"),
@@ -552,6 +563,24 @@ export function showSavings(
     });
   }
   if (commit) {
+    if (s.comparison)
+      action(
+        section,
+        "比較用の返済ファイルを解除",
+        () => {
+          begin("比較用ファイルの解除");
+          submit(editor, () => {
+            const scenario = structuredClone(s);
+            delete scenario.comparison;
+            return {
+              scenario,
+              impact:
+                "比較用ファイルだけ解除します。採用済みの予定は残ります。",
+            };
+          });
+        },
+        "quiet",
+      );
     action(
       section,
       "返済ファイルを比較用に読み込む",
@@ -559,6 +588,11 @@ export function showSavings(
         begin("返済計画の比較");
         const file = field(editor, "返済計画（JSON）", "", "file");
         file.accept = ".json";
+        el(
+          editor,
+          "p",
+          "返済画面から出力したJSONを編集・整形せず選んでください。",
+        );
         const preview = el(editor, "p");
         let data: Payments | undefined;
         file.onchange = async () => {

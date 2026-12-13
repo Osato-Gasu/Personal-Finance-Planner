@@ -168,6 +168,7 @@ export function validateSavings(
   }
   const ids = new Set<string>();
   const first = new Map<string, string>();
+  const periods = new Map<string, Set<string>>();
   for (const r of list(s.rules)) {
     shape(r, "id revisions");
     unique(ids, r.id);
@@ -188,15 +189,17 @@ export function validateSavings(
     const earliest = [...dates].sort()[0];
     check(earliest);
     first.set(r.id, earliest);
+    periods.set(r.id, dates);
   }
   if (Object.hasOwn(s, "comparison"))
     validatePayments(s.comparison, s.memberId);
   if (Object.hasOwn(s, "imports")) {
-    const seenSources = new Set<string>();
+    const byKind = new Map<string, string>();
+    const byRule = new Map<string, string>();
     const seen = new Set<string>();
     for (const a of list(s.imports)) {
       shape(a, "ruleId source from day at");
-      unique(seen, a.ruleId);
+      text(a.ruleId);
       check(ids.has(a.ruleId));
       month(a.from);
       integer(a.day);
@@ -214,7 +217,12 @@ export function validateSavings(
         text(v.id);
         yen(v.yen);
       }
-      unique(seenSources, v.kind);
+      unique(seen, a.from + a.ruleId);
+      check(!byKind.has(v.kind) || byKind.get(v.kind) === a.ruleId);
+      check(!byRule.has(a.ruleId) || byRule.get(a.ruleId) === v.kind);
+      byKind.set(v.kind, a.ruleId);
+      byRule.set(a.ruleId, v.kind);
+      check(periods.get(a.ruleId)?.has(a.from));
     }
   }
   const keys = new Set<string>();

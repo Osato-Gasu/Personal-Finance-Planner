@@ -14,6 +14,7 @@ import {
 } from "../src/domain/savings";
 import { emptyMonthEnd, monthEndDate } from "../src/domain/month-end";
 import {
+  hasDifference,
   adopt,
   matches,
   resolveStart,
@@ -238,4 +239,52 @@ it("別人・不正月・重複月・不正額・不明な取込行を拒否", (
       },
     ]),
   ).toThrow();
+});
+
+it("先に予約した給与と後から前倒しした給与の採用値をそれぞれ照合", () => {
+  const { s, state } = setup();
+  const b: Source = { kind: "salary", id: "B", yen: 300000 };
+  const a: Source = { kind: "salary", id: "A", yen: 250000 };
+  const future = adopt(s, b, "2024-04", 25).scenario;
+  const both = adopt(future, a, "2024-01", 25).scenario;
+  const reloaded = savingsFor(
+    parseAppState(
+      JSON.parse(JSON.stringify({ ...state, savingsScenarios: [both] })),
+    ),
+  )[0];
+  expect(reloaded.imports?.[1]).toEqual(future.imports?.[0]);
+  expect(
+    reloaded.imports?.map((i) =>
+      hasDifference(reloaded, i, [a, { ...b, yen: 320000 }]),
+    ),
+  ).toEqual([false, true]);
+  expect(
+    simulateSavings(reloaded, "2024-04").months.map((m) => m.closing),
+  ).toEqual([100, 250100, 500100, 750100, 1050100]);
+  expect(() =>
+    validateSavings([
+      { ...both, imports: [...(both.imports ?? []), future.imports?.[0]] },
+    ]),
+  ).toThrow();
+});
+it("取込行の手動改定は月別に限定し、返済の変更は担当期間だけで照合", () => {
+  const { s } = setup();
+  const data = s.comparison;
+  if (!data) throw Error();
+  const a = adopt(s, { kind: "repayment", data }, "2023-12", 20).scenario;
+  const id = a.rules[0]?.id;
+  if (!id) throw Error();
+  for (const scope of ["original", "forward"] as const)
+    expect(() => changeRule(a, id, "2024-02", scope, null)).toThrow(/月別設定/);
+  const changed = structuredClone(data);
+  const row = changed.rows[2];
+  if (!row) throw Error();
+  row.yen = 9;
+  const source: Source = { kind: "repayment", data: changed };
+  const next = adopt(a, source, "2024-01", 20).scenario;
+  expect(next.imports?.map((i) => hasDifference(next, i, [source]))).toEqual([
+    false,
+    false,
+  ]);
+  expect(adopt(next, source, "2024-01", 20).scenario).toEqual(next);
 });

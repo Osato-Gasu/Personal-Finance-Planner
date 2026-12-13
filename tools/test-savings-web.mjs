@@ -197,6 +197,10 @@ export async function checkSavings(browser, origin, readState) {
       .click();
     await field("適用月").fill("2024-01");
     await submit("2024-01 7円");
+    await row("2024-01", "返済（月別支払）").click();
+    await text("取込行の手動変更");
+    assert.equal(await field("適用範囲").count(), 0);
+    await button("取消").click();
     await compare(8);
     await text("差分あり・未反映");
     await peer.reload();
