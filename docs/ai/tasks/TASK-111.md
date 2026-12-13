@@ -8,7 +8,7 @@ mode: strict
 risk: high
 owner:
 branch: work/TASK-111
-touches_paths: ["docs/product/**","src/domain/**","src/data/**","tests/**","docs/ai/tasks/TASK-111.md"]
+touches_paths: ["docs/product/**","src/domain/**","src/data/**","tests/**","Personal-Finance-Planner.html","docs/ai/tasks/TASK-111.md"]
 verification: NOT_RUN
 runtime: NOT_REQUIRED
 ci: NOT_REQUESTED
