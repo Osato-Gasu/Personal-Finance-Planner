@@ -277,8 +277,8 @@ async function check(kind) {
       assert.equal(await page.locator("details[open]").count(), 1);
       // Edge can keep navigator.onLine false and omit the online event even
       // after the static origin answers again.
-      const stuckOffline = () =>
-        page.evaluate(() => {
+      const stuckOffline = (tab = page) =>
+        tab.evaluate(() => {
           Object.defineProperty(navigator, "onLine", {
             configurable: true,
             get: () => false,
@@ -350,6 +350,50 @@ async function check(kind) {
         writes,
       );
       await checkEntries(current.payload);
+      // Start online in two tabs, disconnect and resume without navigation.
+      // A stale OS flag must neither prevent a save nor trigger copy ping-pong.
+      denied = false;
+      await page.reload();
+      await show("合成携帯");
+      await click("端末設定");
+      await click("この端末で有効化");
+      await show("オフライン閲覧 オン");
+      await click("ホーム");
+      await show("合成携帯");
+      const peer = await context.newPage();
+      try {
+        await peer.goto(origin + "/#/");
+        await peer.getByText("合成携帯", { exact: true }).waitFor();
+        await offline(true);
+        await show("閲覧のみ");
+        await peer.getByText("閲覧のみ", { exact: false }).waitFor();
+        await stuckOffline();
+        await stuckOffline(peer);
+        before = reads();
+        disconnected = false;
+        await context.setOffline(false);
+        await show("確定済み");
+        await peer.getByText("確定済み", { exact: true }).waitFor();
+        assert.ok(reads() >= before + 2);
+        const settled = reads();
+        const edit = page.getByRole("textbox").first();
+        await edit.fill("合成復帰");
+        await peer.getByText("再読込", { exact: true }).click();
+        await peer.getByText("確定済み", { exact: true }).waitFor();
+        await delay(1800);
+        assert.equal(reads(), settled + 1);
+        assert.equal(await edit.inputValue(), "合成復帰");
+        await page.getByText("表示名を保存").first().click();
+        await show("確定版 4");
+        await page.getByText("合成復帰", { exact: true }).waitFor();
+        assert.equal(
+          requests.filter(([method]) => method === "POST").length,
+          writes + 1,
+        );
+        assert.equal(JSON.parse(await savedCopy()).current.revision, 4);
+      } finally {
+        await peer.close();
+      }
       console.log("sync: two profiles, conflict, offline read-only, denial OK");
       return;
     }

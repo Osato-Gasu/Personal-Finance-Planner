@@ -27,8 +27,10 @@ function element(selector: string) {
 const status = element("#status"),
   details = element("#details");
 let epoch = 0;
+let viewingOffline = false;
 function clear(message: string) {
   ++epoch;
+  viewingOffline = false;
   status.textContent = message;
   details.replaceChildren();
   return epoch;
@@ -71,14 +73,12 @@ async function save(
   revision: number,
   body: string,
 ) {
-  if (!navigator.onLine) {
-    await load();
-    return;
-  }
+  // Only authenticated screens offer writes. A stale OS flag must not
+  // discard the edit. Make one conditional request and verify it by GET.
   const id = clear("保存を確認しています。");
   try {
     await exchange(localStorage, { action, revision, body });
-    if (id === epoch) await load();
+    if (id === epoch) await load(undefined, true);
   } catch (e) {
     if (id === epoch) fail(e);
   }
@@ -216,8 +216,8 @@ function display(copy: Copy, online: boolean) {
     });
   }
 }
-// After a failed navigation Edge can report online and omit the next
-// online event. Only the service worker's fallback shell needs this check.
+// Edge can misreport connectivity after a cached navigation or a network
+// transition. Check the origin before reading a local copy in either case.
 let cachedStart = document.documentElement.hasAttribute("data-offline-shell");
 let retry: number | undefined;
 let pendingProbe: Promise<boolean> | undefined;
@@ -253,20 +253,20 @@ async function probeShell() {
   }
   if (!response.ok || !type?.includes("javascript"))
     throw Error("認証を確認できないため表示できません。");
-  // A stale offline flag must not turn a static response back into the
-  // local copy: keep probing so every load reaches the authenticated API.
-  if (navigator.onLine) cachedStart = false;
+  cachedStart = false;
   return true;
 }
-async function load(optIn?: { selected: string | null }) {
+async function load(optIn?: { selected: string | null }, reachable = false) {
   window.clearTimeout(retry);
   const id = clear("接続を確認しています。");
   element("h1").textContent =
     location.hash === "#/device" ? "端末設定" : "ホーム";
   try {
-    const connected = cachedStart ? await checkShell() : navigator.onLine;
+    const connected =
+      reachable || (!cachedStart && navigator.onLine) || (await checkShell());
     if (id !== epoch) return;
     if (!connected) {
+      viewingOffline = true;
       const copy = readOffline(localStorage);
       status.textContent = copy
         ? "オフライン・閲覧のみ"
@@ -276,9 +276,9 @@ async function load(optIn?: { selected: string | null }) {
       const watchConnection = async () => {
         if (id !== epoch) return;
         try {
-          const restored = cachedStart ? await checkShell() : navigator.onLine;
+          const restored = await checkShell();
           if (id !== epoch) return;
-          if (restored) await load();
+          if (restored) await load(undefined, true);
           else schedule();
         } catch (e) {
           if (id === epoch) fail(e);
@@ -335,7 +335,9 @@ window.addEventListener("storage", (e) => {
     fail(Error("端末設定が変更されました。再読込してください。"));
     return;
   }
-  if (e.key === key && (cachedStart || !navigator.onLine)) void load();
+  // Only an offline view depends on a changed copy. Authenticated tabs
+  // must not fetch again in response to one another's sync timestamps.
+  if (e.key === key && viewingOffline) void load();
 });
 if ("serviceWorker" in navigator)
   void navigator.serviceWorker.register("/sw.js").catch(() => {
