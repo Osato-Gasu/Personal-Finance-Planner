@@ -2,8 +2,12 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { readFile, readdir } from "node:fs/promises";
-import { extname } from "node:path";
+import { mkdtemp, writeFile, rm, readFile, readdir } from "node:fs/promises";
+import { stageEntries } from "./web-cutover.mjs";
+import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
+import { createHash } from "node:crypto";
+import { join, extname } from "node:path";
 import { chromium } from "playwright-core";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -181,6 +185,14 @@ async function check(kind) {
       const savedCopy = () =>
         page.evaluate(() => localStorage.getItem("pfp:private:confirmed:v1"));
       assert.equal(await savedCopy(), null);
+      const sibling = await context.newPage();
+      await sibling.goto(origin + "/#/device");
+      await sibling.getByText("サインアウト").click();
+      await show("端末設定が変更されました");
+      assert.equal(await savedCopy(), null);
+      assert.equal(await page.getByText("この端末で有効化").count(), 0);
+      await sibling.close();
+      await page.reload();
       await click("この端末で有効化");
       await show("オフライン閲覧 オン");
       await click("ホーム");
@@ -221,6 +233,7 @@ async function check(kind) {
       await offline(false);
       await show("認証を確認できない");
       assert.equal(await savedCopy(), null);
+      await checkEntries(current.payload);
       console.log("sync: two profiles, conflict, offline read-only, denial OK");
       return;
     }
@@ -341,5 +354,89 @@ async function check(kind) {
     await context.close();
     server.close();
     server.closeAllConnections();
+  }
+}
+
+async function checkEntries(payload) {
+  const folder = await mkdtemp(join(tmpdir(), "pfp-switch-"));
+  const page = await browser.newPage({ serviceWorkers: "block" });
+  try {
+    const old = join(folder, "old.html"),
+      archive = join(folder, "old.json"),
+      pair = join(folder, "pair");
+    const original = pathToFileURL(old).href;
+    const entry = "personal-finance-planner:file-state:v1:" + original;
+    const ledger = JSON.stringify({
+      version: 1,
+      region: "synthetic",
+      entry,
+      revision: 1,
+      paths: { [entry]: { state: payload, generation: 1 } },
+      receipt: null,
+      handoffClosed: false,
+      source: {},
+      witness: {},
+      pathWitness: {},
+      retiredWitness: [],
+      recovery: null,
+    });
+    const bytes = JSON.stringify({
+      format: "personal-finance-planner:portable-archive:v1",
+      payload: ledger,
+      sha256: createHash("sha256").update(ledger).digest("hex"),
+    });
+    await writeFile(archive, bytes);
+    await writeFile(old, "<!doctype html><input id=old-editor>");
+    await page.goto(original);
+    await page.evaluate(
+      ([k, v]) => localStorage.setItem(k, v),
+      [entry, payload],
+    );
+    const web = "https://synthetic.invalid";
+    await stageEntries(pair, web, 3, true);
+    const normal = (await readFile(join(pair, "planner.url"), "utf8"))
+      .split("URL=")[1]
+      .trim();
+    assert.equal(normal, web + "/#/");
+    await page.route("**/*", (route) => {
+      if (
+        route
+          .request()
+          .url()
+          .startsWith(web + "/")
+      )
+        return route.fulfill({
+          contentType: "text/html",
+          body: "<h1>合成Web</h1>",
+        });
+      if (route.request().url().startsWith("file:")) return route.continue();
+      return route.abort();
+    });
+    await page.goto(normal);
+    await page.getByRole("heading", { name: "合成Web" }).waitFor();
+    await page.goto(pathToFileURL(join(pair, "recovery.html")).href);
+    await page.getByRole("heading", { name: "復旧専用" }).waitFor();
+    assert.equal(
+      await page
+        .locator("input,textarea,button,script,[contenteditable]")
+        .count(),
+      0,
+    );
+    await page.getByRole("link", { name: "本人専用Webを開く" }).click();
+    await page.getByRole("heading", { name: "合成Web" }).waitFor();
+    assert.equal(page.url(), normal);
+    await page.unrouteAll();
+    await page.goto(original);
+    assert.equal(
+      await page.evaluate((k) => localStorage.getItem(k), entry),
+      payload,
+    );
+    assert.equal(await readFile(archive, "utf8"), bytes);
+    console.log(
+      "synthetic normal and recovery navigation, original storage and archive unchanged",
+    );
+  } finally {
+    await page.close();
+    await rm(folder, { force: true, recursive: true });
   }
 }

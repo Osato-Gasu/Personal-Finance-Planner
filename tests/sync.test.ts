@@ -4,7 +4,14 @@ import { beforeAll, afterAll, expect, it, vi } from "vitest";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import worker, { type Env } from "../src/sync/worker";
 import { limit, type Current } from "../src/sync/state";
-import { exchange, key, readOffline, remember } from "../src/sync/client";
+import {
+  exchange,
+  key,
+  readOffline,
+  remember,
+  forget,
+  invalidation,
+} from "../src/sync/client";
 import { syntheticHistory } from "./fixtures/migration";
 import {
   previewMigration,
@@ -182,9 +189,28 @@ it("keeps only an opted-in confirmed copy and makes no automatic retry", async (
     },
     syncedAt: new Date().toISOString(),
   };
-  remember(storage, copy);
+  vi.stubGlobal("navigator", {
+    locks: {
+      request: async (_name: string, run: () => void) => {
+        await Promise.resolve();
+        run();
+      },
+    },
+  });
+  await remember(storage, copy, null);
   expect(readOffline(storage)).toBeNull();
-  remember(storage, copy, true);
+  await forget(storage);
+  await expect(remember(storage, copy, null, true)).rejects.toThrow();
+  expect(readOffline(storage)).toBeNull();
+  const selected = storage.getItem(invalidation);
+  await remember(storage, copy, selected, true);
+  await expect(
+    remember(
+      storage,
+      { ...copy, current: { ...copy.current, revision: 1 } },
+      selected,
+    ),
+  ).rejects.toThrow();
   expect(readOffline(storage)).toEqual(copy);
   const fetcher = vi
     .fn()

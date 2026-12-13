@@ -11,6 +11,8 @@ import { reduceState } from "../../domain/state";
 import { businessState, limit } from "../../sync/state";
 import {
   exchange,
+  forget,
+  invalidation,
   key,
   readOffline,
   remember,
@@ -153,8 +155,8 @@ function display(copy: Copy, online: boolean) {
     const enabled = !!localStorage.getItem(key);
     add("p", "オフライン閲覧 " + (enabled ? "オン" : "オフ"));
     if (enabled)
-      button("無効化して副本を消去", () => {
-        localStorage.removeItem(key);
+      button("無効化して副本を消去", async () => {
+        await forget(localStorage);
         return load();
       });
     else if (online) {
@@ -162,10 +164,8 @@ function display(copy: Copy, online: boolean) {
         "p",
         "本人専用端末にのみ保存してください。切断中は認証を取り消しても遠隔で消去できません。",
       );
-      button("この端末で有効化", () => {
-        remember(localStorage, copy, true);
-        return load();
-      });
+      const selected = localStorage.getItem(invalidation);
+      button("この端末で有効化", () => load({ selected }));
     }
     return;
   }
@@ -217,7 +217,7 @@ function display(copy: Copy, online: boolean) {
   }
 }
 let retry: number | undefined;
-async function load() {
+async function load(optIn?: { selected: string | null }) {
   window.clearTimeout(retry);
   const id = clear("接続を確認しています。");
   element("h1").textContent =
@@ -237,21 +237,30 @@ async function load() {
       retry = window.setTimeout(watchConnection, 1500);
       return;
     }
+    const expected = localStorage.getItem(invalidation);
+    if (optIn && expected !== optIn.selected)
+      throw Error("端末設定が変更されました。再読込してください。");
     const current = await exchange(localStorage);
     if (id !== epoch) return;
-    button("サインアウト", () => {
-      clear("サインアウト中");
-      localStorage.removeItem(key);
+    button("サインアウト", async () => {
+      const logout = clear("サインアウト中");
+      try {
+        await forget(localStorage);
+      } catch {
+        if (logout === epoch) fail(Error("副本を消去できません。"));
+        return;
+      }
       location.replace("/cdn-cgi/access/logout");
     });
     if (!current) {
-      localStorage.removeItem(key);
+      if (localStorage.getItem(key)) throw Error("保存先が一致しません。");
       status.textContent = "初回取込";
       choose();
       return;
     }
     const copy = { current, syncedAt: new Date().toISOString() };
-    remember(localStorage, copy);
+    await remember(localStorage, copy, expected, !!optIn);
+    if (id !== epoch) return;
     status.textContent = "確定済み";
     display(copy, true);
   } catch (e) {
@@ -265,7 +274,15 @@ window.addEventListener("pagehide", () => {
   clear("");
 });
 window.addEventListener("storage", (e) => {
-  if (e.key === key && (!e.newValue || !navigator.onLine)) void load();
+  if (
+    e.key === invalidation ||
+    e.key === null ||
+    (e.key === key && !e.newValue)
+  ) {
+    fail(Error("端末設定が変更されました。再読込してください。"));
+    return;
+  }
+  if (e.key === key && !navigator.onLine) void load();
 });
 if ("serviceWorker" in navigator)
   void navigator.serviceWorker.register("/sw.js").catch(() => {

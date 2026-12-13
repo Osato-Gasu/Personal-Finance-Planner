@@ -42,9 +42,29 @@ export function readOffline(storage: Storage): Copy | null {
     throw Error();
   return { current: checked(copy.current), syncedAt: copy.syncedAt };
 }
-export function remember(storage: Storage, copy: Copy, enable = false) {
-  if (enable || storage.getItem(key) !== null)
-    storage.setItem(key, JSON.stringify(copy));
+export const invalidation = key + ":invalidated";
+export async function forget(storage: Storage) {
+  await navigator.locks.request(key, () => {
+    storage.removeItem(key);
+    storage.setItem(invalidation, crypto.randomUUID());
+  });
+}
+// Do not resurrect data after a concurrent sign-out, or let a slow tab
+// overwrite a newer confirmation. Serialize the comparison and the write.
+export async function remember(
+  storage: Storage,
+  copy: Copy,
+  expected: string | null,
+  enable = false,
+) {
+  await navigator.locks.request(key, () => {
+    if (storage.getItem(invalidation) !== expected)
+      throw Error("端末設定が変更されました。再読込してください。");
+    const previous = readOffline(storage);
+    if (previous && previous.current.revision > copy.current.revision)
+      throw Error("新しい確定版があります。再読込してください。");
+    if (enable || previous) storage.setItem(key, JSON.stringify(copy));
+  });
 }
 export async function exchange(
   storage: Storage,
@@ -76,7 +96,7 @@ export async function exchange(
     response.type === "opaqueredirect" ||
     response.headers.get("Content-Type")?.includes("text/html")
   ) {
-    storage.removeItem(key);
+    await forget(storage);
     throw Error("認証を確認できないため副本を消去しました。");
   }
   if (response.status === 409)
