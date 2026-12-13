@@ -6150,6 +6150,16 @@ try {
   await page.getByLabel("賞与（年）", { exact: true }).fill("400000");
   await page.getByText("詳細", { exact: true }).click();
   await page.getByLabel("ガソリン単価（1L）", { exact: true }).fill("180");
+  const commuteDistance = page.locator("#payroll-distance");
+  const distanceControl = page.locator(
+    '.numeric-control[data-numeric-key="payroll-distance"]',
+  );
+  await commuteDistance.fill("600000000000000.2");
+  await commuteDistance.press("Tab");
+  await distanceControl.locator('[data-numeric-direction="1"]').click();
+  assert.equal(await commuteDistance.inputValue(), "600000000000000.3");
+  await distanceControl.locator('[data-numeric-direction="-1"]').click();
+  assert.equal(await commuteDistance.inputValue(), "600000000000000.2");
   await page.getByLabel("往復距離（日）", { exact: true }).fill("20.0");
   await page.getByLabel("燃費", { exact: true }).fill("10.0");
   await page.getByRole("button", { name: "給与計画を保存" }).click();
