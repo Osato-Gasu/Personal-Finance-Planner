@@ -216,25 +216,76 @@ function display(copy: Copy, online: boolean) {
     });
   }
 }
+// After a failed navigation Edge can report online and omit the next
+// online event. Only the service worker's fallback shell needs this check.
+let cachedStart = document.documentElement.hasAttribute("data-offline-shell");
 let retry: number | undefined;
+let pendingProbe: Promise<boolean> | undefined;
+function checkShell() {
+  // Concurrent pageshow, online and hash changes share one decision.
+  return (pendingProbe ??= probeShell().finally(() => {
+    pendingProbe = undefined;
+  }));
+}
+async function probeShell() {
+  let response: Response;
+  try {
+    // HEAD bypasses the service worker's static GET cache.
+    response = await fetch("/sw.js", {
+      method: "HEAD",
+      cache: "no-store",
+      redirect: "manual",
+      mode: "same-origin",
+    });
+  } catch (e) {
+    if (e instanceof TypeError) return false;
+    throw e;
+  }
+  const type = response.headers.get("Content-Type");
+  if (
+    response.status === 401 ||
+    response.status === 403 ||
+    response.type === "opaqueredirect" ||
+    (response.ok && type?.includes("text/html"))
+  ) {
+    await forget(localStorage);
+    throw Error("認証を確認できないため副本を消去しました。");
+  }
+  if (!response.ok || !type?.includes("javascript"))
+    throw Error("認証を確認できないため表示できません。");
+  cachedStart = false;
+  return true;
+}
 async function load(optIn?: { selected: string | null }) {
   window.clearTimeout(retry);
   const id = clear("接続を確認しています。");
   element("h1").textContent =
     location.hash === "#/device" ? "端末設定" : "ホーム";
   try {
-    if (!navigator.onLine) {
+    const connected = cachedStart ? await checkShell() : navigator.onLine;
+    if (id !== epoch) return;
+    if (!connected) {
       const copy = readOffline(localStorage);
       status.textContent = copy
         ? "オフライン・閲覧のみ"
         : "オフライン用の副本はありません。";
       if (copy) display(copy, false);
-      const watchConnection = () => {
+      // A failed background check must not replace the open read-only details.
+      const watchConnection = async () => {
         if (id !== epoch) return;
-        if (navigator.onLine) void load();
-        else retry = window.setTimeout(watchConnection, 1500);
+        try {
+          const restored = cachedStart ? await checkShell() : navigator.onLine;
+          if (id !== epoch) return;
+          if (restored) await load();
+          else schedule();
+        } catch (e) {
+          if (id === epoch) fail(e);
+        }
       };
-      retry = window.setTimeout(watchConnection, 1500);
+      function schedule() {
+        retry = window.setTimeout(() => void watchConnection(), 1500);
+      }
+      schedule();
       return;
     }
     const expected = localStorage.getItem(invalidation);
@@ -282,7 +333,7 @@ window.addEventListener("storage", (e) => {
     fail(Error("端末設定が変更されました。再読込してください。"));
     return;
   }
-  if (e.key === key && !navigator.onLine) void load();
+  if (e.key === key && (cachedStart || !navigator.onLine)) void load();
 });
 if ("serviceWorker" in navigator)
   void navigator.serviceWorker.register("/sw.js").catch(() => {

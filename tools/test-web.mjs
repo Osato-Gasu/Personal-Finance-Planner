@@ -223,16 +223,66 @@ async function check(kind) {
       }
       await page.reload();
       await show("合成携帯");
-      assert.equal(JSON.parse(await savedCopy()).current.revision, 3);
+      let confirmed = await savedCopy();
+      assert.equal(JSON.parse(confirmed).current.revision, 3);
+      // Navigation failure alone does not authorize reading the local copy.
+      await page.addInitScript(() => {
+        window.exposedSnapshot = false;
+        new MutationObserver((records) => {
+          for (const record of records)
+            for (const node of record.addedNodes)
+              if (/最終同期|合成携帯/.test(node.textContent ?? ""))
+                window.exposedSnapshot = true;
+        }).observe(document, { childList: true, subtree: true });
+      });
+      for (const code of [503, 403, 302]) {
+        delayedProbe = Promise.withResolvers();
+        await page.reload({ waitUntil: "domcontentloaded" });
+        const response = await Promise.race([
+          delayedProbe.promise,
+          delay(10000, null, { ref: false }),
+        ]);
+        assert.ok(response, "同期版の接続確認が未到達");
+        await show("接続を確認しています");
+        await page.evaluate(() => {
+          for (const event of ["online", "hashchange", "pageshow"])
+            window.dispatchEvent(new Event(event));
+        });
+        assert.equal(await page.evaluate(() => window.exposedSnapshot), false);
+        assert.equal(await savedCopy(), confirmed);
+        delayedProbe = undefined;
+        if (code === 302) response.setHeader("Location", "/login");
+        response.writeHead(code).end();
+        await show("認証を確認できない");
+        assert.equal(await page.evaluate(() => window.exposedSnapshot), false);
+        assert.equal(await savedCopy(), code === 503 ? confirmed : null);
+        if (code !== 503) {
+          await page.goto(origin + "/#/device");
+          await click("この端末で有効化");
+          await show("オフライン閲覧 オン");
+          await click("ホーム");
+          await show("合成携帯");
+          confirmed = await savedCopy();
+          assert.equal(JSON.parse(confirmed).current.revision, 3);
+        }
+      }
+      const writes = requests.filter(([method]) => method === "POST").length;
       await offline(true);
       await page.reload();
       await show("閲覧のみ");
       await show("合成携帯");
       assert.equal(await page.locator("input,button").count(), 0);
+      await click("確定した全項目を見る");
+      await delay(1800);
+      assert.equal(await page.locator("details[open]").count(), 1);
       denied = true;
       await offline(false);
       await show("認証を確認できない");
       assert.equal(await savedCopy(), null);
+      assert.equal(
+        requests.filter(([method]) => method === "POST").length,
+        writes,
+      );
       await checkEntries(current.payload);
       console.log("sync: two profiles, conflict, offline read-only, denial OK");
       return;
