@@ -1,4 +1,4 @@
-import { numericField } from "../../app/numeric-input";
+import { exactStorageInteger, numericField } from "../../app/numeric-input";
 import { renderUnitStepSettings } from "../../app/numeric-step-view";
 import type { Store } from "../../app/store";
 import { commitPreparedImport } from "../../data/import-coordinator";
@@ -276,9 +276,12 @@ export function createSettingsRenderer(
       void (async () => {
         event.preventDefault();
         try {
+          const days = exactStorageInteger(interval.value, 1);
+          if (days === null || days < 1 || days > 365)
+            throw new Error("通知間隔は1〜365の整数で入力してください。");
           await options.store.dispatchFromUi({
             type: "set-backup-reminder-interval",
-            days: Number(interval.value),
+            days,
           });
           report("バックアップ通知間隔を保存しました。");
         } catch (error) {
