@@ -52,6 +52,7 @@ function choice(
   value: string,
 ) {
   const select = el(el(parent, "label", title), "select");
+  select.setAttribute("aria-label", title);
   for (const [key, label] of options) select.add(new Option(label, key));
   select.value = value;
   return select;
