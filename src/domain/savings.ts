@@ -1,0 +1,329 @@
+export type Opening = { date: string; yen: number };
+type Direction = "expense" | "income";
+type Item = { label: string; yen: number };
+type Amount =
+  { mode: "direct"; yen: number } | { mode: "breakdown"; items: Item[] };
+export type Schedule = {
+  label: string;
+  direction: Direction;
+  day: number;
+  amount: Amount;
+};
+export type Revision = { effectiveFrom: string } & (
+  { isActive: false } | { isActive: true; schedule: Schedule }
+);
+export type Rule = { id: string; revisions: Revision[] };
+type Override = { ruleId: string; month: string; schedule: Schedule };
+type Single = Item & { id: string; date: string; direction: Direction };
+export type SavingsScenario = {
+  memberId: string;
+  opening: { mode: "auto" } | ({ mode: "manual" } & Opening);
+  warningYen: number;
+  rules: Rule[];
+  overrides: Override[];
+  singles: Single[];
+};
+
+export function initialSavings(memberId: string): [SavingsScenario] {
+  return [
+    {
+      memberId,
+      opening: { mode: "auto" },
+      warningYen: 0,
+      rules: [],
+      overrides: [],
+      singles: [],
+    },
+  ];
+}
+
+function check(ok: unknown): asserts ok {
+  if (!ok) throw new Error("貯金シミュレーションの入力を確認してください。");
+}
+function record(value: unknown): asserts value is Record<string, unknown> {
+  check(typeof value === "object" && value !== null && !Array.isArray(value));
+}
+function shape(
+  value: unknown,
+  keys: string,
+): asserts value is Record<string, unknown> {
+  const names = keys.split(" ");
+  check(
+    typeof value === "object" &&
+      value !== null &&
+      !Array.isArray(value) &&
+      Object.keys(value).length === names.length &&
+      names.every((k) => Object.hasOwn(value, k)),
+  );
+}
+function list(value: unknown): unknown[] {
+  check(Array.isArray(value));
+  return value;
+}
+function text(value: unknown): asserts value is string {
+  check(typeof value === "string" && value.trim().length > 0);
+}
+function integer(value: unknown): asserts value is number {
+  check(Number.isSafeInteger(value));
+}
+function yen(value: unknown): asserts value is number {
+  integer(value);
+  check(value >= 0);
+}
+function direction(value: unknown) {
+  check(value === "income" || value === "expense");
+}
+function month(value: unknown): asserts value is string {
+  check(
+    typeof value === "string" && /^(?!0000)\d{4}-(0[1-9]|1[012])$/.test(value),
+  );
+}
+function lastDay(ym: string) {
+  const y = Number(ym.slice(0, 4)),
+    m = Number(ym.slice(5));
+  if (m === 2) return y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0) ? 29 : 28;
+  return [4, 6, 9, 11].includes(m) ? 30 : 31;
+}
+function date(value: unknown): asserts value is string {
+  check(typeof value === "string" && /^\d{4}-\d\d-\d\d$/.test(value));
+  const ym = value.slice(0, 7);
+  month(ym);
+  check(Number(value.slice(8)) >= 1 && Number(value.slice(8)) <= lastDay(ym));
+}
+function opening(value: unknown) {
+  shape(value, "date yen");
+  date(value.date);
+  integer(value.yen);
+}
+function schedule(value: unknown) {
+  shape(value, "label direction day amount");
+  text(value.label);
+  direction(value.direction);
+  integer(value.day);
+  check(value.day >= 1 && value.day <= 31);
+  const a = value.amount;
+  record(a);
+  if (a.mode === "direct") {
+    shape(a, "mode yen");
+    yen(a.yen);
+  } else {
+    shape(a, "mode items");
+    const items = list(a.items);
+    check(a.mode === "breakdown" && items.length);
+    let sum = 0;
+    for (const item of items) {
+      shape(item, "label yen");
+      text(item.label);
+      yen(item.yen);
+      sum += item.yen;
+      integer(sum);
+    }
+  }
+}
+function unique(set: Set<string>, key: unknown): asserts key is string {
+  text(key);
+  check(!set.has(key));
+  set.add(key);
+}
+export function validateSavings(
+  value: unknown,
+): asserts value is [SavingsScenario] {
+  const scenarios = list(value);
+  check(scenarios.length === 1);
+  const s = scenarios[0];
+  shape(s, "memberId opening warningYen rules overrides singles");
+  text(s.memberId);
+  integer(s.warningYen);
+  const start = s.opening;
+  record(start);
+  if (start.mode === "manual") {
+    shape(start, "mode date yen");
+    opening({ date: start.date, yen: start.yen });
+  } else {
+    shape(start, "mode");
+    check(start.mode === "auto");
+  }
+  const ids = new Set<string>();
+  const first = new Map<string, string>();
+  for (const r of list(s.rules)) {
+    shape(r, "id revisions");
+    unique(ids, r.id);
+    const dates = new Set<string>();
+    for (const rev of list(r.revisions)) {
+      record(rev);
+      check(typeof rev.isActive === "boolean");
+      shape(
+        rev,
+        rev.isActive
+          ? "effectiveFrom isActive schedule"
+          : "effectiveFrom isActive",
+      );
+      month(rev.effectiveFrom);
+      unique(dates, rev.effectiveFrom);
+      if (rev.isActive) schedule(rev.schedule);
+    }
+    const earliest = [...dates].sort()[0];
+    check(earliest);
+    first.set(r.id, earliest);
+  }
+  const keys = new Set<string>();
+  for (const o of list(s.overrides)) {
+    shape(o, "ruleId month schedule");
+    text(o.ruleId);
+    month(o.month);
+    const from = first.get(o.ruleId);
+    check(from !== undefined && from <= o.month);
+    unique(keys, o.month + o.ruleId);
+    schedule(o.schedule);
+  }
+  const singleIds = new Set<string>();
+  for (const e of list(s.singles)) {
+    shape(e, "id label direction date yen");
+    unique(singleIds, e.id);
+    text(e.label);
+    direction(e.direction);
+    date(e.date);
+    yen(e.yen);
+  }
+}
+
+function at(rule: Rule, ym: string) {
+  let selected: Revision | undefined;
+  for (const rev of rule.revisions)
+    if (
+      rev.effectiveFrom <= ym &&
+      (!selected || rev.effectiveFrom > selected.effectiveFrom)
+    )
+      selected = rev;
+  return selected;
+}
+
+// The following scheduled change is an exclusive boundary. Snapshots survive edits.
+export function revise(s: SavingsScenario, id: string, revision: Revision) {
+  validateSavings([s]);
+  const next = structuredClone(s);
+  const rule = next.rules.find((r) => r.id === id);
+  check(rule);
+  rule.revisions = rule.revisions.filter(
+    (r) => r.effectiveFrom !== revision.effectiveFrom,
+  );
+  rule.revisions.push(structuredClone(revision));
+  validateSavings([next]);
+  const until = rule.revisions
+    .map((r) => r.effectiveFrom)
+    .filter((m) => m > revision.effectiveFrom)
+    .sort()[0];
+  return { scenario: next, from: revision.effectiveFrom, until };
+}
+
+function nextMonth(ym: string) {
+  const year = Number(ym.slice(0, 4)),
+    m = Number(ym.slice(5));
+  return m === 12
+    ? String(year + 1).padStart(4, "0") + "-01"
+    : ym.slice(0, 5) + String(m + 1).padStart(2, "0");
+}
+export type SavingsRow = Single & {
+  source: "rule" | "single";
+  balance: number;
+};
+type MonthResult = {
+  month: string;
+  opening: number;
+  rows: SavingsRow[];
+  minimum: number;
+  minimumDate: string;
+  closing: number;
+  warning: boolean;
+};
+function compare(a: string, b: string) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+export function simulateSavings(
+  s: SavingsScenario,
+  through: string,
+  automatic?: Opening & { memberId: string },
+) {
+  validateSavings([s]);
+  month(through);
+  let start: Opening;
+  if (s.opening.mode === "manual")
+    start = { date: s.opening.date, yen: s.opening.yen };
+  else {
+    if (!automatic || automatic.memberId !== s.memberId)
+      throw new Error("対象の開始残高と基準日を手動で設定してください。");
+    start = { date: automatic.date, yen: automatic.yen };
+    opening(start);
+  }
+  check(start.date.slice(0, 7) <= through);
+  const months: MonthResult[] = [];
+  let balance = start.yen;
+  const overrides = new Map(
+    s.overrides.map((o) => [o.month + o.ruleId, o.schedule]),
+  );
+  const singles = new Map<string, Single[]>();
+  for (const e of s.singles) {
+    const ym = e.date.slice(0, 7);
+    const bucket = singles.get(ym) ?? [];
+    bucket.push(e);
+    singles.set(ym, bucket);
+  }
+  for (let ym = start.date.slice(0, 7); ; ym = nextMonth(ym)) {
+    const rows: SavingsRow[] = [];
+    for (const event of singles.get(ym) ?? [])
+      if (event.date > start.date)
+        rows.push({ ...event, source: "single", balance: 0 });
+    for (const rule of s.rules) {
+      const revision = at(rule, ym);
+      const entry =
+        overrides.get(ym + rule.id) ??
+        (revision?.isActive ? revision.schedule : undefined);
+      if (!entry) continue;
+      const when =
+        ym + "-" + String(Math.min(lastDay(ym), entry.day)).padStart(2, "0");
+      if (when <= start.date) continue;
+      const a = entry.amount;
+      rows.push({
+        id: rule.id,
+        source: "rule",
+        label: entry.label,
+        date: when,
+        direction: entry.direction,
+        yen:
+          a.mode === "direct" ? a.yen : a.items.reduce((n, i) => n + i.yen, 0),
+        balance: 0,
+      });
+    }
+    rows.sort(
+      (a, b) =>
+        compare(a.date, b.date) ||
+        compare(a.direction, b.direction) ||
+        compare(a.source, b.source) ||
+        compare(a.id, b.id),
+    );
+    const initial = balance;
+    let minimum = initial,
+      minimumDate = ym + "-01";
+    for (const row of rows) {
+      balance += row.direction === "expense" ? -row.yen : row.yen;
+      integer(balance);
+      row.balance = balance;
+      if (balance < minimum) {
+        minimum = balance;
+        minimumDate = row.date;
+      }
+    }
+    months.push({
+      month: ym,
+      opening: initial,
+      rows,
+      minimum,
+      minimumDate,
+      closing: balance,
+      warning: minimum < s.warningYen,
+    });
+    if (ym === through) break;
+  }
+  return { memberId: s.memberId, start, months };
+}

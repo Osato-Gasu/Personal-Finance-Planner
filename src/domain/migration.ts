@@ -69,6 +69,8 @@ function migrateState(value: unknown): AppState {
     (!Array.isArray(value.monthEnds) || value.monthEnds.length !== 0)
   )
     throw new Error("旧形式に月末実績を含めることはできません。");
+  if (Object.hasOwn(value, "savingsScenarios"))
+    throw new Error("旧形式に貯金シナリオを含めることはできません。");
   if (value.schemaVersion === 9)
     return migrateV9Owned(
       parseSchemaVersion9AppState(value, "preserve-saved-pair"),
