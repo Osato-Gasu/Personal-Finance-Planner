@@ -227,3 +227,69 @@ it("keeps only an opted-in confirmed copy and makes no automatic retry", async (
   await expect(exchange(storage)).rejects.toThrow();
   expect(items.has(key)).toBe(false);
 });
+
+it("does not revive a revoked copy after a lock or storage failure", async () => {
+  const copy = {
+    current: {
+      payload: raw,
+      revision: 3,
+      history: [2, 1],
+      savedAt: "2026-12-10T00:00:00.000Z",
+    },
+    syncedAt: "2026-12-10T01:00:00.000Z",
+  };
+  let lockFailure = false;
+  vi.stubGlobal("navigator", {
+    locks: {
+      request: async (_name: string, run: () => void) => {
+        await Promise.resolve();
+        if (lockFailure) throw Error("lock");
+        run();
+      },
+    },
+  });
+  for (const mode of ["lock", "remove", "both", "copy", "all"]) {
+    const items = new Map([[key, JSON.stringify(copy)]]);
+    lockFailure = mode === "lock" || mode === "both";
+    let failed = true;
+    function open() {
+      return {
+        getItem: (k: string) => items.get(k) ?? null,
+        setItem(k: string, v: string) {
+          if (failed && (mode === "all" || (mode === "copy" && k === key)))
+            throw Error("write");
+          items.set(k, v);
+        },
+        removeItem(k: string) {
+          if (failed && mode !== "lock") throw Error("remove");
+          items.delete(k);
+        },
+      } as unknown as Storage;
+    }
+    const storage = open();
+    expect(readOffline(storage)).toEqual(copy);
+    if (mode === "remove") await forget(storage);
+    else await expect(forget(storage)).rejects.toThrow("副本を消去できません");
+    if (mode === "all") expect(() => readOffline(storage)).toThrow();
+    if (mode === "copy") expect(items.get(invalidation)).toBeTruthy();
+    failed = false;
+    lockFailure = false;
+    // A fresh context has no in-memory guard. The durable generation must
+    // suffice whenever the marker was writable.
+    if (mode !== "all") expect(readOffline(open())).toBeNull();
+    expect(readOffline(storage)).toBeNull();
+    expect(items.get(key)).toBeFalsy();
+    const generation = storage.getItem(invalidation);
+    expect(generation).toBeTruthy();
+    await expect(remember(storage, copy, null, true)).rejects.toThrow();
+    await remember(storage, copy, generation);
+    expect(readOffline(storage)).toBeNull();
+    await remember(storage, copy, generation, true);
+    expect(readOffline(open())).toEqual(copy);
+    // A stale writer cannot turn its old copy into a valid one.
+    const old = items.get(key);
+    await forget(storage);
+    items.set(key, old ?? "");
+    expect(readOffline(open())).toBeNull();
+  }
+});

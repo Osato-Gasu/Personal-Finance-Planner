@@ -28,6 +28,10 @@ export function checked(data: unknown): Current {
   };
 }
 export function readOffline(storage: Storage): Copy | null {
+  if (pending.has(storage)) {
+    finishErase(storage);
+    return null;
+  }
   const raw = storage.getItem(key);
   if (!raw) return null;
   const copy: unknown = JSON.parse(raw);
@@ -40,6 +44,13 @@ export function readOffline(storage: Storage): Copy | null {
     new Date(copy.syncedAt).toISOString() !== copy.syncedAt
   )
     throw Error();
+  // Legacy copies have no generation. They are usable only before the
+  // first revocation, never after a failed erase or a late stale write.
+  const generation = "generation" in copy ? copy.generation : null;
+  if (generation !== storage.getItem(invalidation)) {
+    discard(storage);
+    return null;
+  }
   return { current: checked(copy.current), syncedAt: copy.syncedAt };
 }
 export const invalidation = key + ":invalidated";
@@ -51,14 +62,39 @@ let hide = () => {};
 export function onRevoke(listener: () => void) {
   hide = listener;
 }
+// Block reads and automatic refresh even when storage itself is unavailable.
+// Keep the guard until both the generation and the erase have succeeded.
+const pending = new WeakSet<Storage>();
+function discard(storage: Storage) {
+  try {
+    storage.removeItem(key);
+  } catch {
+    // A failed remove must not leave personal data in a readable value.
+    storage.setItem(key, "");
+  }
+}
+function finishErase(storage: Storage) {
+  if (!pending.has(storage)) return;
+  try {
+    discard(storage);
+    // Fence off opt-in requests started while the erase was waiting.
+    // This also retries a failed first marker write after freeing quota.
+    storage.setItem(invalidation, crypto.randomUUID());
+    pending.delete(storage);
+  } catch {
+    throw new Revoked("副本を消去できません。");
+  }
+}
 export async function forget(storage: Storage) {
   hide();
+  pending.add(storage);
   try {
-    await navigator.locks.request(key, () => {
-      storage.removeItem(key);
-      storage.setItem(invalidation, crypto.randomUUID());
-    });
+    // Notify other tabs and invalidate the stored generation before waiting.
+    storage.setItem(invalidation, crypto.randomUUID());
+    await navigator.locks.request(key, () => finishErase(storage));
   } catch {
+    // Failing to acquire the lock must not skip the actual erase.
+    finishErase(storage);
     throw new Revoked("副本を消去できません。");
   }
 }
@@ -75,12 +111,13 @@ export async function remember(
   enable = false,
 ) {
   await navigator.locks.request(key, () => {
+    const previous = readOffline(storage);
     if (storage.getItem(invalidation) !== expected)
       throw Error("端末設定が変更されました。再読込してください。");
-    const previous = readOffline(storage);
     if (previous && previous.current.revision > copy.current.revision)
       throw Error("新しい確定版があります。再読込してください。");
-    if (enable || previous) storage.setItem(key, JSON.stringify(copy));
+    if (enable || previous)
+      storage.setItem(key, JSON.stringify({ ...copy, generation: expected }));
   });
 }
 export async function exchange(
