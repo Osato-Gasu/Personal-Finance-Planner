@@ -147,16 +147,7 @@ function sha256Hex(value: unknown): string {
 
 function normalizeState(raw: string, preserveUnrepaired = false): string {
   // Validate existing durable state without applying the per-file import byte limit.
-  const state = new StorageRepository({
-    getItem: (key) => (key === STORAGE_KEY ? raw : null),
-    setItem: () => {
-      throw new Error("read only");
-    },
-    removeItem: () => {
-      throw new Error("read only");
-    },
-  }).load();
-  if (!state) invalid();
+  const state = repository.inspectSaved(raw, "preserve-saved-pair");
   // A current-version cutover is a relocation, not a repair. Keep the
   // original bytes if re-encoding could change an unresolved plan.
   if (
@@ -409,7 +400,10 @@ export async function completeArchive(
   return archive;
 }
 
-async function restoreArchive(crypto: Crypto, text: string): Promise<Ledger> {
+export async function restoreArchive(
+  crypto: Crypto,
+  text: string,
+): Promise<Ledger> {
   if (new TextEncoder().encode(text).byteLength > maxPortableArchiveBytes)
     invalid();
   const archive = object(JSON.parse(text));
