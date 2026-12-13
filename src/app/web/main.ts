@@ -24,6 +24,7 @@ function clear() {
   status.textContent = "";
   details.replaceChildren();
 }
+let fromCache = document.documentElement.hasAttribute("data-offline-shell");
 function render(action?: "enable" | "disable") {
   clear();
   const settings = location.hash === "#/device";
@@ -31,7 +32,12 @@ function render(action?: "enable" | "disable") {
     history.replaceState(null, "", "/#/");
   element("h1").textContent = settings ? "端末設定" : "ホーム";
   try {
-    const view = resolveView(session, navigator.onLine, localStorage, action);
+    const view = resolveView(
+      session,
+      !fromCache && navigator.onLine,
+      localStorage,
+      action,
+    );
     status.textContent = view.message;
     if (!settings && view.snapshot) {
       paragraph(
@@ -66,7 +72,35 @@ function render(action?: "enable" | "disable") {
       "端末の保存領域を確認できません。消去の完了も確認できません。";
   }
 }
-for (const event of ["hashchange", "online", "offline", "pageshow", "storage"])
+// Edge may also omit the online event after a cached navigation.
+// Only the synthetic build probes its own static origin, never a write endpoint.
+async function checkConnection() {
+  if (!fromCache || !session.synthetic) return;
+  try {
+    const response = await fetch("/sw.js", {
+      cache: "no-store",
+      redirect: "manual",
+    });
+    fromCache = false;
+    if (response.status === 401 || response.status === 403)
+      session.read = () => ({ state: "denied" });
+    else if (
+      !response.ok ||
+      !response.headers.get("Content-Type")?.includes("javascript")
+    ) {
+      session.read = () => ({ state: "unknown" });
+    }
+    render();
+  } catch {
+    window.setTimeout(() => void checkConnection(), 1500);
+  }
+}
+void checkConnection();
+window.addEventListener("online", () => {
+  fromCache = false;
+  render();
+});
+for (const event of ["hashchange", "offline", "pageshow", "storage"])
   window.addEventListener(event, () => render());
 window.addEventListener("pagehide", clear);
 render();

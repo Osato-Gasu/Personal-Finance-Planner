@@ -56,7 +56,15 @@ self.addEventListener("fetch", (event) => {
         try {
           return await fetch(request);
         } catch (error) {
-          if (!cached) throw error;
+          if (!cached || key !== "/index.html") throw error;
+          // A new document can report online even on a failed navigation.
+          const shell = await cached.text();
+          return new Response(
+            shell.replace("<html ", "<html data-offline-shell "),
+            {
+              headers: { "Content-Type": "text/html; charset=utf-8" },
+            },
+          );
         }
       }
       return cached || fetch(request);
