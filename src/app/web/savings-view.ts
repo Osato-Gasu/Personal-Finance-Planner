@@ -225,7 +225,7 @@ export function showSavings(
       }
     });
     action(bar, "取消", cancel, "quiet");
-    return impact;
+    return { impact, error };
   }
   function settings() {
     begin("計算条件");
@@ -442,7 +442,7 @@ export function showSavings(
         });
         return { scenario, impact: from.value + " から（終了なし）" };
       };
-      const impact = submit(body, () => {
+      const { impact } = submit(body, () => {
         const plan = proposal();
         const desc = inputs.hidden
           ? active?.value === "stop"
@@ -555,7 +555,7 @@ export function showSavings(
       "p",
       "同じ種類の取込ルールに反映します。基準日までの収支は計上しません。月別設定は維持します。",
     );
-    const impact = submit(editor, () => {
+    const { impact } = submit(editor, () => {
       if (from.value < first)
         throw Error("基準月以降の適用月を指定してください。");
       return adopt(s, v, from.value, number(day.value));
@@ -613,6 +613,7 @@ export function showSavings(
             if (file.files?.[0] !== selected) return;
             validatePayments(parsed, s.memberId);
             data = parsed;
+            error.textContent = "";
             preview.textContent =
               parsed.plan +
               " " +
@@ -626,7 +627,7 @@ export function showSavings(
               "対象メンバーと返済ファイルを確認してください。";
           }
         };
-        const impact = submit(editor, () => {
+        const { impact, error } = submit(editor, () => {
           if (!data) throw Error("有効な返済ファイルを選択してください。");
           return {
             scenario: { ...s, comparison: data },
