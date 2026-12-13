@@ -2,8 +2,12 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { readFile, readdir } from "node:fs/promises";
-import { extname } from "node:path";
+import { mkdtemp, writeFile, rm, readFile, readdir } from "node:fs/promises";
+import { stageEntries } from "./web-cutover.mjs";
+import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
+import { createHash } from "node:crypto";
+import { join, extname } from "node:path";
 import { chromium } from "playwright-core";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -12,7 +16,7 @@ const browser = await chromium.launch({
   headless: true,
 });
 try {
-  for (const kind of ["web", "synthetic"]) await check(kind);
+  for (const kind of ["web", "synthetic", "sync"]) await check(kind);
 } finally {
   await browser.close();
 }
@@ -27,10 +31,24 @@ async function check(kind) {
         await readFile(root + "/" + file),
       );
   }
+  let current;
+  if (kind === "sync") {
+    const { syntheticHistory } =
+      await import("../dist/test-only/migration.mjs");
+    current = {
+      revision: 1,
+      savedAt: new Date().toISOString(),
+      history: [],
+      payload: JSON.stringify(syntheticHistory()),
+    };
+  }
+  let denied = false;
   let disconnected = false;
   let update = false;
   const requests = [];
   let delayedProbe;
+  let dropProbe = false;
+  let heldState;
   const server = createServer((req, res) => {
     if (disconnected) {
       req.socket.destroy();
@@ -38,6 +56,10 @@ async function check(kind) {
     }
     const url = req.url === "/" ? "/index.html" : req.url;
     requests.push([req.method, url]);
+    if (dropProbe && url === "/sw.js" && req.method === "HEAD") {
+      req.socket.destroy();
+      return;
+    }
     if (delayedProbe && url === "/index.html") {
       // Fail only the navigation. The static origin can still deny access.
       req.socket.destroy();
@@ -50,6 +72,40 @@ async function check(kind) {
       req.headers["sec-fetch-dest"] !== "serviceworker"
     ) {
       delayedProbe.resolve(res);
+      return;
+    }
+    if (current && url.startsWith("/api/")) {
+      res.setHeader("Content-Type", "application/json");
+      if (heldState && url === "/api/state" && req.method === "GET") {
+        heldState.resolve(res);
+        heldState = undefined;
+        return;
+      }
+      if (denied) {
+        res.writeHead(403).end("null");
+        return;
+      }
+      if (url === "/api/state" && req.method === "GET") {
+        res.end(JSON.stringify(current));
+        return;
+      }
+      if (url === "/api/save" && req.method === "POST") {
+        let payload = "";
+        req.setEncoding("utf8");
+        req.on("data", (part) => {
+          payload += part;
+        });
+        req.on("end", () => {
+          if (req.headers["if-match"] !== '"' + current.revision + '"') {
+            res.writeHead(409).end("null");
+            return;
+          }
+          current = { ...current, payload, revision: current.revision + 1 };
+          res.end(JSON.stringify({ revision: current.revision }));
+        });
+        return;
+      }
+      res.writeHead(404).end();
       return;
     }
     const body = files.get(url);
@@ -136,6 +192,252 @@ async function check(kind) {
       "SPA reload, manifest, icons, static-only cache OK",
       browser.version(),
     );
+    if (kind === "sync") {
+      const savedCopy = () =>
+        page.evaluate(() => localStorage.getItem("pfp:private:confirmed:v1"));
+      assert.equal(await savedCopy(), null);
+      const sibling = await context.newPage();
+      await sibling.goto(origin + "/#/device");
+      await sibling.getByText("サインアウト").click();
+      await show("端末設定が変更されました");
+      assert.equal(await savedCopy(), null);
+      assert.equal(await page.getByText("この端末で有効化").count(), 0);
+      await sibling.close();
+      await page.reload();
+      await click("この端末で有効化");
+      await show("オフライン閲覧 オン");
+      await click("ホーム");
+      await show("確定版 1");
+      const other = await browser.newPage();
+      try {
+        await other.goto(origin + "/#/");
+        await other.getByText("確定版 1", { exact: false }).waitFor();
+        await page.getByRole("textbox").first().fill("合成PC");
+        await page.getByText("表示名を保存").first().click();
+        await show("確定版 2");
+        await other.getByRole("textbox").first().fill("合成携帯");
+        await other.getByText("表示名を保存").first().click();
+        await other.getByText("別の端末で更新", { exact: false }).waitFor();
+        await other.reload();
+        await other.getByText("合成PC", { exact: true }).waitFor();
+        await other.getByRole("textbox").first().fill("合成携帯");
+        await other.getByText("表示名を保存").first().click();
+        await other.getByText("確定版 3", { exact: false }).waitFor();
+        assert.equal(
+          await other.evaluate(() =>
+            localStorage.getItem("pfp:private:confirmed:v1"),
+          ),
+          null,
+        );
+      } finally {
+        await other.close();
+      }
+      await page.reload();
+      await show("合成携帯");
+      let confirmed = await savedCopy();
+      assert.equal(JSON.parse(confirmed).current.revision, 3);
+      // Navigation failure alone does not authorize reading the local copy.
+      await page.addInitScript(() => {
+        window.exposedSnapshot = false;
+        new MutationObserver((records) => {
+          for (const record of records)
+            for (const node of record.addedNodes)
+              if (/最終同期|合成携帯/.test(node.textContent ?? ""))
+                window.exposedSnapshot = true;
+        }).observe(document, { childList: true, subtree: true });
+      });
+      for (const code of [503, 403, 302]) {
+        delayedProbe = Promise.withResolvers();
+        await page.reload({ waitUntil: "domcontentloaded" });
+        const response = await Promise.race([
+          delayedProbe.promise,
+          delay(10000, null, { ref: false }),
+        ]);
+        assert.ok(response, "同期版の接続確認が未到達");
+        await show("接続を確認しています");
+        await page.evaluate(() => {
+          for (const event of ["online", "hashchange", "pageshow"])
+            window.dispatchEvent(new Event(event));
+        });
+        assert.equal(await page.evaluate(() => window.exposedSnapshot), false);
+        assert.equal(await savedCopy(), confirmed);
+        delayedProbe = undefined;
+        if (code === 302) response.setHeader("Location", "/login");
+        response.writeHead(code).end();
+        await show("認証を確認できない");
+        assert.equal(await page.evaluate(() => window.exposedSnapshot), false);
+        assert.equal(await savedCopy(), code === 503 ? confirmed : null);
+        if (code !== 503) {
+          await page.goto(origin + "/#/device");
+          await click("この端末で有効化");
+          await show("オフライン閲覧 オン");
+          await click("ホーム");
+          await show("合成携帯");
+          confirmed = await savedCopy();
+          assert.equal(JSON.parse(confirmed).current.revision, 3);
+        }
+      }
+      const writes = requests.filter(([method]) => method === "POST").length;
+      await offline(true);
+      await page.reload();
+      await show("閲覧のみ");
+      await show("合成携帯");
+      assert.equal(await page.locator("input,button").count(), 0);
+      await click("確定した全項目を見る");
+      await delay(1800);
+      assert.equal(await page.locator("details[open]").count(), 1);
+      // Edge can keep navigator.onLine false and omit the online event even
+      // after the static origin answers again.
+      const stuckOffline = (tab = page) =>
+        tab.evaluate(() => {
+          Object.defineProperty(navigator, "onLine", {
+            configurable: true,
+            get: () => false,
+          });
+          window.addEventListener(
+            "online",
+            (e) => e.stopImmediatePropagation(),
+            true,
+          );
+          window.exposedSnapshot = false;
+        });
+      const reads = () =>
+        requests.filter(
+          ([method, url]) => method === "GET" && url === "/api/state",
+        ).length;
+      await stuckOffline();
+      let before = reads();
+      disconnected = false;
+      await context.setOffline(false);
+      await show("確定済み");
+      assert.ok(reads() > before, "静的応答後に認証APIを未照合");
+      await page.evaluate(() => {
+        for (const event of ["offline", "hashchange", "pageshow"])
+          window.dispatchEvent(new Event(event));
+      });
+      await delay(1800);
+      await show("確定済み");
+      assert.equal(await page.getByText("閲覧のみ").count(), 0);
+      await offline(true);
+      await page.reload();
+      await show("閲覧のみ");
+      denied = true;
+      await offline(false);
+      await show("認証を確認できない");
+      assert.equal(await savedCopy(), null);
+      assert.equal(
+        requests.filter(([method]) => method === "POST").length,
+        writes,
+      );
+      // The same stale flag with a denial must erase without showing the copy.
+      denied = false;
+      await page.goto(origin + "/#/device");
+      await click("この端末で有効化");
+      await show("オフライン閲覧 オン");
+      await click("ホーム");
+      await show("合成携帯");
+      assert.ok(await savedCopy());
+      await offline(true);
+      await page.reload();
+      await show("閲覧のみ");
+      await stuckOffline();
+      before = reads();
+      denied = true;
+      disconnected = false;
+      await context.setOffline(false);
+      await show("認証を確認できない");
+      assert.ok(reads() > before, "静的応答後に認証APIを未照合");
+      assert.equal(await savedCopy(), null);
+      await page.evaluate(() => {
+        for (const event of ["offline", "hashchange", "pageshow"])
+          window.dispatchEvent(new Event(event));
+      });
+      await delay(1800);
+      await show("認証を確認できない");
+      assert.equal(await page.evaluate(() => window.exposedSnapshot), false);
+      assert.equal(await savedCopy(), null);
+      assert.equal(
+        requests.filter(([method]) => method === "POST").length,
+        writes,
+      );
+      await checkEntries(current.payload);
+      // Start online in two tabs, disconnect and resume without navigation.
+      // A stale OS flag must neither prevent a save nor trigger copy ping-pong.
+      denied = false;
+      await page.reload();
+      await show("合成携帯");
+      await click("端末設定");
+      await click("この端末で有効化");
+      await show("オフライン閲覧 オン");
+      await click("ホーム");
+      await show("合成携帯");
+      const peer = await context.newPage();
+      try {
+        await peer.goto(origin + "/#/");
+        await peer.getByText("合成携帯", { exact: true }).waitFor();
+        await offline(true);
+        await show("閲覧のみ");
+        await peer.getByText("閲覧のみ", { exact: false }).waitFor();
+        await stuckOffline();
+        await stuckOffline(peer);
+        before = reads();
+        disconnected = false;
+        await context.setOffline(false);
+        await show("確定済み");
+        await peer.getByText("確定済み", { exact: true }).waitFor();
+        assert.ok(reads() >= before + 2);
+        const settled = reads();
+        const edit = page.getByRole("textbox").first();
+        await edit.fill("合成復帰");
+        await peer.getByText("再読込", { exact: true }).click();
+        await peer.getByText("確定済み", { exact: true }).waitFor();
+        await delay(1800);
+        assert.equal(reads(), settled + 1);
+        assert.equal(await edit.inputValue(), "合成復帰");
+        await page.getByText("表示名を保存").first().click();
+        await show("確定版 4");
+        await page.getByText("合成復帰", { exact: true }).waitFor();
+        assert.equal(
+          requests.filter(([method]) => method === "POST").length,
+          writes + 1,
+        );
+        assert.equal(JSON.parse(await savedCopy()).current.revision, 4);
+      } finally {
+        await peer.close();
+      }
+      // A denial answered after this tab switched to the read-only copy must
+      // hide it although no storage event reaches the same tab.
+      const held = Promise.withResolvers();
+      heldState = held;
+      await page.evaluate(() => window.dispatchEvent(new Event("hashchange")));
+      const pending = await Promise.race([
+        held.promise,
+        delay(10000, null, { ref: false }),
+      ]);
+      assert.ok(pending, "遅延させる認証GETが未到達");
+      dropProbe = true;
+      await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+      await show("閲覧のみ");
+      await show("最終同期");
+      pending.writeHead(403).end("null");
+      await show("認証を確認できない");
+      assert.equal(await page.getByText("最終同期").count(), 0);
+      assert.equal(await savedCopy(), null);
+      await page.evaluate(() => {
+        for (const event of ["offline", "hashchange", "pageshow"])
+          window.dispatchEvent(new Event(event));
+      });
+      await delay(1800);
+      assert.equal(await page.getByText("最終同期").count(), 0);
+      assert.equal(await savedCopy(), null);
+      assert.equal(
+        requests.filter(([method]) => method === "POST").length,
+        writes + 1,
+      );
+      dropProbe = false;
+      console.log("sync: two profiles, conflict, offline read-only, denial OK");
+      return;
+    }
     if (kind === "web") {
       await show("認証を確認できない");
       assert.equal(await page.locator("button").count(), 0);
@@ -253,5 +555,89 @@ async function check(kind) {
     await context.close();
     server.close();
     server.closeAllConnections();
+  }
+}
+
+async function checkEntries(payload) {
+  const folder = await mkdtemp(join(tmpdir(), "pfp-switch-"));
+  const page = await browser.newPage({ serviceWorkers: "block" });
+  try {
+    const old = join(folder, "old.html"),
+      archive = join(folder, "old.json"),
+      pair = join(folder, "pair");
+    const original = pathToFileURL(old).href;
+    const entry = "personal-finance-planner:file-state:v1:" + original;
+    const ledger = JSON.stringify({
+      version: 1,
+      region: "synthetic",
+      entry,
+      revision: 1,
+      paths: { [entry]: { state: payload, generation: 1 } },
+      receipt: null,
+      handoffClosed: false,
+      source: {},
+      witness: {},
+      pathWitness: {},
+      retiredWitness: [],
+      recovery: null,
+    });
+    const bytes = JSON.stringify({
+      format: "personal-finance-planner:portable-archive:v1",
+      payload: ledger,
+      sha256: createHash("sha256").update(ledger).digest("hex"),
+    });
+    await writeFile(archive, bytes);
+    await writeFile(old, "<!doctype html><input id=old-editor>");
+    await page.goto(original);
+    await page.evaluate(
+      ([k, v]) => localStorage.setItem(k, v),
+      [entry, payload],
+    );
+    const web = "https://synthetic.invalid";
+    await stageEntries(pair, web, 3, true);
+    const normal = (await readFile(join(pair, "planner.url"), "utf8"))
+      .split("URL=")[1]
+      .trim();
+    assert.equal(normal, web + "/#/");
+    await page.route("**/*", (route) => {
+      if (
+        route
+          .request()
+          .url()
+          .startsWith(web + "/")
+      )
+        return route.fulfill({
+          contentType: "text/html; charset=utf-8",
+          body: "<h1>合成Web</h1>",
+        });
+      if (route.request().url().startsWith("file:")) return route.continue();
+      return route.abort();
+    });
+    await page.goto(normal);
+    await page.getByRole("heading", { name: "合成Web" }).waitFor();
+    await page.goto(pathToFileURL(join(pair, "recovery.html")).href);
+    await page.getByRole("heading", { name: "復旧専用" }).waitFor();
+    assert.equal(
+      await page
+        .locator("input,textarea,button,script,[contenteditable]")
+        .count(),
+      0,
+    );
+    await page.getByRole("link", { name: "本人専用Webを開く" }).click();
+    await page.getByRole("heading", { name: "合成Web" }).waitFor();
+    assert.equal(page.url(), normal);
+    await page.unrouteAll();
+    await page.goto(original);
+    assert.equal(
+      await page.evaluate((k) => localStorage.getItem(k), entry),
+      payload,
+    );
+    assert.equal(await readFile(archive, "utf8"), bytes);
+    console.log(
+      "synthetic normal and recovery navigation, original storage and archive unchanged",
+    );
+  } finally {
+    await page.close();
+    await rm(folder, { force: true, recursive: true });
   }
 }

@@ -1,0 +1,162 @@
+import { createRemoteJWKSet, jwtVerify } from "jose";
+import { businessState, limit } from "./state";
+
+interface Statement {
+  bind(...args: (string | number)[]): Statement;
+  first<T>(): Promise<T | null>;
+}
+export interface Env {
+  DB: { prepare(sql: string): Statement };
+  ASSETS: { fetch(request: Request): Promise<Response> };
+  ORIGIN: string;
+  ISSUER: string;
+  AUDIENCE: string;
+  OWNER_EMAIL: string;
+}
+const keys = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
+async function allowed(request: Request, env: Env) {
+  const token = request.headers.get("Cf-Access-Jwt-Assertion");
+  if (
+    !token ||
+    !env.AUDIENCE ||
+    !env.OWNER_EMAIL ||
+    !/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(env.ISSUER)
+  )
+    return false;
+  let jwks = keys.get(env.ISSUER);
+  if (!jwks) {
+    jwks = createRemoteJWKSet(new URL(env.ISSUER + "/cdn-cgi/access/certs"));
+    keys.set(env.ISSUER, jwks);
+  }
+  const { payload } = await jwtVerify(token, jwks, {
+    issuer: env.ISSUER,
+    audience: env.AUDIENCE,
+    algorithms: ["RS256"],
+    requiredClaims: ["exp", "iat", "sub", "email"],
+  });
+  return (
+    payload.type === "app" &&
+    payload.email === env.OWNER_EMAIL &&
+    typeof payload.sub === "string" &&
+    payload.sub.length > 0 &&
+    typeof payload.iat === "number" &&
+    payload.iat <= Date.now() / 1000
+  );
+}
+function reply(status: number, data: unknown = null) {
+  return Response.json(data, {
+    status,
+    headers: {
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+const now = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
+async function api(request: Request, env: Env, path: string) {
+  const db = env.DB;
+  if (request.method === "GET" && path === "/api/state") {
+    const row = await db
+      .prepare(
+        "SELECT revision,payload,savedAt,(SELECT json_group_array(revision) FROM (SELECT revision FROM app_state_history ORDER BY revision DESC)) AS history FROM app_state WHERE id=1",
+      )
+      .first<{
+        revision: number;
+        payload: string;
+        savedAt: string;
+        history: string;
+      }>();
+    return reply(
+      200,
+      row ? { ...row, history: JSON.parse(row.history) as number[] } : null,
+    );
+  }
+  if (
+    request.method !== "POST" ||
+    !["/api/import", "/api/save", "/api/restore"].includes(path)
+  )
+    return reply(404);
+  if (
+    request.headers.get("Origin") !== env.ORIGIN ||
+    request.headers.get("Content-Type") !== "application/json"
+  )
+    return reply(403);
+  const match = request.headers.get("If-Match");
+  if (!match || !/^"(0|[1-9]\d*)"$/.test(match)) return reply(400);
+  const version = Number(match.slice(1, -1));
+  if (
+    !Number.isSafeInteger(version) ||
+    (path === "/api/import") !== (version === 0)
+  )
+    return reply(400);
+  if (Number(request.headers.get("Content-Length")) > limit) return reply(413);
+  const bytes = await request.arrayBuffer();
+  if (bytes.byteLength > limit) return reply(413);
+  let statement: Statement;
+  try {
+    const body = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    if (path === "/api/restore") {
+      const target = Number(body);
+      if (
+        !Number.isSafeInteger(target) ||
+        target < 1 ||
+        String(target) !== body
+      )
+        return reply(400);
+      statement = db
+        .prepare(
+          `UPDATE app_state SET payload=(SELECT payload FROM app_state_history WHERE revision=?1), revision=revision+1,savedAt=${now} WHERE id=1 AND revision=?2 AND EXISTS(SELECT 1 FROM app_state_history WHERE revision=?1) RETURNING revision`,
+        )
+        .bind(target, version);
+    } else {
+      businessState(body);
+      statement =
+        version === 0
+          ? db
+              .prepare(
+                `INSERT INTO app_state VALUES(1,1,10,?,${now}) ON CONFLICT(id) DO NOTHING RETURNING revision`,
+              )
+              .bind(body)
+          : db
+              .prepare(
+                `UPDATE app_state SET payload=?,revision=revision+1,savedAt=${now} WHERE id=1 AND revision=? RETURNING revision`,
+              )
+              .bind(body, version);
+    }
+  } catch {
+    return reply(400);
+  }
+  const result = await statement.first<{ revision: number }>();
+  return result ? reply(200, result) : reply(409);
+}
+export default {
+  async fetch(request: Request, env: Env) {
+    const url = new URL(request.url);
+    if (url.protocol !== "https:" || url.origin !== env.ORIGIN || url.search)
+      return reply(403);
+    try {
+      if (!(await allowed(request, env))) return reply(403);
+    } catch {
+      return reply(403);
+    }
+    try {
+      if (url.pathname.startsWith("/api/"))
+        return await api(request, env, url.pathname);
+      if (!["GET", "HEAD"].includes(request.method)) return reply(405);
+      if (url.pathname === "/") url.pathname = "/index.html";
+      const asset = await env.ASSETS.fetch(
+        new Request(url, { method: request.method }),
+      );
+      const response = new Response(asset.body, asset);
+      response.headers.set("Cache-Control", "private, no-store");
+      response.headers.set(
+        "Content-Security-Policy",
+        "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      );
+      response.headers.set("Referrer-Policy", "no-referrer");
+      return response;
+    } catch {
+      return reply(503);
+    }
+  },
+};

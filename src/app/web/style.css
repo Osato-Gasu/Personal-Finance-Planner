@@ -53,3 +53,20 @@ button:disabled {
 h1 {
   font-size: 1.4rem;
 }
+
+section > *,
+details,
+pre {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+pre {
+  white-space: pre-wrap;
+}
+input,
+select {
+  box-sizing: border-box;
+  font: inherit;
+  padding: 0.5rem;
+}

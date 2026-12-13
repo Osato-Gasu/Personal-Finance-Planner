@@ -23,10 +23,12 @@
     "lint": "eslint src tests tools/*.mjs vite.config.ts",
     "format:check": "prettier --check index.html src tests tools/*.mjs package.json package-lock.json tsconfig.json vite.config.ts eslint.config.js .github/workflows/ci.yml",
     "build:web": "node tools/build-web.mjs",
-    "test:web": "npm run build:web && node tools/build-web.mjs --synthetic && node tools/test-web.mjs"
+    "test:web": "npm run build:web && npm run build:sync && node tools/build-web.mjs --synthetic && node tools/test-web.mjs",
+    "build:sync": "node tools/build-web.mjs --sync"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@types/node": "^24.19.5",
     "eslint": "^10.8.1",
     "playwright-core": "^1.62.1",
     "prettier": "^3.9.6",
@@ -35,5 +37,8 @@
     "vite": "8.2.6",
     "vite-plugin-singlefile": "^2.3.3",
     "vitest": "^4.1.10"
+  },
+  "dependencies": {
+    "jose": "^6.3.1"
   }
 }

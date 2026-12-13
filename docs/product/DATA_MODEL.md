@@ -345,3 +345,7 @@ interface BackupMetadata {
 - ライフイベントIDは一意かつ更新で不変とし、存在しない更新・有効切替・削除を拒否する。
 - ライフプラン設定の4項目は一括検証し、不正時にState publishまたはstorage writeを行わない。
 - 年次投資観測点、拠出整合性、金融資産合計をAppStateへ追加せず、schemaVersion 10でもruntime derivedのまま維持する。
+
+## 本人専用Webの同期（TASK-110）
+
+本人専用Webの app_state は単一行。schemaVersion 10 の AppState 全体をUTF-8のpayloadにし、revisionは初回1、以後保存・復元ごとに1増やす。savedAtはサーバーUTC。条件付き更新とトリガーで直前の確定版を app_state_history に退避し現行を除く30世代を同時に残す。月末訂正履歴はpayload内で別に保持する。競合・再取込・対象世代消失は409で無変更。D1行の付随列等に1,000バイトを確保し、業務JSONの上限は1,999,000バイト。超過時は413で保存を拒否する。通常JSONの上限は従来どおり。
