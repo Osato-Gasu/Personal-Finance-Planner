@@ -1,5 +1,6 @@
 import { createSocialInsuranceRepairForm } from "./social-insurance-repair";
 import {
+  exactStorageInteger,
   numericControl,
   numericFields,
   type NumericKey,
@@ -954,13 +955,22 @@ export function createTakeHomeRenderer(
             : {}),
           announce: options.announceNumeric,
         });
+        const error = node(document, "span");
+        error.className = "form-error";
+        error.setAttribute("role", "alert");
         input.addEventListener("change", () => {
           if (!commit || stepper.isComposing()) return;
-          void commit(
-            (definition.empty === "null" && input.value === ""
-              ? null
-              : Number(input.value)) as T,
-          );
+          const next = exactStorageInteger(input.value, definition.scale);
+          if (
+            input.validity.badInput ||
+            (input.value !== "" && next === null)
+          ) {
+            error.textContent = `${labelText}は保存できる範囲の整数で入力してください。`;
+            field.append(error);
+            return;
+          }
+          error.remove();
+          void commit((next ?? (definition.empty === "null" ? null : 0)) as T);
         });
         field.append(label, stepper.group);
         return field;

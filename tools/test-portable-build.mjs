@@ -8035,6 +8035,20 @@ try {
   await healthPlus.click();
   await assertContains(health, "継承値は増減できません");
   assert.equal(await storedHealth(), null);
+  const beforeInvalidHealth = await readRaw(page, storageKey);
+  assert.ok(beforeInvalidHealth);
+  for (const invalid of ["100.000000000000001", "1e-400", "9007199254740992"]) {
+    await healthInput.fill(invalid);
+    await healthInput.press("Tab");
+    await waitForWrites(page);
+    assert.equal(await readRaw(page, storageKey), beforeInvalidHealth);
+    assert.equal(await healthInput.inputValue(), invalid);
+    await assertContains(health.locator("..").getByRole("alert"), "整数で入力");
+  }
+  await healthInput.fill("2.5e2");
+  await healthInput.press("Tab");
+  assert.equal(await storedHealth(), 250);
+  assert.equal(await health.locator("..").getByRole("alert").count(), 0);
   await healthInput.fill("100");
   await healthInput.press("Tab");
   assert.equal(await storedHealth(), 100);
