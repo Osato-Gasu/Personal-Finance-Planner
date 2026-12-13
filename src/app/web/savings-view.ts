@@ -615,6 +615,7 @@ export function showSavings(
               String(parsed.rows.at(-1)?.month) +
               " まで";
           } catch {
+            if (file.files?.[0] !== selected) return;
             preview.textContent =
               "対象メンバーと返済ファイルを確認してください。";
           }
