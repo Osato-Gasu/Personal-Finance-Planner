@@ -60,8 +60,40 @@ export async function checkSavings(browser, origin, readState) {
     await button("繰り返しを追加").click();
     await field("費目").fill("支払");
     await field("毎月の日（1〜31）").fill("10");
-    await field("金額の入力方法").selectOption("breakdown");
+    const amountMode = field("金額の入力方法");
+    const directAmount = field("金額（円）");
+    const integerError = "金額・日付は整数で入力してください。";
+    const beforeMode = readState().revision;
+    await directAmount.fill("1.5");
+    await button("保存内容を確認").click();
+    await text(integerError);
+    await amountMode.selectOption("breakdown");
+    assert.equal(await directAmount.isVisible(), false);
+    assert.equal(
+      await page.getByText(integerError, { exact: true }).count(),
+      0,
+      "TASK-125: switching to breakdown clears the direct amount error",
+    );
     await field("内訳名").fill("甲");
+    await field("内訳額（円）").fill("2.5");
+    await button("保存内容を確認").click();
+    await text(integerError);
+    await amountMode.selectOption("direct");
+    assert.equal(await field("内訳額（円）").isVisible(), false);
+    assert.equal(
+      await page.getByText(integerError, { exact: true }).count(),
+      0,
+      "TASK-125: switching to direct clears the breakdown amount error",
+    );
+    assert.equal(await directAmount.inputValue(), "1.5");
+    await button("保存内容を確認").click();
+    await text(integerError);
+    await amountMode.selectOption("breakdown");
+    assert.equal(await field("内訳額（円）").inputValue(), "2.5");
+    assert.equal(readState().revision, beforeMode);
+    console.log(
+      "TASK-125: amount mode clears obsolete errors and retains both inputs",
+    );
     await field("内訳額（円）").fill("20");
     await button("内訳を追加").click();
     await field("内訳名").last().fill("乙");

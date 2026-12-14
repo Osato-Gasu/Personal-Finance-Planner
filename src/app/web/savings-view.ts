@@ -166,10 +166,13 @@ function amountFields(
   }
   if (mode) mode.onchange = toggle;
   toggle();
-  return (): Schedule["amount"] =>
-    mode?.value === "breakdown"
-      ? { mode: "breakdown", items: read() }
-      : { mode: "direct", yen: number(direct.value) };
+  return {
+    mode,
+    read: (): Schedule["amount"] =>
+      mode?.value === "breakdown"
+        ? { mode: "breakdown", items: read() }
+        : { mode: "direct", yen: number(direct.value) },
+  };
 }
 
 type Single = SavingsScenario["singles"][number];
@@ -404,7 +407,7 @@ export function showSavings(
         ],
         source?.direction ?? single?.direction ?? "expense",
       );
-      const read = amountFields(
+      const { mode: amountMode, read } = amountFields(
         inputs,
         source?.amount ?? { mode: "direct", yen: single?.yen ?? 0 },
         !!date,
@@ -493,7 +496,11 @@ export function showSavings(
             : (from?.value ?? "") + " から（終了なし）";
       }
       body.oninput = (event) => {
-        if (event.target === active || event.target === remove)
+        if (
+          event.target === active ||
+          event.target === remove ||
+          event.target === amountMode
+        )
           error.textContent = "";
         explain();
       };
