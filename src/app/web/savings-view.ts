@@ -399,13 +399,16 @@ export function showSavings(
         source?.amount ?? { mode: "direct", yen: single?.yen ?? 0 },
         !!date,
       );
+      const deletionImpact = single
+        ? single.date + " の単発を削除します。"
+        : "";
       const proposal = (): Proposal => {
         const scenario = structuredClone(s);
         if (rule && active?.value !== "set")
           return changeRule(s, rule.id, month, range, null);
         if (single && remove?.value === "remove") {
           scenario.singles = scenario.singles.filter((i) => i.id !== single.id);
-          return { scenario, impact: single.date + " の単発を削除します。" };
+          return { scenario, impact: deletionImpact };
         }
         const a = read();
         const schedule: Schedule = {
@@ -471,6 +474,8 @@ export function showSavings(
             "（月別設定を解除）",
             active?.value === "remove" ? "（月別設定を解除）" : "（月別設定）",
           );
+        else if (remove?.value === "remove")
+          impact.textContent = deletionImpact;
         else
           impact.textContent = date
             ? date.value + " の単発"
