@@ -368,7 +368,19 @@ export async function checkSavings(browser, origin, readState) {
         await text(expected);
       }
     }
+    const effectiveMonth = field("適用月");
+    const monthError = "基準月以降の適用月を指定してください。";
+    await effectiveMonth.fill("2023-11");
+    await button("保存内容を確認").click();
+    await text(monthError);
+    await effectiveMonth.fill("2024-01");
+    assert.equal(await page.getByText(monthError).count(), 0);
+    await day.fill("1.5");
+    await button("保存内容を確認").click();
+    await text(integerError);
     await day.fill("30");
+    assert.equal(await page.getByText(integerError).count(), 0);
+    assert.equal(readState().revision, beforeImport);
     await dismissConfirmation("2024-01 から毎月30日");
     await day.fill("31");
     assert.equal(await page.getByText("から毎月30日").count(), 0);
