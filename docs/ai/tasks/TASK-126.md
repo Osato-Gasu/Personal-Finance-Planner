@@ -9,10 +9,10 @@ risk: high
 owner:
 branch: work/TASK-126
 touches_paths: ["src/app/web/savings-view.ts","tools/test-savings-web.mjs","docs/ai/tasks/TASK-126.md"]
-verification: NOT_RUN
+verification: PASS
 runtime: PENDING_USER_TRIAL_LATER
-ci: NOT_REQUESTED
-next_action: "候補をVMで検証し、独立レビューへ渡す"
+ci: PENDING_REMOTE_CI
+next_action: "記録更新後のCI確認と統合後再試験"
 shared:
 ---
 
@@ -24,3 +24,6 @@ shared:
 - TASK専用のcheckout・evidenceとWindows VMの専用領域で合成データのみ使用。ループバックのWebでHTTP 200と試験認証後の貯金表、対象・全体試験、merge_check、Edge単一HTML、統合後の再試験を確認する。通常バッジの同期・本人試用は後確認。統合後確認と証拠保全後に専用一時物を撤収する。
 - 試験前の共通最新読取版は適用版と同一。基準に回帰検査だけを加えたツリー e15e3d5a1ff2bb7ae5c9cf988a421aab3431a17d で、手動開始残高に1.5円を入力して保存確認し、自動参照に切り替えると欄は無効になったが整数エラーが1件残った（期待0、Windows VMのtest:web終了1）。
 - 初回候補は本票と同じコミット。実装担当がVMで検証後、進行役が独立レビューへ渡す。残り6枠。
+
+- 候補 260bc5ad75d4c9e06af5ef7f01d80ed96da18043（1件、残6）。Windows VMでWeb 3形態、対象63件、全体1042件、制度77件・NISA68件・iDeCo86件・総合28件、型・lint・整形・launcher・ビルド・Edge単一HTML 6経路、差分検査が終了0。SSH復旧後に原票とアーカイブ16点を照合。
+- 正式DEV-04は本人指定の codex exec -m gpt-6.3-astra、Medium、read-only、--ephemeral で終了0。必須0件・任意1件。方式変更で無関係なエラーも一時的に消えるが、再確認で検出して不正保存を防ぐため今回は変更しない。レビュー時の共通版は適用版と同じ。
