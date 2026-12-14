@@ -273,13 +273,8 @@ export function showSavings(
       "開始残高（円）",
       start.mode === "manual" ? String(start.yen) : "",
     );
-    const toggle = () => {
-      date.disabled = balance.disabled = mode.value === "auto";
-    };
-    mode.onchange = toggle;
-    toggle();
     const warning = field(editor, "警告ライン（円）", String(s.warningYen));
-    submit(editor, () => ({
+    const { error } = submit(editor, () => ({
       scenario: {
         ...s,
         memberId: person.value,
@@ -296,6 +291,12 @@ export function showSavings(
       impact:
         "貯金表全体の計算条件を変更します。基準日までの収支は残高に含めます。",
     }));
+    const toggle = () => {
+      error.textContent = "";
+      date.disabled = balance.disabled = mode.value === "auto";
+    };
+    mode.onchange = toggle;
+    toggle();
   }
   function edit(entry: Entry) {
     const { month } = entry;
