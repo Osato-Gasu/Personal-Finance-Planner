@@ -3,7 +3,7 @@ schema: 1
 id: TASK-129
 title: "貯金表の計算条件で金額を訂正したら古い整数エラーを消す"
 kind: fix
-status: ACTIVE
+status: DONE
 mode: strict
 risk: high
 owner:
@@ -11,8 +11,8 @@ branch: work/TASK-129
 touches_paths: ["src/app/web/savings-view.ts","tools/test-savings-web.mjs","docs/ai/tasks/TASK-129.md"]
 verification: PASS
 runtime: PENDING_USER_TRIAL_LATER
-ci: PENDING_REMOTE_CI
-next_action: "記録更新後のCI確認と統合後再試験"
+ci: PASS
+next_action: "user_trial：通常バッジ・実機・本人試用を後確認"
 shared:
 ---
 
@@ -25,3 +25,6 @@ shared:
 
 - 候補 3810e8f4bf2140cc85f43f4a7c1301d0b0ca3223（1件、残6）。Windows VMでWeb、対象63件、全体1042件、制度77件・NISA68件・iDeCo86件・総合28件、型・lint・整形・launcher・ビルド・Edge単一HTML、差分検査が終了0。SSH復旧後に原票とアーカイブ16点を照合。
 - 正式DEV-04は本人指定の codex exec -m gpt-6.3-astra、Medium、read-only、--ephemeral で終了0。必須0件・任意0件。レビュー時の共通版は適用版と同じ。
+- [PR #207](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/207) の枝先 b51bda46d75433fd9c923215c1e0356b49587619 は判定記録だけの更新。[Governance CI](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/49404813680) 成功。VM全13工程を再実行し終了0。同じ指定の独立DEV-04再確認は終了0、必須0件・任意0件。
+- Main 2d89456297c95bffe3c6f28abeb7b7ade3ecdef9 は枝先と同一ツリー。統合後もWindows VMでWeb・対象63件・全体1042件・個別77／68／86／28件・型・lint・整形・launcher・ビルド・Edge単一HTMLの全13工程が終了0。共通最新読取は統合・再試験・完了記録とも適用版と同一。
+- 完了済みTASK-128・124の依存資材を二重照合してホストに退避し、保全済みの依存アーカイブ重複分を整理。候補試験前の空き106422272→441032704バイト、統合後試験前62537728→302792704バイト。SSH接続回復後に統合前後の原票26点とアーカイブ2点のSHA-256を照合。専用領域はログ40点を含め復旧可能に退避。統合後アーカイブSHA-256 5BC02BEB14A4AF7C412182989C46409F30F2E8574B72BA101C686355D0D5AF29。通常バッジと本人試用は後確認。
