@@ -99,6 +99,21 @@ export async function checkSavings(browser, origin, readState) {
     await submit("2024-03 から");
     await row("2024-04", "支払").click();
     await field("適用範囲").selectOption("forward");
+    const beforeStop = readState().revision;
+    const invalidDay = "金額・日付は整数で入力してください。";
+    const monthlyDay = field("毎月の日（1〜31）");
+    await monthlyDay.fill("");
+    await button("保存内容を確認").click();
+    await text(invalidDay);
+    await field("操作").selectOption("stop");
+    assert.equal(await monthlyDay.isVisible(), false);
+    assert.equal(await page.getByText(invalidDay).count(), 0);
+    await dismissConfirmation("停止");
+    await field("操作").selectOption("set");
+    assert.equal(await monthlyDay.inputValue(), "");
+    await button("保存内容を確認").click();
+    await text(invalidDay);
+    assert.equal(readState().revision, beforeStop);
     await field("操作").selectOption("stop");
     await submit("停止");
     await row("2024-02", "支払").click();
@@ -280,7 +295,15 @@ export async function checkSavings(browser, origin, readState) {
       await prompt.dismiss();
       await click;
       assert.ok(message.includes(expected), message);
-      await text(expected);
+      if (expected === "停止") {
+        await page
+          .locator(".savings .editor p.impact")
+          .filter({ hasText: expected })
+          .first()
+          .waitFor({ timeout: 8000 });
+      } else {
+        await text(expected);
+      }
     }
     await day.fill("30");
     await dismissConfirmation("2024-01 から毎月30日");
