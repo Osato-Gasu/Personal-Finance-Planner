@@ -456,7 +456,7 @@ export function showSavings(
         });
         return { scenario, impact: from.value + " から（終了なし）" };
       };
-      const { impact } = submit(body, () => {
+      const { impact, error } = submit(body, () => {
         const plan = proposal();
         const desc = inputs.hidden
           ? active?.value === "stop"
@@ -492,7 +492,11 @@ export function showSavings(
             ? date.value + " の単発"
             : (from?.value ?? "") + " から（終了なし）";
       }
-      body.oninput = explain;
+      body.oninput = (event) => {
+        if (event.target === active || event.target === remove)
+          error.textContent = "";
+        explain();
+      };
       explain();
     }
     if (scope) scope.onchange = form;
