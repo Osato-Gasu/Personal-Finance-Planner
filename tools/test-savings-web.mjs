@@ -295,7 +295,15 @@ export async function checkSavings(browser, origin, readState) {
       await prompt.dismiss();
       await click;
       assert.ok(message.includes(expected), message);
-      await text(expected);
+      if (expected === "停止") {
+        await page
+          .locator(".savings .editor p.impact")
+          .filter({ hasText: expected })
+          .first()
+          .waitFor({ timeout: 8000 });
+      } else {
+        await text(expected);
+      }
     }
     await day.fill("30");
     await dismissConfirmation("2024-01 から毎月30日");
