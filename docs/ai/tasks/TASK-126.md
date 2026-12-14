@@ -1,0 +1,26 @@
+---
+schema: 1
+id: TASK-126
+title: "開始残高を自動参照に切り替えたら手動入力のエラーを消す"
+kind: fix
+status: ACTIVE
+mode: strict
+risk: high
+owner:
+branch: work/TASK-126
+touches_paths: ["src/app/web/savings-view.ts","tools/test-savings-web.mjs","docs/ai/tasks/TASK-126.md"]
+verification: NOT_RUN
+runtime: PENDING_USER_TRIAL_LATER
+ci: NOT_REQUESTED
+next_action: "候補をVMで検証し、独立レビューへ渡す"
+shared:
+---
+
+# TASK-126｜貯金表の開始残高と入力エラー
+
+- 独立レビュー要。本人指定と保存前表示の回帰防止のため、別担当が全差分と同一候補SHAのWindows VM原票を照合し、必須指摘0件を確認する。基準Main 4563513804e7360047128916f5c51cf6284c4eab。入口・PROJECT・BACKLOG・TASK・枝・PR・稼働照合済み。READYなし。TASK-113の実績連携、TASK-124・125の繰り返し収支の編集とは別の計算条件画面が対象。
+- 共通直接適用 ab69cf3a010f2a056ea51a433b7cd4bd47618471 の AGENTS.md・RULES.md。着手時の最新読取版も同じ。進行役が2026-12-14 21:53:31 JSTにOrca週間残97%を確認。本人指定の担当セッション方式でGPT-6.3 Astra／Mediumが実装とVM試験を担当。初回1・自力修正1、以後DEV-03。本人許可に基づき進行役が独立レビュー手配・作業枝push・両PR・Main統合を担当する。
+- 手動の開始残高に小数を入力して保存確認した後、自動参照に切り替えた時点で対象外になった整数エラーを消す。手動に戻すと入力値を保持し、再確認すると再びエラーになること、ここまで保存版が変わらず、整数に直すと従来どおり保存・計算できることを確認する。参照元・計算・保存形式は変えない。
+- TASK専用のcheckout・evidenceとWindows VMの専用領域で合成データのみ使用。ループバックのWebでHTTP 200と試験認証後の貯金表、対象・全体試験、merge_check、Edge単一HTML、統合後の再試験を確認する。通常バッジの同期・本人試用は後確認。統合後確認と証拠保全後に専用一時物を撤収する。
+- 試験前の共通最新読取版は適用版と同一。基準に回帰検査だけを加えたツリー e15e3d5a1ff2bb7ae5c9cf988a421aab3431a17d で、手動開始残高に1.5円を入力して保存確認し、自動参照に切り替えると欄は無効になったが整数エラーが1件残った（期待0、Windows VMのtest:web終了1）。
+- 初回候補は本票と同じコミット。実装担当がVMで検証後、進行役が独立レビューへ渡す。残り6枠。
