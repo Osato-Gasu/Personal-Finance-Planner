@@ -91,6 +91,7 @@ function amountFields(
   box: HTMLElement,
   initial: Schedule["amount"],
   flat: boolean,
+  onPartsChange: () => void,
 ) {
   const mode = flat
     ? null
@@ -139,6 +140,7 @@ function amountFields(
       () => {
         line.remove();
         update();
+        onPartsChange();
       },
       "quiet",
     );
@@ -146,7 +148,15 @@ function amountFields(
   }
   if (initial.mode === "breakdown")
     for (const i of initial.items) append(i.label, String(i.yen));
-  action(parts, "内訳を追加", () => append(), "quiet");
+  action(
+    parts,
+    "内訳を追加",
+    () => {
+      append();
+      onPartsChange();
+    },
+    "quiet",
+  );
   parts.oninput = update;
   function toggle() {
     const detailed = mode?.value === "breakdown";
@@ -398,6 +408,7 @@ export function showSavings(
         inputs,
         source?.amount ?? { mode: "direct", yen: single?.yen ?? 0 },
         !!date,
+        explain,
       );
       const deletionImpact = single
         ? single.date + " の単発を削除します。"
