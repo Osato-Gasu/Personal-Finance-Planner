@@ -291,8 +291,13 @@ export function showSavings(
       impact:
         "貯金表全体の計算条件を変更します。基準日までの収支は残高に含めます。",
     }));
-    const toggle = () => {
+    const clearError = () => {
       error.textContent = "";
+    };
+    balance.oninput = clearError;
+    warning.oninput = clearError;
+    const toggle = () => {
+      clearError();
       date.disabled = balance.disabled = mode.value === "auto";
     };
     mode.onchange = toggle;
