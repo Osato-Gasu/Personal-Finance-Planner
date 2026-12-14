@@ -412,7 +412,10 @@ export function showSavings(
         inputs,
         source?.amount ?? { mode: "direct", yen: single?.yen ?? 0 },
         !!date,
-        explain,
+        () => {
+          error.textContent = "";
+          explain();
+        },
       );
       const deletionImpact = single
         ? single.date + " の単発を削除します。"
