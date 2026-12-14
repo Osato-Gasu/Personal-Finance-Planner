@@ -3,7 +3,7 @@ schema: 1
 id: TASK-127
 title: "繰り返し収支で不正な内訳行を削除したら古い入力エラーを消す"
 kind: fix
-status: ACTIVE
+status: DONE
 mode: strict
 risk: high
 owner:
@@ -11,8 +11,8 @@ branch: work/TASK-127
 touches_paths: ["src/app/web/savings-view.ts","tools/test-savings-web.mjs","docs/ai/tasks/TASK-127.md"]
 verification: PASS
 runtime: PENDING_USER_TRIAL_LATER
-ci: PENDING_REMOTE_CI
-next_action: "記録更新後のCI確認と統合後再試験"
+ci: PASS
+next_action: "user_trial：通常バッジ・実機・本人試用を後確認"
 shared:
 ---
 
@@ -27,3 +27,6 @@ shared:
 
 - 候補 aeaa28e6aad3733c136b55209125ccc0ac9b8dde（1件、残6）。Windows VMでWeb 3形態、対象63件、全体1042件、制度77件・NISA68件・iDeCo86件・総合28件、型・lint・整形・launcher・ビルド・Edge単一HTML 6経路、差分検査が終了0。SSH復旧後に原票とアーカイブ16点を照合。
 - 正式DEV-04は本人指定の codex exec -m gpt-6.3-astra、Medium、read-only、--ephemeral で終了0。必須0件・任意0件。レビュー時の共通版は適用版と同じ。
+- [PR #203](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/203) の枝先 6438cb0894080441a8bcc5d90ab03f8eda0be3f8 は判定記録だけの更新。[Governance CI](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/49325388452) 成功。VM全13工程を再実行し終了0。同じ指定の独立DEV-04再確認は終了0、必須0件・任意0件。全490ファイル一致。
+- Main cddb09b0aad8ec1f7c36eb8b10627f79945e8aea は枝先と同一ツリー。統合後もWindows VMでWeb・対象63件・全体1042件・個別77／68／86／28件・型・lint・整形・launcher・ビルド・Edge単一HTML 6経路の全13工程が終了0。共通最新読取は統合・再試験・完了記録とも適用版と同一。
+- SSH接続回復後に統合前後の原票26点とアーカイブ2点のSHA-256を照合。専用領域はログ40点を含め復旧可能に退避。統合後アーカイブSHA-256 9E34C64B0577C79DA6CF2C1A8F59048B147DA73D98CCB79ECA16383192B95873。通常バッジと本人試用は後確認。
