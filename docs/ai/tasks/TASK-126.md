@@ -3,7 +3,7 @@ schema: 1
 id: TASK-126
 title: "開始残高を自動参照に切り替えたら手動入力のエラーを消す"
 kind: fix
-status: ACTIVE
+status: DONE
 mode: strict
 risk: high
 owner:
@@ -11,8 +11,8 @@ branch: work/TASK-126
 touches_paths: ["src/app/web/savings-view.ts","tools/test-savings-web.mjs","docs/ai/tasks/TASK-126.md"]
 verification: PASS
 runtime: PENDING_USER_TRIAL_LATER
-ci: PENDING_REMOTE_CI
-next_action: "記録更新後のCI確認と統合後再試験"
+ci: PASS
+next_action: "user_trial：通常バッジ・実機・本人試用を後確認"
 shared:
 ---
 
@@ -27,3 +27,6 @@ shared:
 
 - 候補 260bc5ad75d4c9e06af5ef7f01d80ed96da18043（1件、残6）。Windows VMでWeb 3形態、対象63件、全体1042件、制度77件・NISA68件・iDeCo86件・総合28件、型・lint・整形・launcher・ビルド・Edge単一HTML 6経路、差分検査が終了0。SSH復旧後に原票とアーカイブ16点を照合。
 - 正式DEV-04は本人指定の codex exec -m gpt-6.3-astra、Medium、read-only、--ephemeral で終了0。必須0件・任意1件。方式変更で無関係なエラーも一時的に消えるが、再確認で検出して不正保存を防ぐため今回は変更しない。レビュー時の共通版は適用版と同じ。
+- [PR #201](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/201) の枝先 8aeb4aff34cbbc5b2c6636d4c5d19eaca7112e57 は判定記録だけの更新。[Governance CI](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/49299142192) 成功。VM全13工程を再実行し終了0。同じ指定の独立DEV-04再確認は終了0、必須0件・任意1件（既出）、新規指摘なし。
+- Main 2b385888b81d1db1d69697acd49f98a801104853 は枝先と同一ツリー。統合後もWindows VMでWeb・対象63件・全体1042件・個別77／68／86／28件・型・lint・整形・launcher・ビルド・Edge単一HTML 6経路の全13工程が終了0。共通最新読取は統合・再試験・完了記録とも適用版と同一。
+- ホスト保全済みの依存資材とハッシュが一致するVM重複分を整理し、空き291373056→508465152バイト。接続回復後に統合前後の原票26点とアーカイブ2点のSHA-256を照合、専用領域はログ40点を含め復旧可能に退避。統合後アーカイブSHA-256 7B8391E493AEA4A695CC3A39C4346508607F8DD79AD868755BD409A3D2798C71。通常バッジと本人試用は後確認。
