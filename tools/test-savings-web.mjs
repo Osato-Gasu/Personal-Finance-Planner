@@ -72,7 +72,22 @@ export async function checkSavings(browser, origin, readState) {
     await text(integerError);
     assert.equal(readState().revision, beforeOpening);
     await openingBalance.fill("100");
-    await field("警告ライン（円）").fill("80");
+    assert.equal(
+      await page.getByText(integerError, { exact: true }).count(),
+      0,
+      "TASK-129: correcting the opening balance clears the old error",
+    );
+    const warningLine = field("警告ライン（円）");
+    await warningLine.fill("80.5");
+    await button("保存内容を確認").click();
+    await text(integerError);
+    await warningLine.fill("80");
+    assert.equal(
+      await page.getByText(integerError, { exact: true }).count(),
+      0,
+      "TASK-129: correcting the warning line clears the old error",
+    );
+    assert.equal(readState().revision, beforeOpening);
     await fits();
     await submit("計算条件");
     await button("繰り返しを追加").click();
