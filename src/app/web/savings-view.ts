@@ -508,6 +508,7 @@ export function showSavings(
         if (
           event.target === active ||
           event.target === remove ||
+          event.target === day ||
           event.target === amountMode
         )
           error.textContent = "";

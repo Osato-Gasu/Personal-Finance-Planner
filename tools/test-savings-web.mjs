@@ -180,6 +180,17 @@ export async function checkSavings(browser, origin, readState) {
     const beforeStop = readState().revision;
     const invalidDay = "金額・日付は整数で入力してください。";
     const monthlyDay = field("毎月の日（1〜31）");
+    await monthlyDay.fill("2.5");
+    await button("保存内容を確認").click();
+    await text(invalidDay);
+    await monthlyDay.fill("15");
+    assert.equal(
+      await page.getByText(invalidDay, { exact: true }).count(),
+      0,
+      "TASK-130: correcting the monthly day clears the old error",
+    );
+    await dismissConfirmation("2024-04 から");
+    assert.equal(readState().revision, beforeStop);
     await monthlyDay.fill("");
     await button("保存内容を確認").click();
     await text(invalidDay);
