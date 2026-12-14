@@ -44,7 +44,9 @@ export async function checkSavings(browser, origin, readState) {
       .getByRole("table", { name: month + " の収支" })
       .getByRole("button", { name: label, exact: true });
   try {
-    await page.goto(origin + "/#/device");
+    const entry = await page.goto(origin + "/#/device");
+    assert.equal(entry?.status(), 200);
+    assert.equal(entry.request().redirectedFrom(), null);
     await button("この端末で有効化").click();
     await text("オフライン閲覧 オン");
     await page.getByRole("link", { name: "貯金表" }).click();
@@ -66,6 +68,18 @@ export async function checkSavings(browser, origin, readState) {
     await field("内訳額（円）").last().fill("10");
     await text("内訳合計 30円");
     await fits();
+    const beforeParts = readState().revision;
+    await dismissConfirmation("支払 支出 30円");
+    await button("内訳を削除").last().click();
+    await text("内訳合計 20円");
+    assert.equal(await page.getByText("支払 支出 30円").count(), 0);
+    await dismissConfirmation("支払 支出 20円");
+    await button("内訳を追加").click();
+    assert.equal(await page.getByText("支払 支出 20円").count(), 0);
+    assert.equal(readState().revision, beforeParts);
+    await field("内訳名").last().fill("乙");
+    await field("内訳額（円）").last().fill("10");
+    await text("内訳合計 30円");
     await submit("2023-12 から");
     await button("繰り返しを追加").click();
     await field("費目").fill("給与");
