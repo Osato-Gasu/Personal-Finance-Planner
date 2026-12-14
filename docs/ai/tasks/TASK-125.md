@@ -9,10 +9,10 @@ risk: high
 owner:
 branch: work/TASK-125
 touches_paths: ["src/app/web/savings-view.ts","tools/test-savings-web.mjs","docs/ai/tasks/TASK-125.md"]
-verification: NOT_RUN
+verification: PASS
 runtime: PENDING_USER_TRIAL_LATER
-ci: NOT_REQUESTED
-next_action: "候補をVMで検証し、独立レビューへ渡す"
+ci: PENDING_REMOTE_CI
+next_action: "記録更新後のCI確認と統合後再試験"
 shared:
 ---
 
@@ -23,3 +23,4 @@ shared:
 - 実装前のWindows VM再現。基準に試験だけを足したツリー 80310eb7b153ff5af21d6bd496bc01f420d4d921 で、直接入力に小数の円を入力し確認すると整数エラーが出る。内訳に切り替えて直接入力欄が隠れても旧エラーが1件残った（期待0、test:web 終了1）。
 - 金額入力方式の切替で、切替前の入力エラーを消す。直接入力と内訳の両方向で値を維持し、無効な値へ戻して再確認すると検証エラーを再表示する。切替・確定見送り時は版が変わらず、有効額を保存・再読込すると従来どおり収支に反映されることを確認する。
 - 専用チェックアウトと証拠領域、Windows VMで合成データのみを使う。ループバックのWebスモークでHTTP 200と認証済み貯金表を確認する。対象・全体試験、merge_check、単一HTMLと合成Web、独立レビュー必須0、統合後再試験を行う。通常のバッジと本人試用は後確認。統合後の証拠保全を確認して専用一時物を撤収する。
+
