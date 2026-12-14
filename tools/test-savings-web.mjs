@@ -114,6 +114,20 @@ export async function checkSavings(browser, origin, readState) {
     await field("内訳額（円）").fill("20");
     await button("内訳を追加").click();
     await field("内訳名").last().fill("乙");
+    await field("内訳額（円）").last().fill("2.5");
+    await button("保存内容を確認").click();
+    await text(integerError);
+    await button("内訳を削除").last().click();
+    await text("内訳合計 20円");
+    assert.equal(
+      await page.getByText(integerError, { exact: true }).count(),
+      0,
+      "TASK-127: removing the invalid breakdown row clears its error",
+    );
+    await dismissConfirmation("支払 支出 20円");
+    assert.equal(readState().revision, beforeMode);
+    await button("内訳を追加").click();
+    await field("内訳名").last().fill("乙");
     await field("内訳額（円）").last().fill("10");
     await text("内訳合計 30円");
     await fits();
