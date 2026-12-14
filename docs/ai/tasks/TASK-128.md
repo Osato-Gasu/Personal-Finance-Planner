@@ -9,10 +9,10 @@ risk: high
 owner:
 branch: work/TASK-128
 touches_paths: ["src/app/web/savings-view.ts","tools/test-savings-web.mjs","docs/ai/tasks/TASK-128.md"]
-verification: NOT_RUN
+verification: PASS
 runtime: PENDING_USER_TRIAL_LATER
-ci: NOT_REQUESTED
-next_action: "実装担当が候補をVMで検証し、進行役が独立レビューを手配する"
+ci: PENDING_REMOTE_CI
+next_action: "記録更新後のCI確認と統合後再試験"
 shared:
 ---
 
@@ -24,3 +24,6 @@ shared:
 - 登録ノートPCの専用checkout・evidenceと共用Windows VMの専用領域で合成データのみ使用。ループバックWebのHTTP 200と試験認証後の貯金表、対象・全体・個別、merge_check、ビルド、Edge単一HTML、統合後再試験を確認する。通常バッジ同期・本人試用は後確認。統合後確認と証拠保全後に専用一時物を撤収する。
 - 基準に回帰検査だけを加えたツリー 9b09b4c84c90cfb72719ada5aab324944ae0c6b9 のVMで、適用月を2023年11月から2024年1月に訂正しても基準月エラーが1件残った（期待0、test:web 終了1）。
 - 初回候補は本票と同じコミット。実装担当が適用月・計上日の入力時に前回の確認文とエラーを消し、保存確認で再検証する。VM試験後に進行役が独立レビューへ渡す。残り6枠。
+
+- 候補 8800517c24a0f403377d463d9c9d740d64d43ff2（1件、残6）。Windows VMでWeb 3形態、対象63件、全体1042件、制度77件・NISA68件・iDeCo86件・総合28件、型・lint・整形・launcher・ビルド・Edge単一HTML 6経路、差分検査が終了0。SSH復旧後に原票とアーカイブ16点を照合。
+- 正式DEV-04は本人指定の codex exec -m gpt-6.3-astra、Medium、read-only、--ephemeral で終了0。必須0件・任意0件。レビュー時の共通版は適用版と同じ。
