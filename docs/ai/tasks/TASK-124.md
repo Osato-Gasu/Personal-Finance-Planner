@@ -3,7 +3,7 @@ schema: 1
 id: TASK-124
 title: "繰り返し収支を停止に切り替えたら対象外の入力エラーを消す"
 kind: fix
-status: ACTIVE
+status: DONE
 mode: strict
 risk: high
 owner:
@@ -11,8 +11,8 @@ branch: work/TASK-124
 touches_paths: ["src/app/web/savings-view.ts","tools/test-savings-web.mjs","docs/ai/tasks/TASK-124.md"]
 verification: PASS
 runtime: PENDING_USER_TRIAL_LATER
-ci: PENDING_REMOTE_CI
-next_action: "記録更新後のCI確認と統合後再試験"
+ci: PASS
+next_action: "user_trial：通常バッジ・実機・本人試用を後確認"
 shared:
 ---
 
@@ -32,3 +32,10 @@ shared:
 
 - 判定候補 36bc85299ef4a0af7b464e7dd09e11c0178a3c65（直系後継、総2・残5）。Windows VMのWeb、貯金表63件、全体1042件、個別77／68／86／28件、型・lint・整形・単一HTML照合・ビルド・Edge単一HTML、git diff --check は終了0。正式独立DEV-04は指定の codex exec で終了0、必須0件・任意0件。初回候補の recovery.log 冒頭の 3965B805 は単一HTMLのSHA-256と照合済み。
 - [PR #197](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/197) の[初回CI](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/49253775489) はTASK記録の verification と ci に許容値外の PENDING を記載したため終了1。両欄を候補の判定結果と再実行待ちの状態に更新。製品・試験・固定条件は不変。記録コミットは候補と区別し、候補の証拠を付け替えない。
+
+## 完了記録（2026-12-14）
+
+- [PR #197](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/197) の統合対象 d1058360d36a7fa7f50341932a241fb9d4de1e16 と判定候補 36bc85299ef4a0af7b464e7dd09e11c0178a3c65 の差は本票の検証・CI記録のみ。候補履歴は2件、残5。記録更新後に[Governance CI](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/49254102111) 成功29、スキップ1、失敗0。実際の枝先でVM試験を再実行し、別担当が読み取り専用の GPT-6.3 Astra／Medium で再照合。終了0、必須0件、任意0件。
+- Main a5585795ac64a8db45d3e60d038f0de622a4746e に統合。枝先と統合後のツリー ff37004756b1b0aa45de0a880404e703eefe04ca が一致。統合後も同じWindows VMでWeb・対象63件・全体1042件・個別77／68／86／28件・型・lint・整形・単一HTML照合・ビルド・Edge単一HTML・git diff --check が終了0。停止時は旧エラー0件、確認を見送り設定へ戻すと入力を維持して再検証し、停止確定後の収支も確認。
+- 再開から記録統合まで共通最新読取は上記適用版と同じ。VM転送資材と試験ログ19点をハッシュ照合し、専用資材12点を復旧可能に退避、ログ53点を保持。本人試用は後確認。
+- 証跡SHA-256。approved.log 94D0C9625CC6C7B1D0AAD10D568531E9F41D18B0F2D6329E97AADF9EF570BF9A、approved-review.txt 02FA871AED2A558CE515519480660D423596447671A86659B6ED33171437E797、premerge.log 022C5CEFF514041F5523ED532BF2ADBCF50C7357EBC0BA10C83D2A58C89196A3、premerge-review.txt 30D50AFB162970C4781A2D57AD598D2AF2F63FC8DF1C24D0293FF30EFC47B527、post.log FDBF564184B5AF7747CBC5BA527AE4B0B02872E9F359C390DAC0806E64947B72。
