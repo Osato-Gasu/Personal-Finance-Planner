@@ -3,7 +3,7 @@ schema: 1
 id: TASK-134
 title: "貯金表の開始月の最低残高日を開始日以降にする"
 kind: fix
-status: READY
+status: IN_PROGRESS
 mode: strict
 risk: high
 owner: Codex

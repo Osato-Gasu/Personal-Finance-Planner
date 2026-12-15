@@ -19,3 +19,18 @@ export function syntheticHistory() {
   }
   return state;
 }
+
+export function savingsHistory() {
+  const state = syntheticHistory();
+  const memberId = "member-self";
+  const values = emptyMonthEnd();
+  values.cash = { yen: 100000, source: "合成", confirmed: true };
+  state.monthEnds = changeMonthEnd(state.monthEnds ?? [], memberId, {
+    memberId,
+    month: "2026-05",
+    expectedActiveId: null,
+    values,
+    finalization: { id: "may", reason: "合成", at: "2026-06-01T00:00:00.000Z" },
+  });
+  return state;
+}

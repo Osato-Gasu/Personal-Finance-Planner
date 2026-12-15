@@ -383,7 +383,7 @@ export function simulateSavings(
     );
     const initial = balance;
     let minimum = initial,
-      minimumDate = ym + "-01";
+      minimumDate = months.length === 0 ? start.date : ym + "-01";
     for (const row of rows) {
       balance += row.direction === "expense" ? -row.yen : row.yen;
       integer(balance);
