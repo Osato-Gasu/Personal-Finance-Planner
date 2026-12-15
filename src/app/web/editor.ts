@@ -18,6 +18,10 @@ export function editor(
   initialMonth?: string,
 ) {
   const now = () => new Date().toISOString();
+  const getReferenceDate = () =>
+    new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format(
+      new Date(),
+    );
   let staged: string | undefined;
   const pendingBody = () => staged;
   const store = new Store(
@@ -38,6 +42,7 @@ export function editor(
     },
     true,
     true,
+    getReferenceDate,
   );
   const host = document.createElement("div");
   host.className = "sync-editor";
@@ -51,10 +56,7 @@ export function editor(
     document,
     store,
     createId: () => crypto.randomUUID(),
-    getReferenceDate: () =>
-      new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format(
-        new Date(),
-      ),
+    getReferenceDate,
     requestRender,
   };
   const render =

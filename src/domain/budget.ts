@@ -340,13 +340,22 @@ export function tryCalculateBudgetSummary(
   }
 }
 
-export function assertBudgetCalculable(state: Readonly<AppState>): void {
-  calculateBudgetSummary({
-    ...state,
-    budget: { ...state.budget, mode: "detailed" },
-  });
-  calculateBudgetSummary({
-    ...state,
-    budget: { ...state.budget, mode: "simple" },
-  });
+export function assertBudgetCalculable(
+  state: Readonly<AppState>,
+  referenceDate: string | null = null,
+): void {
+  calculateBudgetSummary(
+    {
+      ...state,
+      budget: { ...state.budget, mode: "detailed" },
+    },
+    referenceDate,
+  );
+  calculateBudgetSummary(
+    {
+      ...state,
+      budget: { ...state.budget, mode: "simple" },
+    },
+    referenceDate,
+  );
 }

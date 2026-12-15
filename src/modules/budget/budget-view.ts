@@ -3,7 +3,7 @@ import {
   numericField,
   type NumericKey,
 } from "../../app/numeric-input";
-import type { Store } from "../../app/store";
+import { BudgetDateChanged, type Store } from "../../app/store";
 import {
   compareMonthlyExpense,
   formatFrequency,
@@ -270,20 +270,46 @@ export function createBudgetRenderer(options: {
     sort: "purpose",
   };
   const isLocked = () => options.store.isWritePending();
-  const perform = (action: AppAction): void => {
-    ui.error = null;
-    void options.store.dispatchFromUi(action).catch((error: unknown) => {
-      ui.error = error instanceof Error ? error.message : "操作に失敗しました";
-      options.requestRender();
-    });
-  };
-
   return (main: HTMLElement): void => {
     const state = options.store.getState();
-    const summaryResult = tryCalculateBudgetSummary(
-      state,
-      options.getReferenceDate(),
-    );
+    let referenceDate = options.getReferenceDate();
+    let retry: HTMLButtonElement | undefined;
+    const perform = (action: AppAction): void => {
+      ui.error = null;
+      retry?.remove();
+      retry = undefined;
+      void options.store
+        .dispatchFromUi(action, undefined, false, referenceDate)
+        .catch((error: unknown) => {
+          ui.error =
+            error instanceof Error ? error.message : "操作に失敗しました";
+          if (error instanceof BudgetDateChanged) {
+            if (!status.isConnected) return;
+            referenceDate = error.currentDate;
+            status.setAttribute("role", "alert");
+            status.textContent = ui.error;
+            refreshSummary();
+            refreshIncome(referenceDate);
+            if (
+              action.type === "set-budget-mode" ||
+              action.type === "set-budget-income-policy"
+            ) {
+              retry = node(
+                options.document,
+                "button",
+                "選択内容を再確認して保存",
+              );
+              retry.type = "button";
+              retry.addEventListener("click", () => perform(action), {
+                once: true,
+              });
+              status.append(retry);
+            }
+            return;
+          }
+          options.requestRender();
+        });
+    };
     main.classList.add("budget-page");
     const introduction = node(
       options.document,
@@ -299,10 +325,18 @@ export function createBudgetRenderer(options: {
       options.saveHint ??
       "入力はこの端末のlocalStorageへ自動保存されます。";
     main.append(status);
-    if (summaryResult.status === "calculated")
-      renderSummary(main, summaryResult.summary);
-    else renderOutOfRangeSummary(main, summaryResult.message);
-    renderHousehold(main, perform);
+    let summarySection: Element | null = null;
+    const refreshSummary = () => {
+      const summaryResult = tryCalculateBudgetSummary(state, referenceDate);
+      if (summaryResult.status === "calculated")
+        renderSummary(main, summaryResult.summary);
+      else renderOutOfRangeSummary(main, summaryResult.message);
+      const next = main.lastElementChild;
+      if (next) summarySection?.replaceWith(next);
+      summarySection = next;
+    };
+    refreshSummary();
+    const refreshIncome = renderHousehold(main, perform, referenceDate);
     renderMode(main, perform);
     renderCategories(main, perform);
     renderExpenses(main, perform);
@@ -441,7 +475,8 @@ export function createBudgetRenderer(options: {
   function renderHousehold(
     main: HTMLElement,
     performAction: (action: AppAction) => void,
-  ): void {
+    initialDate: string,
+  ): (day: string) => void {
     const state = options.store.getState();
     const self = required(
       state.members.find((member) => member.role === "self"),
@@ -459,15 +494,11 @@ export function createBudgetRenderer(options: {
       state.incomeTargets.find((target) => target.memberId === partner.id),
       "partner income target is missing",
     );
-    const selfResolved = resolveIncomeTarget(
-      state,
-      selfTarget.id,
-      options.getReferenceDate(),
-    );
+    const selfResolved = resolveIncomeTarget(state, selfTarget.id, initialDate);
     const partnerResolved = resolveIncomeTarget(
       state,
       partnerTarget.id,
-      options.getReferenceDate(),
+      initialDate,
     );
     const selfPolicy =
       state.budgetIncomePolicies.find(
@@ -598,60 +629,69 @@ export function createBudgetRenderer(options: {
       partnerIncome.wrapper,
       globalShare.wrapper,
     );
-    if (selfLinked)
-      form.append(
-        node(
+    const details = node(options.document, "div");
+    form.append(details);
+    const showLinks = (
+      day: string,
+      currentSelf: typeof selfResolved,
+      currentPartner: typeof partnerResolved,
+    ) => {
+      if (selfLinked)
+        details.append(
+          node(
+            options.document,
+            "p",
+            currentSelf.status === "selected"
+              ? "本人手取りは連携値のためread-onlyです。"
+              : "本人手取りの連携を解決できません。",
+          ),
+        );
+      if (currentSelf.status === "selected" && selfPolicy === "legacy") {
+        const unlinkSelf = node(
           options.document,
-          "p",
-          selfResolved.status === "selected"
-            ? "本人手取りは連携値のためread-onlyです。"
-            : "本人手取りの連携を解決できません。",
-        ),
-      );
-    if (selfResolved.status === "selected" && selfPolicy === "legacy") {
-      const unlinkSelf = node(
-        options.document,
-        "button",
-        "本人手取りの連携を解除",
-      );
-      unlinkSelf.type = "button";
-      unlinkSelf.addEventListener("click", () =>
-        performAction({
-          type: "unlink-income",
-          targetId: selfTarget.id,
-          manualYen: selfResolved.valueYen,
-          referenceDate: options.getReferenceDate(),
-        }),
-      );
-      form.append(unlinkSelf);
-    }
-    if (partnerLinked)
-      form.append(
-        node(
+          "button",
+          "本人手取りの連携を解除",
+        );
+        unlinkSelf.type = "button";
+        unlinkSelf.addEventListener("click", () =>
+          performAction({
+            type: "unlink-income",
+            targetId: selfTarget.id,
+            manualYen: currentSelf.valueYen,
+            referenceDate: day,
+          }),
+        );
+        details.append(unlinkSelf);
+      }
+      if (partnerLinked)
+        details.append(
+          node(
+            options.document,
+            "p",
+            currentPartner.status === "selected"
+              ? "相手手取りは連携値のためread-onlyです。"
+              : "相手手取りの連携を解決できません。",
+          ),
+        );
+      if (currentPartner.status === "selected" && partnerPolicy === "legacy") {
+        const unlinkPartner = node(
           options.document,
-          "p",
-          partnerResolved.status === "selected"
-            ? "相手手取りは連携値のためread-onlyです。"
-            : "相手手取りの連携を解決できません。",
-        ),
-      );
-    if (partnerResolved.status === "selected" && partnerPolicy === "legacy") {
-      const unlinkPartner = node(
-        options.document,
-        "button",
-        "相手手取りの連携を解除",
-      );
-      unlinkPartner.type = "button";
-      unlinkPartner.addEventListener("click", () =>
-        performAction({
-          type: "unlink-income",
-          targetId: partnerTarget.id,
-          manualYen: partnerResolved.valueYen,
-          referenceDate: options.getReferenceDate(),
-        }),
-      );
-      form.append(unlinkPartner);
-    }
+          "button",
+          "相手手取りの連携を解除",
+        );
+        unlinkPartner.type = "button";
+        unlinkPartner.addEventListener("click", () =>
+          performAction({
+            type: "unlink-income",
+            targetId: partnerTarget.id,
+            manualYen: currentPartner.valueYen,
+            referenceDate: day,
+          }),
+        );
+        details.append(unlinkPartner);
+      }
+    };
+    showLinks(initialDate, selfResolved, partnerResolved);
     const submit = node(options.document, "button", "世帯設定を保存");
     submit.type = "submit";
     form.append(submit);
@@ -691,6 +731,22 @@ export function createBudgetRenderer(options: {
     });
     section.append(form);
     main.append(section);
+    return (day) => {
+      const currentSelf = resolveIncomeTarget(state, selfTarget.id, day);
+      const currentPartner = resolveIncomeTarget(state, partnerTarget.id, day);
+      for (const [field, resolved] of [
+        [selfIncome.input, currentSelf],
+        [partnerIncome.input, currentPartner],
+      ] as const) {
+        if (resolved.status === "manual") continue;
+        field.value =
+          resolved.status === "selected" ? String(resolved.valueYen) : "";
+        field.placeholder = resolved.status === "broken-link" ? "未算出" : "";
+        field.required = resolved.status !== "broken-link";
+      }
+      details.replaceChildren();
+      showLinks(day, currentSelf, currentPartner);
+    };
   }
 
   function renderMode(
