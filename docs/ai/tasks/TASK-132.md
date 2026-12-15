@@ -3,7 +3,7 @@ schema: 1
 id: TASK-132
 title: "予算保存時の計算可否を表示と同じ基準日で確認する"
 kind: fix
-status: ACTIVE
+status: DONE
 mode: strict
 risk: high
 owner:
@@ -11,8 +11,8 @@ branch: work/TASK-132
 touches_paths: ["src/domain/budget.ts","src/app/store.ts","src/app/app.ts","src/app/web/editor.ts","src/modules/budget/budget-view.ts","src/modules/take-home/take-home-view.ts","tests/budget-store.test.ts","tests/budget-domain.test.ts","Personal-Finance-Planner.html","docs/ai/tasks/TASK-132.md"]
 verification: PASS
 runtime: PENDING_USER_TRIAL_LATER
-ci: PENDING_REMOTE_CI
-next_action: "CI・統合直前の再照合と統合後VM確認"
+ci: PASS
+next_action: "user_trial：通常バッジ・実機・本人試用を後確認"
 shared:
 ---
 
@@ -34,3 +34,5 @@ shared:
 - 初回 e1b8ea05c5d3d1dce9b2c2c54405dc31e56d251c はVM13工程終了0、独立DEV-04 Medium必須2件・任意0件。設計済みの再操作と旧表示額流用禁止を満たすため手取り画面の連携・解除にも表示日を渡し、Storeで書込時と照合。集計モード・連携方法の変更は日付変更時に選択を保持して明示的な再確認ボタンを表示。解除の回帰検査は修正前1件失敗、修正後31件合格。ホスト合成Edgeの再確定2経路、全体1047件合格。直系2件目、自力修正1件消化、支援未使用、残5件。既存試験と判定は不変。
 
 - 候補 34a9ddaaa004eb3759b50120c773063a4b59ea6b はWindows VMの対象92件・全体1047件、Web、型・lint・整形・launcher・制度別4組・ビルド・Edge単一HTMLの全13工程が終了0。原票13件と全498ファイルを照合。独立DEV-04再レビューは codex exec -m gpt-6.3-astra Medium read-only --ephemeral 終了0、必須0・任意0。手取り画面の年越し解除と同期版の日付境界はStore回帰とコード照合。共通読取版は開始時と同一。
+
+- 製品PR #216、統合直前Medium再照合は必須0・任意0、枝先 1cc10aaac712e735e41349abb25fba8193c38448 でGovernance CI 49600336777成功。統合Main 219394669cd290638da0c648dc994f6f1dea1d4a と同一ツリー。2026-12-16 統合後VMの対象92件・全体1047件・Web・Edge単一HTML6経路を含む全13工程終了0。原票13件とアーカイブSHA-256照合済み。共通最新読取版は開始時と同一。証拠はTASK-132/evidenceに保全。実起動・本人試用は後確認。
