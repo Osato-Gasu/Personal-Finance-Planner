@@ -391,9 +391,9 @@ it("開始日終了時の残高を初月の最初の最低候補にする", () =
   expect(may()).toMatchObject({ ...initial, rows: [] });
   function add(day: number, direction: "income" | "expense") {
     s.singles.push({
-      id: "item" + day,
+      id: "item" + String(day),
       label: "単発",
-      date: "2026-05-" + day,
+      date: "2026-05-" + String(day),
       direction,
       yen: 10000,
     });
@@ -401,7 +401,7 @@ it("開始日終了時の残高を初月の最初の最低候補にする", () =
   for (const day of [14, 15]) {
     add(day, "expense");
     s.rules.push({
-      id: "rule" + day,
+      id: "rule" + String(day),
       revisions: [
         {
           effectiveFrom: "2026-05",

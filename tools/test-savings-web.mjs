@@ -52,14 +52,12 @@ export async function checkSavings(browser, origin, readState) {
     await page.getByRole("link", { name: "貯金表" }).click();
     await text("最新の確定月末を自動参照：2026-05");
     for (const date of ["2026-05-31", "2026-06-01"]) {
-      const panel = page
-        .locator("article")
-        .filter({
-          has: page.getByRole("heading", {
-            name: date.slice(0, 7),
-            exact: true,
-          }),
-        });
+      const panel = page.locator("article").filter({
+        has: page.getByRole("heading", {
+          name: date.slice(0, 7),
+          exact: true,
+        }),
+      });
       assert.deepEqual(
         await panel
           .locator("p")

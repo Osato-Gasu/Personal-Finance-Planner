@@ -3,10 +3,10 @@ schema: 1
 id: TASK-134
 title: "貯金表の開始月の最低残高日を開始日以降にする"
 kind: fix
-status: IN_PROGRESS
+status: REVIEW
 mode: strict
 risk: high
-owner: Codex
+owner:
 branch: work/TASK-134
 touches_paths: ["tools/test-savings-web.mjs","tools/test-web.mjs","tests/fixtures/migration.ts","Personal-Finance-Planner.html","src/domain/savings.ts","tests/savings.test.ts","docs/ai/tasks/TASK-134.md"]
 verification: NOT_RUN
@@ -28,3 +28,4 @@ shared:
 ## 2026-12-15 設計固定
 - Main f43347504dc9e15f01997885c2703f7d3b5544ac、起票9646293e、共通直接適用・最新読取 bee4dff189a39e065ddb615f8a01bdd53e4e88b9 AGENTS.md / RULES.md。担当セッション方式、Windows、依頼により実装・試験・別担当起動・作業枝push・PR・Main統合・DONE記録まで一貫対応。Astra 6.3 Low（独立レビューも依頼指定で標準Mediumの例外）。初回・自力修正各1、総枠7。高リスク計算のため独立実装レビュー必須。
 - Gemini指摘とDots 12/15の補足を採用。開始日終了時の残高を当日の候補とする。当日を含む過去の単発・反復は計上しない。5/15に10万円、取引なし・増加のみ・元に戻る場合は最低10万円・5/15。5/20に9万円、後日同額でも5/20。自動は確定5/31の10万円を画面で参照し、最低日5/31、翌月6/1、月初末10万円を確認。金額・順序・警告は維持。対象は計算、単体・同期画面試験と合成入力、生成HTML。独立設計レビュー必須0、READY。
+- 修正前の合成単体・同期版Edge表示で5/1を再現。初回3fe07fb1e41af1a9449a0642848f4c37c35425ba は全1043件・型・launcher合格、試験コードのlint・整形不合格。2件目は文字列変換と整形、TASK状態の表記を修正。期待値・判定・製品は不変、残5。生成HTMLはビルド一致のため変更なし。
