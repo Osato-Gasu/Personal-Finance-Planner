@@ -27,3 +27,7 @@ shared:
 
 - 候補 32b0d2b5283f943dc22e470c32926dd7eceaf71c（2件目、残5）。Windows VMでWeb、対象63件、全体1042件、制度77件・NISA68件・iDeCo86件・総合28件、型・lint・整形・launcher・ビルド・Edge単一HTML、差分検査が終了0。原票とアーカイブ23点を照合。
 - 正式DEV-04は本人指定の codex exec -m gpt-6.3-astra、Low、read-only、--ephemeral で終了0。必須0件・任意0件。レビュー時の共通版は適用版と同じ。
+
+- 統合直前の枝先 2222fbd79b04cb67baff4eb9ab5c0dcd382f9439 は判定記録のみ追加。給与試験後のEdge残存7件で単一HTMLが初回終了1。解消・排他再確認後に同一アーカイブの全13工程が終了0。CI成功。独立再照合は同じ指定コマンドのMedium、読み取り専用・一時セッションで終了0、必須0件・任意0件。
+- 製品PR #211 をMain f43347504dc9e15f01997885c2703f7d3b5544ac に統合。枝先と同一ツリー。再開・統合後確認・記録統合前に共通最新版 bee4dff189a39e065ddb615f8a01bdd53e4e88b9 の AGENTS.md・RULES.md を照合。開始時の適用版と候補履歴を維持。
+- 2026-12-15 統合後のWindows VMで合成データによりWeb、対象63件、全体1042件、制度77件・NISA68件・iDeCo86件・総合28件、型・lint・整形・launcher・ビルド・Edge単一HTML6経路の全13工程が終了0。原票回収時のSSH切断（終了255）後に再接続し、統合前再試験と統合後のログ各13点・アーカイブ各1点のSHA-256がPCとVMで一致。VMの専用checkoutとtmp/post131撤収確認済み。証拠はDevelopment/work/Personal-Finance-Planner/TASK-131/evidenceに保全。通常バッジ・実機・本人試用は後確認。
