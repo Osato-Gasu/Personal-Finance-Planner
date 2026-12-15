@@ -253,6 +253,7 @@ function shareFields(
 }
 
 export function createBudgetRenderer(options: {
+  saveHint?: string;
   browserWindow: Window;
   document: Document;
   store: Store;
@@ -294,7 +295,9 @@ export function createBudgetRenderer(options: {
     status.className = "operation-status";
     status.setAttribute("role", ui.error ? "alert" : "status");
     status.textContent =
-      ui.error ?? "入力はこの端末のlocalStorageへ自動保存されます。";
+      ui.error ??
+      options.saveHint ??
+      "入力はこの端末のlocalStorageへ自動保存されます。";
     main.append(status);
     if (summaryResult.status === "calculated")
       renderSummary(main, summaryResult.summary);

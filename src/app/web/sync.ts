@@ -1,3 +1,4 @@
+import { pages, editor } from "./editor";
 import "./style.css";
 import "./savings.css";
 import { showSavings } from "./savings-view";
@@ -34,6 +35,12 @@ const savingsLink = document.createElement("a");
 savingsLink.href = "#/savings";
 savingsLink.textContent = "貯金表";
 element("nav").append(savingsLink);
+for (const [href, label] of pages) {
+  const a = document.createElement("a");
+  a.href = href;
+  a.textContent = label;
+  element("nav").append(a);
+}
 let epoch = 0;
 let viewingOffline = false;
 function clear(message: string) {
@@ -153,7 +160,7 @@ function choose() {
     }
   });
 }
-function display(copy: Copy, online: boolean) {
+function display(copy: Copy, online: boolean, initialMonth?: string) {
   const { current, syncedAt } = copy;
   const state = businessState(current.payload);
   add(
@@ -179,6 +186,39 @@ function display(copy: Copy, online: boolean) {
       const selected = localStorage.getItem(invalidation);
       button("この端末で有効化", () => load({ selected }));
     }
+    return;
+  }
+  if (pages.some(([route]) => route === location.hash)) {
+    if (!online) {
+      add("p", "編集にはオンラインでの再認証が必要です。");
+      return;
+    }
+    const id = epoch;
+    editor(
+      details,
+      state,
+      location.hash,
+      () => id === epoch,
+      async (body) => {
+        if (id !== epoch) throw Error("再読込してください。");
+        const selectedMonth = details.querySelector<HTMLInputElement>(
+          'input[type="month"]',
+        )?.value;
+        const ticket = clear("保存を確認しています。");
+        try {
+          await exchange(localStorage, {
+            action: "save",
+            revision: current.revision,
+            body,
+          });
+          if (ticket === epoch) await load(undefined, true, selectedMonth);
+        } catch (e) {
+          report(ticket, e);
+          throw e;
+        }
+      },
+      initialMonth,
+    );
     return;
   }
   if (location.hash === "#/savings") {
@@ -296,7 +336,11 @@ async function eraseAfterDenial() {
   await caches.delete(navigationDenial);
   throw new Revoked("認証を確認できないため副本を消去しました。");
 }
-async function load(optIn?: { selected: string | null }, reachable = false) {
+async function load(
+  optIn?: { selected: string | null },
+  reachable = false,
+  initialMonth?: string,
+) {
   window.clearTimeout(retry);
   const id = clear("接続を確認しています。");
   element("h1").textContent =
@@ -304,7 +348,7 @@ async function load(optIn?: { selected: string | null }, reachable = false) {
       ? "端末設定"
       : location.hash === "#/savings"
         ? "貯金シミュレーション"
-        : "ホーム";
+        : (pages.find(([route]) => route === location.hash)?.[1] ?? "ホーム");
   try {
     if ("serviceWorker" in navigator) {
       const refused =
@@ -366,7 +410,7 @@ async function load(optIn?: { selected: string | null }, reachable = false) {
     await remember(localStorage, copy, expected, !!optIn);
     if (id !== epoch) return;
     status.textContent = "確定済み";
-    display(copy, true);
+    display(copy, true, initialMonth);
   } catch (e) {
     report(id, e);
   }

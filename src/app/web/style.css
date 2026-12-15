@@ -70,3 +70,33 @@ select {
   font: inherit;
   padding: 0.5rem;
 }
+main:has(.sync-editor) {
+  max-width: 74rem;
+}
+.sync-editor {
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+.sync-editor section {
+  display: block;
+  padding: 1rem 0;
+}
+.sync-editor :is(input, select, textarea, fieldset) {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.sync-editor table {
+  display: block;
+  overflow-x: auto;
+}
+.sync-editor button {
+  margin: 0.3rem;
+}
+.sync-editor label {
+  display: block;
+  margin: 0.4rem 0;
+}
+.sync-editor [hidden] {
+  display: none;
+}

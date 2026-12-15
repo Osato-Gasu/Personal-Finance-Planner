@@ -18,6 +18,7 @@ interface Options {
   createId: () => string;
   now: () => string;
   writable: boolean;
+  initialMonth?: string | undefined;
 }
 
 export function createMonthEndRenderer({
@@ -26,8 +27,9 @@ export function createMonthEndRenderer({
   createId,
   now,
   writable,
+  initialMonth,
 }: Options) {
-  let month = jstDate(now()).slice(0, 7);
+  let month = initialMonth ?? jstDate(now()).slice(0, 7);
   let selectedRevision: string | null = null;
   const pendingFinalizations = new Set<string>();
   const make = <K extends keyof HTMLElementTagNameMap>(
