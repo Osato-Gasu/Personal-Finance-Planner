@@ -3,7 +3,7 @@ schema: 1
 id: TASK-133
 title: "バックアップ通知を基準日の暦日で判定する"
 kind: fix
-status: READY
+status: ACTIVE
 mode: standard
 risk: normal
 owner:
@@ -12,7 +12,7 @@ touches_paths: ["src/domain/backup.ts","tests/backup.test.ts","tests/settings-re
 verification: NOT_RUN
 runtime: NOT_RUN
 ci: NOT_REQUESTED
-next_action: "独立設計再照合 Astra Medium 必須0件。READY。実装・ホスト事前検証へ"
+next_action: "先行5件の後に正式VM試験。独立実装レビュー未実施。"
 shared:
 ---
 
@@ -30,3 +30,5 @@ shared:
 - 最終出力・抑制期限はそれぞれZ・正負オフセット・時差なし・日付のみで先頭の記載日を採る。UTC保存が日本時間の前日になる場合、例えば日本時間1月2日午前1時の出力は記載日1月1日となり、7日通知は1月8日。この扱いで確定。期限当日は通常判定、間隔未達なら非通知。未出力、月年境界、設定と総合の一致、復元拒否を維持。Gemini隔離試行との重複防止。
 - 基準Main 88da26595baecd5beb7af808542f886154a8e37c、共通直接適用 bee4dff189a39e065ddb615f8a01bdd53e4e88b9 の AGENTS.md・RULES.md。設計枝 9646293e276bc5e0a3931529e88f987aa077381c の本票だけを継承。旧記載は起票時の履歴。生成HTMLはビルド同期のみ。担当セッション方式、Astra Low、独立実装レビューは132がMedium、133も運航指示でLow、統合直前はMedium。候補上限7、初回1・自力修正1、以後DEV-03。隔離先 Development/work/Personal-Finance-Planner/TASK-133/checkout。合成データ、ホスト事前検証後に正式VM試験、必須0件で製品PR・Main統合・統合後確認・DONE記録統合・バッジ自動同期（起動なし）。
 - 暦日差が設定日数以上で通知。記載日の時差変換なし。期限前日まで抑制、当日は通常判定。未出力、月年境界、設定と総合、復元拒否を確認。今回の実装は本スレッドで一元管理。
+
+- 独立設計再照合 Astra Medium 必須0件でREADY化後に実装。設計78a638a、READY e9d1a84。修正前は記載日境界3件失敗。対象・関連68件、全体1049件成功。132統合後に最新Mainと生成HTMLを照合するため、これは実装途中の保全版。正式候補未固定。 ホスト事前検証のみ。初回npmのPATH解決失敗後、プロセス内のPathを明示し型・lint・整形・全体・ビルド・launcher照合・差分検査終了0。正式VM試験と独立実装レビューは未判定。原票は各TASKのevidenceに保全。
