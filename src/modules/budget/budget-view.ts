@@ -273,8 +273,11 @@ export function createBudgetRenderer(options: {
   return (main: HTMLElement): void => {
     const state = options.store.getState();
     let referenceDate = options.getReferenceDate();
+    let retry: HTMLButtonElement | undefined;
     const perform = (action: AppAction): void => {
       ui.error = null;
+      retry?.remove();
+      retry = undefined;
       void options.store
         .dispatchFromUi(action, undefined, false, referenceDate)
         .catch((error: unknown) => {
@@ -287,6 +290,21 @@ export function createBudgetRenderer(options: {
             status.textContent = ui.error;
             refreshSummary();
             refreshIncome(referenceDate);
+            if (
+              action.type === "set-budget-mode" ||
+              action.type === "set-budget-income-policy"
+            ) {
+              retry = node(
+                options.document,
+                "button",
+                "選択内容を再確認して保存",
+              );
+              retry.type = "button";
+              retry.addEventListener("click", () => perform(action), {
+                once: true,
+              });
+              status.append(retry);
+            }
             return;
           }
           options.requestRender();

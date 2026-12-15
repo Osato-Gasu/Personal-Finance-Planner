@@ -718,3 +718,40 @@ describe("保存日の給与連携", () => {
     expect(commit).toHaveBeenCalledOnce();
   });
 });
+it("手取り画面の表示日とゲート通過日が異なる解除は保存しない", async () => {
+  const save = vi.fn(),
+    commit = vi.fn(),
+    notify = vi.fn();
+  let day = "2026-12-31";
+  const store = new Store(
+    createFixtureState(),
+    { save },
+    undefined,
+    async (write) => {
+      await Promise.resolve();
+      day = "2027-01-01";
+      const result = write();
+      commit();
+      return result;
+    },
+    true,
+    false,
+    () => day,
+  );
+  store.subscribe(notify);
+  const before = store.getState();
+  const unlink = {
+    type: "unlink-income",
+    targetId: "budget-income-self",
+    manualYen: 300000,
+    referenceDate: day,
+  } as const;
+  await expect(store.dispatchFromUi(unlink)).rejects.toThrow("基準日");
+  expect(store.getState()).toBe(before);
+  expect(store.getSaveGeneration()).toBe(0);
+  expect(save).not.toHaveBeenCalled();
+  expect(commit).not.toHaveBeenCalled();
+  expect(notify).not.toHaveBeenCalled();
+  await store.dispatchFromUi({ ...unlink, referenceDate: day });
+  expect(commit).toHaveBeenCalledOnce();
+});

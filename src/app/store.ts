@@ -119,7 +119,16 @@ export class Store {
     const date = checkBudget
       ? (this.getReferenceDate?.() ?? displayDate ?? null)
       : null;
-    if (date !== null && displayDate !== undefined && displayDate !== date)
+    const linkDate =
+      action.type === "unlink-income" ||
+      action.type === "link-budget-income-to-take-home-plan"
+        ? action.referenceDate
+        : undefined;
+    if (
+      date !== null &&
+      ((displayDate !== undefined && displayDate !== date) ||
+        (linkDate !== undefined && linkDate !== date))
+    )
       throw new BudgetDateChanged(date);
     const next = reduceState(cloneState(this.getState()), action);
     if (
