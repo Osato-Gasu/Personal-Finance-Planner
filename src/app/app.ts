@@ -324,6 +324,7 @@ function mountApplication(
   monthEndWritable: boolean,
 ): () => void {
   const getNow = options.getNow ?? (() => new Date().toISOString());
+  const getReferenceDate = options.getReferenceDate ?? localIsoDate;
   const store = new Store(
     initialState,
     repository,
@@ -331,6 +332,7 @@ function mountApplication(
     persistence.write,
     persistence instanceof PortablePersistence,
     true,
+    getReferenceDate,
   );
   const download =
     options.downloadBackup ?? browserDownload(browserWindow, document);
@@ -455,7 +457,6 @@ function mountApplication(
     writable: monthEndWritable,
   });
   const router = new HashRouter(createBrowserHashEnvironment(browserWindow));
-  const getReferenceDate = options.getReferenceDate ?? localIsoDate;
   const wideLayout = browserWindow.matchMedia("screen and (min-width: 74rem)");
   const syncPanelOrder = (): void => {
     for (const layout of root.querySelectorAll(

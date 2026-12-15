@@ -12,7 +12,7 @@ touches_paths: ["src/domain/backup.ts","tests/backup.test.ts","tests/settings-re
 verification: NOT_RUN
 runtime: NOT_RUN
 ci: NOT_REQUESTED
-next_action: "先行5件の後に正式VM試験。独立実装レビュー未実施。"
+next_action: "正式VM試験、独立実装レビューへ"
 shared:
 ---
 
@@ -32,3 +32,5 @@ shared:
 - 暦日差が設定日数以上で通知。記載日の時差変換なし。期限前日まで抑制、当日は通常判定。未出力、月年境界、設定と総合、復元拒否を確認。今回の実装は本スレッドで一元管理。
 
 - 独立設計再照合 Astra Medium 必須0件でREADY化後に実装。設計78a638a、READY e9d1a84。修正前は記載日境界3件失敗。対象・関連68件、全体1049件成功。132統合後に最新Mainと生成HTMLを照合するため、これは実装途中の保全版。正式候補未固定。 ホスト事前検証のみ。初回npmのPATH解決失敗後、プロセス内のPathを明示し型・lint・整形・全体・ビルド・launcher照合・差分検査終了0。正式VM試験と独立実装レビューは未判定。原票は各TASKのevidenceに保全。
+
+- 保全版 6360b1c1be231fd4ece86414919283ce3e2e6f5e を維持し、TASK-132完了後の基準Main 5b33ea30b7a1dc5c3a92dd796db1a12bdd007c7c を取り込み。競合は生成HTMLのみでビルド再生成。関連68件を再確認。初回候補1件・残6、自力修正と支援は未使用。共通読取版は開始時と同一。

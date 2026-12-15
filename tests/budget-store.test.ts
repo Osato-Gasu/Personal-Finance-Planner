@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
+import { createCalculatedTakeHomePlan } from "../src/domain/take-home-plan";
+import type { PayrollPlan } from "../src/domain/payroll";
 import { Store } from "../src/app/store";
-import { validateAppState, type AppAction } from "../src/domain/state";
+import {
+  createInitialState,
+  type AppState,
+  validateAppState,
+  type AppAction,
+} from "../src/domain/state";
 import { createFixtureState } from "./fixtures/state";
 
 function required<T>(value: T | undefined, message: string): T {
@@ -575,4 +582,176 @@ describe("budget Store actions", () => {
       "sortOrder must be continuous",
     );
   });
+});
+
+function payroll(overrides: Partial<PayrollPlan> = {}): PayrollPlan {
+  return {
+    id: "payroll-self-2026",
+    memberId: "member-self",
+    targetYear: 2026,
+    active: true,
+    baseMonthlyYen: 320_000,
+    taxableAllowanceMonthlyYen: 20_000,
+    averageMonthlyOvertimeMinutes: 600,
+    scheduledMonthlyMinutes: 9_600,
+    overtimeRateBasisPoints: 12_500,
+    monthlyNonTaxableCommutingYen: 10_000,
+    commutingFuelEstimate: {
+      averageWorkdaysPerMonthTenths: null,
+      roundTripDistanceKmTenths: null,
+      fuelEfficiencyKmPerLiterTenths: null,
+      gasolinePriceYenPerLiter: null,
+    },
+    commutingAllowanceMode: "legacy-monthly",
+    nonTaxableCommutingAllowanceYenPerWorkday: 800,
+    bonuses: [],
+    ...overrides,
+  };
+}
+
+function completeTakeHomePlan() {
+  const plan = createCalculatedTakeHomePlan({
+    id: "take-home-self-2026",
+    memberId: "member-self",
+    targetYear: 2026,
+  });
+  plan.inputMode = "monthly";
+  plan.compensation.monthlyTaxableSalaryYen = 1;
+  plan.compensation.annualTaxableSalaryYen = 1;
+  plan.socialInsurance.mode = "manual";
+  plan.socialInsurance.standardRemunerationMode = "manual-total";
+  plan.socialInsurance.manual = {
+    annualHealthInsuranceYen: 0,
+    annualCareInsuranceYen: 0,
+    annualAdditionalInsuranceYen: 0,
+    annualPensionYen: 0,
+    annualEmploymentInsuranceYen: 0,
+    annualOtherStatutoryDeductionYen: 0,
+  };
+  plan.residentTax.mode = "manual-annual";
+  plan.residentTax.annualResidentTaxYen = 0;
+  plan.residentTax.zeroYenConfirmed = true;
+  return plan;
+}
+
+function workflowState(): AppState {
+  const state = createInitialState();
+  state.payrollPlans = [payroll()];
+  state.takeHomePlans = [completeTakeHomePlan()];
+  state.takeHomeCompensationBindings = [
+    {
+      takeHomePlanId: "take-home-self-2026",
+      payrollPlanId: "payroll-self-2026",
+      active: true,
+    },
+  ];
+  return state;
+}
+
+describe("保存日の給与連携", () => {
+  it.each(["simple", "detailed"] as const)("表示年で検証する %s", (mode) => {
+    const s = workflowState();
+    required(s.members[1], "partner").active = true;
+    s.budget.mode = mode;
+    s.budgetIncomePolicies = [
+      { targetId: "budget-income-self", mode: "auto-take-home" },
+    ];
+    const writer = { save: vi.fn() },
+      listener = vi.fn();
+    let day = "2026-08-21";
+    const store = new Store(
+      s,
+      writer,
+      undefined,
+      undefined,
+      false,
+      false,
+      () => day,
+    );
+    store.subscribe(listener);
+    const action = {
+      type: "update-manual-income",
+      targetId: "budget-income-partner",
+      amountYen: Number.MAX_SAFE_INTEGER,
+    } as const;
+    const original = store.getState();
+    expect(() => store.dispatch(action)).toThrow("household income");
+    expect(store.getState()).toBe(original);
+    expect(store.getSaveGeneration()).toBe(0);
+    expect(writer.save).not.toHaveBeenCalled();
+    expect(listener).not.toHaveBeenCalled();
+    store.dispatch({ ...action, amountYen: 100 });
+    day = "2027-08-21";
+    store.dispatch(action);
+    expect(writer.save).toHaveBeenCalledTimes(2);
+  });
+  it("年越し待機は同期確定前に止める", async () => {
+    let day = "2026-12-31";
+    const commit = vi.fn(),
+      save = vi.fn(),
+      listener = vi.fn();
+    const store = new Store(
+      createInitialState(),
+      { save },
+      undefined,
+      async (write) => {
+        await Promise.resolve();
+        day = "2027-01-01";
+        const result = write();
+        commit();
+        return result;
+      },
+      true,
+      true,
+      () => day,
+    );
+    store.subscribe(listener);
+    const action = { type: "set-backup-reminder-interval", days: 7 } as const;
+    await expect(store.dispatchFromUi(action, 0, false, day)).rejects.toThrow(
+      "基準日",
+    );
+    expect(commit).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    expect(listener).not.toHaveBeenCalled();
+    expect(store.getSaveGeneration()).toBe(0);
+    await store.dispatchFromUi(action, 0, false, day);
+    expect(commit).toHaveBeenCalledOnce();
+  });
+});
+it("手取り画面の表示日とゲート通過日が異なる解除は保存しない", async () => {
+  const save = vi.fn(),
+    commit = vi.fn(),
+    notify = vi.fn();
+  let day = "2026-12-31";
+  const store = new Store(
+    createFixtureState(),
+    { save },
+    undefined,
+    async (write) => {
+      await Promise.resolve();
+      day = "2027-01-01";
+      const result = write();
+      commit();
+      return result;
+    },
+    true,
+    false,
+    () => day,
+  );
+  store.subscribe(notify);
+  const before = store.getState();
+  const unlink = {
+    type: "unlink-income",
+    targetId: "budget-income-self",
+    manualYen: 300000,
+    referenceDate: day,
+  } as const;
+  await expect(store.dispatchFromUi(unlink)).rejects.toThrow("基準日");
+  expect(store.getState()).toBe(before);
+  expect(store.getSaveGeneration()).toBe(0);
+  expect(save).not.toHaveBeenCalled();
+  expect(commit).not.toHaveBeenCalled();
+  expect(notify).not.toHaveBeenCalled();
+  await store.dispatchFromUi({ ...unlink, referenceDate: day });
+  expect(commit).toHaveBeenCalledOnce();
 });

@@ -1628,7 +1628,7 @@ export function createTakeHomeRenderer(
               field: "averageMonthlyTakeHomeYen",
               active: true,
             },
-            referenceDate: options.getReferenceDate(),
+            referenceDate,
           }),
         );
         advanced.append(link);
@@ -1644,7 +1644,7 @@ export function createTakeHomeRenderer(
             type: "unlink-income",
             targetId: target.id,
             manualYen: result.averageMonthlyTakeHomeYen ?? 0,
-            referenceDate: options.getReferenceDate(),
+            referenceDate,
           }),
         );
         advanced.append(unlink);
