@@ -17,6 +17,13 @@ export interface StateWriter {
   save(state: AppState, explicitTakeHomeRepair?: boolean): void;
 }
 
+export class BudgetDateChanged extends Error {
+  constructor(readonly currentDate: string) {
+    super(
+      "基準日が変わりました。入力は保存していません。金額を確認してもう一度操作してください。",
+    );
+  }
+}
 export class Store {
   readonly #writer: StateWriter | undefined;
   readonly #listeners = new Set<StoreListener>();
@@ -34,6 +41,7 @@ export class Store {
     private readonly writeGate?: WriteGate,
     private readonly deferPublish = false,
     private readonly trustedSavedState = false,
+    private readonly getReferenceDate?: () => string,
   ) {
     validateAppState(
       initialState,
@@ -93,16 +101,26 @@ export class Store {
     action: AppAction,
     editGeneration = this.#generation,
     immediate = false,
+    displayDate?: string,
   ): Promise<void> {
     return this.write(
-      () => this.dispatch(action),
+      () => this.dispatch(action, displayDate),
       false,
       editGeneration,
       immediate,
     );
   }
 
-  dispatch(action: AppAction): void {
+  dispatch(action: AppAction, displayDate?: string): void {
+    const checkBudget =
+      action.type !== "navigate" &&
+      action.type !== "rename-member" &&
+      action.type !== "move-category";
+    const date = checkBudget
+      ? (this.getReferenceDate?.() ?? displayDate ?? null)
+      : null;
+    if (date !== null && displayDate !== undefined && displayDate !== date)
+      throw new BudgetDateChanged(date);
     const next = reduceState(cloneState(this.getState()), action);
     if (
       action.type === "navigate" &&
@@ -116,13 +134,7 @@ export class Store {
       next,
       this.trustedSavedState ? "preserve-saved-pair" : "strict",
     );
-    if (
-      action.type !== "navigate" &&
-      action.type !== "rename-member" &&
-      action.type !== "move-category"
-    ) {
-      assertBudgetCalculable(next);
-    }
+    if (checkBudget) assertBudgetCalculable(next, date);
     if (action.type === "repair-take-home-social-insurance")
       this.#writer?.save(next, true);
     else this.#writer?.save(next);

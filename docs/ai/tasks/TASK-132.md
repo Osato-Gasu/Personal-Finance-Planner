@@ -3,7 +3,7 @@ schema: 1
 id: TASK-132
 title: "予算保存時の計算可否を表示と同じ基準日で確認する"
 kind: fix
-status: READY
+status: ACTIVE
 mode: strict
 risk: high
 owner:
@@ -12,7 +12,7 @@ touches_paths: ["src/domain/budget.ts","src/app/store.ts","src/app/app.ts","src/
 verification: NOT_RUN
 runtime: NOT_RUN
 ci: NOT_REQUESTED
-next_action: "独立設計再照合 Astra Medium 必須0件。READY。実装・ホスト事前検証へ"
+next_action: "先行5件の後に正式VM試験。独立実装レビュー未実施。"
 shared:
 ---
 
@@ -28,3 +28,5 @@ shared:
 
 - 通常版は端末暦日、同期版は東京暦日。app.ts・web/editor.tsから各表示とStoreへ同一の供給元を渡し、UTC保存時刻と分離。budget-view.tsの表示1回ごと、書込ゲート通過後の保存処理1回ごとに日付を一度取得。表示日と異なれば保存せず、入力を保持して再表示し再確認を求める。連携解除時も旧表示額を流用しない。両モードを同一日で検査し、超過時にwriter・同期commit・購読通知0、世代・保存版不変。年越し、正常、別年、未解決、非表示モード、除外3操作を検証。独立実装レビュー必須。
 - 基準Main 88da26595baecd5beb7af808542f886154a8e37c、共通直接適用 bee4dff189a39e065ddb615f8a01bdd53e4e88b9 の AGENTS.md・RULES.md。設計枝 9646293e276bc5e0a3931529e88f987aa077381c の本票だけを継承。旧記載は起票時の履歴。生成HTMLはビルド同期のみ。担当セッション方式、Astra Low、独立実装レビューは132がMedium、133も運航指示でLow、統合直前はMedium。候補上限7、初回1・自力修正1、以後DEV-03。隔離先 Development/work/Personal-Finance-Planner/TASK-132/checkout。合成データ、ホスト事前検証後に正式VM試験、必須0件で製品PR・Main統合・統合後確認・DONE記録統合・バッジ自動同期（起動なし）。
+
+- 独立設計再照合 Astra Medium 必須0件でREADY化後に実装。設計1ace59a、READY e41e25e。手取り範囲超過の両モードと年越しの3件が修正前に失敗。初期検査のlintと簡易DOM描画2件を候補固定前に修正。対象・関連91件、全体1046件成功。初回候補1、残6。 ホスト事前検証のみ。初回npmのPATH解決失敗後、プロセス内のPathを明示し型・lint・整形・全体・ビルド・launcher照合・差分検査終了0。正式VM試験と独立実装レビューは未判定。原票は各TASKのevidenceに保全。
