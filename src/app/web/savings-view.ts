@@ -414,7 +414,11 @@ export function showSavings(
         ],
         source?.direction ?? single?.direction ?? "expense",
       );
-      const { mode: amountMode, direct, read } = amountFields(
+      const {
+        mode: amountMode,
+        direct,
+        read,
+      } = amountFields(
         inputs,
         source?.amount ?? { mode: "direct", yen: single?.yen ?? 0 },
         !!date,
