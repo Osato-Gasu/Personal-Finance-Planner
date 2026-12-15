@@ -3,7 +3,7 @@ schema: 1
 id: TASK-132
 title: "予算保存時の計算可否を表示と同じ基準日で確認する"
 kind: fix
-status: DRAFT
+status: READY
 mode: strict
 risk: high
 owner:
@@ -12,7 +12,7 @@ touches_paths: ["src/domain/budget.ts","src/app/store.ts","src/app/app.ts","src/
 verification: NOT_RUN
 runtime: NOT_RUN
 ci: NOT_REQUESTED
-next_action: "設計確定済み。独立設計再照合待ち。実装着手不可"
+next_action: "独立設計再照合 Astra Medium 必須0件。READY。実装・ホスト事前検証へ"
 shared:
 ---
 
