@@ -513,6 +513,7 @@ export function showSavings(
         if (
           event.target === active ||
           event.target === remove ||
+          event.target === date ||
           event.target === day ||
           event.target === direct ||
           event.target === amountMode

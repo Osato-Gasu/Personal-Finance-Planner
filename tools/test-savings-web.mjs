@@ -278,7 +278,14 @@ export async function checkSavings(browser, origin, readState) {
     await submit("2024-02-28 の単発を削除");
     assert.equal(await row("2024-02", "削除対象").count(), 0);
     await button("単発を追加").click();
+    const beforeDate = readState().revision;
+    const dateError = "単発は基準日より後の日付を指定してください。";
+    await field("取引日").fill("2023-12-01");
+    await button("保存内容を確認").click();
+    await text(dateError);
     await field("取引日").fill("2024-02-29");
+    assert.equal(await page.getByText(dateError, { exact: true }).count(), 0);
+    assert.equal(readState().revision, beforeDate);
     await field("費目").fill('=合成,"引用"\n単発');
     await field("金額（円）").fill("60");
     await submit("2024-02-29");
