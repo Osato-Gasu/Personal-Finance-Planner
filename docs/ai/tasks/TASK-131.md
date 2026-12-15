@@ -9,10 +9,10 @@ risk: high
 owner:
 branch: work/TASK-131
 touches_paths: ["src/app/web/savings-view.ts","tools/test-savings-web.mjs","docs/ai/tasks/TASK-131.md"]
-verification: NOT_RUN
+verification: PASS
 runtime: PENDING_USER_TRIAL_LATER
-ci: NOT_REQUESTED
-next_action: "VM検証と独立レビュー"
+ci: PENDING_REMOTE_CI
+next_action: "記録更新後のCI確認と統合後再試験"
 shared:
 ---
 
@@ -24,3 +24,6 @@ shared:
 - 直接入力額の変更時に古いエラーを消す。小数の拒否、再確認、確定前の版維持、方式切替を維持する。合成データのみでWeb・対象・全体・merge_check・個別・単一HTMLと統合後再試験。原票保全後に専用資材を退避。通常バッジと本人試用は後確認。
 
 - 初回 74dc2d9ab33c6de3d9841e68dfac3e11031e0b7b はWeb・対象63件・全体1042件・型・lintが終了0。製品ソースの分割代入が必須の整形条件に不適合（format:check 終了1）。VMのPrettier出力に従い、製品側の改行と末尾カンマだけを自力修正。試験・判定条件は不変。直系2件目、残5、自力修正済み、支援未使用。
+
+- 候補 32b0d2b5283f943dc22e470c32926dd7eceaf71c（2件目、残5）。Windows VMでWeb、対象63件、全体1042件、制度77件・NISA68件・iDeCo86件・総合28件、型・lint・整形・launcher・ビルド・Edge単一HTML、差分検査が終了0。原票とアーカイブ23点を照合。
+- 正式DEV-04は本人指定の codex exec -m gpt-6.3-astra、Low、read-only、--ephemeral で終了0。必須0件・任意0件。レビュー時の共通版は適用版と同じ。
