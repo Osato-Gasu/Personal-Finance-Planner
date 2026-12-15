@@ -2,6 +2,11 @@ import type { BackupMetadata } from "./state";
 
 const DAY_MS = 86_400_000;
 
+// 保存済み文字列の暦日を使い、時差による日付の繰り上げ・繰り下げを避ける。
+function writtenDayMs(timestamp: string): number {
+  return Date.parse(timestamp.slice(0, 10) + "T00:00:00.000Z");
+}
+
 export interface BackupReminder {
   due: boolean;
   message: string;
@@ -21,7 +26,7 @@ export function selectBackupReminder(
   const dismissedMs =
     metadata.reminderDismissedUntil === null
       ? null
-      : Date.parse(metadata.reminderDismissedUntil);
+      : writtenDayMs(metadata.reminderDismissedUntil);
   if (dismissedMs !== null && dismissedMs > referenceMs)
     return { due: false, message: "" };
   if (metadata.lastExportedAt === null)
@@ -30,7 +35,7 @@ export function selectBackupReminder(
       message:
         "バックアップをまだ保存していません。設定画面からJSONを保存してください。",
     };
-  const exportedMs = Date.parse(metadata.lastExportedAt);
+  const exportedMs = writtenDayMs(metadata.lastExportedAt);
   const due =
     referenceMs - exportedMs >= metadata.reminderIntervalDays * DAY_MS;
   return {

@@ -256,3 +256,36 @@ describe("schema v6 backup metadata", () => {
     ).toThrow("reminderIntervalDays");
   });
 });
+
+describe("記載日を基準とする通知", () => {
+  it.each([
+    "",
+    "T00:00:00Z",
+    "T15:00:00Z",
+    "T23:30:00-08:00",
+    "T00:30:00+09:00",
+    "T12:00:00",
+  ])("時刻と時差に依存しない %s", (suffix) => {
+    const backup = {
+      ...createFixtureState().backup,
+      reminderIntervalDays: 7,
+      lastExportedAt: "2026-12-25" + suffix,
+      reminderDismissedUntil: null,
+    };
+    expect(selectBackupReminder(backup, "2026-12-31").due).toBe(false);
+    expect(selectBackupReminder(backup, "2027-01-01").due).toBe(true);
+    const held = {
+      ...backup,
+      lastExportedAt: null,
+      reminderDismissedUntil: "2027-01-01" + suffix,
+    };
+    expect(selectBackupReminder(held, "2026-12-31").due).toBe(false);
+    expect(selectBackupReminder(held, "2027-01-01").due).toBe(true);
+    expect(
+      selectBackupReminder(
+        { ...held, lastExportedAt: "2026-12-31" + suffix },
+        "2027-01-01",
+      ).due,
+    ).toBe(false);
+  });
+});
