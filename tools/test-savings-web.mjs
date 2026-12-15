@@ -122,6 +122,18 @@ export async function checkSavings(browser, origin, readState) {
       "TASK-131: correcting the direct amount clears the old error",
     );
     assert.equal(readState().revision, beforeMode);
+    const startMonth = field("開始月");
+    const originalMonth = await startMonth.inputValue();
+    const startMonthError = "開始月は基準月以降を指定してください。";
+    await startMonth.fill("2023-11");
+    await button("保存内容を確認").click();
+    await text(startMonthError);
+    await startMonth.fill(originalMonth);
+    assert.equal(
+      await page.getByText(startMonthError, { exact: true }).count(),
+      0,
+    );
+    assert.equal(readState().revision, beforeMode);
     await directAmount.fill("1.5");
     await button("保存内容を確認").click();
     await text(integerError);
