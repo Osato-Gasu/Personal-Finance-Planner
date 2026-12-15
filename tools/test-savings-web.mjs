@@ -96,6 +96,16 @@ export async function checkSavings(browser, origin, readState) {
     const amountMode = field("金額の入力方法");
     const directAmount = field("金額（円）");
     const beforeMode = readState().revision;
+    await directAmount.fill("3.5");
+    await button("保存内容を確認").click();
+    await text(integerError);
+    await directAmount.fill("20");
+    assert.equal(
+      await page.getByText(integerError, { exact: true }).count(),
+      0,
+      "TASK-131: correcting the direct amount clears the old error",
+    );
+    assert.equal(readState().revision, beforeMode);
     await directAmount.fill("1.5");
     await button("保存内容を確認").click();
     await text(integerError);

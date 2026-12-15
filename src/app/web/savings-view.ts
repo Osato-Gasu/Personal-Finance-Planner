@@ -168,6 +168,7 @@ function amountFields(
   toggle();
   return {
     mode,
+    direct,
     read: (): Schedule["amount"] =>
       mode?.value === "breakdown"
         ? { mode: "breakdown", items: read() }
@@ -413,7 +414,11 @@ export function showSavings(
         ],
         source?.direction ?? single?.direction ?? "expense",
       );
-      const { mode: amountMode, read } = amountFields(
+      const {
+        mode: amountMode,
+        direct,
+        read,
+      } = amountFields(
         inputs,
         source?.amount ?? { mode: "direct", yen: single?.yen ?? 0 },
         !!date,
@@ -509,6 +514,7 @@ export function showSavings(
           event.target === active ||
           event.target === remove ||
           event.target === day ||
+          event.target === direct ||
           event.target === amountMode
         )
           error.textContent = "";
