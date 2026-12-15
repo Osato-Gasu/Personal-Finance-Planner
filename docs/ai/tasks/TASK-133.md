@@ -3,7 +3,7 @@ schema: 1
 id: TASK-133
 title: "バックアップ通知を基準日の暦日で判定する"
 kind: fix
-status: ACTIVE
+status: DONE
 mode: standard
 risk: normal
 owner:
@@ -11,8 +11,8 @@ branch: work/TASK-133
 touches_paths: ["src/domain/backup.ts","tests/backup.test.ts","tests/settings-restore.test.ts","Personal-Finance-Planner.html","docs/ai/tasks/TASK-133.md"]
 verification: PASS
 runtime: PENDING_USER_TRIAL_LATER
-ci: PENDING_REMOTE_CI
-next_action: "CI・統合直前再照合と統合後VM確認"
+ci: PASS
+next_action: "user_trial：実機・本人試用を後確認"
 shared:
 ---
 
@@ -36,3 +36,5 @@ shared:
 - 保全版 6360b1c1be231fd4ece86414919283ce3e2e6f5e を維持し、TASK-132完了後の基準Main 5b33ea30b7a1dc5c3a92dd796db1a12bdd007c7c を取り込み。競合は生成HTMLのみでビルド再生成。関連68件を再確認。初回候補1件・残6、自力修正と支援は未使用。共通読取版は開始時と同一。
 
 - 初回候補 e381f6e8538eedc6e2f858157bc1293b2f992a55。Windows VMで対象68件・全体1053件、Web、型・lint・整形・launcher・制度別4組・ビルド・Edge単一HTML6経路の全13工程終了0。設定と総合の4条件各2画面で判定が一致。独立実装レビュー codex exec -m gpt-6.3-astra Low read-only --ephemeral 終了0、必須0・任意0。原票13件・全499ファイル一致。共通読取版は開始時と同一。
+
+- 2026-12-16 製品PR #218。統合直前Medium独立再照合は終了0、必須0・任意0。枝先 258b0fad8beded11ac33549df5a72379a8d2668e でGovernance CI 49618208153成功。統合Main ed360db09488f5917fc8258653f002b6d84f4c8c と同一ツリー。統合後Windows VMで対象68件・全体1053件・Web・Edge単一HTML6経路を含む全13工程終了0。原票13件とアーカイブのSHA-256照合済み。共通AGENTS.md・RULES.mdの最新読取版は開始時と同一。TASK-133/evidenceに証拠保全。本人試用は後確認。
