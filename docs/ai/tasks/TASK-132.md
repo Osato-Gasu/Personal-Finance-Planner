@@ -9,10 +9,10 @@ risk: high
 owner:
 branch: work/TASK-132
 touches_paths: ["src/domain/budget.ts","src/app/store.ts","src/app/app.ts","src/app/web/editor.ts","src/modules/budget/budget-view.ts","src/modules/take-home/take-home-view.ts","tests/budget-store.test.ts","tests/budget-domain.test.ts","Personal-Finance-Planner.html","docs/ai/tasks/TASK-132.md"]
-verification: NOT_RUN
-runtime: NOT_RUN
-ci: NOT_REQUESTED
-next_action: "先行5件の後に正式VM試験。独立実装レビュー未実施。"
+verification: PASS
+runtime: PENDING_USER_TRIAL_LATER
+ci: PENDING_REMOTE_CI
+next_action: "CI・統合直前の再照合と統合後VM確認"
 shared:
 ---
 
@@ -32,3 +32,5 @@ shared:
 - 独立設計再照合 Astra Medium 必須0件でREADY化後に実装。設計1ace59a、READY e41e25e。手取り範囲超過の両モードと年越しの3件が修正前に失敗。初期検査のlintと簡易DOM描画2件を候補固定前に修正。対象・関連91件、全体1046件成功。初回候補1、残6。 ホスト事前検証のみ。初回npmのPATH解決失敗後、プロセス内のPathを明示し型・lint・整形・全体・ビルド・launcher照合・差分検査終了0。正式VM試験と独立実装レビューは未判定。原票は各TASKのevidenceに保全。
 
 - 初回 e1b8ea05c5d3d1dce9b2c2c54405dc31e56d251c はVM13工程終了0、独立DEV-04 Medium必須2件・任意0件。設計済みの再操作と旧表示額流用禁止を満たすため手取り画面の連携・解除にも表示日を渡し、Storeで書込時と照合。集計モード・連携方法の変更は日付変更時に選択を保持して明示的な再確認ボタンを表示。解除の回帰検査は修正前1件失敗、修正後31件合格。ホスト合成Edgeの再確定2経路、全体1047件合格。直系2件目、自力修正1件消化、支援未使用、残5件。既存試験と判定は不変。
+
+- 候補 34a9ddaaa004eb3759b50120c773063a4b59ea6b はWindows VMの対象92件・全体1047件、Web、型・lint・整形・launcher・制度別4組・ビルド・Edge単一HTMLの全13工程が終了0。原票13件と全498ファイルを照合。独立DEV-04再レビューは codex exec -m gpt-6.3-astra Medium read-only --ephemeral 終了0、必須0・任意0。手取り画面の年越し解除と同期版の日付境界はStore回帰とコード照合。共通読取版は開始時と同一。
