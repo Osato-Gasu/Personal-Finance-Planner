@@ -1,0 +1,24 @@
+---
+schema: 1
+id: TASK-131
+title: "収支の直接入力額を訂正したら古い整数エラーを消す"
+kind: fix
+status: ACTIVE
+mode: strict
+risk: high
+owner:
+branch: work/TASK-131
+touches_paths: ["src/app/web/savings-view.ts","tools/test-savings-web.mjs","docs/ai/tasks/TASK-131.md"]
+verification: NOT_RUN
+runtime: PENDING_USER_TRIAL_LATER
+ci: NOT_REQUESTED
+next_action: "VM検証と独立レビュー"
+shared:
+---
+
+# TASK-131｜収支の直接入力額の訂正とエラー表示
+
+- 独立レビュー要。本人指定と回帰防止のため全差分・候補SHAとVM原票を別担当が照合、必須0件で合格。基準Main f6f5b662effddcfac98f39dbbe0ec92834c9ff29。入口・PROJECT・BACKLOG・TASK・枝・PR・稼働照合済み。READYなし。TASK-125は方式切替、129は計算条件、130は毎月の日。本件は入力方式を変えずに収支の直接入力額を訂正する操作。
+- 共通直接適用・開始と試験前の最新読取版 ab69cf3a010f2a056ea51a433b7cd4bd47618471 の AGENTS.md・RULES.md。2026-12-15 10:43:09 JST Orca週間残62%。本人指定によりDEV-03・04のMediumと異なるGPT-6.3 Astra／Lowで実装と通常の独立レビュー。表示のみで自動試験で検出可能。統合直前の再確認はMedium。担当セッション方式で実装・VM試験・レビュー手配・push・両PRとMain統合許可。初回1・自力修正1、総枠7、以後DEV-03。
+- 修正前は試験のみ追加したツリー 457fd0fc4a2f793973df5e1c5f78d3c600f2a834 で直接入力額を3.5から20に訂正しても旧整数エラーが1件残った（期待0、Windows VMのWeb試験終了1）。
+- 直接入力額の変更時に古いエラーを消す。小数の拒否、再確認、確定前の版維持、方式切替を維持する。合成データのみでWeb・対象・全体・merge_check・個別・単一HTMLと統合後再試験。原票保全後に専用資材を退避。通常バッジと本人試用は後確認。
