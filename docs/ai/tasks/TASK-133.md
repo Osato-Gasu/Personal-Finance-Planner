@@ -3,7 +3,7 @@ schema: 1
 id: TASK-133
 title: "バックアップ通知を基準日の暦日で判定する"
 kind: fix
-status: DRAFT
+status: READY
 mode: standard
 risk: normal
 owner:
@@ -12,7 +12,7 @@ touches_paths: ["src/domain/backup.ts","tests/backup.test.ts","tests/settings-re
 verification: NOT_RUN
 runtime: NOT_RUN
 ci: NOT_REQUESTED
-next_action: "設計確定済み。独立設計再照合待ち。実装着手不可"
+next_action: "独立設計再照合 Astra Medium 必須0件。READY。実装・ホスト事前検証へ"
 shared:
 ---
 
