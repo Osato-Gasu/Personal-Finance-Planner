@@ -241,6 +241,16 @@ async function check(kind) {
       await show("オフライン閲覧 オン");
       await click("ホーム");
       await show("確定版 1");
+      for (const label of ["家計簿", "給与計算", "月末確定"]) {
+        await page.getByRole("link", { name: label, exact: true }).click();
+        await page
+          .getByRole("heading", { level: 1, name: label, exact: true })
+          .waitFor();
+        await page.locator(".sync-editor input").first().waitFor();
+        assert.equal(await page.locator("h1").first().textContent(), label);
+      }
+      await click("ホーム");
+      await show("確定版 1");
       const other = await browser.newPage();
       try {
         await other.goto(origin + "/#/");
@@ -438,6 +448,61 @@ async function check(kind) {
       } finally {
         await peer.close();
       }
+      const monthInput = page.locator(".month-end-editor input[type=month]");
+      await page.getByRole("link", { name: "月末確定" }).click();
+      await monthInput.fill("2025-02");
+
+      const saved = async () =>
+        JSON.parse(JSON.parse(await savedCopy()).current.payload);
+      for (const [index, label] of [
+        "下書きを保存",
+        "初版を確定",
+        "訂正版を確定",
+      ].entries()) {
+        if (index === 2) await page.getByLabel("訂正理由").fill("合成訂正");
+        await page.getByRole("button", { name: label }).first().click();
+        await show("確定版 " + String(index + 5));
+        assert.equal(await monthInput.inputValue(), "2025-02");
+        const entry = (await saved()).monthEnds.find(
+          (e) => e.month === "2025-02",
+        );
+        assert.equal(entry.revisions.length, index);
+      }
+      await page.getByRole("link", { name: "家計簿" }).click();
+      const stale = await browser.newPage();
+      try {
+        await stale.goto(origin + "/#/budget");
+        await stale.getByLabel("本人の既定負担割合").first().fill("37");
+        await page.getByLabel("本人の既定負担割合").first().fill("43");
+        await page.getByRole("button", { name: "世帯設定を保存" }).click();
+        await show("確定版 8");
+        await stale.getByRole("button", { name: "世帯設定を保存" }).click();
+        await stale.getByText("別の端末で更新", { exact: false }).waitFor();
+        await stale.reload();
+        await stale.getByText("確定版 8", { exact: false }).waitFor();
+        assert.equal(
+          await stale.getByLabel("本人の既定負担割合").first().inputValue(),
+          "43",
+        );
+      } finally {
+        await stale.close();
+      }
+      assert.equal(
+        await page.getByLabel("本人の既定負担割合").first().inputValue(),
+        "43",
+      );
+      await page.getByRole("link", { name: "給与計算" }).click();
+      await page
+        .getByRole("spinbutton", { name: /基本給/ })
+        .first()
+        .fill("340000");
+      await page.locator(".payroll-submit").first().click();
+      await show("確定版 9");
+      assert.ok(
+        (await saved()).payrollPlans.some((p) => p.baseMonthlyYen === 340000),
+      );
+      await click("ホーム");
+      await show("確定版 9");
       // A denial answered after this tab switched to the read-only copy must
       // hide it although no storage event reaches the same tab.
       const held = Promise.withResolvers();
@@ -465,7 +530,7 @@ async function check(kind) {
       assert.equal(await savedCopy(), null);
       assert.equal(
         requests.filter(([method]) => method === "POST").length,
-        writes + 1,
+        writes + 7,
       );
       dropProbe = false;
       console.log("sync: two profiles, conflict, offline read-only, denial OK");
