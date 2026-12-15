@@ -50,6 +50,22 @@ export async function checkSavings(browser, origin, readState) {
     await button("この端末で有効化").click();
     await text("オフライン閲覧 オン");
     await page.getByRole("link", { name: "貯金表" }).click();
+    await text("最新の確定月末を自動参照：2026-05");
+    for (const date of ["2026-05-31", "2026-06-01"]) {
+      const panel = page.locator("article").filter({
+        has: page.getByRole("heading", {
+          name: date.slice(0, 7),
+          exact: true,
+        }),
+      });
+      assert.deepEqual(
+        await panel
+          .locator("p")
+          .allTextContents()
+          .then((lines) => lines.slice(0, 2)),
+        ["最低 100,000円（" + date + "）", "月初 100,000円 ／ 月末 100,000円"],
+      );
+    }
     await button("計算条件").click();
     await field("開始残高の参照").selectOption("manual");
     await field("基準日（当日終了時）").fill("2023-12-01");

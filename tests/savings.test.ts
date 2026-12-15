@@ -372,3 +372,60 @@ it("標準バックアップ・保存・取込でシナリオを保全し、自�
   );
   expect(other).toEqual(state);
 });
+
+it("開始日終了時の残高を初月の最初の最低候補にする", () => {
+  const s: SavingsScenario = {
+    memberId: "member-self",
+    opening: { mode: "manual", date: "2026-05-15", yen: 100000 },
+    warningYen: 95000,
+    singles: [],
+    rules: [],
+    overrides: [],
+  };
+  const may = () => simulateSavings(s, "2026-05").months[0];
+  const initial = {
+    minimum: 100000,
+    minimumDate: "2026-05-15",
+    warning: false,
+  };
+  expect(may()).toMatchObject({ ...initial, rows: [] });
+  function add(day: number, direction: "income" | "expense") {
+    s.singles.push({
+      id: "item" + String(day),
+      label: "単発",
+      date: "2026-05-" + String(day),
+      direction,
+      yen: 10000,
+    });
+  }
+  for (const day of [14, 15]) {
+    add(day, "expense");
+    s.rules.push({
+      id: "rule" + String(day),
+      revisions: [
+        {
+          effectiveFrom: "2026-05",
+          isActive: true,
+          schedule: { ...cost(10000), day },
+        },
+      ],
+    });
+  }
+  expect(may()).toMatchObject({ ...initial, rows: [] });
+  add(16, "income");
+  expect(may()).toMatchObject({ ...initial, closing: 110000 });
+  add(17, "expense");
+  expect(may()).toMatchObject({ ...initial, closing: 100000 });
+  add(20, "expense");
+  add(21, "income");
+  add(22, "expense");
+  expect(may()).toMatchObject({
+    minimum: 90000,
+    minimumDate: "2026-05-20",
+    closing: 90000,
+    warning: true,
+  });
+  expect(may()?.rows.map((r) => r.balance)).toEqual([
+    110000, 100000, 90000, 100000, 90000,
+  ]);
+});

@@ -145,6 +145,9 @@ async function check(kind) {
     const origin = "http://127.0.0.1:" + server.address().port;
     if (kind === "sync") {
       const initial = current;
+      const { savingsHistory } =
+        await import("../dist/test-only/migration.mjs");
+      current = { ...initial, payload: JSON.stringify(savingsHistory()) };
       await checkSavings(browser, origin, () => current);
       current = initial;
       requests.length = 0;
