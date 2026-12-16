@@ -297,6 +297,7 @@ export function showSavings(
     const clearError = () => {
       error.textContent = "";
     };
+    person.onchange = clearError;
     date.oninput = clearError;
     balance.oninput = clearError;
     warning.oninput = clearError;

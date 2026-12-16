@@ -435,6 +435,18 @@ export async function checkSavings(browser, origin, readState) {
       await submit("比較用に保存");
     }
     await compare(7);
+    const beforeMember = readState().revision;
+    await button("計算条件").click();
+    const member = field("対象メンバー");
+    const memberError = "取込済みデータの対象メンバーは変更できません。";
+    await member.selectOption("member-partner");
+    await button("保存内容を確認").click();
+    await text(memberError);
+    await member.selectOption("member-self");
+    assert.equal(await page.getByText(memberError, { exact: true }).count(), 0);
+    await dismissConfirmation("計算条件");
+    assert.equal(readState().revision, beforeMember);
+    await button("取消").click();
     await openImports();
     await page
       .getByRole("button", { name: /返済（月別支払）.*を反映/ })
