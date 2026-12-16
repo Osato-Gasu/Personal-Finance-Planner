@@ -133,7 +133,9 @@ function amountFields(
   function append(label = "", yen = "") {
     const line = el(lines, "div", "", "part");
     field(line, "内訳名", label);
-    field(line, "内訳額（円）", yen).inputMode = "numeric";
+    const price = field(line, "内訳額（円）", yen);
+    price.inputMode = "numeric";
+    price.oninput = onPartsChange;
     action(
       line,
       "内訳を削除",

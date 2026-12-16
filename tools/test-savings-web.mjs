@@ -164,7 +164,16 @@ export async function checkSavings(browser, origin, readState) {
     console.log(
       "TASK-125: amount mode clears obsolete errors and retains both inputs",
     );
+    await button("保存内容を確認").click();
+    await text(integerError);
     await field("内訳額（円）").fill("20");
+    await text("内訳合計 20円");
+    assert.equal(
+      await page.getByText(integerError, { exact: true }).count(),
+      0,
+      "TASK-138: correcting a breakdown amount clears the old error",
+    );
+    assert.equal(readState().revision, beforeMode);
     await button("内訳を追加").click();
     await field("内訳名").last().fill("乙");
     await field("内訳額（円）").last().fill("2.5");
