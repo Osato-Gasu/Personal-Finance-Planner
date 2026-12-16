@@ -297,6 +297,7 @@ export function showSavings(
     const clearError = () => {
       error.textContent = "";
     };
+    date.oninput = clearError;
     balance.oninput = clearError;
     warning.oninput = clearError;
     const toggle = () => {
