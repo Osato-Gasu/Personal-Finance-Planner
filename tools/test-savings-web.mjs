@@ -93,6 +93,18 @@ export async function checkSavings(browser, origin, readState) {
       0,
       "TASK-129: correcting the opening balance clears the old error",
     );
+    const openingDate = field("基準日（当日終了時）");
+    const openingError = "貯金シミュレーションの入力を確認してください。";
+    await openingDate.fill("");
+    await button("保存内容を確認").click();
+    await text(openingError);
+    await openingDate.fill("2023-12-01");
+    assert.equal(
+      await page.getByText(openingError, { exact: true }).count(),
+      0,
+      "TASK-139: correcting the manual opening date clears the old error",
+    );
+    assert.equal(readState().revision, beforeOpening);
     const warningLine = field("警告ライン（円）");
     await warningLine.fill("80.5");
     await button("保存内容を確認").click();
