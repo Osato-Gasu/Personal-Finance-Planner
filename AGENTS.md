@@ -6,3 +6,5 @@
 4. [Project固有の開発・確認条件](docs/ai/PROJECT.md#新規開発ai-dev-workflow) と共通規定を両方守る。実装・セッション起動・作業枝への push・Main 統合の許可は別々に確認し、方式の指定だけでは操作しない。
 
 現在状態の正本は TASK ファイル。生成物や古い表示から着手可否を決めない。Shared 2.x 時代の証跡・引継ぎ・TASK-020・状態文書は履歴として読む。
+
+設計の意図（なぜそうしたか・見直してよい条件）は [PLANNER_INTENT.md](docs/ai/PLANNER_INTENT.md) を道しるべとして読む。仕様・状態の正本はリンク先と TASK 記録。
