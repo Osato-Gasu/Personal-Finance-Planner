@@ -3,16 +3,16 @@ schema: 1
 id: TASK-154
 title: "収支表への借金カウントと返済シミュレーション連携"
 kind: feature
-status: ACTIVE
+status: DONE
 mode: strict
 risk: high
 owner:
 branch: work/TASK-154
 touches_paths: ["src/domain/**","src/data/**","src/sync/**","src/app/web/**","tests/**","tools/**","docs/product/**","docs/ai/tasks/TASK-154.md","docs/ai/tasks/evidence/TASK-154-*.md","Personal-Finance-Planner.html"]
-verification: NOT_RUN
-runtime: NOT_RUN
-ci: NOT_REQUESTED
-next_action: "担当セッションで初回実装、合成試験、独立実装レビュー"
+verification: PASS
+runtime: PENDING_USER_TRIAL_LATER
+ci: PASS
+next_action: "TASK-155統合後にMain版バッジの通常画面直接起動を確認"
 shared:
 ---
 
@@ -92,3 +92,10 @@ Sheetsを選ぶ場合は移行先だけに契約を実装し、現行を触ら�
 
 - 支援第2枠の候補 f970a46050b216a9b73c61eabd56aa37a579b6a7 はノートPCの test:web とVitest全1066件に合格したが、独立実装再レビューは必須1・任意1。旧操作Aの遅延409が、別画面を経て開始した操作Bの保留情報を消去する。合成環境で版3に確定したBが競合と誤表示されることを確認した。同候補のGovernance CI 50305859038 と指定VMの証拠は運航が保全する。
 - DEV-03の支援第3枠（Sol／xHigh）を取り込む。保存応答とGETの照合対象を開始時の操作に固定し、保留情報の変更は同じ操作に限る。Aの遅延409をBの送信後に処理し、Bの保存応答喪失後も操作IDとrevisionが一致すれば再読込で確定すること、画面が発行するPOSTが計2回であることを確認する。
+
+## DONE（2026-12-18 JST）
+
+- 検証対象 a3ec281da3c286ad77d6f2f5a12d97c30b91f6de。独立実装レビューは必須0・任意1。旧操作の遅延409と後続の版付き保存を交差させ、操作IDの照合と再読込による確定を合成データで確認した。
+- [Governance CI 50308581843](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/50308581843) のgovernanceジョブと同SHAを照合。単体ファイル試験、test:web、Vitest 1066件が合格。自宅PCのDebian VMで Chromium 156.0.8078.149 の test:web が終了コード0。VM結果はぴぴ経由。交差ケースを含む。
+- [製品PR #231](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/231) は Main 4141d8f478807f7e0e93bd0fc3a8a33c54539e67 に統合。統合ツリーは検証対象と一致。ノートPCで統合SHAの合成 test:web、単一HTMLビルド、ランチャー鮮度が合格。共通規定 AGENTS.md・RULES.md の読取版は b03d4088c86ee4d37663db0b56e1723fe204de07。
+- TASK-155はこの共通契約を基準に開始する。デスクトップのMain版バッジは両TASK統合後に通常画面の直接起動を確認する。
