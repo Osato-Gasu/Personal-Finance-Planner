@@ -1,3 +1,21 @@
+---
+schema: 1
+id: TASK-155
+title: "収支表とNISAシミュレーター連携と純資産推移"
+kind: feature
+status: READY
+mode: strict
+risk: high
+owner:
+branch: work/TASK-155
+touches_paths: ["src/domain/**","src/data/**","src/sync/**","src/app/web/**","tests/**","tools/**","docs/product/**","docs/ai/tasks/TASK-155.md","docs/ai/tasks/evidence/TASK-155-*.md","Personal-Finance-Planner.html"]
+verification: NOT_RUN
+runtime: NOT_RUN
+ci: NOT_REQUESTED
+next_action: "TASK-154 Main統合後に共通契約と統合SHAを照合して着手"
+shared:
+---
+
 # TASK-155｜収支表とNISAシミュレーターをつなぎ、純資産推移を表示する
 状態：DRAFT。委託 `asset-nisa-link-respec-20261218`（2026-12-18 20:14／20:15 JST）。参照：TASK-154の同日追補 C1〜C3（共通契約、下記の固定参照欄）、TASK-113、資産管理 Main `67e301a8baeedf11856a64b7c69a5c7670f98476`、共通規定読取 `b03d4088c86ee4d37663db0b56e1723fe204de07`。既存TASKの適用版は変更しない。TASK-153は中止済み、暦月を維持。
 
@@ -24,3 +42,9 @@
 
 ## 依存・許可
 固定参照：TASK-154追補 `0b3282d485d5e73f2d31277f62877741c40e885e`。154の契約と統合候補SHAを確認し、補正先の判断後に同じ一方で実装。Sheetsなら移行先のみ、現行なら資産管理アプリのみ。二重実装禁止。設計・試算は独立、実装順154→155。独立設計レビューを経るまでDRAFT。独立実装レビューは要（制度判定・元帳整合・試算隔離・資産額の誤表示防止）。実データなし、実装・READY・PR・Main変更なし。
+
+## READY 記録（2026-12-18）
+
+- 固定設計 `3a79df024d84adfd8ae61312028432486ed8698b` を維持する。上記DRAFT表記と当初の未許可は設計時点の履歴。2026-12-18のぴぴ判断で本人専用Webの同一保存先を採用。[155固有の補正](evidence/TASK-155-design-supplement.md) と154側の共通保存契約を適用。
+- 共通の適用・最新読取版 `b03d4088c86ee4d37663db0b56e1723fe204de07` の `AGENTS.md` と `RULES.md`、Project Main `67e301a8baeedf11856a64b7c69a5c7670f98476` を照合。Astra／Medium の独立設計再レビューは必須0・任意1。
+- 担当セッション方式の実装は154のMain統合後に開始する。統合SHAと共通イベント契約を記録するまで製品変更は保留。現在の候補0件、初回1・自力修正1・支援5。試験・実装レビュー必須。NISA同一イベントの両脚、制度枠・売却・名目純資産、保存・競合・復元、154回帰を合成のみで確認する。
