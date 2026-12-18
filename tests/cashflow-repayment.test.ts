@@ -399,12 +399,14 @@ it("does not copy a gross salary or a budget total alongside the confirmed upstr
       ?.stops,
   ).toEqual(active.link?.stops);
   const released = confirmRepaymentLink(active, both, opening, plan, replaced);
-  const after = calculateLinkedSavings(both, "2027-01", opening, released)
-    .cash.months[1];
+  const after = calculateLinkedSavings(both, "2027-01", opening, released).cash
+    .months[1];
   expect(
-    repaymentComparisonRows(after, active.link?.stops, released.link?.stops).map(
-      ({ date, label, yen }) => [date, label, yen],
-    ),
+    repaymentComparisonRows(
+      after,
+      active.link?.stops,
+      released.link?.stops,
+    ).map(({ date, label, yen }) => [date, label, yen]),
   ).toEqual([
     ["2027-01-01", "予算（月額支出）", 100],
     ["2027-01-01", "給与（月額総支給）", 300],
