@@ -13,6 +13,7 @@ import {
   invalidation,
 } from "../src/sync/client";
 import { syntheticHistory } from "./fixtures/migration";
+import { deriveScheduledBudget } from "../src/domain/cashflow-sources";
 import {
   previewMigration,
   migrationInventory,
@@ -318,4 +319,66 @@ it("rejects an older Web writer and confirms a captured operation without replay
     revision: observed.revision + 1,
     payload: base.payload,
   });
+});
+
+it("rejects mutation of an upstream version and a new schedule that disagrees with its budget", async () => {
+  const base = await current();
+  const member = history.members.find(({ role }) => role === "self");
+  if (!member) throw Error("合成対象者がありません。");
+  const app = {
+    ...history,
+    budget: {
+      ...history.budget,
+      mode: "simple" as const,
+      simpleMonthlyExpenseYen: 1500,
+    },
+  };
+  const schedule = deriveScheduledBudget(
+    app,
+    member.id,
+    "2027-01",
+    new Map([["simple", "2027-01-08"]]),
+    "budget",
+    "v1",
+  );
+  const cashflow = {
+    contractVersion: 1,
+    repaymentPlans: [],
+    schedules: [schedule],
+  };
+  const saveWith = (revision: number, data: typeof cashflow) =>
+    call(
+      "save",
+      revision,
+      JSON.stringify({
+        ...app,
+        cashflow: {
+          ...data,
+          operation: { id: "schedule-save", revision: revision + 1 },
+        },
+      }),
+    );
+  expect((await saveWith(base.revision, cashflow)).status).toBe(200);
+  const before = await current();
+  const changed = {
+    ...schedule,
+    entries: schedule.entries.map((entry) => ({
+      ...entry,
+      date: "2027-01-09",
+      yen: entry.yen + 1,
+    })),
+  };
+  expect(
+    (await saveWith(before.revision, { ...cashflow, schedules: [changed] }))
+      .status,
+  ).toBe(400);
+  expect(
+    (
+      await saveWith(before.revision, {
+        ...cashflow,
+        schedules: [{ ...changed, version: "v2" }],
+      })
+    ).status,
+  ).toBe(400);
+  expect(await current()).toEqual(before);
 });

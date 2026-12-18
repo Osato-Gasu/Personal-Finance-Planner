@@ -59,6 +59,13 @@ export interface PaymentInclusion {
   repaymentId: string;
 }
 
+export interface LegacyRepaymentMatch {
+  month: string;
+  ruleId: string;
+  planId: string;
+  version: string;
+}
+
 export interface ProjectionLink {
   memberId: string;
   planId: string;
@@ -66,6 +73,8 @@ export interface ProjectionLink {
   opening: { date: string; yen: number };
   sources?: readonly { id: string; version: string }[];
   includedPayments?: readonly PaymentInclusion[];
+  legacyRepayments?: readonly LegacyRepaymentMatch[];
+  manualRepayments?: { rules: readonly string[]; singles: readonly string[] };
   stops: readonly {
     month: string;
     ruleIds: readonly string[];
@@ -174,11 +183,19 @@ export function storeRepaymentPlan(
   ) {
     throw Error("同じ版の返済計画が既にあります。");
   }
+  const mostRecent = latestRepaymentPlans(data, plan.memberId).find(
+    ({ id }) => id === plan.id,
+  );
   return {
     ...data,
     repaymentPlans: [
       ...data.repaymentPlans.filter(
         (old) =>
+          old === mostRecent ||
+          data.link?.legacyRepayments?.some(
+            ({ planId, version }) =>
+              planId === old.id && version === old.version,
+          ) ||
           old.id !== plan.id ||
           (old.id === data.link?.planId && old.version === data.link.version),
       ),
@@ -385,6 +402,36 @@ export function validateCashflow(
         repayments.push(entry.repaymentId);
       }
       unique(repayments);
+    }
+    if (link.legacyRepayments !== undefined) {
+      const slots: string[] = [];
+      for (const legacy of rows(link.legacyRepayments)) {
+        object(legacy);
+        ensure(isMonth(legacy.month) && legacy.month > plan.cutoff.slice(0, 7));
+        text(legacy.ruleId);
+        text(legacy.planId);
+        text(legacy.version);
+        const proof = plans.get(
+          JSON.stringify([legacy.planId, legacy.version]),
+        );
+        ensure(proof?.memberId === link.memberId && proof !== plan);
+        slots.push(JSON.stringify([legacy.month, legacy.ruleId]));
+      }
+      unique(slots);
+    }
+    if (link.manualRepayments !== undefined) {
+      object(link.manualRepayments);
+      for (const list of [
+        link.manualRepayments.rules,
+        link.manualRepayments.singles,
+      ]) {
+        unique(
+          rows(list).map((id) => {
+            text(id);
+            return id;
+          }),
+        );
+      }
     }
     const months: string[] = [];
     for (const stop of rows(link.stops)) {

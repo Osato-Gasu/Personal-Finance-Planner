@@ -1,7 +1,13 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { businessState, limit } from "./state";
-import { projectRepayment } from "../domain/cashflow";
-import { validateSavingsLinkChange } from "../domain/cashflow-projection";
+import { latestRepaymentPlans, projectRepayment } from "../domain/cashflow";
+import {
+  assertRepaymentBridge,
+  linkedPlan,
+  validateCurrentSchedules,
+  validateSavingsLinkChange,
+} from "../domain/cashflow-projection";
+import { verifySourceBasis } from "../domain/cashflow-sources";
 import { resolveStart } from "../domain/savings-import";
 
 interface Statement {
@@ -135,6 +141,15 @@ async function api(request: Request, env: Env, path: string) {
             else if (JSON.stringify(original) !== JSON.stringify(plan))
               return reply(400);
           }
+          for (const schedule of incoming.cashflow.schedules ?? []) {
+            const original = previous.cashflow?.schedules?.find(
+              ({ id, version }) =>
+                id === schedule.id && version === schedule.version,
+            );
+            if (!original) verifySourceBasis(incoming, schedule);
+            else if (JSON.stringify(original) !== JSON.stringify(schedule))
+              return reply(400);
+          }
           const scenario = incoming.savingsScenarios?.[0];
           const link = incoming.cashflow.link;
           if (scenario && link) {
@@ -143,7 +158,23 @@ async function api(request: Request, env: Env, path: string) {
             const sameLink =
               JSON.stringify(previous.cashflow?.link) === JSON.stringify(link);
             if (!sameLink) {
-              if (opening.mode !== "manual") return reply(400);
+              const next = linkedPlan(incoming.cashflow);
+              if (opening.mode !== "manual" || !next) return reply(400);
+              if (
+                !latestRepaymentPlans(
+                  incoming.cashflow,
+                  link.memberId,
+                ).includes(next)
+              )
+                return reply(400);
+              if (previous.cashflow)
+                assertRepaymentBridge(
+                  before ?? scenario,
+                  previous.cashflow,
+                  opening,
+                  next,
+                );
+              validateCurrentSchedules(incoming, incoming.cashflow, link);
               validateSavingsLinkChange(
                 undefined,
                 scenario,
@@ -151,12 +182,19 @@ async function api(request: Request, env: Env, path: string) {
                 opening,
               );
             } else if (JSON.stringify(before) !== JSON.stringify(scenario)) {
-              if (opening.mode !== "manual") return reply(400);
+              const basis =
+                JSON.stringify(before?.opening) ===
+                JSON.stringify(scenario.opening)
+                  ? link.opening
+                  : opening.mode === "manual"
+                    ? opening
+                    : null;
+              if (!basis) return reply(400);
               validateSavingsLinkChange(
                 before,
                 scenario,
                 incoming.cashflow,
-                opening,
+                basis,
               );
             }
           }

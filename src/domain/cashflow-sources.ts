@@ -178,4 +178,28 @@ export function verifySourceBasis(state: AppState, source: UpstreamSchedule) {
     throw Error(
       "給与・手取りまたは予算が更新されました。上流の計上予定を確認してください。",
     );
+  if (source.kind === "salary") {
+    deriveScheduledReceipts(
+      state,
+      source.memberId,
+      source.sourceId,
+      source.entries,
+      source.id,
+      source.version,
+    );
+    return;
+  }
+  const date = source.entries[0]?.date;
+  if (!date || source.sourceId !== source.memberId)
+    throw Error("予算の計上予定を確認してください。");
+  const expected = deriveScheduledBudget(
+    state,
+    source.memberId,
+    date.slice(0, 7),
+    new Map(source.entries.map(({ id, date }) => [id, date])),
+    source.id,
+    source.version,
+  );
+  if (JSON.stringify(expected.entries) !== JSON.stringify(source.entries))
+    throw Error("予算の費目・日付・金額と元入力が一致していません。");
 }

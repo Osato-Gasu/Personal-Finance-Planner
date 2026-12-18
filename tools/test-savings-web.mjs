@@ -609,8 +609,10 @@ export async function checkCashflowRepayment(
     await page.getByRole("link", { name: "貯金表", exact: true }).click();
     await page.getByText("既存の収支行との対応を確認", { exact: true }).click();
     await field("返済を含む行を確認しました").check();
+    await button("連携内容を確認").click();
+    await text("変更前と変更後を確認してください");
     interrupt("get");
-    await confirm("連携内容を確認");
+    await confirm("表示した連携内容を保存");
     await text("保存結果を確認できません");
     assert.equal(readState().revision, initial + 2);
     await button("再読込").click();
@@ -622,6 +624,8 @@ export async function checkCashflowRepayment(
     await field("試算の返済設定額（円）").fill("300");
     await button("試算を表示").click();
     await text("元案 2027-02-10 → 試算 2027-01-10");
+    await text("変更前の相手先・日付・金額");
+    await text("合成借入先 月末残高 元本 150円、未払利息 0円 → 元本 0円");
     await text("月末借金 0円");
     await button("試算を破棄").click();
     await text("月末借金 150円");
