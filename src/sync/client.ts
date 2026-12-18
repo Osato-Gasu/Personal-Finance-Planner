@@ -1,5 +1,8 @@
 import { businessState, type Current } from "./state";
 export class SaveRejected extends Error {}
+// 409 only. A browser may resend a POST whose response it lost after the
+// server committed it, so the caller must still read the result by GET.
+export class SaveConflict extends SaveRejected {}
 
 export const key = "pfp:private:confirmed:v1";
 export type Copy = { current: Current; syncedAt: string };
@@ -156,7 +159,7 @@ export async function exchange(
     throw new Revoked("認証を確認できないため副本を消去しました。");
   }
   if (response.status === 409)
-    throw new SaveRejected(
+    throw new SaveConflict(
       "別の端末で更新されました。再読込して内容を確認してください。",
     );
   if (response.status === 413)

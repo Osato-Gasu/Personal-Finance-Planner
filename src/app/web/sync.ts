@@ -24,6 +24,7 @@ import {
   readLatest,
   remember,
   Revoked,
+  SaveConflict,
   SaveRejected,
   type Copy,
 } from "../../sync/client";
@@ -118,13 +119,16 @@ async function submitWrite(
     }
     await exchange(localStorage, { action, revision, body });
   } catch (e) {
-    if (e instanceof SaveRejected || e instanceof Revoked)
+    let failure = e;
+    if (e instanceof SaveConflict && pendingWrite)
+      failure = await settleConflict(e, pendingWrite);
+    else if (e instanceof SaveRejected || e instanceof Revoked)
       pendingWrite = undefined;
     const error = pendingWrite
       ? Error(
           "保存結果を確認できません。再読込して確定内容を確認してください。",
         )
-      : e;
+      : failure;
     report(id, error);
     throw error;
   }
@@ -136,6 +140,36 @@ async function submitWrite(
     });
   if (operation && !verification.matched)
     throw Error("保存結果を確認できません。");
+}
+
+// Chromium resends a POST on a reused connection that closed before any
+// response byte. If the first attempt was committed, the resend meets 409.
+// Read once, never POST again, and reject only when the revision this write
+// would take is held by another operation or does not exist yet. Otherwise
+// the result stays unknown until a later GET matches the operation.
+async function settleConflict(
+  conflict: SaveConflict,
+  awaiting: NonNullable<typeof pendingWrite>,
+) {
+  try {
+    const latest = await exchange(localStorage);
+    if (latest && pendingWrite === awaiting) {
+      const operation = businessState(latest.payload).cashflow?.operation;
+      if (
+        latest.revision < awaiting.revision ||
+        (latest.revision === awaiting.revision && operation?.id !== awaiting.id)
+      ) {
+        pendingWrite = undefined;
+        return conflict;
+      }
+    }
+  } catch (e) {
+    if (e instanceof Revoked) {
+      pendingWrite = undefined;
+      return e;
+    }
+  }
+  return conflict;
 }
 
 async function save(

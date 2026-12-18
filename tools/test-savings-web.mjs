@@ -574,6 +574,12 @@ export async function checkCashflowRepayment(
     viewport: { width: 320, height: 740 },
   });
   const page = await context.newPage();
+  // Count saves issued by the page, separately from transport retries.
+  let saves = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url() === origin + "/api/save")
+      saves++;
+  });
   const button = (name) => page.getByRole("button", { name, exact: true });
   const field = (name) => page.getByLabel(name, { exact: true });
   const text = (value) =>
@@ -604,18 +610,42 @@ export async function checkCashflowRepayment(
     assert.equal(readState().revision, initial + 1);
     await button("再読込").click();
     await text("確定版 " + (initial + 1));
+    await page
+      .locator("#status")
+      .filter({ hasText: /^確定済み$/u })
+      .waitFor();
+    assert.equal(saves, 1);
     assert.equal(readState().revision, initial + 1);
 
+    const review = async () => {
+      await page
+        .getByText("既存の収支行との対応を確認", { exact: true })
+        .click();
+      await field("返済を含む行を確認しました").check();
+      await button("連携内容を確認").click();
+      await text("変更前と変更後を確認してください");
+    };
     await page.getByRole("link", { name: "貯金表", exact: true }).click();
-    await page.getByText("既存の収支行との対応を確認", { exact: true }).click();
-    await field("返済を含む行を確認しました").check();
-    await button("連携内容を確認").click();
-    await text("変更前と変更後を確認してください");
+    await review();
+    interrupt("conflict");
+    await confirm("表示した連携内容を保存");
+    await text("別の端末で更新されました");
+    assert.equal(await page.getByText("保存結果を確認できません").count(), 0);
+    assert.equal(readState().revision, initial + 2);
+    await button("再読込").click();
+    await text("確定版 " + (initial + 2));
+    assert.equal(saves, 2);
+    await review();
     interrupt("get");
     await confirm("表示した連携内容を保存");
     await text("保存結果を確認できません");
-    assert.equal(readState().revision, initial + 2);
+    assert.equal(readState().revision, initial + 3);
+    interrupt("resume");
     await button("再読込").click();
+    await page
+      .locator("#status")
+      .filter({ hasText: /^確定済み$/u })
+      .waitFor();
     await text("連携中：合成返済");
     await text("月末借金 150円");
     await page.getByText("返済額を試す", { exact: true }).click();
@@ -629,7 +659,7 @@ export async function checkCashflowRepayment(
     await text("月末借金 0円");
     await button("試算を破棄").click();
     await text("月末借金 150円");
-    assert.equal(readState().revision, initial + 2);
+    assert.equal(readState().revision, initial + 3);
     assert.ok(
       await page.evaluate(
         () =>
@@ -640,8 +670,9 @@ export async function checkCashflowRepayment(
     await page.reload();
     await text("連携中：合成返済");
     await text("月末借金 150円");
+    assert.equal(saves, 3);
     console.log(
-      "cashflow: plan save, lost POST/GET, no replay, payoff trial, reload and 320px layout OK",
+      "cashflow: plan save, lost POST/GET, resent POST 409, conflict, no replay, payoff trial, reload and 320px layout OK",
     );
   } finally {
     await context.close();

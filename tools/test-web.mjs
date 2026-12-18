@@ -51,6 +51,7 @@ async function check(kind) {
   let navigationStatus = 200;
   let dropProbe = false;
   let heldState;
+  let droppedState = false;
   let interruptedCashflow;
   const server = createServer((req, res) => {
     if (disconnected) {
@@ -83,6 +84,12 @@ async function check(kind) {
     }
     if (current && url.startsWith("/api/")) {
       res.setHeader("Content-Type", "application/json");
+      if (droppedState && url === "/api/state" && req.method === "GET") {
+        // Drop every attempt, including transparent browser resends, until
+        // the test releases it.
+        req.socket.destroy();
+        return;
+      }
       if (heldState && url === "/api/state" && req.method === "GET") {
         heldState.resolve(res);
         heldState = undefined;
@@ -103,6 +110,11 @@ async function check(kind) {
           payload += part;
         });
         req.on("end", () => {
+          if (interruptedCashflow === "conflict") {
+            // Another device commits first without this tab's operation.
+            interruptedCashflow = undefined;
+            current = { ...current, revision: current.revision + 1 };
+          }
           if (req.headers["if-match"] !== '"' + current.revision + '"') {
             res.writeHead(409).end("null");
             return;
@@ -115,7 +127,7 @@ async function check(kind) {
           }
           if (interruptedCashflow === "get") {
             interruptedCashflow = undefined;
-            heldState = { resolve: (pending) => pending.destroy() };
+            droppedState = true;
           }
           res.end(JSON.stringify({ revision: current.revision }));
         });
@@ -176,7 +188,8 @@ async function check(kind) {
         origin,
         () => current,
         (phase) => {
-          interruptedCashflow = phase;
+          if (phase === "resume") droppedState = false;
+          else interruptedCashflow = phase;
         },
       );
       current = initial;
