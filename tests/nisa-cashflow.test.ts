@@ -515,6 +515,84 @@ describe("TASK-155 linked NISA", () => {
     ]);
   });
 
+  it("publishes the remaining sale capacity before end-of-month purchases", () => {
+    const source = plan({
+      opening: { tsumitate: { ...zero }, growth: { ...zero } },
+      orders: [buy("2027-01-31", 100), sell("2027-02-28", 30)],
+    });
+    const result = projectNisaCash(source);
+    expect(result.points[1]?.buckets.tsumitate).toMatchObject({
+      marketYen: 100,
+      sellableYen: 0,
+    });
+    expect(result.points[2]?.buckets.tsumitate).toMatchObject({
+      marketYen: 70,
+      sellableYen: 70,
+    });
+    expect(result.events.at(-1)).toMatchObject({
+      kind: "nisa-withdrawal",
+      saleLimitYen: 100,
+    });
+    expect(() =>
+      projectNisaCash({
+        ...source,
+        orders: [buy("2027-01-31", 100), sell("2027-01-31", 100)],
+      }),
+    ).toThrow("売却可能額0円");
+  });
+
+  it("replaces a legacy cash receipt once while keeping its source and adapting only the trial amount", () => {
+    const source = plan({ orders: [sell("2027-01-31", 50)] });
+    const s = scenario();
+    s.singles = [
+      {
+        id: "legacy-sale",
+        label: "旧取り崩し",
+        yen: 50,
+        date: "2027-01-31",
+        direction: "income",
+      },
+    ];
+    const event = projectNisaCash(source).events[0];
+    const data = link(source);
+    if (!event || !data.nisaLink)
+      throw Error("missing synthetic event or link");
+    data.nisaLink.offsets = [
+      {
+        eventId: event.id,
+        rowId: "legacy-sale",
+        source: "single",
+        date: event.date,
+        direction: "income",
+        yen: 50,
+      },
+    ];
+    const actual = calculateNisaSavings(s, "2027-01", opening, data);
+    expect(actual.netAssets.at(-1)).toMatchObject({
+      cashYen: 1050,
+      nisa: { marketYen: 450 },
+      netYen: 1500,
+    });
+    expect(
+      actual.cash.months.at(-1)?.rows.map((row) => row.linked?.kind),
+    ).toEqual(["nisa-withdrawal"]);
+    const trial = calculateNisaSavings(s, "2027-01", opening, data, {
+      nisa: {
+        version: source.version,
+        orderId: event.orderId,
+        month: "2027-01",
+        yen: 20,
+        scope: "month",
+      },
+    });
+    expect(trial.netAssets.at(-1)).toMatchObject({
+      cashYen: 1020,
+      nisa: { marketYen: 480 },
+      netYen: 1500,
+    });
+    expect(s.singles[0]?.yen).toBe(50);
+  });
+
   it("uses only unapplied trades, keeps explicit cash date and handles a leap month", () => {
     const source = plan({
       cutoff: "2027-12-31",

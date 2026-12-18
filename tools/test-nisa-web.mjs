@@ -64,7 +64,20 @@ export async function checkNisaCashflow(browser, origin, readState, interrupt) {
     await label("月末受取日").fill("2027-02-28");
     await label("受取額（円）").fill("50");
     await button("NISA計画を試算").click();
-    await page.getByRole("table", { name: "NISA評価と使用中の枠" }).waitFor();
+    const preview = page.getByRole("table", { name: "NISA評価と使用中の枠" });
+    await preview.waitFor();
+    await page
+      .getByRole("group", { name: "NISA月末取り崩し", exact: true })
+      .getByRole("button", { name: "この予定を削除" })
+      .click();
+    assert.equal(await button("NISA計画を保存").isVisible(), false);
+    assert.equal(await preview.count(), 0);
+    assert.equal(readState().revision, initial);
+    await button("月末取り崩しを追加").click();
+    await label("月末受取日").fill("2027-02-28");
+    await label("受取額（円）").fill("50");
+    await button("NISA計画を試算").click();
+    await preview.waitFor();
     interrupt("post");
     await confirm("NISA計画を保存");
     await text("保存結果を確認できません");
@@ -81,6 +94,25 @@ export async function checkNisaCashflow(browser, origin, readState, interrupt) {
       "既存の収支・給与控除・生活費との重複と内訳を確認しました",
     ).check();
     await label("この基準時点の対象借入・返済予定はないと確認").check();
+    await page
+      .getByText("計上済みの積立・取り崩しを対応付ける", { exact: true })
+      .click();
+    async function mapWithdrawal() {
+      await button("対応を追加").click();
+      await label("NISA売買予定").selectOption({
+        label: "2027-02-28 つみたて枠 取り崩し 50円",
+      });
+      await label("元の収支行").selectOption({
+        label: "2027-02-28 計上済みの取り崩し 50円",
+      });
+    }
+    await mapWithdrawal();
+    await button("NISA連携を比較").click();
+    await page.getByRole("table", { name: "NISA連携の前後比較" }).waitFor();
+    await button("この対応を外す").click();
+    assert.equal(await button("表示したNISA連携を保存").count(), 0);
+    assert.equal(readState().revision, initial + 1);
+    await mapWithdrawal();
     await button("NISA連携を比較").click();
     await page.getByRole("table", { name: "NISA連携の前後比較" }).waitFor();
     await confirm("表示したNISA連携を保存", false);
@@ -89,6 +121,10 @@ export async function checkNisaCashflow(browser, origin, readState, interrupt) {
     await text("連携中：合成NISA");
     assert.equal(readState().revision, initial + 2);
     assert.equal(current().cashflow.nisaLink.version, plan.version);
+    assert.equal(
+      current().cashflow.nisaLink.offsets[0].rowId,
+      "legacy-nisa-receipt",
+    );
     await net("2027-01")
       .getByText(
         "現金 900円 ＋ NISA名目評価 600円 − 借金残高（未払利息込み） 0円",
@@ -143,7 +179,7 @@ export async function checkNisaCashflow(browser, origin, readState, interrupt) {
       )
       .waitFor();
     console.log(
-      "TASK-155 NISA: canonical save, lost response, link cancellation, cash and valuation, temporary trial, older approved version, reload and 320px OK",
+      "TASK-155 NISA: canonical save, preview invalidation, lost response, link cancellation, withdrawal deduplication, cash and valuation, temporary trial, older approved version, reload and 320px OK",
     );
   } finally {
     await context.close();

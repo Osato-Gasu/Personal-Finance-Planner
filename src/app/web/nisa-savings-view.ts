@@ -180,7 +180,7 @@ export function showNisaMonth(root: HTMLElement, point: MonthView | undefined) {
           yen(part.marketYen) +
           " ／ 簿価 " +
           yen(part.bookYen) +
-          " ／ 売却可能 " +
+          " ／ 当月の残り売却可能額 " +
           yen(part.sellableYen),
       );
     }
@@ -247,15 +247,13 @@ export function showNisaSavingsControls(
     }
     try {
       const projected = projectNisaCash(chosen);
-      const buys = projected.events.filter(
-        (event) => event.kind === "nisa-contribution",
-      );
+      const events = projected.events;
       const overlap = element(detail, "details");
-      element(overlap, "summary", "控除済み・計上済みの積立を対応付ける");
+      element(overlap, "summary", "計上済みの積立・取り崩しを対応付ける");
       element(
         overlap,
         "p",
-        "給与から控除済み、または収支・生活費に含まれる積立は、対応する元の行と選択してください。内訳が不明な場合は連携を保留してください。",
+        "給与や生活費に含まれる積立、収入に計上済みの取り崩しは、元の行と対応付けてください。内訳が不明な場合は連携を保留してください。",
       );
       const originals = nisaOffsetChoices(
         scenario,
@@ -266,20 +264,23 @@ export function showNisaSavingsControls(
       const mappings = new Map<HTMLElement, () => NisaOffset>();
       function addMapping(old?: NisaOffset) {
         const entry = element(overlap, "fieldset");
-        element(entry, "legend", "計上済みの積立");
-        const event = choose(entry, "NISA積立予定");
+        element(entry, "legend", "計上済みのNISA売買");
+        const event = choose(entry, "NISA売買予定");
         const source = choose(entry, "元の収支行");
         event.add(new Option("選択", ""));
-        for (const candidate of buys)
+        for (const candidate of events)
           event.add(new Option(eventLabel(candidate), candidate.id));
         event.value = old?.eventId ?? "";
         function sources() {
           source.replaceChildren(new Option("選択", ""));
-          const month = buys
-            .find(({ id }) => id === event.value)
-            ?.date.slice(0, 7);
+          const selected = events.find(({ id }) => id === event.value);
+          const month = selected?.date.slice(0, 7);
           for (const row of originals)
-            if (row.date.slice(0, 7) === month)
+            if (
+              row.date.slice(0, 7) === month &&
+              (selected?.kind !== "nisa-withdrawal" ||
+                row.direction === "income")
+            )
               source.add(
                 new Option(
                   row.date + " " + row.label + " " + yen(row.yen),
@@ -300,7 +301,7 @@ export function showNisaSavingsControls(
             (candidate) => nisaOffsetKey(candidate) === source.value,
           );
           if (!event.value || !row)
-            throw Error("NISA積立と元の収支行を選択してください。");
+            throw Error("NISAの売買予定と元の収支行を選択してください。");
           return {
             eventId: event.value,
             rowId: row.id,
@@ -313,11 +314,15 @@ export function showNisaSavingsControls(
         action(entry, "この対応を外す", () => {
           mappings.delete(entry);
           entry.remove();
+          invalidateComparison();
         });
       }
       if (link?.planId === chosen.id)
         for (const offset of link.offsets) addMapping(offset);
-      action(overlap, "対応を追加", () => addMapping());
+      action(overlap, "対応を追加", () => {
+        addMapping();
+        invalidateComparison();
+      });
       const reviewed = field(
         detail,
         "既存の収支・給与控除・生活費との重複と内訳を確認しました",
@@ -408,7 +413,11 @@ export function showNisaSavingsControls(
               : "NISA連携を確認してください。";
         }
       });
-      detail.addEventListener("input", () => comparison.replaceChildren());
+      function invalidateComparison() {
+        comparison.replaceChildren();
+        message.textContent = "";
+      }
+      detail.addEventListener("input", invalidateComparison);
     } catch (error) {
       message.textContent =
         error instanceof Error ? error.message : "NISA計画を確認してください。";

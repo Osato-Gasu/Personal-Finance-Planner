@@ -1514,7 +1514,11 @@ export function showSavings(
             cell,
             "small",
             nisaEvent.kind === "nisa-withdrawal"
-              ? "売却簿価 " + money(nisaEvent.bookYen)
+              ? "売却簿価 " +
+                  money(nisaEvent.bookYen) +
+                  (nisaEvent.saleLimitYen === undefined
+                    ? ""
+                    : " ／ 売却直前の上限 " + money(nisaEvent.saleLimitYen))
               : nisaEvent.timing === "beginning"
                 ? "月初相当で運用"
                 : "月末相当で運用",

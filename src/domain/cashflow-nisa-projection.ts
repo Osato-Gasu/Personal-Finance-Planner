@@ -127,14 +127,10 @@ function createAdjustments(
         .map((row) => [nisaOffsetKey(row), row] as const),
     ),
   );
-  const contributions = new Map(
-    events
-      .filter((event) => event.kind === "nisa-contribution")
-      .map((event) => [event.id, event]),
-  );
+  const pending = new Map(events.map((event) => [event.id, event]));
   const adjustments = new Map<string, number>();
   for (const offset of offsets) {
-    const event = contributions.get(offset.eventId);
+    const event = pending.get(offset.eventId);
     const key = JSON.stringify([
       monthOf(offset.date),
       offset.source,
@@ -147,16 +143,18 @@ function createAdjustments(
       row.direction !== offset.direction ||
       row.date !== offset.date ||
       row.yen !== offset.yen ||
-      monthOf(event.date) !== monthOf(row.date)
+      monthOf(event.date) !== monthOf(row.date) ||
+      (event.kind === "nisa-withdrawal" && row.direction !== "income")
     )
-      throw Error("NISA積立と、控除済みの収入・支出の対応を確認してください。");
-    contributions.delete(event.id);
+      throw Error("NISAの売買予定と計上済みの収支行の対応を確認してください。");
+    pending.delete(event.id);
+    const subtract =
+      row.direction === "expense" || event.kind === "nisa-withdrawal";
     const delta =
-      (adjustments.get(key) ?? 0) +
-      (row.direction === "expense" ? -event.yen : event.yen);
+      (adjustments.get(key) ?? 0) + (subtract ? -event.yen : event.yen);
     const amount = row.yen + delta;
     if (!Number.isSafeInteger(amount) || amount < 0)
-      throw Error("NISA積立の内訳と元の収支金額が一致しません。");
+      throw Error("NISA売買の内訳と元の収支金額が一致しません。");
     adjustments.set(key, delta);
   }
   return adjustments;
@@ -220,7 +218,7 @@ export function calculateNisaSavings(
     through,
   );
   const ordinary = ordinaryProjection(scenario, latestOffset, opening, data);
-  // The original deduction remains baked into upstream income or expense when the trial amount changes.
+  // Existing cash includes the approved transaction amount even when a trial changes it.
   const baseEvents =
     trial?.nisa && link.offsets.length
       ? projectNisaCash(plan).events

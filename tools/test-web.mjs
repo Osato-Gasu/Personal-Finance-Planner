@@ -212,6 +212,13 @@ async function check(kind) {
           interruptedCashflow = "conflict";
         },
       );
+      repayment.savingsScenarios[0].singles.push({
+        id: "legacy-nisa-receipt",
+        date: "2027-02-28",
+        label: "計上済みの取り崩し",
+        direction: "income",
+        yen: 50,
+      });
       current = { ...initial, payload: JSON.stringify(repayment) };
       await checkNisaCashflow(
         browser,

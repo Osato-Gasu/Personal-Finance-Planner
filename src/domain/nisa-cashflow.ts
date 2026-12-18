@@ -77,13 +77,14 @@ export interface NisaCashEvent extends CashflowEvent {
   timing: ContributionTiming;
   simulatedDate: boolean;
   bookYen: number;
+  saleLimitYen?: number;
 }
 
 export interface NisaMonth {
   month: string;
   marketYen: number;
   realYen: number;
-  buckets: Buckets<NisaOpeningBucket & { sellableYen: number }>;
+  buckets: Buckets<NisaOpeningBucket & { sellableYen: number | null }>;
   remainingYen: { total: number; growth: number };
   annualRemainingYen: Buckets<number> & { combined: number };
 }
@@ -273,6 +274,7 @@ function eventDate(order: NisaCashOrder, month: string): string | undefined {
 export function nisaDisplayBuckets(
   holdings: Buckets<NisaOpeningBucket>,
   displayed: number,
+  available?: Buckets<number | null>,
 ): NisaMonth["buckets"] {
   const t = holdings.tsumitate;
   const g = holdings.growth;
@@ -285,8 +287,16 @@ export function nisaDisplayBuckets(
   if (difference < 0 || difference > 2)
     throw Error("NISA評価の内訳を確認してください。");
   return {
-    tsumitate: { ...t, marketYen: tDisplay, sellableYen: tFloor },
-    growth: { ...g, marketYen: displayed - tDisplay, sellableYen: gFloor },
+    tsumitate: {
+      ...t,
+      marketYen: tDisplay,
+      sellableYen: available ? available.tsumitate : tFloor,
+    },
+    growth: {
+      ...g,
+      marketYen: displayed - tDisplay,
+      sellableYen: available ? available.growth : gFloor,
+    },
   };
 }
 
@@ -368,7 +378,11 @@ export function projectNisaCash(plan: NisaCashPlan, change?: NisaCashChange) {
   checkLimits(rule, year, holdings);
   const points: NisaMonth[] = [];
   const events: NisaCashEvent[] = [];
-  function point(month: string, elapsed: number) {
+  function point(
+    month: string,
+    elapsed: number,
+    available: Buckets<number | null>,
+  ) {
     const marketYen = Math.round(value);
     money(marketYen);
     const inflation = Math.pow(
@@ -379,7 +393,7 @@ export function projectNisaCash(plan: NisaCashPlan, change?: NisaCashChange) {
     money(realYen);
     if (!Number.isFinite(inflation) || inflation <= 0)
       throw Error("NISAの実質評価額が試算範囲を超えています。");
-    const buckets = nisaDisplayBuckets(holdings, marketYen);
+    const buckets = nisaDisplayBuckets(holdings, marketYen, available);
     const growth = holdings.growth.bookYen + holdings.growth.waitingYen;
     const total =
       growth + holdings.tsumitate.bookYen + holdings.tsumitate.waitingYen;
@@ -402,7 +416,7 @@ export function projectNisaCash(plan: NisaCashPlan, change?: NisaCashChange) {
       },
     });
   }
-  point(cutoffMonth, 0);
+  point(cutoffMonth, 0, { tsumitate: null, growth: null });
 
   const ordered = [...plan.orders].sort((a, b) =>
     a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
@@ -429,7 +443,11 @@ export function projectNisaCash(plan: NisaCashPlan, change?: NisaCashChange) {
           : order.yen;
       return [{ order, date, yen }];
     });
-    function push(item: (typeof orders)[number], bookYen: number) {
+    function push(
+      item: (typeof orders)[number],
+      bookYen: number,
+      saleLimitYen?: number,
+    ) {
       const { order, date, yen } = item;
       if (!yen) return;
       events.push({
@@ -445,6 +463,7 @@ export function projectNisaCash(plan: NisaCashPlan, change?: NisaCashChange) {
         bookYen,
         timing: order.kind === "buy" ? order.timing : "end",
         simulatedDate: order.kind === "buy" && !!order.trialDate,
+        ...(saleLimitYen === undefined ? {} : { saleLimitYen }),
       });
     }
     function buys(timing: ContributionTiming) {
@@ -474,10 +493,11 @@ export function projectNisaCash(plan: NisaCashPlan, change?: NisaCashChange) {
       const { order, yen } = item;
       if (order.kind !== "sell" || yen === 0) continue;
       try {
-        const sold = sellNisaHolding(holdings[order.bucket], yen);
+        const before = holdings[order.bucket];
+        const sold = sellNisaHolding(before, yen);
         holdings[order.bucket] = sold.holding;
         value = Math.max(0, value - sold.decrease);
-        push(item, sold.book);
+        push(item, sold.book, Math.floor(before.marketYen));
       } catch (error) {
         if (!(error instanceof Error)) throw error;
         throw Error(
@@ -486,11 +506,16 @@ export function projectNisaCash(plan: NisaCashPlan, change?: NisaCashChange) {
         );
       }
     }
+    // These are the balances a further sale could use in this month.
+    const available = {
+      tsumitate: Math.floor(holdings.tsumitate.marketYen),
+      growth: Math.floor(holdings.growth.marketYen),
+    };
     const last = buys("end");
     for (const bucket of nisaBuckets)
       holdings[bucket].marketYen += last[bucket];
     value += last.tsumitate + last.growth;
-    point(month, cursor - start);
+    point(month, cursor - start, available);
   }
   return { points, events };
 }

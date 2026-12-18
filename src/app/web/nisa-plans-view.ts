@@ -66,8 +66,8 @@ function integer(field: HTMLInputElement) {
   return value;
 }
 
-function yen(value: number) {
-  return value.toLocaleString("ja-JP") + "円";
+function yen(value: number | null) {
+  return value === null ? "対象期間前" : value.toLocaleString("ja-JP") + "円";
 }
 
 function legacyOrders(plan: NisaPlan): NisaCashOrder[] {
@@ -140,7 +140,7 @@ function showNisaPoints(
           yen(amount.marketYen) +
           "／簿価 " +
           yen(amount.bookYen) +
-          "／売却可能 " +
+          "／当月の残り売却可能額 " +
           yen(amount.sellableYen),
       );
       element(
@@ -315,8 +315,14 @@ export function showNisaPlans(
     for (const order of old?.orders ?? (legacy ? legacyOrders(legacy) : []))
       addOrder(order.kind, order);
     if (commit) {
-      button(panel, "積立予定を追加", () => addOrder("buy"));
-      button(panel, "月末取り崩しを追加", () => addOrder("sell"));
+      button(panel, "積立予定を追加", () => {
+        addOrder("buy");
+        invalidatePreview();
+      });
+      button(panel, "月末取り崩しを追加", () => {
+        addOrder("sell");
+        invalidatePreview();
+      });
     }
     function addOrder(kind: NisaCashOrder["kind"], source?: NisaCashOrder) {
       const id = source?.id ?? crypto.randomUUID();
@@ -400,6 +406,7 @@ export function showNisaPlans(
         button(group, "この予定を削除", () => {
           readers.delete(id);
           group.remove();
+          invalidatePreview();
         });
     }
 
@@ -472,10 +479,13 @@ export function showNisaPlans(
             : "NISA計画を確認してください。";
       }
     });
-    panel.addEventListener("input", () => {
+    function invalidatePreview() {
       pending = undefined;
+      message.textContent = "";
+      results.replaceChildren();
       if (save) save.hidden = true;
-    });
+    }
+    panel.addEventListener("input", invalidatePreview);
     if (old) {
       try {
         showNisaPoints(results, projectNisaCash(old));
