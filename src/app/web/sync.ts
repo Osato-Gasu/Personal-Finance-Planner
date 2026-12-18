@@ -3,6 +3,7 @@ import "./style.css";
 import "./savings.css";
 import { showSavings } from "./savings-view";
 import { showRepaymentPlans } from "./repayment-plans-view";
+import { showNisaPlans } from "./nisa-plans-view";
 import { editCashflowSource } from "./cashflow-sources-view";
 import type { CashflowState } from "../../domain/cashflow";
 import {
@@ -44,6 +45,10 @@ const repaymentLink = document.createElement("a");
 repaymentLink.href = "#/repayment-plans";
 repaymentLink.textContent = "返済計画";
 element("nav").append(repaymentLink);
+const nisaLink = document.createElement("a");
+nisaLink.href = "#/nisa-plans";
+nisaLink.textContent = "NISA計画";
+element("nav").append(nisaLink);
 for (const [href, label] of pages) {
   const a = document.createElement("a");
   a.href = href;
@@ -325,6 +330,20 @@ function display(copy: Copy, online: boolean, initialMonth?: string) {
     );
     return;
   }
+  if (location.hash === "#/nisa-plans") {
+    const id = epoch;
+    showNisaPlans(
+      details,
+      state,
+      online
+        ? (next) => {
+            if (id === epoch)
+              void save("save", current.revision, JSON.stringify(next));
+          }
+        : null,
+    );
+    return;
+  }
   if (location.hash === "#/savings") {
     const id = epoch;
     showSavings(
@@ -398,12 +417,23 @@ function display(copy: Copy, online: boolean, initialMonth?: string) {
     for (const revision of current.history)
       list.add(new Option("確定版 " + String(revision), String(revision)));
     button("選択した版を復元", () => {
-      const impact = state.cashflow?.link
-        ? "\n復元先の返済計画・連携設定に置き換わります。連携のない版へ戻すと現在の連携は解除されます。"
+      const impact = [
+        state.cashflow?.link ? "返済計画と収支連携" : "",
+        state.cashflow?.nisaLink || state.cashflow?.nisaPlans?.length
+          ? "NISA計画、現金・評価の連携"
+          : "",
+      ].filter(Boolean);
+      const restoreImpact = impact.length
+        ? "\n" +
+          impact.join("、") +
+          "が復元先の内容に置き換わります。連携のない版へ戻すと現在の連携は解除されます。"
         : "";
       if (
         confirm(
-          "版 " + list.value + " を新しい確定版として保存しますか？" + impact,
+          "版 " +
+            list.value +
+            " を新しい確定版として保存しますか？" +
+            restoreImpact,
         )
       )
         return save("restore", current.revision, list.value);
@@ -477,7 +507,10 @@ async function load(
         ? "貯金シミュレーション"
         : location.hash === "#/repayment-plans"
           ? "返済計画"
-          : (pages.find(([route]) => route === location.hash)?.[1] ?? "ホーム");
+          : location.hash === "#/nisa-plans"
+            ? "NISA計画"
+            : (pages.find(([route]) => route === location.hash)?.[1] ??
+              "ホーム");
   try {
     if ("serviceWorker" in navigator) {
       const refused =

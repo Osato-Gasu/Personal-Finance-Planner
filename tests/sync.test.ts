@@ -15,6 +15,15 @@ import {
 import { syntheticHistory } from "./fixtures/migration";
 import { deriveScheduledBudget } from "../src/domain/cashflow-sources";
 import {
+  emptyCashflow,
+  storeNisaPlan,
+  type CashflowState,
+} from "../src/domain/cashflow";
+import type { NisaCashPlan } from "../src/domain/nisa-cashflow";
+import { initialSavings } from "../src/domain/savings";
+import { reduceState } from "../src/domain/state";
+import { adultNisaRule2024 } from "../src/rules/jp/nisa/rules-2024";
+import {
   previewMigration,
   migrationInventory,
 } from "../src/data/migration-preview";
@@ -381,4 +390,122 @@ it("rejects mutation of an upstream version and a new schedule that disagrees wi
     ).status,
   ).toBe(400);
   expect(await current()).toEqual(before);
+});
+
+it("protects a linked NISA version, rejects invalid or stale writes and restores an old backup atomically", async () => {
+  const existing = await current();
+  const memberId = "member-self";
+  const birthDate = "1992-02-05";
+  const opening = { date: "2026-12-31", yen: 1000 };
+  const original = reduceState(history, {
+    type: "update-member-profile",
+    memberId,
+    birthDate,
+  });
+  const [s] = initialSavings(memberId);
+  s.opening = { mode: "manual", ...opening };
+  const zero = { marketYen: 0, bookYen: 0, boughtYen: 0, waitingYen: 0 };
+  const plan: NisaCashPlan = {
+    id: "synthetic-nisa",
+    version: "v1",
+    name: "合成NISA",
+    memberId,
+    birthDate,
+    resident: true,
+    cutoff: opening.date,
+    targetMonth: "2027-02",
+    ruleId: adultNisaRule2024.metadata.id,
+    opening: {
+      tsumitate: { ...zero, marketYen: 500, bookYen: 400 },
+      growth: { ...zero },
+    },
+    rates: {
+      annualReturnBasisPoints: 0,
+      annualFeeBasisPoints: 0,
+      annualInflationBasisPoints: 0,
+    },
+    orders: [
+      {
+        id: "buy",
+        bucket: "tsumitate",
+        kind: "buy",
+        date: "2027-01-31",
+        yen: 100,
+        cadence: "once",
+        timing: "end",
+      },
+    ],
+  };
+  const base = storeNisaPlan(emptyCashflow, plan);
+  const save = (revision: number, data: CashflowState, scenario = s) =>
+    call(
+      "save",
+      revision,
+      JSON.stringify({
+        ...original,
+        savingsScenarios: [scenario],
+        cashflow: {
+          ...data,
+          operation: { id: "nisa-" + String(revision), revision: revision + 1 },
+        },
+      }),
+    );
+  expect((await save(existing.revision, base)).status).toBe(200);
+  const first = await current();
+  const link = {
+    memberId,
+    opening,
+    planId: plan.id,
+    version: plan.version,
+    offsets: [],
+    noDebtConfirmed: true,
+  };
+  expect((await save(first.revision, { ...base, nisaLink: link })).status).toBe(
+    200,
+  );
+  const approved = await current();
+  expect((await save(first.revision, { ...base, nisaLink: link })).status).toBe(
+    409,
+  );
+  expect((await save(approved.revision, base)).status).toBe(400);
+  expect((await save(approved.revision, emptyCashflow)).status).toBe(400);
+  expect(
+    (
+      await save(approved.revision, {
+        ...base,
+        nisaLink: link,
+        nisaPlans: [{ ...plan, name: "同一版の置換" }],
+      })
+    ).status,
+  ).toBe(400);
+  const allocation = plan.orders[0];
+  if (!allocation) throw Error("合成NISAの予定がありません。");
+  const invalid = {
+    ...plan,
+    version: "v2",
+    orders: [{ ...allocation, yen: 1_200_001 }],
+  };
+  expect(
+    (
+      await save(approved.revision, {
+        ...base,
+        nisaLink: link,
+        nisaPlans: [plan, invalid],
+      })
+    ).status,
+  ).toBe(400);
+  const changed = {
+    ...s,
+    opening: { mode: "manual" as const, date: opening.date, yen: 1 },
+  };
+  expect(
+    (await save(approved.revision, { ...base, nisaLink: link }, changed))
+      .status,
+  ).toBe(400);
+  expect(await current()).toEqual(approved);
+  expect(
+    (await call("restore", approved.revision, String(existing.revision)))
+      .status,
+  ).toBe(200);
+  expect((await current()).payload).toBe(existing.payload);
 });

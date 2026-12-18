@@ -3,7 +3,7 @@ schema: 1
 id: TASK-155
 title: "収支表とNISAシミュレーター連携と純資産推移"
 kind: feature
-status: READY
+status: ACTIVE
 mode: strict
 risk: high
 owner:
@@ -12,7 +12,7 @@ touches_paths: ["src/domain/**","src/data/**","src/sync/**","src/app/web/**","te
 verification: NOT_RUN
 runtime: NOT_RUN
 ci: NOT_REQUESTED
-next_action: "TASK-154 Main統合後に共通契約と統合SHAを照合して着手"
+next_action: "同一候補の合成試験と独立実装レビューを照合する"
 shared:
 ---
 
@@ -48,3 +48,9 @@ shared:
 - 固定設計 `3a79df024d84adfd8ae61312028432486ed8698b` を維持する。上記DRAFT表記と当初の未許可は設計時点の履歴。2026-12-18のぴぴ判断で本人専用Webの同一保存先を採用。[155固有の補正](evidence/TASK-155-design-supplement.md) と154側の共通保存契約を適用。
 - 共通の適用・最新読取版 `b03d4088c86ee4d37663db0b56e1723fe204de07` の `AGENTS.md` と `RULES.md`、Project Main `67e301a8baeedf11856a64b7c69a5c7670f98476` を照合。Astra／Medium の独立設計再レビューは必須0・任意1。
 - 担当セッション方式の実装は154のMain統合後に開始する。統合SHAと共通イベント契約を記録するまで製品変更は保留。現在の候補0件、初回1・自力修正1・支援5。試験・実装レビュー必須。NISA同一イベントの両脚、制度枠・売却・名目純資産、保存・競合・復元、154回帰を合成のみで確認する。
+
+## 着手記録
+
+- 基準Main f5098ee43855fd8882725f1d3c3458593c8bcf19。TASK-154の製品統合 4141d8f478807f7e0e93bd0fc3a8a33c54539e67 と遅延409対策を継承する。READYと固定設計はそのまま。共通 AGENTS.md・RULES.md の適用・読取版 b03d4088c86ee4d37663db0b56e1723fe204de07。
+- 担当セッション方式でSol／Highが実装、合成試験と作業枝pushを担当。必要な確認は名目評価・再利用待ちの翌年解放・簿価配分・現金支払日・純資産の同時投影・試算隔離・保存復元・154回帰。独立実装レビューはAstra／Medium。正式CIと指定Debian VMはぴぴの手配と照合し、必須指摘と機械試験が合格した後にMain統合する。
+- 保有枠内訳・当年使用・再利用待ちを入力し、本人専用WebのNISA計画を同じ保存領域に保存する。未連携の既存保存、旧単独計算、認証入口を維持する。月末の売却・評価と時系列の現金を同じイベントから求め、収支表の試算差分を永続化しない。

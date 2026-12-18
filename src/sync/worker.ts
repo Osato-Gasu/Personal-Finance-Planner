@@ -9,6 +9,11 @@ import {
 } from "../domain/cashflow-projection";
 import { verifySourceBasis } from "../domain/cashflow-sources";
 import { resolveStart } from "../domain/savings-import";
+import { projectNisaCash } from "../domain/nisa-cashflow";
+import {
+  validateNisaLink,
+  verifyNisaMember,
+} from "../domain/cashflow-nisa-projection";
 
 interface Statement {
   bind(...args: (string | number)[]): Statement;
@@ -132,7 +137,26 @@ async function api(request: Request, env: Env, path: string) {
         if (!row) return reply(409);
         const previous = businessState(row.payload);
         if (previous.cashflow && !incoming.cashflow) return reply(400);
+        if (
+          previous.cashflow?.nisaPlans !== undefined &&
+          incoming.cashflow?.nisaPlans === undefined
+        )
+          return reply(400);
+        if (
+          previous.cashflow?.nisaLink &&
+          incoming.cashflow?.nisaLink === undefined
+        )
+          return reply(400);
         if (incoming.cashflow) {
+          if (
+            previous.cashflow?.nisaPlans?.some(
+              (old) =>
+                !incoming.cashflow?.nisaPlans?.some(
+                  (plan) => plan.id === old.id,
+                ),
+            )
+          )
+            return reply(400);
           for (const plan of incoming.cashflow.repaymentPlans) {
             const original = previous.cashflow?.repaymentPlans.find(
               ({ id, version }) => id === plan.id && version === plan.version,
@@ -150,7 +174,50 @@ async function api(request: Request, env: Env, path: string) {
             else if (JSON.stringify(original) !== JSON.stringify(schedule))
               return reply(400);
           }
+          for (const plan of incoming.cashflow.nisaPlans ?? []) {
+            const original = previous.cashflow?.nisaPlans?.find(
+              ({ id, version }) => id === plan.id && version === plan.version,
+            );
+            if (original) {
+              if (JSON.stringify(original) !== JSON.stringify(plan))
+                return reply(400);
+            } else {
+              verifyNisaMember(incoming, plan);
+              projectNisaCash(plan);
+            }
+          }
           const scenario = incoming.savingsScenarios?.[0];
+          const nisaLink = incoming.cashflow.nisaLink;
+          if (scenario && nisaLink) {
+            const previousLink = previous.cashflow?.nisaLink;
+            const changed =
+              JSON.stringify(previousLink) !== JSON.stringify(nisaLink);
+            const sameSource =
+              previousLink?.planId === nisaLink.planId &&
+              previousLink.version === nisaLink.version;
+            if (
+              previousLink &&
+              previousLink.opening.date !== nisaLink.opening.date
+            )
+              return reply(400);
+            const scenarioChanged =
+              JSON.stringify(previous.savingsScenarios?.[0]) !==
+              JSON.stringify(scenario);
+            const repaymentChanged =
+              JSON.stringify(previous.cashflow?.link) !==
+              JSON.stringify(incoming.cashflow.link);
+            if (changed || scenarioChanged || repaymentChanged) {
+              const opening = resolveStart(incoming, scenario);
+              if (opening.mode !== "manual") return reply(400);
+              validateNisaLink(
+                incoming,
+                scenario,
+                opening,
+                incoming.cashflow,
+                !sameSource,
+              );
+            }
+          }
           const link = incoming.cashflow.link;
           if (scenario && link) {
             const opening = resolveStart(incoming, scenario);
@@ -199,6 +266,12 @@ async function api(request: Request, env: Env, path: string) {
             }
           }
         }
+      } else if (incoming.cashflow?.nisaLink) {
+        const scenario = incoming.savingsScenarios?.[0];
+        if (!scenario) return reply(400);
+        const opening = resolveStart(incoming, scenario);
+        if (opening.mode !== "manual") return reply(400);
+        validateNisaLink(incoming, scenario, opening, incoming.cashflow, false);
       }
       statement =
         version === 0

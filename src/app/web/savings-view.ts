@@ -32,6 +32,13 @@ import {
 } from "../../domain/savings";
 import { savingsFor, type AppState } from "../../domain/state";
 import {
+  calculateNisaSavings,
+  nisaNeedsReview,
+  validateNisaLink,
+} from "../../domain/cashflow-nisa-projection";
+import type { NisaCashChange } from "../../domain/nisa-cashflow";
+import { showNisaMonth, showNisaSavingsControls } from "./nisa-savings-view";
+import {
   latestSchedules,
   verifySourceBasis,
 } from "../../domain/cashflow-sources";
@@ -335,7 +342,7 @@ export function showSavings(
   const currentOpening = resolveStart(state, s);
   const cashflow = state.cashflow ?? emptyCashflow;
   const approved = cashflow.link;
-  const savedOpening = approved?.opening;
+  const savedOpening = approved?.opening ?? cashflow.nisaLink?.opening;
   const start = savedOpening
     ? { mode: "manual" as const, ...savedOpening }
     : currentOpening;
@@ -347,6 +354,7 @@ export function showSavings(
   const scheduleChanged = upstreamNeedsReview(state, cashflow);
   const planChanged = hasNewRepaymentVersion(cashflow);
   let trial: RepaymentChange | undefined;
+  let nisaTrial: NisaCashChange | undefined;
   const member = state.members.find((m) => m.id === s.memberId);
   const box = el(root, "div", "", "savings");
   const top = el(box, "div", "", "actions");
@@ -397,6 +405,11 @@ export function showSavings(
                 : null;
           if (!basis) throw Error("連携の基準残高を確認してください。");
           validateSavingsLinkChange(s, plan.scenario, cashflow, basis);
+        }
+        if (cashflow.nisaLink) {
+          if (opening.mode !== "manual")
+            throw Error("NISA連携の基準日と開始残高を確認してください。");
+          validateNisaLink(state, plan.scenario, opening, cashflow, false);
         }
         error.textContent = "";
         impact.textContent = plan.impact;
@@ -1177,8 +1190,8 @@ export function showSavings(
           currentOpening.date.slice(0, 7) > requested
             ? initialEnd(currentOpening.date)
             : requested;
-        const after = calculateLinkedSavings(
-          s,
+        const after = withNisaCash(
+          calculateLinkedSavings(s, through, currentOpening, projected),
           through,
           currentOpening,
           projected,
@@ -1188,8 +1201,13 @@ export function showSavings(
           previousTerms && approved
             ? {
                 terms: previousTerms,
-                projection: calculateLinkedSavings(
-                  s,
+                projection: withNisaCash(
+                  calculateLinkedSavings(
+                    s,
+                    through,
+                    approved.opening,
+                    cashflow,
+                  ),
                   through,
                   approved.opening,
                   cashflow,
@@ -1198,7 +1216,9 @@ export function showSavings(
             : undefined;
         const before =
           previous?.projection.cash.months ??
-          simulateSavings({ ...s, opening: start }, through).months;
+          (cashflow.nisaLink
+            ? calculateNisaSavings(s, through, start, cashflow).cash.months
+            : simulateSavings({ ...s, opening: start }, through).months);
         showRepaymentComparison(
           linkedComparison,
           before,
@@ -1217,6 +1237,25 @@ export function showSavings(
           e instanceof Error ? e.message : "返済計画を確認してください。";
       }
     });
+  }
+  function withNisaCash(
+    projection: ReturnType<typeof calculateLinkedSavings>,
+    through: string,
+    basis: { date: string; yen: number },
+    data: CashflowState,
+    change?: RepaymentChange,
+  ) {
+    if (!data.nisaLink) return projection;
+    return {
+      ...projection,
+      cash: calculateNisaSavings(
+        s,
+        through,
+        basis,
+        data,
+        change ? { repayment: change } : undefined,
+      ).cash,
+    };
   }
   const plan = linkedPlan(cashflow);
   if (plan && commit) {
@@ -1245,7 +1284,12 @@ export function showSavings(
     action(test, "試算を表示", () => {
       trialComparison.replaceChildren();
       try {
-        if (planChanged || scheduleChanged || needsBridge)
+        if (
+          planChanged ||
+          scheduleChanged ||
+          needsBridge ||
+          nisaNeedsReview(state, cashflow)
+        )
           throw Error(
             "元計画または基準残高が更新されました。連携を再確認してください。",
           );
@@ -1257,9 +1301,14 @@ export function showSavings(
           scope: scope.value === "following" ? "following" : "month",
         };
         const through = period?.value ?? end;
-        const prior = calculateLinkedSavings(s, through, start, cashflow);
-        const after = calculateLinkedSavings(
-          s,
+        const prior = withNisaCash(
+          calculateLinkedSavings(s, through, start, cashflow),
+          through,
+          start,
+          cashflow,
+        );
+        const after = withNisaCash(
+          calculateLinkedSavings(s, through, start, cashflow, candidate),
           through,
           start,
           cashflow,
@@ -1287,6 +1336,7 @@ export function showSavings(
           },
         );
         trial = candidate;
+        nisaTrial = undefined;
         draw();
       } catch (e) {
         message.textContent =
@@ -1307,18 +1357,47 @@ export function showSavings(
   }
   const period = commit ? field(content, "表示終了月", end, "month") : null;
   if (period) period.min = first;
+  showNisaSavingsControls(
+    content,
+    state,
+    s,
+    currentOpening.mode === "manual" ? currentOpening : undefined,
+    start,
+    cashflow,
+    () => period?.value ?? end,
+    commitLink ? (data) => commitLink(data, s) : null,
+    (change) => {
+      nisaTrial = change;
+      if (change) {
+        trial = undefined;
+        if (period && period.value < change.month) period.value = change.month;
+      }
+      draw();
+    },
+    needsBridge || scheduleChanged || planChanged,
+  );
   const output = el(content, "div");
   function draw() {
     output.replaceChildren();
     let months: Table;
     let projection: ReturnType<typeof calculateLinkedSavings> | undefined;
+    let nisa: ReturnType<typeof calculateNisaSavings> | undefined;
     try {
       const through = period?.value ?? end;
-      projection =
-        cashflow.link && start.mode === "manual"
-          ? calculateLinkedSavings(s, through, start, cashflow, trial)
+      nisa =
+        cashflow.nisaLink && start.mode === "manual"
+          ? calculateNisaSavings(s, through, start, cashflow, {
+              ...(trial ? { repayment: trial } : {}),
+              ...(nisaTrial ? { nisa: nisaTrial } : {}),
+            })
           : undefined;
+      projection =
+        nisa?.repayment ??
+        (cashflow.link && start.mode === "manual"
+          ? calculateLinkedSavings(s, through, start, cashflow, trial)
+          : undefined);
       months =
+        nisa?.cash.months ??
         projection?.cash.months ??
         simulateSavings({ ...s, opening: start }, through).months;
       end = through;
@@ -1333,8 +1412,19 @@ export function showSavings(
     }
     const actions = el(output, "div", "", "actions");
     if (trial) el(output, "p", "返済額の試算を表示中（未保存）");
-    if (projection)
+    if (nisaTrial) el(output, "p", "NISAの試算を表示中（未保存）");
+    if (projection || nisa)
       el(output, "p", "同日の表示と最低残高には、日付内の試算順を使います。");
+    if (nisa)
+      el(
+        output,
+        "p",
+        "純資産に含めるのは現金、連携中のNISA、確認済みの負債です。",
+      );
+    const nisaMonths = new Map(
+      nisa?.netAssets.map((month) => [month.month, month]),
+    );
+    const nisaEvents = new Map(nisa?.events.map((event) => [event.id, event]));
     const loanEvents = new Map(
       projection?.repayment.events.map((event) => [
         JSON.stringify([s.memberId, cashflow.link?.planId, event.id]),
@@ -1369,6 +1459,7 @@ export function showSavings(
         "p",
         "月初 " + money(m.opening) + " ／ 月末 " + money(m.closing),
       );
+      showNisaMonth(panel, nisaMonths.get(m.month));
       const debt = projection?.debt.find(({ month }) => month === m.month);
       if (debt)
         el(
@@ -1417,6 +1508,17 @@ export function showSavings(
         if (commit && (rule || single))
           action(cell, row.label, change, "label-edit");
         else el(cell, "span", row.label);
+        const nisaEvent = nisaEvents.get(row.id);
+        if (nisaEvent)
+          el(
+            cell,
+            "small",
+            nisaEvent.kind === "nisa-withdrawal"
+              ? "売却簿価 " + money(nisaEvent.bookYen)
+              : nisaEvent.timing === "beginning"
+                ? "月初相当で運用"
+                : "月末相当で運用",
+          );
         const event = loanEvents.get(row.id);
         if (event) {
           const format = (value: bigint) =>

@@ -13,6 +13,7 @@ import {
   checkDelayedCashflowConflict,
   checkSavings,
 } from "./test-savings-web.mjs";
+import { checkNisaCashflow } from "./test-nisa-web.mjs";
 import { chromium } from "playwright-core";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -209,6 +210,15 @@ async function check(kind) {
         () => current,
         () => {
           interruptedCashflow = "conflict";
+        },
+      );
+      current = { ...initial, payload: JSON.stringify(repayment) };
+      await checkNisaCashflow(
+        browser,
+        origin,
+        () => current,
+        (phase) => {
+          interruptedCashflow = phase;
         },
       );
       current = initial;
