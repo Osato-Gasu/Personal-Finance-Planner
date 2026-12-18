@@ -503,6 +503,16 @@ describe("TASK-155 linked NISA", () => {
       tsumitate: { marketYen: 101, sellableYen: 100 },
       growth: { marketYen: 200, sellableYen: 200 },
     });
+    const near = nisaDisplayBuckets(
+      {
+        tsumitate: { ...holding, marketYen: 100.25 },
+        growth: { ...holding, marketYen: 100.25000000001 },
+      },
+      201,
+    );
+    expect([near.tsumitate.marketYen, near.growth.marketYen]).toEqual([
+      100, 101,
+    ]);
   });
 
   it("uses only unapplied trades, keeps explicit cash date and handles a leap month", () => {

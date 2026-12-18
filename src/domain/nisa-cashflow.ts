@@ -279,7 +279,7 @@ export function nisaDisplayBuckets(
   const tFloor = Math.floor(t.marketYen);
   const gFloor = Math.floor(g.marketYen);
   const difference = displayed - tFloor - gFloor;
-  const tFirst = t.marketYen - tFloor >= g.marketYen - gFloor - 1e-10;
+  const tFirst = t.marketYen - tFloor >= g.marketYen - gFloor;
   const tDisplay =
     tFloor + (difference >= 2 || (difference === 1 && tFirst) ? 1 : 0);
   if (difference < 0 || difference > 2)
