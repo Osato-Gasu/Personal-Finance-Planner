@@ -2,6 +2,9 @@ import { pages, editor } from "./editor";
 import "./style.css";
 import "./savings.css";
 import { showSavings } from "./savings-view";
+import { showRepaymentPlans } from "./repayment-plans-view";
+import { editCashflowSource } from "./cashflow-sources-view";
+import type { CashflowState } from "../../domain/cashflow";
 import {
   previewMigration,
   migrationInventory,
@@ -21,6 +24,7 @@ import {
   readLatest,
   remember,
   Revoked,
+  SaveRejected,
   type Copy,
 } from "../../sync/client";
 
@@ -35,6 +39,10 @@ const savingsLink = document.createElement("a");
 savingsLink.href = "#/savings";
 savingsLink.textContent = "貯金表";
 element("nav").append(savingsLink);
+const repaymentLink = document.createElement("a");
+repaymentLink.href = "#/repayment-plans";
+repaymentLink.textContent = "返済計画";
+element("nav").append(repaymentLink);
 for (const [href, label] of pages) {
   const a = document.createElement("a");
   a.href = href;
@@ -43,6 +51,7 @@ for (const [href, label] of pages) {
 }
 let epoch = 0;
 let viewingOffline = false;
+let pendingWrite: NonNullable<CashflowState["operation"]> | undefined;
 function clear(message: string) {
   ++epoch;
   viewingOffline = false;
@@ -87,19 +96,57 @@ function button(label: string, act: () => void | Promise<void>) {
     }
   };
 }
+async function submitWrite(
+  action: "import" | "save" | "restore",
+  revision: number,
+  body: string,
+  initialMonth?: string,
+) {
+  const id = clear("保存を確認しています。");
+  try {
+    if (pendingWrite)
+      throw Error("保存結果を確認できません。再読込してください。");
+    if (action === "save") {
+      const state = businessState(body);
+      if (state.cashflow) {
+        pendingWrite = { id: crypto.randomUUID(), revision: revision + 1 };
+        body = JSON.stringify({
+          ...state,
+          cashflow: { ...state.cashflow, operation: pendingWrite },
+        });
+      }
+    }
+    await exchange(localStorage, { action, revision, body });
+  } catch (e) {
+    if (e instanceof SaveRejected || e instanceof Revoked)
+      pendingWrite = undefined;
+    const error = pendingWrite
+      ? Error(
+          "保存結果を確認できません。再読込して確定内容を確認してください。",
+        )
+      : e;
+    report(id, error);
+    throw error;
+  }
+  const operation = pendingWrite;
+  const verification = { matched: false };
+  if (id === epoch)
+    await load(undefined, true, initialMonth, (matched) => {
+      verification.matched = matched;
+    });
+  if (operation && !verification.matched)
+    throw Error("保存結果を確認できません。");
+}
+
 async function save(
   action: "import" | "save" | "restore",
   revision: number,
   body: string,
 ) {
-  // Only authenticated screens offer writes. A stale OS flag must not
-  // discard the edit. Make one conditional request and verify it by GET.
-  const id = clear("保存を確認しています。");
   try {
-    await exchange(localStorage, { action, revision, body });
-    if (id === epoch) await load(undefined, true);
-  } catch (e) {
-    report(id, e);
+    await submitWrite(action, revision, body);
+  } catch {
+    // submitWrite displays the failure without repeating a request.
   }
 }
 function choose() {
@@ -204,20 +251,42 @@ function display(copy: Copy, online: boolean, initialMonth?: string) {
         const selectedMonth = details.querySelector<HTMLInputElement>(
           'input[type="month"]',
         )?.value;
-        const ticket = clear("保存を確認しています。");
-        try {
-          await exchange(localStorage, {
-            action: "save",
-            revision: current.revision,
-            body,
-          });
-          if (ticket === epoch) await load(undefined, true, selectedMonth);
-        } catch (e) {
-          report(ticket, e);
-          throw e;
-        }
+        await submitWrite("save", current.revision, body, selectedMonth);
       },
       initialMonth,
+    );
+    const source =
+      location.hash === "#/budget"
+        ? "budget"
+        : location.hash === "#/payroll"
+          ? "salary"
+          : null;
+    if (source)
+      editCashflowSource(details, state, source, (cashflow) => {
+        if (id === epoch)
+          void save(
+            "save",
+            current.revision,
+            JSON.stringify({ ...state, cashflow }),
+          );
+      });
+    return;
+  }
+  if (location.hash === "#/repayment-plans") {
+    const id = epoch;
+    showRepaymentPlans(
+      details,
+      state,
+      online
+        ? (cashflow) => {
+            if (id === epoch)
+              void save(
+                "save",
+                current.revision,
+                JSON.stringify({ ...state, cashflow }),
+              );
+          }
+        : null,
     );
     return;
   }
@@ -234,6 +303,20 @@ function display(copy: Copy, online: boolean, initialMonth?: string) {
               current.revision,
               JSON.stringify({ ...state, savingsScenarios: [scenario] }),
             );
+          }
+        : null,
+      online
+        ? (cashflow, scenario) => {
+            if (id === epoch)
+              void save(
+                "save",
+                current.revision,
+                JSON.stringify({
+                  ...state,
+                  cashflow,
+                  savingsScenarios: [scenario],
+                }),
+              );
           }
         : null,
     );
@@ -280,7 +363,14 @@ function display(copy: Copy, online: boolean, initialMonth?: string) {
     for (const revision of current.history)
       list.add(new Option("確定版 " + String(revision), String(revision)));
     button("選択した版を復元", () => {
-      if (confirm("版 " + list.value + " を新しい確定版として保存しますか？"))
+      const impact = state.cashflow?.link
+        ? "\n復元先の返済計画・連携設定に置き換わります。連携のない版へ戻すと現在の連携は解除されます。"
+        : "";
+      if (
+        confirm(
+          "版 " + list.value + " を新しい確定版として保存しますか？" + impact,
+        )
+      )
         return save("restore", current.revision, list.value);
       return load();
     });
@@ -340,6 +430,7 @@ async function load(
   optIn?: { selected: string | null },
   reachable = false,
   initialMonth?: string,
+  onVerification?: (matched: boolean) => void,
 ) {
   window.clearTimeout(retry);
   const id = clear("接続を確認しています。");
@@ -348,7 +439,9 @@ async function load(
       ? "端末設定"
       : location.hash === "#/savings"
         ? "貯金シミュレーション"
-        : (pages.find(([route]) => route === location.hash)?.[1] ?? "ホーム");
+        : location.hash === "#/repayment-plans"
+          ? "返済計画"
+          : (pages.find(([route]) => route === location.hash)?.[1] ?? "ホーム");
   try {
     if ("serviceWorker" in navigator) {
       const refused =
@@ -409,10 +502,27 @@ async function load(
     const copy = { current, syncedAt: new Date().toISOString() };
     await remember(localStorage, copy, expected, !!optIn);
     if (id !== epoch) return;
-    status.textContent = "確定済み";
+    const operation = businessState(current.payload).cashflow?.operation;
+    const awaiting = pendingWrite;
+    pendingWrite = undefined;
+    const matched =
+      !awaiting ||
+      (current.revision === awaiting.revision &&
+        operation?.id === awaiting.id &&
+        operation.revision === awaiting.revision);
+    status.textContent = matched
+      ? "確定済み"
+      : "保存結果を確認できません。現在の確定版を表示します。";
+    onVerification?.(matched);
     display(copy, true, initialMonth);
   } catch (e) {
-    report(id, e);
+    if (e instanceof Revoked) pendingWrite = undefined;
+    report(
+      id,
+      pendingWrite
+        ? Error("保存結果を確認できません。再読込してください。")
+        : e,
+    );
   }
 }
 for (const event of ["online", "offline", "hashchange", "pageshow"])

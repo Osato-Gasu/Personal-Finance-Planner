@@ -563,3 +563,83 @@ export async function checkSavings(browser, origin, readState) {
     await peer.close();
   }
 }
+
+export async function checkCashflowRepayment(
+  browser,
+  origin,
+  readState,
+  interrupt,
+) {
+  const context = await browser.newContext({
+    viewport: { width: 320, height: 740 },
+  });
+  const page = await context.newPage();
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const field = (name) => page.getByLabel(name, { exact: true });
+  const text = (value) =>
+    page.getByText(value, { exact: false }).first().waitFor();
+  async function confirm(buttonName) {
+    const dialog = page.waitForEvent("dialog");
+    const press = button(buttonName).click();
+    await (await dialog).accept();
+    await press;
+  }
+  try {
+    const entry = await page.goto(origin + "/#/repayment-plans");
+    assert.equal(entry?.status(), 200);
+    assert.equal(entry.request().redirectedFrom(), null);
+    const initial = readState().revision;
+    await button("返済案を作る").click();
+    await field("返済案の名前").fill("合成返済");
+    await field("開始基準日（月末・JST）").fill("2026-12-31");
+    await button("借入先を追加").click();
+    await field("借入先の名前").fill("合成借入先");
+    await field("開始元本（円）").fill("300");
+    await field("初回定例返済日").fill("2027-01-10");
+    await field("毎月の返済日（1〜31）").fill("10");
+    await field("毎月の返済設定額（円）").fill("150");
+    interrupt("post");
+    await confirm("返済計画を保存");
+    await text("保存結果を確認できません");
+    assert.equal(readState().revision, initial + 1);
+    await button("再読込").click();
+    await text("確定版 " + (initial + 1));
+    assert.equal(readState().revision, initial + 1);
+
+    await page.getByRole("link", { name: "貯金表", exact: true }).click();
+    await page.getByText("既存の収支行との対応を確認", { exact: true }).click();
+    await field("返済を含む行を確認しました").check();
+    interrupt("get");
+    await confirm("連携内容を確認");
+    await text("保存結果を確認できません");
+    assert.equal(readState().revision, initial + 2);
+    await button("再読込").click();
+    await text("連携中：合成返済");
+    await text("月末借金 150円");
+    await page.getByText("返済額を試す", { exact: true }).click();
+    await field("試算する借入先").selectOption({ label: "合成借入先" });
+    await field("試算の対象月").fill("2027-01");
+    await field("試算の返済設定額（円）").fill("300");
+    await button("試算を表示").click();
+    await text("元案 2027-02-10 → 試算 2027-01-10");
+    await text("月末借金 0円");
+    await button("試算を破棄").click();
+    await text("月末借金 150円");
+    assert.equal(readState().revision, initial + 2);
+    assert.ok(
+      await page.evaluate(
+        () =>
+          document.documentElement.scrollWidth <=
+          document.documentElement.clientWidth,
+      ),
+    );
+    await page.reload();
+    await text("連携中：合成返済");
+    await text("月末借金 150円");
+    console.log(
+      "cashflow: plan save, lost POST/GET, no replay, payoff trial, reload and 320px layout OK",
+    );
+  } finally {
+    await context.close();
+  }
+}

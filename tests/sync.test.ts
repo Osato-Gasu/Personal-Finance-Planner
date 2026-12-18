@@ -293,3 +293,29 @@ it("does not revive a revoked copy after a lock or storage failure", async () =>
     expect(readOffline(open())).toBeNull();
   }
 });
+
+it("rejects an older Web writer and confirms a captured operation without replay", async () => {
+  const base = await current();
+  const payload = JSON.stringify({
+    ...history,
+    cashflow: {
+      contractVersion: 1,
+      repaymentPlans: [],
+      operation: { id: "synthetic-operation", revision: base.revision + 1 },
+    },
+  });
+  await call("save", base.revision, payload);
+  const observed = await current();
+  expect(observed).toMatchObject({ revision: base.revision + 1, payload });
+  expect((await call("save", base.revision, payload)).status).toBe(409);
+  expect((await call("save", observed.revision, raw)).status).toBe(400);
+  expect(await current()).toEqual(observed);
+  // Explicit whole-state restoration remains available for old history.
+  expect(
+    (await call("restore", observed.revision, String(base.revision))).status,
+  ).toBe(200);
+  expect(await current()).toMatchObject({
+    revision: observed.revision + 1,
+    payload: base.payload,
+  });
+});

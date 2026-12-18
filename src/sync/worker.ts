@@ -1,5 +1,8 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { businessState, limit } from "./state";
+import { projectRepayment } from "../domain/cashflow";
+import { validateSavingsLinkChange } from "../domain/cashflow-projection";
+import { resolveStart } from "../domain/savings-import";
 
 interface Statement {
   bind(...args: (string | number)[]): Statement;
@@ -109,7 +112,56 @@ async function api(request: Request, env: Env, path: string) {
         )
         .bind(target, version);
     } else {
-      businessState(body);
+      const incoming = businessState(body);
+      if (version !== 0) {
+        if (
+          incoming.cashflow &&
+          incoming.cashflow.operation?.revision !== version + 1
+        )
+          return reply(400);
+        const row = await db
+          .prepare("SELECT payload FROM app_state WHERE id=1 AND revision=?")
+          .bind(version)
+          .first<{ payload: string }>();
+        if (!row) return reply(409);
+        const previous = businessState(row.payload);
+        if (previous.cashflow && !incoming.cashflow) return reply(400);
+        if (incoming.cashflow) {
+          for (const plan of incoming.cashflow.repaymentPlans) {
+            const original = previous.cashflow?.repaymentPlans.find(
+              ({ id, version }) => id === plan.id && version === plan.version,
+            );
+            if (!original) projectRepayment(plan);
+            else if (JSON.stringify(original) !== JSON.stringify(plan))
+              return reply(400);
+          }
+          const scenario = incoming.savingsScenarios?.[0];
+          const link = incoming.cashflow.link;
+          if (scenario && link) {
+            const opening = resolveStart(incoming, scenario);
+            const before = previous.savingsScenarios?.[0];
+            const sameLink =
+              JSON.stringify(previous.cashflow?.link) === JSON.stringify(link);
+            if (!sameLink) {
+              if (opening.mode !== "manual") return reply(400);
+              validateSavingsLinkChange(
+                undefined,
+                scenario,
+                incoming.cashflow,
+                opening,
+              );
+            } else if (JSON.stringify(before) !== JSON.stringify(scenario)) {
+              if (opening.mode !== "manual") return reply(400);
+              validateSavingsLinkChange(
+                before,
+                scenario,
+                incoming.cashflow,
+                opening,
+              );
+            }
+          }
+        }
+      }
       statement =
         version === 0
           ? db

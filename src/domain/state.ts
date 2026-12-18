@@ -1,3 +1,4 @@
+import { validateCashflow, type CashflowState } from "./cashflow";
 import {
   initialSavings,
   validateSavings,
@@ -191,6 +192,7 @@ export interface AppState {
   schemaVersion: 10;
   monthEnds?: MonthEnd[];
   savingsScenarios?: [SavingsScenario];
+  cashflow?: CashflowState;
   activeRoute: RouteId;
   members: HouseholdMember[];
   payrollPlans: PayrollPlan[];
@@ -977,6 +979,12 @@ export function validateAppState(
     )
       throw new Error("貯金の対象メンバーが存在しません。");
   }
+  if (state.cashflow !== undefined)
+    validateCashflow(
+      state.cashflow,
+      state.members,
+      state.savingsScenarios?.[0].memberId,
+    );
   if (state.monthEnds !== undefined)
     validateMonthEnds(
       state.monthEnds,
@@ -1413,6 +1421,9 @@ export function parseAppState(
   const members = parseMembers(value, true);
   const savings = value.savingsScenarios;
   if (savings !== undefined) validateSavings(savings);
+  const cashflow = value.cashflow;
+  if (cashflow !== undefined)
+    validateCashflow(cashflow, members, savings?.[0].memberId);
   const monthEnds: unknown = Object.hasOwn(value, "monthEnds")
     ? value.monthEnds
     : [];
@@ -1427,6 +1438,7 @@ export function parseAppState(
     ...(savings === undefined
       ? {}
       : { savingsScenarios: structuredClone(savings) }),
+    ...(cashflow === undefined ? {} : { cashflow: structuredClone(cashflow) }),
     activeRoute: (() => {
       if (
         typeof value.activeRoute !== "string" ||

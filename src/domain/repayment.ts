@@ -13,6 +13,8 @@ export interface MonthlyCash {
 }
 
 export interface RepaymentLoan {
+  id?: string;
+  draw?: { date: string; amount: number };
   name: string;
   principal: number;
   rateBasisPoints: number;
@@ -31,7 +33,26 @@ export interface RepaymentPlan {
   overrides: Readonly<Record<string, Partial<MonthlyCash>>>;
   loans: readonly RepaymentLoan[];
   bonuses: readonly { date: string; amount: number }[];
-  extras: readonly { date: string; amount: number; loan: number }[];
+  extras: readonly {
+    id?: string;
+    date: string;
+    amount: number;
+    loan: number;
+  }[];
+}
+
+export interface RepaymentEvent {
+  id: string;
+  loanId: string;
+  date: string;
+  kind: "draw" | "regular" | "extra";
+  configured: bigint;
+  paid: bigint;
+  principal: bigint;
+  interest: bigint;
+  unused: bigint;
+  balance: bigint;
+  unpaidInterest: bigint;
 }
 
 export function yenAmount(value: number): bigint {
@@ -110,7 +131,7 @@ export function simulateRepayment(plan: RepaymentPlan) {
   if (monthEnd(plan.cutoff.slice(0, 7)) !== cutoff)
     throw new Error("基準日は前月末を指定してください。");
   let cash = yenAmount(plan.cash);
-  const loans = plan.loans.map((loan) => {
+  const loans = plan.loans.map((loan, index) => {
     const first = dayNumber(loan.firstDate);
     if (
       first <= cutoff ||
@@ -123,21 +144,37 @@ export function simulateRepayment(plan: RepaymentPlan) {
     const interest =
       (yenAmount(loan.confirmedInterest) + yenAmount(loan.accruedInterest)) *
       interestUnit;
+    const drawDay = loan.draw ? dayNumber(loan.draw.date) : null;
+    const drawAmount = yenAmount(loan.draw?.amount ?? 0);
+    if (
+      drawDay !== null &&
+      (drawDay <= cutoff ||
+        drawDay > first ||
+        drawAmount === 0n ||
+        principal !== 0n ||
+        interest !== 0n)
+    ) {
+      throw new Error("借入実行日・実行額・開始残高を確認してください。");
+    }
     return {
       ...loan,
+      id: loan.id ?? String(index),
+      drawDay,
+      drawAmount,
       first,
       principal,
       interest,
       last: cutoff,
       rate: yenAmount(loan.rateBasisPoints),
       payoff:
-        principal === 0n && interest === 0n
+        drawDay === null && principal === 0n && interest === 0n
           ? plan.cutoff
           : (null as string | null),
       totals: blankTotals(),
     };
   });
   const months = [];
+  const events: RepaymentEvent[] = [];
   const monthDates: { month: string; start: number; end: number }[] = [];
   let start = cutoff + 1;
   for (let i = 0; i < horizon; i++) {
@@ -157,15 +194,20 @@ export function simulateRepayment(plan: RepaymentPlan) {
     day: eventDay(event.date),
     amount: yenAmount(event.amount),
   }));
-  const extras = plan.extras.map((event) => {
-    if (!loans[event.loan])
-      throw new Error("追加返済の借入先を指定してください。");
+  const extras = plan.extras.map((event, index) => {
+    const loan = loans[event.loan];
+    if (!loan) throw new Error("追加返済の借入先を指定してください。");
+    const day = eventDay(event.date);
+    if (loan.drawDay !== null && day < loan.drawDay)
+      throw new Error("借入実行より前に返済できません。");
     return {
       ...event,
-      day: eventDay(event.date),
+      id: event.id ?? String(index).padStart(12, "0"),
+      day,
       amount: yenAmount(event.amount),
     };
   });
+  for (const loan of loans) if (loan.draw) eventDay(loan.draw.date);
   for (const key of Object.keys(plan.defaults) as (keyof MonthlyCash)[])
     yenAmount(plan.defaults[key]);
   const validateMonth = (month: string) => {
@@ -190,64 +232,117 @@ export function simulateRepayment(plan: RepaymentPlan) {
     let regularPlanned = 0n;
     let extraPlanned = 0n;
     const byLoan = loans.map((loan, index) => {
-      const payments = new Map<number, { regular: bigint; extra: bigint }>();
-      const on = (day: number) => {
-        let event = payments.get(day);
-        if (!event) {
-          event = { regular: 0n, extra: 0n };
-          payments.set(day, event);
-        }
-        return event;
-      };
+      const scheduled: {
+        id: string;
+        day: number;
+        kind: RepaymentEvent["kind"];
+        amount: bigint;
+      }[] = [];
+      if (
+        loan.drawDay !== null &&
+        loan.drawDay >= start &&
+        loan.drawDay <= end
+      ) {
+        scheduled.push({
+          id: JSON.stringify([loan.id, "draw"]),
+          day: loan.drawDay,
+          kind: "draw",
+          amount: loan.drawAmount,
+        });
+      }
       if (loan.payoff === null && loan.first <= end) {
-        const date =
+        const day =
           loan.first >= start
             ? loan.first
             : Math.min(end, start + loan.day - 1);
-        on(date).regular = yenAmount(loan.overrides[month] ?? loan.monthly);
+        scheduled.push({
+          id: JSON.stringify([loan.id, "regular", month]),
+          day,
+          kind: "regular",
+          amount: yenAmount(loan.overrides[month] ?? loan.monthly),
+        });
       }
-      for (const event of extras)
+      for (const event of extras) {
         if (event.loan === index && event.day >= start && event.day <= end)
-          on(event.day).extra += event.amount;
+          scheduled.push({
+            ...event,
+            id: JSON.stringify([loan.id, "extra", event.id]),
+            kind: "extra",
+          });
+      }
+      const order = { draw: 0, regular: 1, extra: 2 };
+      scheduled.sort(
+        (a, b) =>
+          a.day - b.day ||
+          order[a.kind] - order[b.kind] ||
+          (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+      );
       const result = blankTotals();
-      for (const [day, { regular, extra }] of [...payments].sort(
-        ([a], [b]) => a - b,
-      )) {
-        // Keep payments on the payoff day, but exclude later scheduled amounts.
-        if (loan.payoff === null || loan.payoff === labelOf(day)) {
-          regularPlanned += regular;
-          extraPlanned += extra;
+      for (const { id, day, kind, amount } of scheduled) {
+        const date = labelOf(day);
+        if (kind === "draw") {
+          loan.principal = amount;
+          loan.last = day;
+          events.push({
+            id,
+            loanId: loan.id,
+            date,
+            kind,
+            configured: amount,
+            paid: 0n,
+            principal: amount,
+            interest: 0n,
+            unused: 0n,
+            balance: amount,
+            unpaidInterest: 0n,
+          });
+          continue;
+        }
+        const dueOnDate = loan.payoff === null || loan.payoff === date;
+        if (dueOnDate) {
+          if (kind === "regular") regularPlanned += amount;
+          else extraPlanned += amount;
         }
         if (loan.payoff === null) {
           loan.interest += loan.principal * loan.rate * BigInt(day - loan.last);
           loan.last = day;
         }
-        for (const [kind, amount] of [
-          ["regularPaid", regular],
-          ["extraPaid", extra],
-        ] as const) {
-          const due = loan.interest / interestUnit;
-          const interest = amount < due ? amount : due;
-          const remainder = amount - interest;
-          const principal =
-            remainder < loan.principal ? remainder : loan.principal;
-          const paid = interest + principal;
-          result.paid += paid;
-          result[kind] += paid;
-          result.interest += interest;
-          result.principal += principal;
-          result.unused += amount - paid;
-          loan.interest -= interest * interestUnit;
-          loan.principal -= principal;
-          if (
-            loan.payoff === null &&
-            loan.principal === 0n &&
-            loan.interest < interestUnit
-          ) {
-            loan.payoff = labelOf(day);
-            loan.interest = 0n;
-          }
+        const due = loan.interest / interestUnit;
+        const interest = amount < due ? amount : due;
+        const remainder = amount - interest;
+        const principal =
+          remainder < loan.principal ? remainder : loan.principal;
+        const paid = interest + principal;
+        const unused = amount - paid;
+        result.paid += paid;
+        result[kind === "regular" ? "regularPaid" : "extraPaid"] += paid;
+        result.interest += interest;
+        result.principal += principal;
+        result.unused += unused;
+        loan.interest -= interest * interestUnit;
+        loan.principal -= principal;
+        if (
+          loan.payoff === null &&
+          loan.principal === 0n &&
+          loan.interest < interestUnit
+        ) {
+          loan.payoff = date;
+          loan.interest = 0n;
         }
+        if (dueOnDate)
+          events.push({
+            id,
+            loanId: loan.id,
+            date,
+            kind,
+            configured: amount,
+            paid,
+            principal,
+            interest,
+            unused,
+            balance: loan.principal,
+            unpaidInterest: loan.interest / interestUnit,
+          });
       }
       loan.totals = totals([loan.totals, result]);
       const accrued =
@@ -260,9 +355,17 @@ export function simulateRepayment(plan: RepaymentPlan) {
       };
     });
     const payment = totals(byLoan);
+    const borrowed = loans.reduce(
+      (sum, loan) =>
+        loan.drawDay !== null && loan.drawDay >= start && loan.drawDay <= end
+          ? sum + loan.drawAmount
+          : sum,
+      0n,
+    );
     cash +=
       yenAmount(values.income) +
-      bonus -
+      bonus +
+      borrowed -
       yenAmount(values.living) -
       yenAmount(values.nisa) -
       yenAmount(values.ideco) -
@@ -286,6 +389,7 @@ export function simulateRepayment(plan: RepaymentPlan) {
   }
   const byLoan = loans.map((loan) => ({
     name: loan.name,
+    loanId: loan.id,
     payoff: loan.payoff,
     totalPaid: loan.payoff === null ? null : loan.totals.paid,
     totalInterest: loan.payoff === null ? null : loan.totals.interest,
@@ -300,6 +404,7 @@ export function simulateRepayment(plan: RepaymentPlan) {
   const sum = totals(loans.map((loan) => loan.totals));
   return {
     months,
+    events,
     byLoan,
     payoff,
     totalPaid: payoff === null ? null : sum.paid,

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
 import { join, extname } from "node:path";
-import { checkSavings } from "./test-savings-web.mjs";
+import { checkCashflowRepayment, checkSavings } from "./test-savings-web.mjs";
 import { chromium } from "playwright-core";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -51,6 +51,7 @@ async function check(kind) {
   let navigationStatus = 200;
   let dropProbe = false;
   let heldState;
+  let interruptedCashflow;
   const server = createServer((req, res) => {
     if (disconnected) {
       req.socket.destroy();
@@ -107,6 +108,15 @@ async function check(kind) {
             return;
           }
           current = { ...current, payload, revision: current.revision + 1 };
+          if (interruptedCashflow === "post") {
+            interruptedCashflow = undefined;
+            req.socket.destroy();
+            return;
+          }
+          if (interruptedCashflow === "get") {
+            interruptedCashflow = undefined;
+            heldState = { resolve: (pending) => pending.destroy() };
+          }
           res.end(JSON.stringify({ revision: current.revision }));
         });
         return;
@@ -149,6 +159,26 @@ async function check(kind) {
         await import("../dist/test-only/migration.mjs");
       current = { ...initial, payload: JSON.stringify(savingsHistory()) };
       await checkSavings(browser, origin, () => current);
+      const repayment = savingsHistory();
+      repayment.savingsScenarios = [
+        {
+          memberId: repayment.members.find(({ role }) => role === "self").id,
+          opening: { mode: "manual", date: "2026-12-31", yen: 1000 },
+          warningYen: 0,
+          rules: [],
+          overrides: [],
+          singles: [],
+        },
+      ];
+      current = { ...initial, payload: JSON.stringify(repayment) };
+      await checkCashflowRepayment(
+        browser,
+        origin,
+        () => current,
+        (phase) => {
+          interruptedCashflow = phase;
+        },
+      );
       current = initial;
       requests.length = 0;
     }

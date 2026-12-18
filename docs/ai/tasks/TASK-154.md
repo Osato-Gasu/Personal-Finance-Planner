@@ -3,7 +3,7 @@ schema: 1
 id: TASK-154
 title: "収支表への借金カウントと返済シミュレーション連携"
 kind: feature
-status: READY
+status: ACTIVE
 mode: strict
 risk: high
 owner:
