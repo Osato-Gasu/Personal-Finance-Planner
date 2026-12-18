@@ -1,3 +1,21 @@
+---
+schema: 1
+id: TASK-154
+title: "収支表への借金カウントと返済シミュレーション連携"
+kind: feature
+status: READY
+mode: strict
+risk: high
+owner:
+branch: work/TASK-154
+touches_paths: ["src/domain/**","src/data/**","src/sync/**","src/app/web/**","tests/**","tools/**","docs/product/**","docs/ai/tasks/TASK-154.md","docs/ai/tasks/evidence/TASK-154-*.md","Personal-Finance-Planner.html"]
+verification: NOT_RUN
+runtime: NOT_RUN
+ci: NOT_REQUESTED
+next_action: "担当セッションで初回実装、合成試験、独立実装レビュー"
+shared:
+---
+
 # TASK-154（仮採番）｜時系列の収支表に借入・返済をつなぐ
 状態：DRAFT。TASK-153は本人の2026-12-18 19:51 JST訂正で中止済み。本件は新規。153の設計・番号・給料サイクルはいずれも流用しない。暦月、JST暦日、既存の開始残高と日付順を維持する。
 
@@ -45,3 +63,10 @@ Sheetsを選ぶ場合は移行先だけに契約を実装し、現行を触ら�
 - C-A3：NISA種別だけ受け取る154単体では新たな現金変動・純資産の確定値を出さず、155候補で同一イベントの両脚を確認。155の監査ログは155側に保存し、本追補で154の公式状態や完了記録を変えない。
 
 固定・着手門：補正先はSheetsか現行継続か一方だけ。どちらも未決の間はDRAFT。共通契約を含め独立設計レビュー前に固定、現金・負債・NISAの計算／互換／保存経路は独立実装レビューが必要。部署・実装方式・実機運用は補正先決定後に確定し、本人GOなしでは実装しない。
+
+## READY・着手記録（2026-12-18）
+
+- 固定設計 `0b3282d485d5e73f2d31277f62877741c40e885e` と基準 Main `67e301a8baeedf11856a64b7c69a5c7670f98476` を維持する。上記DRAFT表記と当初の未許可記述は固定設計時の履歴。共通の適用・最新読取版 `b03d4088c86ee4d37663db0b56e1723fe204de07` の `AGENTS.md` と `RULES.md` を照合。
+- ぴぴの判断で本人専用Webの同一保存先を採用。[154固有の補正](evidence/TASK-154-design-supplement.md) と[保存契約の補正](evidence/TASK-154-web-save-contract.md) を固定設計に追加する。Astra／Medium の独立設計再レビューは必須0・任意1。任意の履歴復元事例も合成試験に含める。
+- 後任Sol／Highの担当セッション方式。前任は起動後に停止、実装候補0件、初回枠1・自力修正1・支援5を維持。運航の2026-12-18指示の範囲で実装・作業枝push・必須CIと独立実装レビュー後のMain統合を担当する。実装レビュー必須。対象は計算、保存・復元・競合、二重計上防止。合成のみ。
+- 返済計画の同じ計算から支払と完済日を求め、収支表の現金と照合する。旧データを保持し、NISAイベントの金銭効果は155まで有効にしない。仕様の期待表、既存回帰、保存失敗・競合・再読込の対照で合否を決める。
