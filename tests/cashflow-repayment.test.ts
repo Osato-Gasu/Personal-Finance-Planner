@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { repaymentComparisonRows } from "../src/app/web/savings-edit";
 import {
   emptyCashflow,
   projectRepayment,
@@ -397,6 +398,17 @@ it("does not copy a gross salary or a budget total alongside the confirmed upstr
     confirmRepaymentLink(active, both, opening, plan, replaced, schedules).link
       ?.stops,
   ).toEqual(active.link?.stops);
+  const released = confirmRepaymentLink(active, both, opening, plan, replaced);
+  const after = calculateLinkedSavings(both, "2027-01", opening, released)
+    .cash.months[1];
+  expect(
+    repaymentComparisonRows(after, active.link?.stops, released.link?.stops).map(
+      ({ date, label, yen }) => [date, label, yen],
+    ),
+  ).toEqual([
+    ["2027-01-01", "予算（月額支出）", 100],
+    ["2027-01-01", "給与（月額総支給）", 300],
+  ]);
 });
 
 it("shows a different minimum when the source repayment date changes without changing the monthly total", () => {
@@ -560,4 +572,60 @@ it("retains the approved opening and switches only after comparing a matching mo
     calculateLinkedSavings(s, "2027-02", cutoff, after).cash.months.at(-1)
       ?.closing,
   ).toBe(900);
+});
+
+it("keeps the prior link when moving the cutoff would lose fractional interest", () => {
+  const s = scenario();
+  s.singles = [];
+  const originalPlan = {
+    ...original,
+    loans: [
+      {
+        ...a,
+        principal: 0,
+        rateBasisPoints: 1000,
+        monthly: 366,
+        firstDate: "2027-02-09",
+        day: 9,
+        draw: { date: "2027-01-30", amount: 365 },
+      },
+    ],
+    extras: [],
+  };
+  const approved = confirmRepaymentLink(
+    storeRepaymentPlan(emptyCashflow, originalPlan),
+    s,
+    opening,
+    originalPlan,
+    replaced,
+  );
+  const cutoff = { date: "2027-01-31", yen: 1365 };
+  const newPlan = {
+    ...originalPlan,
+    cutoff: cutoff.date,
+    version: "v2",
+    loans: [
+      {
+        ...a,
+        principal: 365,
+        rateBasisPoints: 1000,
+        monthly: 366,
+        firstDate: "2027-02-09",
+        day: 9,
+      },
+    ],
+  };
+  const pending = storeRepaymentPlan(approved, newPlan);
+  const continuous = calculateLinkedSavings(s, "2027-02", opening, pending);
+  expect(continuous.repayment.months[0]?.byLoan[0]).toMatchObject({
+    balance: 365n,
+    unpaidInterest: 0n,
+    unpaidInterestRemainder: 365000n,
+  });
+  expect(continuous.repayment.months[1]).toMatchObject({ paid: 366n });
+  expect(projectRepayment(newPlan).months[0]).toMatchObject({ paid: 365n });
+  expect(() =>
+    confirmRepaymentLink(pending, s, cutoff, newPlan, replaced),
+  ).toThrow("円未満の未払利息");
+  expect(pending.link?.opening).toEqual(opening);
 });

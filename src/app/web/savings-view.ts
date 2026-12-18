@@ -46,6 +46,7 @@ import {
   initialEnd,
   validateSavingsForSave,
   origin,
+  repaymentComparisonRows,
   savingsCsv,
   type Scope,
   type Table,
@@ -250,7 +251,8 @@ function showRepaymentComparison(
   next: LinkedProjection,
   terms: RepaymentTerms,
   previous?: { terms: RepaymentTerms; projection: LinkedProjection },
-  stops: ProjectionLink["stops"] = [],
+  priorStops?: ProjectionLink["stops"],
+  nextStops?: ProjectionLink["stops"],
 ) {
   container.replaceChildren();
   const beforeMonths = new Map(priorCash.map((month) => [month.month, month]));
@@ -273,7 +275,6 @@ function showRepaymentComparison(
         (before ? money(before.closing) + " → " : "") +
         money(month.closing),
     );
-    const stopped = stops.find((row) => row.month === month.month);
     const describe = ({
       date,
       label,
@@ -286,15 +287,8 @@ function showRepaymentComparison(
       " " +
       (direction === "income" ? "+" : "−") +
       money(yen);
-    const oldRows =
-      before?.rows.filter(
-        (row) =>
-          row.source === "linked" ||
-          (row.source === "rule"
-            ? stopped?.ruleIds.includes(row.id)
-            : stopped?.singleIds.includes(row.id)),
-      ) ?? [];
-    const newRows = month.rows.filter((row) => row.source === "linked");
+    const oldRows = repaymentComparisonRows(before, priorStops, nextStops);
+    const newRows = repaymentComparisonRows(month, priorStops, nextStops);
     if (oldRows.length || newRows.length) {
       el(details, "p", "変更前の相手先・日付・金額");
       const oldList = el(details, "ul");
@@ -1211,6 +1205,7 @@ export function showSavings(
           after,
           plan,
           previous,
+          approved?.stops,
           projected.link?.stops,
         );
         preview.textContent = "変更前と変更後を確認してください。";

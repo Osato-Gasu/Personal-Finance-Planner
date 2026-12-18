@@ -352,6 +352,7 @@ export function simulateRepayment(plan: RepaymentPlan) {
         ...result,
         balance: loan.principal,
         unpaidInterest: accrued / interestUnit,
+        unpaidInterestRemainder: accrued % interestUnit,
       };
     });
     const payment = totals(byLoan);

@@ -468,6 +468,10 @@ export function assertRepaymentBridge(
           BigInt(next?.accruedInterest ?? 0)
     )
       throw Error(month + " の借入先別残高が新基準と一致しません。");
+    if (balance.unpaidInterestRemainder !== 0n)
+      throw Error(
+        month + " の円未満の未払利息を新基準に引き継げないため、切替を保留しました。",
+      );
     remainder.delete(loan.loanId);
   }
   if (
