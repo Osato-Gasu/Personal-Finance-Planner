@@ -3,16 +3,16 @@ schema: 1
 id: TASK-155
 title: "収支表とNISAシミュレーター連携と純資産推移"
 kind: feature
-status: ACTIVE
+status: MERGED
 mode: strict
 risk: high
 owner:
 branch: work/TASK-155
 touches_paths: ["src/domain/**","src/data/**","src/sync/**","src/app/web/**","tests/**","tools/**","docs/product/**","docs/ai/tasks/TASK-155.md","docs/ai/tasks/evidence/TASK-155-*.md","Personal-Finance-Planner.html"]
-verification: NOT_RUN
-runtime: NOT_RUN
-ci: NOT_REQUESTED
-next_action: "同一候補の合成試験と独立実装レビューを照合する"
+verification: PASS
+runtime: PENDING
+ci: PASS
+next_action: "Main版バッジから認証後の通常画面の直接起動を確認してDONE記録"
 shared:
 ---
 
@@ -59,3 +59,10 @@ shared:
 
 - 初回候補 a78bd87a2c3bd8cc793ff51c8f32c1049f623a53 はAstra／Mediumの独立実装レビューで必須4・任意0。DEV-03の自力修正枠を使用し、ブラウザーで予定・旧行対応の構造変更後に保存確認が失効することを対照する。
 - 月末の残り売却可能額を買付後の表示時価から分離し、売却明細には売却直前の上限を表示する。既に収入に含めた取り崩しは、元の収支行と明示対応して一度だけ計上する。旧行と承認済みの版を保持する。
+
+## Main統合と起動確認（2026-12-19 JST）
+
+- 対象候補 97191ca220611d807d567d6ee54086477eee9acc は独立実装再レビュー必須0・任意1。合成のVitest全1082件とtest:webに合格。[Governance CI #50320692942](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/50320692942) のSHAガードとgovernance成功を生ログで照合した。自宅PC Debian VMのChromium 156.0.8078.149で合成test:web終了コード0はぴぴから受領。共通 AGENTS.md・RULES.md の読取版は b03d4088c86ee4d37663db0b56e1723fe204de07。
+- [製品PR #233](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/233) は Main 68735246d0e6ed9364de3e86c38b9513c70381a7 に統合。対象候補と統合ツリーの差分は0。ノートPCで統合SHAの合成test:webと単一HTMLビルド・ランチャー鮮度を確認して合格。
+- デスクトップの「起動バッジ／資産管理」は、Main起動ファイル経由で本人専用Webのルートを指定する。リンク先を未認証プロファイルで開き、Cloudflare Accessのサインインを確認した。統合SHAの合成環境は検証用ショートカットをWindowsから実際に開き、途中の内部画面を挟まずホーム、合成確定状態、NISA計画入口が表示されることを確認した。
+- 本人用の実データを使わない条件のため、設置済みMain版バッジで認証後の通常画面に到達する確認は保留。製品はMERGED、起動確認はPENDING。通常バッジの実機確認を終えてからDONEとする。
