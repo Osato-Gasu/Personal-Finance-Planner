@@ -13,6 +13,7 @@ import {
   invalidation,
 } from "../src/sync/client";
 import { syntheticHistory } from "./fixtures/migration";
+import { deriveScheduledBudget } from "../src/domain/cashflow-sources";
 import {
   previewMigration,
   migrationInventory,
@@ -292,4 +293,92 @@ it("does not revive a revoked copy after a lock or storage failure", async () =>
     items.set(key, old ?? "");
     expect(readOffline(open())).toBeNull();
   }
+});
+
+it("rejects an older Web writer and confirms a captured operation without replay", async () => {
+  const base = await current();
+  const payload = JSON.stringify({
+    ...history,
+    cashflow: {
+      contractVersion: 1,
+      repaymentPlans: [],
+      operation: { id: "synthetic-operation", revision: base.revision + 1 },
+    },
+  });
+  await call("save", base.revision, payload);
+  const observed = await current();
+  expect(observed).toMatchObject({ revision: base.revision + 1, payload });
+  expect((await call("save", base.revision, payload)).status).toBe(409);
+  expect((await call("save", observed.revision, raw)).status).toBe(400);
+  expect(await current()).toEqual(observed);
+  // Explicit whole-state restoration remains available for old history.
+  expect(
+    (await call("restore", observed.revision, String(base.revision))).status,
+  ).toBe(200);
+  expect(await current()).toMatchObject({
+    revision: observed.revision + 1,
+    payload: base.payload,
+  });
+});
+
+it("rejects mutation of an upstream version and a new schedule that disagrees with its budget", async () => {
+  const base = await current();
+  const member = history.members.find(({ role }) => role === "self");
+  if (!member) throw Error("合成対象者がありません。");
+  const app = {
+    ...history,
+    budget: {
+      ...history.budget,
+      mode: "simple" as const,
+      simpleMonthlyExpenseYen: 1500,
+    },
+  };
+  const schedule = deriveScheduledBudget(
+    app,
+    member.id,
+    "2027-01",
+    new Map([["simple", "2027-01-08"]]),
+    "budget",
+    "v1",
+  );
+  const cashflow = {
+    contractVersion: 1,
+    repaymentPlans: [],
+    schedules: [schedule],
+  };
+  const saveWith = (revision: number, data: typeof cashflow) =>
+    call(
+      "save",
+      revision,
+      JSON.stringify({
+        ...app,
+        cashflow: {
+          ...data,
+          operation: { id: "schedule-save", revision: revision + 1 },
+        },
+      }),
+    );
+  expect((await saveWith(base.revision, cashflow)).status).toBe(200);
+  const before = await current();
+  const changed = {
+    ...schedule,
+    entries: schedule.entries.map((entry) => ({
+      ...entry,
+      date: "2027-01-09",
+      yen: entry.yen + 1,
+    })),
+  };
+  expect(
+    (await saveWith(before.revision, { ...cashflow, schedules: [changed] }))
+      .status,
+  ).toBe(400);
+  expect(
+    (
+      await saveWith(before.revision, {
+        ...cashflow,
+        schedules: [{ ...changed, version: "v2" }],
+      })
+    ).status,
+  ).toBe(400);
+  expect(await current()).toEqual(before);
 });

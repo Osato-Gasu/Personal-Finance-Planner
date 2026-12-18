@@ -3,6 +3,7 @@ import {
   changeRule,
   initialEnd,
   validateSavingsForSave,
+  repaymentComparisonRows,
   savingsCsv,
   shiftMonth,
 } from "../src/app/web/savings-edit";
@@ -57,6 +58,50 @@ it.each([
     ),
   ).toEqual(expected);
   expect(s).toEqual(seed());
+});
+it("compares released rules and singles only in their affected months", () => {
+  const s = seed();
+  s.singles = [
+    {
+      id: "a",
+      label: "比較対象外",
+      date: "2024-01-04",
+      direction: "income",
+      yen: 8,
+    },
+    {
+      id: "b",
+      label: "復活した単発返済",
+      date: "2024-01-05",
+      direction: "expense",
+      yen: 20,
+    },
+  ];
+  const priorStops = [{ month: "2024-01", ruleIds: ["a"], singleIds: ["b"] }];
+  const nextStops = [{ month: "2024-02", ruleIds: ["a"], singleIds: [] }];
+  const prior = simulateSavings(s, "2024-02", undefined, {
+    stops: priorStops,
+    rows: [],
+  }).months;
+  const next = simulateSavings(s, "2024-02", undefined, {
+    stops: nextStops,
+    rows: [],
+  }).months;
+  expect(repaymentComparisonRows(prior[1], priorStops, nextStops)).toEqual([]);
+  expect(
+    repaymentComparisonRows(next[1], priorStops, nextStops).map(
+      ({ source, date, yen }) => [source, date, yen],
+    ),
+  ).toEqual([
+    ["single", "2024-01-05", 20],
+    ["rule", "2024-01-31", 10],
+  ]);
+  expect(
+    repaymentComparisonRows(prior[2], priorStops, nextStops).map(
+      ({ id, yen }) => [id, yen],
+    ),
+  ).toEqual([["a", 15]]);
+  expect(repaymentComparisonRows(next[2], priorStops, nextStops)).toEqual([]);
 });
 it("月別設定を解除して同月の元の額を再表示", () => {
   const { scenario } = changeRule(seed(), "a", "2024-02", "month", null);

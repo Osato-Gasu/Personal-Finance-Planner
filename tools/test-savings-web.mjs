@@ -1,4 +1,4 @@
-/* global document */
+/* global document, window */
 import { Buffer } from "node:buffer";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -561,5 +561,234 @@ export async function checkSavings(browser, origin, readState) {
   } finally {
     await context.close();
     await peer.close();
+  }
+}
+
+export async function checkCashflowRepayment(
+  browser,
+  origin,
+  readState,
+  interrupt,
+) {
+  const context = await browser.newContext({
+    viewport: { width: 320, height: 740 },
+  });
+  const page = await context.newPage();
+  // Count saves issued by the page, separately from transport retries.
+  let saves = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url() === origin + "/api/save")
+      saves++;
+  });
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const field = (name) => page.getByLabel(name, { exact: true });
+  const text = (value) =>
+    page.getByText(value, { exact: false }).first().waitFor();
+  async function confirm(buttonName) {
+    const dialog = page.waitForEvent("dialog");
+    const press = button(buttonName).click();
+    await (await dialog).accept();
+    await press;
+  }
+  try {
+    const entry = await page.goto(origin + "/#/repayment-plans");
+    assert.equal(entry?.status(), 200);
+    assert.equal(entry.request().redirectedFrom(), null);
+    const initial = readState().revision;
+    await button("返済案を作る").click();
+    await field("返済案の名前").fill("合成返済");
+    await field("開始基準日（月末・JST）").fill("2026-12-31");
+    await button("借入先を追加").click();
+    await field("借入先の名前").fill("合成借入先");
+    await field("開始元本（円）").fill("300");
+    await field("初回定例返済日").fill("2027-01-10");
+    await field("毎月の返済日（1〜31）").fill("10");
+    await field("毎月の返済設定額（円）").fill("150");
+    interrupt("post");
+    await confirm("返済計画を保存");
+    await text("保存結果を確認できません");
+    assert.equal(readState().revision, initial + 1);
+    await button("再読込").click();
+    await text("確定版 " + (initial + 1));
+    await page
+      .locator("#status")
+      .filter({ hasText: /^確定済み$/u })
+      .waitFor();
+    assert.equal(saves, 1);
+    assert.equal(readState().revision, initial + 1);
+
+    const review = async () => {
+      await page
+        .getByText("既存の収支行との対応を確認", { exact: true })
+        .click();
+      await field("返済を含む行を確認しました").check();
+      await button("連携内容を確認").click();
+      await text("変更前と変更後を確認してください");
+    };
+    await page.getByRole("link", { name: "貯金表", exact: true }).click();
+    await review();
+    interrupt("conflict");
+    await confirm("表示した連携内容を保存");
+    await text("別の端末で更新されました");
+    assert.equal(await page.getByText("保存結果を確認できません").count(), 0);
+    assert.equal(readState().revision, initial + 2);
+    await button("再読込").click();
+    await text("確定版 " + (initial + 2));
+    assert.equal(saves, 2);
+    await review();
+    interrupt("get");
+    await confirm("表示した連携内容を保存");
+    await text("保存結果を確認できません");
+    assert.equal(readState().revision, initial + 3);
+    interrupt("resume");
+    await button("再読込").click();
+    await page
+      .locator("#status")
+      .filter({ hasText: /^確定済み$/u })
+      .waitFor();
+    await text("連携中：合成返済");
+    await text("月末借金 150円");
+    await page.getByText("返済額を試す", { exact: true }).click();
+    await field("試算する借入先").selectOption({ label: "合成借入先" });
+    await field("試算の対象月").fill("2027-01");
+    await field("試算の返済設定額（円）").fill("300");
+    await button("試算を表示").click();
+    await text("元案 2027-02-10 → 試算 2027-01-10");
+    await text("変更前の相手先・日付・金額");
+    await text("合成借入先 月末残高 元本 150円、未払利息 0円 → 元本 0円");
+    await text("月末借金 0円");
+    await button("試算を破棄").click();
+    await text("月末借金 150円");
+    assert.equal(readState().revision, initial + 3);
+    assert.ok(
+      await page.evaluate(
+        () =>
+          document.documentElement.scrollWidth <=
+          document.documentElement.clientWidth,
+      ),
+    );
+    await page.reload();
+    await text("連携中：合成返済");
+    await text("月末借金 150円");
+    assert.equal(saves, 3);
+    console.log(
+      "cashflow: plan save, lost POST/GET, resent POST 409, conflict, no replay, payoff trial, reload and 320px layout OK",
+    );
+  } finally {
+    await context.close();
+  }
+}
+
+export async function checkDelayedCashflowConflict(
+  browser,
+  origin,
+  readState,
+  conflict,
+) {
+  const page = await browser.newPage();
+  const saveUrl = origin + "/api/save";
+  const saves = [];
+  page.on("request", (request) => {
+    if (request.url() === saveUrl && request.method() === "POST")
+      saves.push(request);
+  });
+  const button = (name) =>
+    page.getByRole("button", { name, exact: true }).first();
+  const link = (name) => page.getByRole("link", { name, exact: true });
+  const status = page.locator("#status");
+  const rename = async (name) => {
+    await page.getByRole("textbox").first().fill(name);
+    await button("表示名を保存").click();
+  };
+  try {
+    await page.goto(origin + "/#/");
+    await page.getByText("確定版 1").waitFor();
+    const old = await page.evaluateHandle(() => {
+      const send = window.fetch;
+      const held = Promise.withResolvers();
+      const deliver = Promise.withResolvers();
+      let reads = 0;
+      window.fetch = async (url, options) => {
+        if (url === "/api/state") reads++;
+        const response = await send.call(window, url, options);
+        if (url === "/api/save" && options?.headers?.["If-Match"] === '"1"') {
+          held.resolve(response.status);
+          await deliver.promise;
+        }
+        return response;
+      };
+      return {
+        held: held.promise,
+        async release() {
+          const before = reads;
+          deliver.resolve();
+          // Let the saved POST's response handler run while B is still held.
+          await new Promise((resolve) => window.setTimeout(resolve, 0));
+          window.fetch = send;
+          return reads - before;
+        },
+      };
+    });
+    conflict();
+    const refused = page.waitForResponse(saveUrl);
+    await rename("遅延した合成名");
+    assert.equal((await refused).status(), 409);
+    assert.equal(await old.evaluate(({ held }) => held), 409);
+
+    await link("貯金表").click();
+    await page.getByText("確定版 2").waitFor();
+    await link("ホーム").click();
+    await page.getByText("確定版 2").waitFor();
+    const queued = Promise.withResolvers();
+    await page.route(saveUrl, (route) => queued.resolve(route), { times: 1 });
+    const sent = page.waitForRequest(saveUrl);
+    await rename("後続の合成名");
+    const request = await sent;
+    const route = await queued.promise;
+    assert.equal(readState().revision, 2);
+    assert.equal(saves.length, 2);
+    assert.equal(saves[0].headers()["if-match"], '"1"');
+    assert.equal(request.headers()["if-match"], '"2"');
+    const operation = request.postDataJSON().cashflow.operation;
+    assert.equal(operation.revision, 3);
+    assert.ok(operation.id);
+    assert.notEqual(
+      operation.id,
+      saves[0].postDataJSON().cashflow.operation.id,
+    );
+
+    assert.equal(
+      await old.evaluate(({ release }) => release()),
+      0,
+      "Aの遅延409がBの照合GETを開始した",
+    );
+    await old.dispose();
+    // Commit B, then deliver only the duplicate POST's conflict to the page.
+    const accepted = await route.fetch();
+    assert.equal(accepted.status(), 200);
+    const replay = await route.fetch();
+    assert.equal(replay.status(), 409);
+    await route.fulfill({ response: replay });
+
+    await status.filter({ hasText: "保存結果を確認できません" }).waitFor();
+    assert.equal(readState().revision, 3);
+    assert.deepEqual(
+      JSON.parse(readState().payload).cashflow.operation,
+      operation,
+    );
+    assert.equal(await page.getByText("別の端末で更新されました").count(), 0);
+    await button("再読込").click();
+    await status.filter({ hasText: /^確定済み$/u }).waitFor();
+    await page.getByText("確定版 3").waitFor();
+    await page.getByText("後続の合成名", { exact: true }).waitFor();
+    assert.equal(
+      await page.getByText("遅延した合成名", { exact: true }).count(),
+      0,
+    );
+    assert.equal(saves.length, 2);
+    assert.equal(readState().revision, 3);
+    console.log("cashflow: delayed 409 leaves the later save verifiable");
+  } finally {
+    await page.close();
   }
 }

@@ -1,4 +1,24 @@
 import {
+  emptyCashflow,
+  latestRepaymentPlans,
+  projectRepayment,
+  type LegacyRepaymentMatch,
+  type PaymentInclusion,
+  type ProjectionLink,
+  type RepaymentTerms,
+  type CashflowState,
+  type RepaymentChange,
+} from "../../domain/cashflow";
+import {
+  calculateLinkedSavings,
+  confirmRepaymentLink,
+  hasNewRepaymentVersion,
+  legacyRepaymentMonths,
+  linkedPlan,
+  upstreamNeedsReview,
+  validateSavingsLinkChange,
+} from "../../domain/cashflow-projection";
+import {
   adopt,
   labels,
   sources,
@@ -12,6 +32,10 @@ import {
 } from "../../domain/savings";
 import { savingsFor, type AppState } from "../../domain/state";
 import {
+  latestSchedules,
+  verifySourceBasis,
+} from "../../domain/cashflow-sources";
+import {
   simulateSavings,
   type SavingsScenario,
   type Schedule,
@@ -22,6 +46,7 @@ import {
   initialEnd,
   validateSavingsForSave,
   origin,
+  repaymentComparisonRows,
   savingsCsv,
   type Scope,
   type Table,
@@ -184,13 +209,144 @@ type Entry =
   | { kind: "new"; month: string }
   | { kind: "single"; month: string; single?: Single };
 type Proposal = { scenario: SavingsScenario; impact: string };
+type LinkedProjection = ReturnType<typeof calculateLinkedSavings>;
+
+function loanBalances(
+  terms: RepaymentTerms,
+  projection: LinkedProjection,
+  month: string,
+) {
+  const row = projection.repayment.months.find(
+    (period) => period.month === month,
+  );
+  return new Map(
+    terms.loans.flatMap((loan, index) => {
+      const debt = row?.byLoan[index];
+      if (!debt && month !== terms.cutoff.slice(0, 7)) return [];
+      const principal = debt?.balance ?? BigInt(loan.principal);
+      const interest =
+        debt?.unpaidInterest ??
+        BigInt(loan.confirmedInterest) + BigInt(loan.accruedInterest);
+      return [
+        [
+          loan.id,
+          {
+            name: loan.name,
+            text:
+              "元本 " +
+              principal.toLocaleString("ja-JP") +
+              "円、未払利息 " +
+              interest.toLocaleString("ja-JP") +
+              "円",
+          },
+        ] as const,
+      ];
+    }),
+  );
+}
+
+function showRepaymentComparison(
+  container: HTMLElement,
+  priorCash: Table,
+  next: LinkedProjection,
+  terms: RepaymentTerms,
+  previous?: { terms: RepaymentTerms; projection: LinkedProjection },
+  priorStops?: ProjectionLink["stops"],
+  nextStops?: ProjectionLink["stops"],
+) {
+  container.replaceChildren();
+  const beforeMonths = new Map(priorCash.map((month) => [month.month, month]));
+  for (const month of next.cash.months) {
+    const before = beforeMonths.get(month.month);
+    const details = el(container, "details");
+    details.open = true;
+    el(
+      details,
+      "summary",
+      month.month +
+        " 最低 " +
+        (before ? money(before.minimum) + " → " : "") +
+        money(month.minimum),
+    );
+    el(
+      details,
+      "p",
+      "月末現金 " +
+        (before ? money(before.closing) + " → " : "") +
+        money(month.closing),
+    );
+    const describe = ({
+      date,
+      label,
+      yen,
+      direction,
+    }: Table[number]["rows"][number]) =>
+      date +
+      " " +
+      label +
+      " " +
+      (direction === "income" ? "+" : "−") +
+      money(yen);
+    const oldRows = repaymentComparisonRows(before, priorStops, nextStops);
+    const newRows = repaymentComparisonRows(month, priorStops, nextStops);
+    if (oldRows.length || newRows.length) {
+      el(details, "p", "変更前の相手先・日付・金額");
+      const oldList = el(details, "ul");
+      for (const row of oldRows) el(oldList, "li", describe(row));
+      if (!oldRows.length) el(oldList, "li", "対応する投影なし");
+      el(details, "p", "変更後の相手先・日付・金額");
+      const newList = el(details, "ul");
+      for (const row of newRows) el(newList, "li", describe(row));
+      if (!newRows.length) el(newList, "li", "対応する投影なし");
+    }
+    const oldDebt = previous
+      ? loanBalances(previous.terms, previous.projection, month.month)
+      : new Map<string, { name: string; text: string }>();
+    const newDebt = loanBalances(terms, next, month.month);
+    const debts = new Set([...oldDebt.keys(), ...newDebt.keys()]);
+    if (debts.size) {
+      const list = el(details, "ul");
+      for (const id of debts) {
+        const old = oldDebt.get(id);
+        const current = newDebt.get(id);
+        const name = current?.name ?? old?.name ?? id;
+        el(
+          list,
+          "li",
+          name +
+            " 月末残高 " +
+            (old ? old.text + " → " : "") +
+            (current?.text ?? "対象外"),
+        );
+      }
+    }
+  }
+}
+
 export function showSavings(
   root: HTMLElement,
   state: AppState,
   commit: ((scenario: SavingsScenario) => void) | null,
+  commitLink:
+    | ((cashflow: CashflowState, scenario: SavingsScenario) => void)
+    | null = null,
 ) {
   const [s] = savingsFor(state);
-  const start = resolveStart(state, s);
+  const currentOpening = resolveStart(state, s);
+  const cashflow = state.cashflow ?? emptyCashflow;
+  const approved = cashflow.link;
+  const savedOpening = approved?.opening;
+  const start = savedOpening
+    ? { mode: "manual" as const, ...savedOpening }
+    : currentOpening;
+  const needsBridge =
+    !!savedOpening &&
+    (currentOpening.mode !== "manual" ||
+      currentOpening.date !== savedOpening.date ||
+      currentOpening.yen !== savedOpening.yen);
+  const scheduleChanged = upstreamNeedsReview(state, cashflow);
+  const planChanged = hasNewRepaymentVersion(cashflow);
+  let trial: RepaymentChange | undefined;
   const member = state.members.find((m) => m.id === s.memberId);
   const box = el(root, "div", "", "savings");
   const top = el(box, "div", "", "actions");
@@ -231,6 +387,17 @@ export function showSavings(
           end,
           resolveStart(state, plan.scenario),
         );
+        const opening = resolveStart(state, plan.scenario);
+        if (approved) {
+          const basis =
+            JSON.stringify(plan.scenario.opening) === JSON.stringify(s.opening)
+              ? approved.opening
+              : opening.mode === "manual"
+                ? opening
+                : null;
+          if (!basis) throw Error("連携の基準残高を確認してください。");
+          validateSavingsLinkChange(s, plan.scenario, cashflow, basis);
+        }
         error.textContent = "";
         impact.textContent = plan.impact;
         if (confirm(plan.impact + "\nこの内容で保存しますか？"))
@@ -708,21 +875,472 @@ export function showSavings(
       );
     }
   }
+  const linkSection = el(content, "section");
+  el(linkSection, "h2", "返済計画との連携");
+  const entry = el(linkSection, "a", "返済計画を開く");
+  entry.href = "#/repayment-plans";
+  const incomeSource = el(linkSection, "a", "給与・手取りの計上予定を開く");
+  incomeSource.href = "#/payroll";
+  const costSource = el(linkSection, "a", "生活費の計上予定を開く");
+  costSource.href = "#/budget";
+  if (cashflow.link) {
+    el(
+      linkSection,
+      "p",
+      "連携中：" + (linkedPlan(cashflow)?.name ?? "元計画を確認してください。"),
+    );
+    if (planChanged || scheduleChanged || needsBridge)
+      el(
+        linkSection,
+        "p",
+        (planChanged ? "返済計画が更新されました。 " : "") +
+          (scheduleChanged ? "給与・手取りまたは予算が更新されました。 " : "") +
+          (needsBridge ? "連携の基準残高が更新されました。 " : "") +
+          "要更新。承認済みの版を表示中です。",
+        "alert",
+      );
+    if (commitLink)
+      action(
+        linkSection,
+        "返済計画の連携を解除",
+        () => {
+          if (
+            !confirm(
+              "収支表への連携を解除し、元の収支ルールの表示に戻しますか？",
+            )
+          )
+            return;
+          const next = { ...cashflow };
+          delete next.link;
+          commitLink(next, s);
+        },
+        "quiet",
+      );
+  }
+  const choices = latestRepaymentPlans(cashflow, s.memberId);
+  if (commitLink && choices.length) {
+    const selected = choice(
+      linkSection,
+      "収支表へ連携する返済案",
+      choices.map(({ id, name }) => [id, name]),
+      cashflow.link?.planId ?? choices[0]?.id ?? "",
+    );
+    const review = el(linkSection, "details");
+    el(review, "summary", "既存の収支行との対応を確認");
+    el(
+      review,
+      "p",
+      "この連携で置き換える手動の返済行を選択してください。既に採用した返済ファイルの行は月全体を照合します。",
+    );
+    const previousRules = new Set(approved?.manualRepayments?.rules);
+    const previousSingles = new Set(approved?.manualRepayments?.singles);
+    const imported = new Set(s.imports?.map(({ ruleId }) => ruleId));
+    const rules = s.rules
+      .filter(({ id }) => !imported.has(id))
+      .map((rule) => {
+        const title = rule.revisions.filter((row) => row.isActive).at(-1)
+          ?.schedule.label;
+        const control = field(
+          review,
+          "繰り返し：" + (title ?? rule.id),
+          rule.id,
+          "checkbox",
+        );
+        control.checked = previousRules.has(rule.id);
+        return control;
+      });
+    const singles = s.singles
+      .filter(
+        ({ direction, date }) => direction === "expense" && date > start.date,
+      )
+      .map((row) => {
+        const control = field(
+          review,
+          row.date + "：" + row.label,
+          row.id,
+          "checkbox",
+        );
+        control.checked = previousSingles.has(row.id);
+        return control;
+      });
+    const sourceGroup = el(linkSection, "fieldset");
+    el(sourceGroup, "legend", "上流の計上予定");
+    const scheduled = latestSchedules(cashflow, s.memberId).map((source) => {
+      const label =
+        (source.kind === "salary" ? "給与・手取り " : "生活費 ") +
+        (source.entries[0]?.date.slice(0, source.kind === "salary" ? 4 : 7) ??
+          "");
+      const checked = field(sourceGroup, label, "", "checkbox");
+      checked.checked =
+        cashflow.link?.sources?.some(({ id }) => id === source.id) ?? false;
+      return { checked, source };
+    });
+    const inclusion = el(review, "fieldset");
+    el(inclusion, "legend", "給与・生活費に含まれる返済");
+    const rows = el(inclusion, "div");
+    const entries = new Map(
+      scheduled.flatMap(({ source }) =>
+        source.entries.map(
+          (entry) =>
+            [JSON.stringify([source.id, entry.id]), { source, entry }] as const,
+        ),
+      ),
+    );
+    const inclusions: ReturnType<typeof addInclusion>[] = [];
+    function addInclusion(initial?: PaymentInclusion) {
+      const row = el(rows, "div");
+      const source = choice(
+        row,
+        "返済額を含む上流の行",
+        [
+          ["", "選択"],
+          ...[...entries].map(([key, { entry }]) => [
+            key,
+            entry.date + " " + entry.label + " " + money(entry.yen),
+          ]),
+        ],
+        initial ? JSON.stringify([initial.sourceId, initial.entryId]) : "",
+      );
+      const selectedPlan = choices.find(({ id }) => id === selected.value);
+      const names = new Map(
+        selectedPlan?.loans.map(({ id, name }) => [id, name]),
+      );
+      const payments = selectedPlan
+        ? projectRepayment(selectedPlan).events
+        : [];
+      const payment = choice(
+        row,
+        "その行に含まれる返済",
+        [
+          ["", "選択"],
+          ...payments
+            .filter(({ kind, paid }) => kind !== "draw" && paid > 0n)
+            .map(({ id, date, paid, loanId }) => [
+              id,
+              date +
+                " " +
+                (names.get(loanId) ?? "") +
+                " " +
+                paid.toLocaleString("ja-JP") +
+                "円",
+            ]),
+        ],
+        initial?.repaymentId ?? "",
+      );
+      action(row, "この対応を解除", () => row.remove(), "quiet");
+      return {
+        row,
+        read(): PaymentInclusion {
+          const selectedEntry = entries.get(source.value);
+          if (!selectedEntry || !payment.value)
+            throw Error("返済を含む上流の行と返済予定を選んでください。");
+          return {
+            sourceId: selectedEntry.source.id,
+            entryId: selectedEntry.entry.id,
+            repaymentId: payment.value,
+          };
+        },
+      };
+    }
+    for (const previous of cashflow.link?.includedPayments ?? [])
+      inclusions.push(addInclusion(previous));
+    action(
+      inclusion,
+      "含まれる返済を指定",
+      () => inclusions.push(addInclusion()),
+      "quiet",
+    );
+    const legacy = el(review, "div");
+    let legacyMonths: ReturnType<typeof setLegacyMonths> = [];
+    const legacyError = el(legacy, "p", "", "alert");
+    const legacyInputs = el(legacy, "div");
+    function setLegacyMonths() {
+      legacyInputs.replaceChildren();
+      const next = choices.find(({ id }) => id === selected.value);
+      if (!next || currentOpening.mode !== "manual") return [];
+      const matches = legacyRepaymentMonths(s, currentOpening, next);
+      if (!matches.length) return [];
+      el(
+        legacyInputs,
+        "p",
+        "旧月額が元の借入先すべてと対応する版を月ごとに選んでください。",
+      );
+      const savedPlans = cashflow.repaymentPlans.filter(
+        (row) =>
+          row.memberId === s.memberId &&
+          (row.id !== next.id || row.version !== next.version),
+      );
+      const byRef = new Map(
+        savedPlans.map((row) => [JSON.stringify([row.id, row.version]), row]),
+      );
+      return matches.map((row) => {
+        const month = row.date.slice(0, 7);
+        const remembered = approved?.legacyRepayments?.find(
+          (proof) => proof.month === month && proof.ruleId === row.id,
+        );
+        const proof = choice(
+          legacyInputs,
+          month + " 旧月額 " + money(row.yen) + " の元返済案",
+          [
+            ["", "対応未確認"],
+            ...[...byRef].map(([key, plan]) => [
+              key,
+              plan.name +
+                "（" +
+                plan.version.slice(0, 8) +
+                "、" +
+                plan.loans.map(({ name }) => name).join("、") +
+                "）",
+            ]),
+          ],
+          remembered
+            ? JSON.stringify([remembered.planId, remembered.version])
+            : "",
+        );
+        return {
+          read(): LegacyRepaymentMatch {
+            const original = byRef.get(proof.value);
+            if (!original)
+              throw Error(month + " の旧月額の内訳を確認してください。");
+            return {
+              month,
+              ruleId: row.id,
+              planId: original.id,
+              version: original.version,
+            };
+          },
+        };
+      });
+    }
+    function refreshLegacy() {
+      legacyError.textContent = "";
+      try {
+        legacyMonths = setLegacyMonths();
+      } catch (e) {
+        legacyMonths = [];
+        legacyError.textContent =
+          e instanceof Error ? e.message : "旧月額を確認してください。";
+      }
+    }
+    refreshLegacy();
+    selected.onchange = () => {
+      rows.replaceChildren();
+      inclusions.length = 0;
+      refreshLegacy();
+    };
+    const checkedRows = field(
+      review,
+      "返済を含む行を確認しました",
+      "",
+      "checkbox",
+    );
+    const preview = el(linkSection, "p");
+    preview.setAttribute("role", "status");
+    const linkedComparison = el(linkSection, "div");
+    linkSection.addEventListener("input", () => {
+      linkedComparison.replaceChildren();
+      preview.textContent = "";
+    });
+    action(linkSection, "連携内容を確認", () => {
+      linkedComparison.replaceChildren();
+      try {
+        const plan = choices.find(({ id }) => id === selected.value);
+        if (!plan || !checkedRows.checked)
+          throw Error("連携する返済案と既存の収支行を確認してください。");
+        if (currentOpening.mode !== "manual")
+          throw Error("新しい計画の基準残高が確認できません。");
+        const selectedSources = scheduled
+          .filter(({ checked }) => checked.checked)
+          .map(({ source }) => source);
+        selectedSources.forEach((source) => verifySourceBasis(state, source));
+        const projected = confirmRepaymentLink(
+          cashflow,
+          s,
+          currentOpening,
+          plan,
+          {
+            rules: rules
+              .filter(({ checked }) => checked)
+              .map(({ value }) => value),
+            singles: singles
+              .filter(({ checked }) => checked)
+              .map(({ value }) => value),
+          },
+          selectedSources,
+          inclusions
+            .filter(({ row }) => row.isConnected)
+            .map((entry) => entry.read()),
+          legacyMonths.map((entry) => entry.read()),
+        );
+        const requested = period?.value ?? end;
+        const through =
+          currentOpening.date.slice(0, 7) > requested
+            ? initialEnd(currentOpening.date)
+            : requested;
+        const after = calculateLinkedSavings(
+          s,
+          through,
+          currentOpening,
+          projected,
+        );
+        const previousTerms = linkedPlan(cashflow);
+        const previous =
+          previousTerms && approved
+            ? {
+                terms: previousTerms,
+                projection: calculateLinkedSavings(
+                  s,
+                  through,
+                  approved.opening,
+                  cashflow,
+                ),
+              }
+            : undefined;
+        const before =
+          previous?.projection.cash.months ??
+          simulateSavings({ ...s, opening: start }, through).months;
+        showRepaymentComparison(
+          linkedComparison,
+          before,
+          after,
+          plan,
+          previous,
+          approved?.stops,
+          projected.link?.stops,
+        );
+        preview.textContent = "変更前と変更後を確認してください。";
+        action(linkedComparison, "表示した連携内容を保存", () => {
+          if (confirm("この返済案を連携しますか？")) commitLink(projected, s);
+        });
+      } catch (e) {
+        preview.textContent =
+          e instanceof Error ? e.message : "返済計画を確認してください。";
+      }
+    });
+  }
+  const plan = linkedPlan(cashflow);
+  if (plan && commit) {
+    const test = el(linkSection, "details");
+    el(test, "summary", "返済額を試す");
+    const loan = choice(
+      test,
+      "試算する借入先",
+      plan.loans.map(({ id, name }) => [id, name]),
+      "",
+    );
+    const month = field(test, "試算の対象月", "", "month");
+    const amount = field(test, "試算の返済設定額（円）", "", "number");
+    const scope = choice(
+      test,
+      "変更の範囲",
+      [
+        ["month", "この月だけ"],
+        ["following", "この月以降"],
+      ],
+      "month",
+    );
+    const message = el(test, "p");
+    message.setAttribute("role", "status");
+    const trialComparison = el(test, "div");
+    action(test, "試算を表示", () => {
+      trialComparison.replaceChildren();
+      try {
+        if (planChanged || scheduleChanged || needsBridge)
+          throw Error(
+            "元計画または基準残高が更新されました。連携を再確認してください。",
+          );
+        const candidate: RepaymentChange = {
+          loanId: loan.value,
+          baseVersion: plan.version,
+          month: month.value,
+          monthly: number(amount.value),
+          scope: scope.value === "following" ? "following" : "month",
+        };
+        const through = period?.value ?? end;
+        const prior = calculateLinkedSavings(s, through, start, cashflow);
+        const after = calculateLinkedSavings(
+          s,
+          through,
+          start,
+          cashflow,
+          candidate,
+        );
+        const oldLoan = prior.repayment.byLoan.find(
+          ({ loanId }) => loanId === candidate.loanId,
+        );
+        const newLoan = after.repayment.byLoan.find(
+          ({ loanId }) => loanId === candidate.loanId,
+        );
+        message.textContent =
+          "元案 " +
+          (oldLoan?.payoff ?? "試算期間内未完済") +
+          " → 試算 " +
+          (newLoan?.payoff ?? "試算期間内未完済");
+        showRepaymentComparison(
+          trialComparison,
+          prior.cash.months,
+          after,
+          plan,
+          {
+            terms: plan,
+            projection: prior,
+          },
+        );
+        trial = candidate;
+        draw();
+      } catch (e) {
+        message.textContent =
+          e instanceof Error ? e.message : "試算条件を確認してください。";
+      }
+    });
+    action(
+      test,
+      "試算を破棄",
+      () => {
+        trial = undefined;
+        message.textContent = "";
+        trialComparison.replaceChildren();
+        draw();
+      },
+      "quiet",
+    );
+  }
   const period = commit ? field(content, "表示終了月", end, "month") : null;
   if (period) period.min = first;
   const output = el(content, "div");
   function draw() {
     output.replaceChildren();
     let months: Table;
+    let projection: ReturnType<typeof calculateLinkedSavings> | undefined;
     try {
       const through = period?.value ?? end;
-      months = simulateSavings({ ...s, opening: start }, through).months;
+      projection =
+        cashflow.link && start.mode === "manual"
+          ? calculateLinkedSavings(s, through, start, cashflow, trial)
+          : undefined;
+      months =
+        projection?.cash.months ??
+        simulateSavings({ ...s, opening: start }, through).months;
       end = through;
-    } catch {
-      el(output, "p", "期間または金額を確認してください。", "alert");
+    } catch (e) {
+      el(
+        output,
+        "p",
+        e instanceof Error ? e.message : "期間または金額を確認してください。",
+        "alert",
+      );
       return;
     }
     const actions = el(output, "div", "", "actions");
+    if (trial) el(output, "p", "返済額の試算を表示中（未保存）");
+    if (projection)
+      el(output, "p", "同日の表示と最低残高には、日付内の試算順を使います。");
+    const loanEvents = new Map(
+      projection?.repayment.events.map((event) => [
+        JSON.stringify([s.memberId, cashflow.link?.planId, event.id]),
+        event,
+      ]),
+    );
     if (commit) {
       action(actions, "繰り返しを追加", () =>
         edit({ kind: "new", month: first }),
@@ -751,6 +1369,29 @@ export function showSavings(
         "p",
         "月初 " + money(m.opening) + " ／ 月末 " + money(m.closing),
       );
+      const debt = projection?.debt.find(({ month }) => month === m.month);
+      if (debt)
+        el(
+          panel,
+          "p",
+          debt.principal === null
+            ? "月末の借金残高は不明"
+            : "月末借金 " +
+                money(debt.principal + debt.interest) +
+                "（元本 " +
+                money(debt.principal) +
+                "、未払利息 " +
+                money(debt.interest) +
+                "）",
+        );
+      if (projection && plan) {
+        const balances = loanBalances(plan, projection, m.month);
+        if (balances.size) {
+          const list = el(panel, "ul");
+          for (const { name, text } of balances.values())
+            el(list, "li", name + " 月末残高 " + text);
+        }
+      }
       const table = el(panel, "table");
       table.setAttribute("aria-label", m.month + " の収支");
       const heading = el(el(table, "thead"), "tr");
@@ -773,8 +1414,32 @@ export function showSavings(
           if (rule) edit({ kind: "rule", rule, month: m.month });
           else if (single) edit({ kind: "single", single, month: m.month });
         };
-        if (commit) action(cell, row.label, change, "label-edit");
+        if (commit && (rule || single))
+          action(cell, row.label, change, "label-edit");
         else el(cell, "span", row.label);
+        const event = loanEvents.get(row.id);
+        if (event) {
+          const format = (value: bigint) =>
+            value.toLocaleString("ja-JP") + "円";
+          el(
+            cell,
+            "small",
+            (event.kind === "draw"
+              ? "借入元本 " + format(event.principal)
+              : "設定 " +
+                format(event.configured) +
+                "、元本充当 " +
+                format(event.principal) +
+                "、利息 " +
+                format(event.interest) +
+                "、未使用 " +
+                format(event.unused)) +
+              "、行後元本 " +
+              format(event.balance) +
+              "、未払利息 " +
+              format(event.unpaidInterest),
+          );
+        }
         if (rule) {
           const rev = origin(rule, m.month);
           const snapshot = s.overrides.find(

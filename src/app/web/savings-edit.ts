@@ -1,3 +1,4 @@
+import type { ProjectionLink } from "../../domain/cashflow";
 import {
   revise,
   simulateSavings,
@@ -10,6 +11,22 @@ import {
 
 export type Scope = "month" | "forward" | "original";
 export type Table = ReturnType<typeof simulateSavings>["months"];
+
+export function repaymentComparisonRows(
+  period: Table[number] | undefined,
+  priorStops: ProjectionLink["stops"] = [],
+  nextStops: ProjectionLink["stops"] = [],
+) {
+  if (!period) return [];
+  const prior = priorStops.find(({ month }) => month === period.month);
+  const next = nextStops.find(({ month }) => month === period.month);
+  return period.rows.filter((row) => {
+    if (row.source === "linked") return true;
+    const key = row.source === "rule" ? "ruleIds" : "singleIds";
+    return prior?.[key].includes(row.id) || next?.[key].includes(row.id);
+  });
+}
+
 export function origin(rule: Rule, month: string) {
   return rule.revisions
     .filter((r) => r.effectiveFrom <= month)

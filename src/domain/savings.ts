@@ -1,3 +1,5 @@
+import type { CashflowEvent, ProjectionLink } from "./cashflow";
+
 export type Opening = { date: string; yen: number };
 type Direction = "expense" | "income";
 type Item = { label: string; yen: number };
@@ -303,8 +305,9 @@ function nextMonth(ym: string) {
     : ym.slice(0, 5) + String(m + 1).padStart(2, "0");
 }
 export type SavingsRow = Single & {
-  source: "rule" | "single";
+  source: "rule" | "single" | "linked";
   balance: number;
+  linked?: CashflowEvent & { sequence: number };
 };
 type MonthResult = {
   month: string;
@@ -323,6 +326,10 @@ export function simulateSavings(
   s: SavingsScenario,
   through: string,
   automatic?: Opening & { memberId: string },
+  projection?: {
+    stops: ProjectionLink["stops"];
+    rows: readonly SavingsRow[];
+  },
 ) {
   validateSavings([s]);
   month(through);
@@ -348,12 +355,24 @@ export function simulateSavings(
     bucket.push(e);
     singles.set(ym, bucket);
   }
+  const stops = new Map(projection?.stops.map((row) => [row.month, row]));
+  const projectedByMonth = new Map<string, SavingsRow[]>();
+  for (const row of projection?.rows ?? []) {
+    const month = row.date.slice(0, 7);
+    const bucket = projectedByMonth.get(month) ?? [];
+    bucket.push(row);
+    projectedByMonth.set(month, bucket);
+  }
   for (let ym = start.date.slice(0, 7); ; ym = nextMonth(ym)) {
-    const rows: SavingsRow[] = [];
+    const stop = stops.get(ym);
+    const rows = (projectedByMonth.get(ym) ?? [])
+      .filter(({ date }) => date > start.date)
+      .map((row) => ({ ...row }));
     for (const event of singles.get(ym) ?? [])
-      if (event.date > start.date)
+      if (event.date > start.date && !stop?.singleIds.includes(event.id))
         rows.push({ ...event, source: "single", balance: 0 });
     for (const rule of s.rules) {
+      if (stop?.ruleIds.includes(rule.id)) continue;
       const revision = at(rule, ym);
       const entry =
         overrides.get(ym + rule.id) ??
@@ -377,6 +396,7 @@ export function simulateSavings(
     rows.sort(
       (a, b) =>
         compare(a.date, b.date) ||
+        (a.linked?.sequence ?? 0) - (b.linked?.sequence ?? 0) ||
         compare(a.direction, b.direction) ||
         compare(a.source, b.source) ||
         compare(a.id, b.id),
