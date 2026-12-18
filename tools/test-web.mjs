@@ -8,7 +8,11 @@ import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
 import { join, extname } from "node:path";
-import { checkSavings } from "./test-savings-web.mjs";
+import {
+  checkCashflowRepayment,
+  checkDelayedCashflowConflict,
+  checkSavings,
+} from "./test-savings-web.mjs";
 import { chromium } from "playwright-core";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -51,6 +55,8 @@ async function check(kind) {
   let navigationStatus = 200;
   let dropProbe = false;
   let heldState;
+  let droppedState = false;
+  let interruptedCashflow;
   const server = createServer((req, res) => {
     if (disconnected) {
       req.socket.destroy();
@@ -82,6 +88,12 @@ async function check(kind) {
     }
     if (current && url.startsWith("/api/")) {
       res.setHeader("Content-Type", "application/json");
+      if (droppedState && url === "/api/state" && req.method === "GET") {
+        // Drop every attempt, including transparent browser resends, until
+        // the test releases it.
+        req.socket.destroy();
+        return;
+      }
       if (heldState && url === "/api/state" && req.method === "GET") {
         heldState.resolve(res);
         heldState = undefined;
@@ -102,11 +114,25 @@ async function check(kind) {
           payload += part;
         });
         req.on("end", () => {
+          if (interruptedCashflow === "conflict") {
+            // Another device commits first without this tab's operation.
+            interruptedCashflow = undefined;
+            current = { ...current, revision: current.revision + 1 };
+          }
           if (req.headers["if-match"] !== '"' + current.revision + '"') {
             res.writeHead(409).end("null");
             return;
           }
           current = { ...current, payload, revision: current.revision + 1 };
+          if (interruptedCashflow === "post") {
+            interruptedCashflow = undefined;
+            req.socket.destroy();
+            return;
+          }
+          if (interruptedCashflow === "get") {
+            interruptedCashflow = undefined;
+            droppedState = true;
+          }
           res.end(JSON.stringify({ revision: current.revision }));
         });
         return;
@@ -149,6 +175,42 @@ async function check(kind) {
         await import("../dist/test-only/migration.mjs");
       current = { ...initial, payload: JSON.stringify(savingsHistory()) };
       await checkSavings(browser, origin, () => current);
+      const repayment = savingsHistory();
+      repayment.savingsScenarios = [
+        {
+          memberId: repayment.members.find(({ role }) => role === "self").id,
+          opening: { mode: "manual", date: "2026-12-31", yen: 1000 },
+          warningYen: 0,
+          rules: [],
+          overrides: [],
+          singles: [],
+        },
+      ];
+      current = { ...initial, payload: JSON.stringify(repayment) };
+      await checkCashflowRepayment(
+        browser,
+        origin,
+        () => current,
+        (phase) => {
+          if (phase === "resume") droppedState = false;
+          else interruptedCashflow = phase;
+        },
+      );
+      current = {
+        ...initial,
+        payload: JSON.stringify({
+          ...repayment,
+          cashflow: { contractVersion: 1, repaymentPlans: [] },
+        }),
+      };
+      await checkDelayedCashflowConflict(
+        browser,
+        origin,
+        () => current,
+        () => {
+          interruptedCashflow = "conflict";
+        },
+      );
       current = initial;
       requests.length = 0;
     }
