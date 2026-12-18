@@ -5,6 +5,7 @@ import {
   type RepaymentLoan,
 } from "./repayment";
 import { assertIsoDate } from "./take-home-plan";
+import { validateNisaCashPlan, type NisaCashPlan } from "./nisa-cashflow";
 
 export type CashflowEventKind =
   | "income"
@@ -82,11 +83,31 @@ export interface ProjectionLink {
   }[];
 }
 
+export interface NisaOffset {
+  eventId: string;
+  rowId: string;
+  source: "rule" | "single" | "linked";
+  date: string;
+  direction: "income" | "expense";
+  yen: number;
+}
+
+export interface NisaLink {
+  memberId: string;
+  planId: string;
+  version: string;
+  opening: { date: string; yen: number };
+  noDebtConfirmed: boolean;
+  offsets: readonly NisaOffset[];
+}
+
 export interface CashflowState {
   contractVersion: 1;
   repaymentPlans: readonly RepaymentTerms[];
   schedules?: readonly UpstreamSchedule[];
   link?: ProjectionLink;
+  nisaPlans?: readonly NisaCashPlan[];
+  nisaLink?: NisaLink | null;
   operation?: { id: string; revision: number };
 }
 
@@ -198,6 +219,46 @@ export function storeRepaymentPlan(
           ) ||
           old.id !== plan.id ||
           (old.id === data.link?.planId && old.version === data.link.version),
+      ),
+      plan,
+    ],
+  };
+}
+
+export function latestNisaPlans(data: CashflowState, memberId: string) {
+  const latest = new Map<string, NisaCashPlan>();
+  for (const plan of data.nisaPlans ?? [])
+    if (plan.memberId === memberId) latest.set(plan.id, plan);
+  return [...latest.values()];
+}
+
+export function linkedNisaPlan(data: CashflowState) {
+  const link = data.nisaLink;
+  return data.nisaPlans?.find(
+    ({ id, version }) => id === link?.planId && version === link.version,
+  );
+}
+
+export function storeNisaPlan(
+  data: CashflowState,
+  plan: NisaCashPlan,
+): CashflowState {
+  validateNisaCashPlan(plan);
+  if (
+    data.nisaPlans?.some(
+      ({ id, version }) => id === plan.id && version === plan.version,
+    )
+  )
+    throw Error("同じ版のNISA計画が既にあります。");
+  const newest = latestNisaPlans(data, plan.memberId).find(
+    ({ id }) => id === plan.id,
+  );
+  const approved = linkedNisaPlan(data);
+  return {
+    ...data,
+    nisaPlans: [
+      ...(data.nisaPlans ?? []).filter(
+        (old) => old.id !== plan.id || old === newest || old === approved,
       ),
       plan,
     ],
@@ -447,6 +508,52 @@ export function validateCashflow(
       }
     }
     unique(months);
+  }
+  const nisaPlans = new Map<string, NisaCashPlan>();
+  const nisaOwners = new Map<string, string>();
+  if (value.nisaPlans !== undefined) {
+    for (const plan of rows(value.nisaPlans)) {
+      validateNisaCashPlan(plan);
+      const key = JSON.stringify([plan.id, plan.version]);
+      const owner = nisaOwners.get(plan.id);
+      ensure(!nisaPlans.has(key) && memberIds.has(plan.memberId));
+      ensure(owner === undefined || owner === plan.memberId);
+      nisaOwners.set(plan.id, plan.memberId);
+      nisaPlans.set(key, plan);
+    }
+  }
+  if (value.nisaLink !== undefined && value.nisaLink !== null) {
+    const link = value.nisaLink;
+    object(link);
+    text(link.memberId);
+    text(link.planId);
+    text(link.version);
+    const plan = nisaPlans.get(JSON.stringify([link.planId, link.version]));
+    ensure(
+      plan?.memberId === link.memberId && link.memberId === scenarioMemberId,
+    );
+    object(link.opening);
+    date(link.opening.date);
+    integer(link.opening.yen, Number.MIN_SAFE_INTEGER);
+    ensure(plan.cutoff === link.opening.date);
+    ensure(typeof link.noDebtConfirmed === "boolean");
+    const events: string[] = [];
+    for (const offset of rows(link.offsets)) {
+      object(offset);
+      text(offset.eventId);
+      text(offset.rowId);
+      ensure(
+        offset.source === "rule" ||
+          offset.source === "single" ||
+          offset.source === "linked",
+      );
+      ensure(offset.direction === "income" || offset.direction === "expense");
+      date(offset.date);
+      integer(offset.yen);
+      ensure(offset.date > plan.cutoff);
+      events.push(offset.eventId);
+    }
+    unique(events);
   }
   if (value.operation !== undefined) {
     object(value.operation);

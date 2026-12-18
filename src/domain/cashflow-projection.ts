@@ -423,7 +423,13 @@ export function confirmRepaymentLink(
     includedPayments,
     { plans: data.repaymentPlans, matches: legacyRepayments },
   );
-  return { ...data, link };
+  return {
+    ...data,
+    link,
+    ...(data.nisaLink
+      ? { nisaLink: { ...data.nisaLink, noDebtConfirmed: false } }
+      : {}),
+  };
 }
 
 export function assertRepaymentBridge(
@@ -525,6 +531,7 @@ export function calculateLinkedSavings(
   return {
     cash,
     repayment,
+    projection,
     debt: cash.months.map(({ month }) => {
       const row = byMonth.get(month);
       if (row)

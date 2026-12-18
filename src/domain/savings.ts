@@ -329,6 +329,7 @@ export function simulateSavings(
   projection?: {
     stops: ProjectionLink["stops"];
     rows: readonly SavingsRow[];
+    adjustments?: ReadonlyMap<string, number>;
   },
 ) {
   validateSavings([s]);
@@ -392,6 +393,23 @@ export function simulateSavings(
           a.mode === "direct" ? a.yen : a.items.reduce((n, i) => n + i.yen, 0),
         balance: 0,
       });
+    }
+    for (let index = rows.length - 1; index >= 0; index--) {
+      const row = rows[index];
+      if (!row) continue;
+      const adjustment = projection?.adjustments?.get(
+        JSON.stringify([ym, row.source, row.id]),
+      );
+      if (adjustment === undefined) continue;
+      const adjusted = row.yen + adjustment;
+      yen(adjusted);
+      if (adjusted === 0) rows.splice(index, 1);
+      else
+        rows[index] = {
+          ...row,
+          yen: adjusted,
+          ...(row.linked ? { linked: { ...row.linked, yen: adjusted } } : {}),
+        };
     }
     rows.sort(
       (a, b) =>

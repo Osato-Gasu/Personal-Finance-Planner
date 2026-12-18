@@ -353,3 +353,7 @@ interface BackupMetadata {
 ## 貯金シナリオ（TASK-111）
 
 v10 の savingsScenarios は未設定または1要素。memberId、opening（auto または manual と date、yen）、warningYen、rules、overrides、singles を持つ。各 rule は固定 id と effectiveFrom（YYYY-MM）ごとに一意な revisions を持つ。有効時は schedule、停止時は isActive=false のみを効力月とともに保持する。overrides は ruleId と month の組ごとの独立した schedule。schedule は label、direction、day（1〜31）、amount（direct と yen または breakdown と label、yen の明細配列 items）。singles は id、label、direction、date、yen。日付は YYYY-MM-DD。direction は expense または income。
+
+### 本人専用WebのNISA連携
+
+schemaVersion 10の収支連携には任意のNISA計画履歴と連携参照を保持する。元計画は人物・案ID・入力版・基準日・運用前提・枠別の時価と簿価・当年使用と再利用待ち・安定ID付きの定例積立・追加・取り崩しを持つ。連携側は参照IDと版、開始残高の照合条件、旧収支行とNISAイベントの対応を保持する。修正時も連携中の入力版は計画側に残す。月末の名目純資産と試算結果は導出し、保存payloadへ記録しない。通常保存と明示全体復元は既存のrevision経路を共用する。

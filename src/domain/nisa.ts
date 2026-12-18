@@ -313,6 +313,31 @@ function safeRound(value: number): number {
   return Math.max(0, rounded);
 }
 
+export function nisaMonthlyFactor(
+  annualReturnBasisPoints: number,
+  annualFeeBasisPoints: number,
+): number {
+  const monthlyReturn =
+    Math.pow(1 + annualReturnBasisPoints / 10_000, 1 / 12) - 1;
+  const monthlyFee = Math.pow(1 + annualFeeBasisPoints / 10_000, 1 / 12) - 1;
+  const factor = (1 + monthlyReturn) / (1 + monthlyFee);
+  if (![monthlyReturn, monthlyFee, factor].every(Number.isFinite) || factor < 0)
+    throw new Error("NISA monthly factor exceeds the supported range");
+  return factor;
+}
+
+export function nisaMonthValue(
+  balance: number,
+  before: number,
+  factor: number,
+  after: number,
+): number {
+  const value = (balance + before) * factor + after;
+  if (!Number.isFinite(value) || value > Number.MAX_SAFE_INTEGER)
+    throw new Error("NISA projection exceeds the supported range");
+  return Math.max(0, value);
+}
+
 export function evaluateNisaPlan(
   plan: NisaPlan,
   scenario: InvestmentScenario | undefined,
@@ -535,17 +560,11 @@ export function evaluateNisaPlan(
         exceededByYen: lifetimeGrowth - rule.lifetimeGrowthLimitYen,
       });
 
-    const annualReturn = scenario.annualReturnBasisPoints / 10_000;
-    const annualFee = scenario.annualFeeBasisPoints / 10_000;
     const annualInflation = scenario.annualInflationBasisPoints / 10_000;
-    const monthlyReturn = Math.pow(1 + annualReturn, 1 / 12) - 1;
-    const monthlyFee = Math.pow(1 + annualFee, 1 / 12) - 1;
-    const monthlyFactor = (1 + monthlyReturn) / (1 + monthlyFee);
-    if (
-      ![monthlyReturn, monthlyFee, monthlyFactor].every(Number.isFinite) ||
-      monthlyFactor < 0
-    )
-      throw new Error("NISA monthly factor exceeds the supported range");
+    const monthlyFactor = nisaMonthlyFactor(
+      scenario.annualReturnBasisPoints,
+      scenario.annualFeeBasisPoints,
+    );
     let balance = plan.currentBalanceYen as number;
     let pointFutureContributions = 0;
     for (let cursor = start; cursor <= target; cursor += 1) {
@@ -558,11 +577,8 @@ export function evaluateNisaPlan(
         extra.growth;
       balance =
         plan.contributionTiming === "beginning"
-          ? (balance + contribution) * monthlyFactor
-          : balance * monthlyFactor + contribution;
-      if (!Number.isFinite(balance) || balance > Number.MAX_SAFE_INTEGER)
-        throw new Error("NISA projection exceeds the supported range");
-      balance = Math.max(0, balance);
+          ? nisaMonthValue(balance, contribution, monthlyFactor, 0)
+          : nisaMonthValue(balance, 0, monthlyFactor, contribution);
       pointFutureContributions += contribution;
       const pointPrincipal =
         (plan.currentBookValueYen as number) + pointFutureContributions;

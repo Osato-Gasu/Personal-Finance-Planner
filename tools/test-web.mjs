@@ -13,6 +13,7 @@ import {
   checkDelayedCashflowConflict,
   checkSavings,
 } from "./test-savings-web.mjs";
+import { checkNisaCashflow } from "./test-nisa-web.mjs";
 import { chromium } from "playwright-core";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -209,6 +210,22 @@ async function check(kind) {
         () => current,
         () => {
           interruptedCashflow = "conflict";
+        },
+      );
+      repayment.savingsScenarios[0].singles.push({
+        id: "legacy-nisa-receipt",
+        date: "2027-02-28",
+        label: "計上済みの取り崩し",
+        direction: "income",
+        yen: 50,
+      });
+      current = { ...initial, payload: JSON.stringify(repayment) };
+      await checkNisaCashflow(
+        browser,
+        origin,
+        () => current,
+        (phase) => {
+          interruptedCashflow = phase;
         },
       );
       current = initial;
