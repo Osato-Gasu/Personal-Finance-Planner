@@ -104,37 +104,41 @@ async function submitWrite(
   initialMonth?: string,
 ) {
   const id = clear("保存を確認しています。");
+  let operation: typeof pendingWrite;
   try {
     if (pendingWrite)
       throw Error("保存結果を確認できません。再読込してください。");
     if (action === "save") {
       const state = businessState(body);
       if (state.cashflow) {
-        pendingWrite = { id: crypto.randomUUID(), revision: revision + 1 };
+        operation = { id: crypto.randomUUID(), revision: revision + 1 };
+        pendingWrite = operation;
         body = JSON.stringify({
           ...state,
-          cashflow: { ...state.cashflow, operation: pendingWrite },
+          cashflow: { ...state.cashflow, operation },
         });
       }
     }
     await exchange(localStorage, { action, revision, body });
   } catch (e) {
     let failure = e;
-    if (e instanceof SaveConflict && pendingWrite)
-      failure = await settleConflict(e, pendingWrite);
-    else if (e instanceof SaveRejected || e instanceof Revoked)
-      pendingWrite = undefined;
-    const error = pendingWrite
-      ? Error(
-          "保存結果を確認できません。再読込して確定内容を確認してください。",
-        )
-      : failure;
+    if (operation && pendingWrite === operation) {
+      if (e instanceof SaveConflict)
+        failure = await settleConflict(e, operation);
+      else if (e instanceof SaveRejected) pendingWrite = undefined;
+    }
+    if (failure instanceof Revoked) pendingWrite = undefined;
+    const error =
+      operation && pendingWrite === operation
+        ? Error(
+            "保存結果を確認できません。再読込して確定内容を確認してください。",
+          )
+        : failure;
     report(id, error);
     throw error;
   }
-  const operation = pendingWrite;
   const verification = { matched: false };
-  if (id === epoch)
+  if (id === epoch && pendingWrite === operation)
     await load(undefined, true, initialMonth, (matched) => {
       verification.matched = matched;
     });
@@ -164,10 +168,7 @@ async function settleConflict(
       }
     }
   } catch (e) {
-    if (e instanceof Revoked) {
-      pendingWrite = undefined;
-      return e;
-    }
+    if (e instanceof Revoked) return e;
   }
   return conflict;
 }
@@ -468,6 +469,7 @@ async function load(
 ) {
   window.clearTimeout(retry);
   const id = clear("接続を確認しています。");
+  const awaiting = pendingWrite;
   element("h1").textContent =
     location.hash === "#/device"
       ? "端末設定"
@@ -537,8 +539,7 @@ async function load(
     await remember(localStorage, copy, expected, !!optIn);
     if (id !== epoch) return;
     const operation = businessState(current.payload).cashflow?.operation;
-    const awaiting = pendingWrite;
-    pendingWrite = undefined;
+    if (pendingWrite === awaiting) pendingWrite = undefined;
     const matched =
       !awaiting ||
       (current.revision === awaiting.revision &&
@@ -553,7 +554,7 @@ async function load(
     if (e instanceof Revoked) pendingWrite = undefined;
     report(
       id,
-      pendingWrite
+      awaiting && pendingWrite === awaiting
         ? Error("保存結果を確認できません。再読込してください。")
         : e,
     );

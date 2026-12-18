@@ -1,4 +1,4 @@
-/* global document */
+/* global document, window */
 import { Buffer } from "node:buffer";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -676,5 +676,119 @@ export async function checkCashflowRepayment(
     );
   } finally {
     await context.close();
+  }
+}
+
+export async function checkDelayedCashflowConflict(
+  browser,
+  origin,
+  readState,
+  conflict,
+) {
+  const page = await browser.newPage();
+  const saveUrl = origin + "/api/save";
+  const saves = [];
+  page.on("request", (request) => {
+    if (request.url() === saveUrl && request.method() === "POST")
+      saves.push(request);
+  });
+  const button = (name) =>
+    page.getByRole("button", { name, exact: true }).first();
+  const link = (name) => page.getByRole("link", { name, exact: true });
+  const status = page.locator("#status");
+  const rename = async (name) => {
+    await page.getByRole("textbox").first().fill(name);
+    await button("表示名を保存").click();
+  };
+  try {
+    await page.goto(origin + "/#/");
+    await page.getByText("確定版 1").waitFor();
+    const old = await page.evaluateHandle(() => {
+      const send = window.fetch;
+      const held = Promise.withResolvers();
+      const deliver = Promise.withResolvers();
+      let reads = 0;
+      window.fetch = async (url, options) => {
+        if (url === "/api/state") reads++;
+        const response = await send.call(window, url, options);
+        if (url === "/api/save" && options?.headers?.["If-Match"] === '"1"') {
+          held.resolve(response.status);
+          await deliver.promise;
+        }
+        return response;
+      };
+      return {
+        held: held.promise,
+        async release() {
+          const before = reads;
+          deliver.resolve();
+          // Let the saved POST's response handler run while B is still held.
+          await new Promise((resolve) => window.setTimeout(resolve, 0));
+          window.fetch = send;
+          return reads - before;
+        },
+      };
+    });
+    conflict();
+    const refused = page.waitForResponse(saveUrl);
+    await rename("遅延した合成名");
+    assert.equal((await refused).status(), 409);
+    assert.equal(await old.evaluate(({ held }) => held), 409);
+
+    await link("貯金表").click();
+    await page.getByText("確定版 2").waitFor();
+    await link("ホーム").click();
+    await page.getByText("確定版 2").waitFor();
+    const queued = Promise.withResolvers();
+    await page.route(saveUrl, (route) => queued.resolve(route), { times: 1 });
+    const sent = page.waitForRequest(saveUrl);
+    await rename("後続の合成名");
+    const request = await sent;
+    const route = await queued.promise;
+    assert.equal(readState().revision, 2);
+    assert.equal(saves.length, 2);
+    assert.equal(saves[0].headers()["if-match"], '"1"');
+    assert.equal(request.headers()["if-match"], '"2"');
+    const operation = request.postDataJSON().cashflow.operation;
+    assert.equal(operation.revision, 3);
+    assert.ok(operation.id);
+    assert.notEqual(
+      operation.id,
+      saves[0].postDataJSON().cashflow.operation.id,
+    );
+
+    assert.equal(
+      await old.evaluate(({ release }) => release()),
+      0,
+      "Aの遅延409がBの照合GETを開始した",
+    );
+    await old.dispose();
+    // Commit B, then deliver only the duplicate POST's conflict to the page.
+    const accepted = await route.fetch();
+    assert.equal(accepted.status(), 200);
+    const replay = await route.fetch();
+    assert.equal(replay.status(), 409);
+    await route.fulfill({ response: replay });
+
+    await status.filter({ hasText: "保存結果を確認できません" }).waitFor();
+    assert.equal(readState().revision, 3);
+    assert.deepEqual(
+      JSON.parse(readState().payload).cashflow.operation,
+      operation,
+    );
+    assert.equal(await page.getByText("別の端末で更新されました").count(), 0);
+    await button("再読込").click();
+    await status.filter({ hasText: /^確定済み$/u }).waitFor();
+    await page.getByText("確定版 3").waitFor();
+    await page.getByText("後続の合成名", { exact: true }).waitFor();
+    assert.equal(
+      await page.getByText("遅延した合成名", { exact: true }).count(),
+      0,
+    );
+    assert.equal(saves.length, 2);
+    assert.equal(readState().revision, 3);
+    console.log("cashflow: delayed 409 leaves the later save verifiable");
+  } finally {
+    await page.close();
   }
 }

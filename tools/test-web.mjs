@@ -8,7 +8,11 @@ import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
 import { join, extname } from "node:path";
-import { checkCashflowRepayment, checkSavings } from "./test-savings-web.mjs";
+import {
+  checkCashflowRepayment,
+  checkDelayedCashflowConflict,
+  checkSavings,
+} from "./test-savings-web.mjs";
 import { chromium } from "playwright-core";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -190,6 +194,21 @@ async function check(kind) {
         (phase) => {
           if (phase === "resume") droppedState = false;
           else interruptedCashflow = phase;
+        },
+      );
+      current = {
+        ...initial,
+        payload: JSON.stringify({
+          ...repayment,
+          cashflow: { contractVersion: 1, repaymentPlans: [] },
+        }),
+      };
+      await checkDelayedCashflowConflict(
+        browser,
+        origin,
+        () => current,
+        () => {
+          interruptedCashflow = "conflict";
         },
       );
       current = initial;
