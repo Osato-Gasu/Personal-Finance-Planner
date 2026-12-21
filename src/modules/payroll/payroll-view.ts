@@ -31,6 +31,8 @@ interface Options {
   requestRender: () => void;
   confirmBonusReplacement?: (message: string) => boolean;
   onPayrollDraft?: ((plan: PayrollPlan) => void) | undefined;
+  /** Hides the manual save button in Local-First auto-saving web mode. */
+  hideSaveButton?: boolean | undefined;
 }
 
 function node<K extends keyof HTMLElementTagNameMap>(
@@ -743,20 +745,23 @@ export function createPayrollRenderer(
     if (options.onPayrollDraft) {
       form.addEventListener("input", emitDraft);
       form.addEventListener("change", emitDraft);
+      form.addEventListener("focusout", emitDraft);
       form.addEventListener("click", (event) => {
         if ((event.target as HTMLElement | null)?.closest("button")) {
           queueMicrotask(emitDraft);
         }
       });
     }
-    const submit = node(
-      document,
-      "button",
-      selected ? "給与計画を更新" : "給与計画を保存",
-    );
-    submit.type = "submit";
-    submit.className = "payroll-submit";
-    form.append(submit);
+    if (!options.hideSaveButton) {
+      const submit = node(
+        document,
+        "button",
+        selected ? "給与計画を更新" : "給与計画を保存",
+      );
+      submit.type = "submit";
+      submit.className = "payroll-submit";
+      form.append(submit);
+    }
     form.addEventListener("submit", (event) => {
       void (async () => {
         event.preventDefault();
