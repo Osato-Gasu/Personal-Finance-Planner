@@ -1,4 +1,4 @@
-import { pages, editor } from "./editor";
+import { pages, editor, openTakeHomeDetails } from "./editor";
 import "./style.css";
 import "./savings.css";
 import { showSavings } from "./savings-view";
@@ -66,6 +66,7 @@ type PendingWrite = SyncOperation & {
   route: string;
   draft: Node[] | undefined;
   initialMonth: string | undefined;
+  openTakeHomePlans: ReadonlySet<string> | undefined;
 };
 let pendingWrite: PendingWrite | undefined;
 let displayedPending: PendingWrite | undefined;
@@ -153,6 +154,8 @@ async function submitWrite(
   const upstream =
     trackLink || ["#/payroll", "#/take-home", "#/budget"].includes(route);
   const draft = upstream ? Array.from(details.childNodes) : undefined;
+  const openTakeHomePlans =
+    route === "#/take-home" ? openTakeHomeDetails(details) : undefined;
   const id = clear("保存を確認しています。");
   let operation: PendingWrite | undefined;
   let operationId: string | undefined;
@@ -167,6 +170,7 @@ async function submitWrite(
           route,
           draft,
           initialMonth,
+          openTakeHomePlans,
         };
         if (state.cashflow)
           body = JSON.stringify({
@@ -307,7 +311,12 @@ function choose() {
     }
   });
 }
-function display(copy: Copy, online: boolean, initialMonth?: string) {
+function display(
+  copy: Copy,
+  online: boolean,
+  initialMonth?: string,
+  initialTakeHomeDetails?: ReadonlySet<string>,
+) {
   const { current, syncedAt } = copy;
   const state = businessState(current.payload);
   add(
@@ -354,6 +363,7 @@ function display(copy: Copy, online: boolean, initialMonth?: string) {
         await submitWrite("save", current.revision, body, selectedMonth);
       },
       initialMonth,
+      initialTakeHomeDetails,
     );
     const source =
       location.hash === "#/budget"
@@ -647,6 +657,9 @@ async function load(
       true,
       initialMonth ??
         (awaiting?.route === location.hash ? awaiting.initialMonth : undefined),
+      awaiting?.route === location.hash
+        ? awaiting.openTakeHomePlans
+        : undefined,
     );
   } catch (e) {
     if (id === epoch && pendingWrite && !(e instanceof Revoked))

@@ -8,15 +8,19 @@ import {
 } from "../src/domain/cashflow";
 import {
   calculateLinkedSavings,
+  calculateSourceSavings,
   confirmRepaymentLink,
+  confirmSourceLink,
   hasNewRepaymentVersion,
   prepareRepaymentLink,
   upstreamNeedsReview,
   validateSavingsLinkChange,
+  validateSourceSwitch,
 } from "../src/domain/cashflow-projection";
 import { adopt } from "../src/domain/savings-import";
 import {
   deriveScheduledBudget,
+  refreshApprovedBudget,
   saveUpstreamSchedule,
 } from "../src/domain/cashflow-sources";
 import { initialSavings } from "../src/domain/savings";
@@ -630,4 +634,67 @@ it("keeps the prior link when moving the cutoff would lose fractional interest",
     confirmRepaymentLink(pending, s, cutoff, newPlan, replaced),
   ).toThrow("円未満の未払利息");
   expect(pending.link?.opening).toEqual(opening);
+});
+
+it("advances amount-only living costs against the approved dates without creating a repayment plan", () => {
+  const start = { date: "2026-12-31", yen: 1000 };
+  const current = createInitialState();
+  current.budget.mode = "simple";
+  current.budget.simpleMonthlyExpenseYen = 100;
+  const [s] = initialSavings(memberId);
+  s.opening = { mode: "manual", ...start };
+  current.savingsScenarios = [s];
+  const original = deriveScheduledBudget(
+    current,
+    memberId,
+    "2027-01",
+    new Map([["simple", "2027-01-20"]]),
+    "living",
+    "approved",
+  );
+  const source = saveUpstreamSchedule(emptyCashflow, original);
+  const approved = confirmSourceLink(
+    current,
+    s,
+    start,
+    source,
+    [original],
+    "2027-01-05",
+  );
+  current.cashflow = approved;
+  expect(
+    calculateSourceSavings(s, "2027-01", start, approved).cash.months.at(-1),
+  ).toMatchObject({ minimum: 900, closing: 900 });
+
+  const next = structuredClone(current);
+  next.budget.simpleMonthlyExpenseYen = 135;
+  const revised = refreshApprovedBudget(
+    current,
+    next,
+    "2027-01-05",
+    () => "next",
+  );
+  const revisedData = revised.cashflow;
+  if (!revisedData) throw Error();
+  expect(revisedData.repaymentPlans).toEqual([]);
+  expect(
+    revisedData.schedules?.find(({ version }) => version === "approved"),
+  ).toEqual(original);
+  expect(revisedData.link?.sources).toEqual([
+    { id: "living", version: "next", after: "2027-01-05" },
+  ]);
+  expect(
+    calculateSourceSavings(s, "2027-01", start, revisedData).cash.months.at(-1),
+  ).toMatchObject({
+    minimum: 865,
+    closing: 865,
+    rows: [{ date: "2027-01-20", yen: 135, balance: 865 }],
+  });
+  expect(parseAppState(revised).cashflow).toEqual(revised.cashflow);
+  expect(refreshApprovedBudget(current, next, "2027-01-20", () => "past")).toBe(
+    next,
+  );
+  expect(() =>
+    validateSourceSwitch(next, approved, revisedData, "2027-01-20"),
+  ).toThrow("基準日以前");
 });

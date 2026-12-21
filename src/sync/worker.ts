@@ -6,7 +6,9 @@ import {
   linkedPlan,
   validateCurrentSchedules,
   validateSavingsLinkChange,
+  validateSourceSwitch,
 } from "../domain/cashflow-projection";
+import { jstDate } from "../domain/month-end";
 import { verifySourceBasis } from "../domain/cashflow-sources";
 import { resolveStart } from "../domain/savings-import";
 import { projectNisaCash } from "../domain/nisa-cashflow";
@@ -138,6 +140,7 @@ async function api(request: Request, env: Env, path: string) {
         .bind(target, version);
     } else {
       const incoming = businessState(body);
+      if (operationId && incoming.cashflow) return reply(400);
       if (version !== 0) {
         if (
           incoming.cashflow &&
@@ -233,29 +236,43 @@ async function api(request: Request, env: Env, path: string) {
             }
           }
           const link = incoming.cashflow.link;
+          const changedLink =
+            JSON.stringify(previous.cashflow?.link) !== JSON.stringify(link);
+          if (changedLink)
+            validateSourceSwitch(
+              incoming,
+              previous.cashflow,
+              incoming.cashflow,
+              jstDate(new Date().toISOString()),
+            );
           if (scenario && link) {
             const opening = resolveStart(incoming, scenario);
             const before = previous.savingsScenarios?.[0];
-            const sameLink =
-              JSON.stringify(previous.cashflow?.link) === JSON.stringify(link);
-            if (!sameLink) {
+            if (changedLink) {
               const next = linkedPlan(incoming.cashflow);
-              if (opening.mode !== "manual" || !next) return reply(400);
-              if (
-                !latestRepaymentPlans(
-                  incoming.cashflow,
-                  link.memberId,
-                ).includes(next)
-              )
-                return reply(400);
-              if (previous.cashflow)
-                assertRepaymentBridge(
-                  before ?? scenario,
-                  previous.cashflow,
-                  opening,
-                  next,
-                );
-              validateCurrentSchedules(incoming, incoming.cashflow, link);
+              if (opening.mode !== "manual") return reply(400);
+              if (next) {
+                if (
+                  !latestRepaymentPlans(
+                    incoming.cashflow,
+                    link.memberId,
+                  ).includes(next)
+                )
+                  return reply(400);
+                if (previous.cashflow)
+                  assertRepaymentBridge(
+                    before ?? scenario,
+                    previous.cashflow,
+                    opening,
+                    next,
+                  );
+              }
+              validateCurrentSchedules(
+                incoming,
+                incoming.cashflow,
+                link,
+                previous.cashflow?.link,
+              );
               validateSavingsLinkChange(
                 undefined,
                 scenario,

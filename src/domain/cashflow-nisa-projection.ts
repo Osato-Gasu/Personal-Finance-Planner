@@ -7,7 +7,10 @@ import {
   type NisaOffset,
   type RepaymentChange,
 } from "./cashflow";
-import { calculateLinkedSavings } from "./cashflow-projection";
+import {
+  calculateLinkedSavings,
+  calculateSourceSavings,
+} from "./cashflow-projection";
 import {
   nisaBucketLabels,
   projectNisaCash,
@@ -79,13 +82,18 @@ function ordinaryProjection(
     ...scenario,
     opening: { mode: "manual" as const, ...opening },
   };
-  const repayment = data.link
+  const repayment = data.link?.planId
     ? calculateLinkedSavings(manual, through, opening, data)
     : undefined;
+  const sources =
+    data.link && !data.link.planId
+      ? calculateSourceSavings(manual, through, opening, data)
+      : undefined;
   return {
     manual,
     repayment,
-    cash: repayment?.cash ?? simulateSavings(manual, through),
+    cash: repayment?.cash ?? sources?.cash ?? simulateSavings(manual, through),
+    sources,
   };
 }
 
@@ -171,7 +179,7 @@ export function validateNisaLink(
   const plan = linkedNisaPlan(data);
   if (!link || !plan) return;
   assertBasis(scenario, opening, plan, link);
-  if (data.link && link.noDebtConfirmed)
+  if (data.link?.planId && link.noDebtConfirmed)
     throw Error("返済連携中の負債は返済計画で確認してください。");
   if (selecting) {
     verifyNisaMember(state, plan);
@@ -229,7 +237,7 @@ export function calculateNisaSavings(
     link.offsets,
   );
   const repayment: Debt | undefined =
-    trial?.repayment && data.link
+    trial?.repayment && data.link?.planId
       ? calculateLinkedSavings(
           ordinary.manual,
           through,
@@ -238,9 +246,10 @@ export function calculateNisaSavings(
           trial.repayment,
         )
       : ordinary.repayment;
+  const projection = repayment?.projection ?? ordinary.sources?.projection;
   const cash = simulateSavings(ordinary.manual, through, undefined, {
-    stops: repayment?.projection.stops ?? [],
-    rows: [...(repayment?.projection.rows ?? []), ...model.events.map(cashRow)],
+    stops: projection?.stops ?? [],
+    rows: [...(projection?.rows ?? []), ...model.events.map(cashRow)],
     adjustments,
   });
   const monthlyNisa = new Map(
@@ -253,7 +262,7 @@ export function calculateNisaSavings(
     const nisa = monthlyNisa.get(month);
     const debt = monthlyDebt.get(month);
     const liability =
-      !data.link && link.noDebtConfirmed
+      !data.link?.planId && link.noDebtConfirmed
         ? 0
         : typeof debt?.principal === "number" &&
             typeof debt.interest === "number"

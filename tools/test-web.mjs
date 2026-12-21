@@ -14,6 +14,7 @@ import {
   checkSavings,
 } from "./test-savings-web.mjs";
 import { checkNisaCashflow } from "./test-nisa-web.mjs";
+import { checkUpstreamChain } from "./test-upstream-web.mjs";
 import { chromium } from "playwright-core";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -21,8 +22,10 @@ const browser = await chromium.launch({
   channel: process.env.PORTABLE_BROWSER_CHANNEL || "msedge",
   headless: true,
 });
+const chainOnly = process.argv.includes("--upstream-chain");
 try {
-  for (const kind of ["web", "synthetic", "sync"]) await check(kind);
+  for (const kind of chainOnly ? ["sync"] : ["web", "synthetic", "sync"])
+    await check(kind);
 } finally {
   await browser.close();
 }
@@ -87,7 +90,7 @@ async function check(kind) {
       delayedProbe.resolve(res);
       return;
     }
-    if (current && url.startsWith("/api/")) {
+    if (kind === "sync" && url.startsWith("/api/")) {
       res.setHeader("Content-Type", "application/json");
       if (droppedState && url === "/api/state" && req.method === "GET") {
         // Drop every attempt, including transparent browser resends, until
@@ -105,29 +108,37 @@ async function check(kind) {
         return;
       }
       if (url === "/api/state" && req.method === "GET") {
-        res.end(JSON.stringify(current));
+        res.end(JSON.stringify(current ?? null));
         return;
       }
-      if (url === "/api/save" && req.method === "POST") {
+      if (
+        (url === "/api/save" || url === "/api/import") &&
+        req.method === "POST"
+      ) {
         let payload = "";
         req.setEncoding("utf8");
         req.on("data", (part) => {
           payload += part;
         });
         req.on("end", () => {
-          if (interruptedCashflow === "conflict") {
+          if (current && interruptedCashflow === "conflict") {
             // Another device commits first without this tab's operation.
             interruptedCashflow = undefined;
             current = { ...current, revision: current.revision + 1 };
           }
-          if (req.headers["if-match"] !== '"' + current.revision + '"') {
+          const base = current?.revision ?? 0;
+          if (
+            req.headers["if-match"] !== '"' + base + '"' ||
+            (url === "/api/import") !== (base === 0)
+          ) {
             res.writeHead(409).end("null");
             return;
           }
-          const revision = current.revision + 1;
+          const revision = base + 1;
           const id = req.headers["x-pfp-operation-id"];
           current = {
-            ...current,
+            savedAt: new Date().toISOString(),
+            history: current ? [base, ...current.history] : [],
             payload,
             revision,
             operation: id ? { id, revision } : undefined,
@@ -178,6 +189,14 @@ async function check(kind) {
   try {
     const origin = "http://127.0.0.1:" + server.address().port;
     if (kind === "sync") {
+      const chain = async () => {
+        current = undefined;
+        await checkUpstreamChain(browser, origin, () => current);
+      };
+      if (chainOnly) {
+        await chain();
+        return;
+      }
       const initial = current;
       await checkUpstreamConfirmation(browser, origin, () => current);
       current = initial;
@@ -239,6 +258,7 @@ async function check(kind) {
           interruptedCashflow = phase;
         },
       );
+      await chain();
       current = initial;
       requests.length = 0;
     }

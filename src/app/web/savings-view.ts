@@ -11,12 +11,16 @@ import {
 } from "../../domain/cashflow";
 import {
   calculateLinkedSavings,
+  calculateSourceSavings,
   confirmRepaymentLink,
+  confirmSourceLink,
   hasNewRepaymentVersion,
   legacyRepaymentMonths,
   linkedPlan,
-  upstreamNeedsReview,
+  sourceApproval,
+  upstreamReviewKinds,
   validateSavingsLinkChange,
+  validateSourceSwitch,
 } from "../../domain/cashflow-projection";
 import {
   adopt,
@@ -31,6 +35,7 @@ import {
   type Payments,
 } from "../../domain/savings";
 import { savingsFor, type AppState } from "../../domain/state";
+import { jstDate } from "../../domain/month-end";
 import {
   calculateNisaSavings,
   nisaNeedsReview,
@@ -252,11 +257,11 @@ function loanBalances(
   );
 }
 
-function showRepaymentComparison(
+function showProjectionComparison(
   container: HTMLElement,
   priorCash: Table,
-  next: LinkedProjection,
-  terms: RepaymentTerms,
+  next: LinkedProjection | { cash: { months: Table } },
+  terms: RepaymentTerms | undefined,
   previous?: { terms: RepaymentTerms; projection: LinkedProjection },
   priorStops?: ProjectionLink["stops"],
   nextStops?: ProjectionLink["stops"],
@@ -309,7 +314,10 @@ function showRepaymentComparison(
     const oldDebt = previous
       ? loanBalances(previous.terms, previous.projection, month.month)
       : new Map<string, { name: string; text: string }>();
-    const newDebt = loanBalances(terms, next, month.month);
+    const newDebt =
+      terms && "repayment" in next
+        ? loanBalances(terms, next, month.month)
+        : new Map<string, { name: string; text: string }>();
     const debts = new Set([...oldDebt.keys(), ...newDebt.keys()]);
     if (debts.size) {
       const list = el(details, "ul");
@@ -351,7 +359,8 @@ export function showSavings(
     (currentOpening.mode !== "manual" ||
       currentOpening.date !== savedOpening.date ||
       currentOpening.yen !== savedOpening.yen);
-  const scheduleChanged = upstreamNeedsReview(state, cashflow);
+  const pendingSources = upstreamReviewKinds(state, cashflow);
+  const scheduleChanged = pendingSources.size > 0;
   const planChanged = hasNewRepaymentVersion(cashflow);
   let trial: RepaymentChange | undefined;
   let nisaTrial: NisaCashChange | undefined;
@@ -889,7 +898,7 @@ export function showSavings(
     }
   }
   const linkSection = el(content, "section");
-  el(linkSection, "h2", "返済計画との連携");
+  el(linkSection, "h2", "計上予定との連携");
   const entry = el(linkSection, "a", "返済計画を開く");
   entry.href = "#/repayment-plans";
   const incomeSource = el(linkSection, "a", "給与・手取りの計上予定を開く");
@@ -900,14 +909,19 @@ export function showSavings(
     el(
       linkSection,
       "p",
-      "連携中：" + (linkedPlan(cashflow)?.name ?? "元計画を確認してください。"),
+      "連携中：" + (linkedPlan(cashflow)?.name ?? "給与・生活費の計上予定"),
     );
     if (planChanged || scheduleChanged || needsBridge)
       el(
         linkSection,
         "p",
         (planChanged ? "返済計画が更新されました。 " : "") +
-          (scheduleChanged ? "給与・手取りまたは予算が更新されました。 " : "") +
+          (pendingSources.has("salary")
+            ? "給与・手取りの計上予定が要確認です。 "
+            : "") +
+          (pendingSources.has("budget")
+            ? "生活費の計上予定が要確認です。 "
+            : "") +
           (needsBridge ? "連携の基準残高が更新されました。 " : "") +
           "要更新。承認済みの版を表示中です。",
         "alert",
@@ -915,7 +929,9 @@ export function showSavings(
     if (commitLink)
       action(
         linkSection,
-        "返済計画の連携を解除",
+        cashflow.link.planId
+          ? "返済計画の連携を解除"
+          : "上流の計上予定の連携を解除",
         () => {
           if (
             !confirm(
@@ -931,6 +947,82 @@ export function showSavings(
       );
   }
   const choices = latestRepaymentPlans(cashflow, s.memberId);
+  const latestSources = latestSchedules(cashflow, s.memberId);
+  if (commitLink && latestSources.length && !linkedPlan(cashflow)) {
+    const controls = el(linkSection, "fieldset");
+    el(controls, "legend", "給与・生活費の計上予定");
+    const items = latestSources.map((schedule) => {
+      const day = schedule.entries[0]?.date ?? "";
+      const label =
+        schedule.kind === "salary"
+          ? `給与・手取り ${day.slice(0, 4)}`
+          : `生活費 ${day.slice(0, 7)}`;
+      const check = field(controls, label, "", "checkbox");
+      check.checked =
+        approved?.sources?.some(({ id }) => schedule.id === id) ?? false;
+      return { check, schedule };
+    });
+    const checked = field(
+      controls,
+      "既存の収支行との重複を確認しました",
+      "",
+      "checkbox",
+    );
+    const note = el(controls, "p");
+    note.setAttribute("role", "status");
+    const comparison = el(controls, "div");
+    controls.addEventListener("input", () => {
+      comparison.replaceChildren();
+      note.textContent = "";
+    });
+    action(controls, "上流の連携内容を確認", () => {
+      comparison.replaceChildren();
+      try {
+        if (!checked.checked || currentOpening.mode !== "manual")
+          throw Error("既存の収支行と収支表の基準残高を確認してください。");
+        const schedules = items
+          .filter(({ check }) => check.checked)
+          .map(({ schedule }) => schedule);
+        const next = confirmSourceLink(
+          state,
+          s,
+          currentOpening,
+          cashflow,
+          schedules,
+          jstDate(new Date().toISOString()),
+        );
+        const through = schedules
+          .flatMap(({ entries }) => entries.map(({ date }) => date.slice(0, 7)))
+          .reduce(
+            (last, month) => (month > last ? month : last),
+            period?.value || end,
+          );
+        const result = (data: CashflowState, basis: typeof currentOpening) =>
+          data.nisaLink
+            ? calculateNisaSavings(s, through, basis, data).cash.months
+            : data.link
+              ? calculateSourceSavings(s, through, basis, data).cash.months
+              : simulateSavings({ ...s, opening: basis }, through).months;
+        showProjectionComparison(
+          comparison,
+          result(cashflow, start),
+          { cash: { months: result(next, currentOpening) } },
+          undefined,
+          undefined,
+          approved?.stops,
+          next.link?.stops,
+        );
+        note.textContent = "変更前と変更後を確認してください。";
+        action(comparison, "表示した上流の連携内容を保存", () => {
+          if (confirm("表示した計上予定を収支表へ連携しますか？"))
+            commitLink(next, s);
+        });
+      } catch (e) {
+        note.textContent =
+          e instanceof Error ? e.message : "上流の計上予定を確認してください。";
+      }
+    });
+  }
   if (commitLink && choices.length) {
     const selected = choice(
       linkSection,
@@ -1184,6 +1276,20 @@ export function showSavings(
             .filter(({ row }) => row.isConnected)
             .map((entry) => entry.read()),
           legacyMonths.map((entry) => entry.read()),
+          sourceApproval(
+            state,
+            s.memberId,
+            currentOpening,
+            cashflow,
+            selectedSources,
+            jstDate(new Date().toISOString()),
+          ),
+        );
+        validateSourceSwitch(
+          state,
+          cashflow,
+          projected,
+          jstDate(new Date().toISOString()),
         );
         const requested = period?.value ?? end;
         const through =
@@ -1219,7 +1325,7 @@ export function showSavings(
           (cashflow.nisaLink
             ? calculateNisaSavings(s, through, start, cashflow).cash.months
             : simulateSavings({ ...s, opening: start }, through).months);
-        showRepaymentComparison(
+        showProjectionComparison(
           linkedComparison,
           before,
           after,
@@ -1325,7 +1431,7 @@ export function showSavings(
           (oldLoan?.payoff ?? "試算期間内未完済") +
           " → 試算 " +
           (newLoan?.payoff ?? "試算期間内未完済");
-        showRepaymentComparison(
+        showProjectionComparison(
           trialComparison,
           prior.cash.months,
           after,
@@ -1393,13 +1499,15 @@ export function showSavings(
           : undefined;
       projection =
         nisa?.repayment ??
-        (cashflow.link && start.mode === "manual"
+        (cashflow.link?.planId && start.mode === "manual"
           ? calculateLinkedSavings(s, through, start, cashflow, trial)
           : undefined);
       months =
         nisa?.cash.months ??
         projection?.cash.months ??
-        simulateSavings({ ...s, opening: start }, through).months;
+        (cashflow.link && start.mode === "manual"
+          ? calculateSourceSavings(s, through, start, cashflow).cash.months
+          : simulateSavings({ ...s, opening: start }, through).months);
       end = through;
     } catch (e) {
       el(

@@ -69,10 +69,10 @@ export interface LegacyRepaymentMatch {
 
 export interface ProjectionLink {
   memberId: string;
-  planId: string;
-  version: string;
+  planId?: string;
+  version?: string;
   opening: { date: string; yen: number };
-  sources?: readonly { id: string; version: string }[];
+  sources?: readonly { id: string; version: string; after?: string }[];
   includedPayments?: readonly PaymentInclusion[];
   legacyRepayments?: readonly LegacyRepaymentMatch[];
   manualRepayments?: { rules: readonly string[]; singles: readonly string[] };
@@ -430,28 +430,39 @@ export function validateCashflow(
     const link = value.link;
     object(link);
     text(link.memberId);
-    text(link.planId);
-    text(link.version);
+    ensure(link.memberId === scenarioMemberId);
     const plan = plans.get(JSON.stringify([link.planId, link.version]));
-    ensure(
-      plan?.memberId === link.memberId && link.memberId === scenarioMemberId,
-    );
+    if (link.planId !== undefined || link.version !== undefined) {
+      text(link.planId);
+      text(link.version);
+      ensure(plan?.memberId === link.memberId);
+    } else
+      ensure(
+        !link.includedPayments &&
+          !link.legacyRepayments &&
+          !link.manualRepayments,
+      );
     object(link.opening);
     date(link.opening.date);
     integer(link.opening.yen, Number.MIN_SAFE_INTEGER);
-    ensure(plan.cutoff === link.opening.date);
+    if (plan) ensure(plan.cutoff === link.opening.date);
     const sourceIds: string[] = [];
     if (link.sources !== undefined) {
       for (const ref of rows(link.sources)) {
         object(ref);
         text(ref.id);
         text(ref.version);
+        if (ref.after !== undefined) {
+          date(ref.after);
+          ensure(ref.after >= link.opening.date);
+        }
         const schedule = schedules.get(JSON.stringify([ref.id, ref.version]));
         ensure(schedule?.memberId === link.memberId);
         sourceIds.push(schedule.id);
       }
     }
     unique(sourceIds);
+    ensure(plan || sourceIds.length > 0);
     if (link.includedPayments !== undefined) {
       const repayments: string[] = [];
       for (const entry of rows(link.includedPayments)) {
@@ -468,7 +479,9 @@ export function validateCashflow(
       const slots: string[] = [];
       for (const legacy of rows(link.legacyRepayments)) {
         object(legacy);
-        ensure(isMonth(legacy.month) && legacy.month > plan.cutoff.slice(0, 7));
+        ensure(
+          isMonth(legacy.month) && legacy.month > link.opening.date.slice(0, 7),
+        );
         text(legacy.ruleId);
         text(legacy.planId);
         text(legacy.version);
@@ -497,7 +510,9 @@ export function validateCashflow(
     const months: string[] = [];
     for (const stop of rows(link.stops)) {
       object(stop);
-      ensure(isMonth(stop.month) && stop.month > plan.cutoff.slice(0, 7));
+      ensure(
+        isMonth(stop.month) && stop.month >= link.opening.date.slice(0, 7),
+      );
       months.push(stop.month);
       for (const list of [stop.ruleIds, stop.singleIds]) {
         const ids = rows(list).map((id) => {

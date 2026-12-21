@@ -352,6 +352,8 @@ interface BackupMetadata {
 
 収支計画を持たない給与・手取り・家計の保存では、`X-Pfp-Operation-Id` と `If-Match` が同じ操作を特定する。Worker は操作 ID を内部の保存日時末尾に記録し、業務 JSON と同じ条件付き更新で確定する。GET は UTC の保存日時と、その行の操作 ID・revision を返す。取込・復元は新しい保存日時を生成するため、復元元の操作 ID を引き継がない。既存の収支計画付きの保存は `cashflow.operation` を引き続き使う。
 
+`cashflow.link` は収支表の対象人物、基準残高、承認済みの上流参照と停止範囲を保持する。返済を連携するときは `planId` と `version` を一組で保存する。上流だけを採用するときは返済の組を省き、給与・生活費の計上予定の参照を保存する。参照の任意項目 `after` は、新規採用時に決まる対象範囲の始点で、指定日より後の行を計上する。既存の参照は既定の基準日に従う。確認済みの生活費の額だけが変わる場合は、新しい上流版が日程・費目を引き継ぎ、同じ確定保存で参照先を切り替える。
+
 ## 貯金シナリオ（TASK-111）
 
 v10 の savingsScenarios は未設定または1要素。memberId、opening（auto または manual と date、yen）、warningYen、rules、overrides、singles を持つ。各 rule は固定 id と effectiveFrom（YYYY-MM）ごとに一意な revisions を持つ。有効時は schedule、停止時は isActive=false のみを効力月とともに保持する。overrides は ruleId と month の組ごとの独立した schedule。schedule は label、direction、day（1〜31）、amount（direct と yen または breakdown と label、yen の明細配列 items）。singles は id、label、direction、date、yen。日付は YYYY-MM-DD。direction は expense または income。

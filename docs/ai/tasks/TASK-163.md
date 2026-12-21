@@ -3,16 +3,16 @@ schema: 1
 id: TASK-163
 title: "同期版の手取り計算と給与・家計・収支表の一貫連携"
 kind: feature
-status: READY
+status: REVIEW
 mode: strict
 risk: high
 owner:
 branch: work/TASK-163
 touches_paths: ["src/app/web/**","src/modules/**","src/sync/**","src/domain/**","src/data/**","worker/**","tests/**","tools/**","docs/product/**","docs/ai/tasks/TASK-163.md","docs/ai/tasks/evidence/TASK-163-*.md","Personal-Finance-Planner.html"]
-verification: NOT_RUN
+verification: PASS
 runtime: PENDING
 ci: NOT_REQUESTED
-next_action: "A3の対照試験と修正を先行し、合格後にA1・A2・A4を実施する。"
+next_action: "進行担当が候補SHAに対する独立実装レビューを実施する。"
 shared:
 ---
 
@@ -67,3 +67,9 @@ shared:
 ## A3 先行検証
 
 PCN-HN2402 の専用 QEMU/WHPX Linux ゲストと Chromium を使用。基準コードでは初回給与保存の操作 ID のアサーションが失敗。修正後は旧版 GET・別操作／別版・初回応答喪失・後続保存・遅延 409・認証拒否・オフラインに加え、既存の別端末競合、返済、NISA を含む npm run test:web が合格。Worker の対象試験 8 件、全体 1083 件、型・lint・差分検査も合格。正式試験前の共通最新読取は実装着手時の版と同じ。
+
+## 実装候補
+
+- A3 先行コミット `078636a8549f213b14002f039db82d1fd7950257`。本候補で同期版の手取り画面、上流のみの収支連携、日程を引き継ぐ生活費の額変更、変更の比較・承認と再読込の一貫試験を追加した。
+- 固定 JST 日の通常画面から合成アーカイブを初回取込し、対象入力なしから給与・手取り・家計・収支表へ進む。製品計算から独立した期待値と基準 Main の既存画面を照合。年間手取りが同一でも支給配分が変わるケース、給与・生活費変更、承認前の旧版表示と承認後の切替、確定版 GET の操作 ID と revision、再読込を確認。基準 Main は手取りナビの欠落で対照試験が失敗した。
+- PCN-HN2402 の Node 24、専用 QEMU/WHPX Linux ゲストの Chromium で `npm run test:web`。`merge_check`、全体 1085 件と launcher 鮮度を確認。共通の正式試験前の最新読取は上記適用版と同じ。独立実装レビューは進行担当が本候補の SHA と実行証跡を照合する。実機の見た目と本人試用は後確認。
