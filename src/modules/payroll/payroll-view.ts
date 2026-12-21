@@ -30,6 +30,7 @@ interface Options {
   getReferenceDate: () => string;
   requestRender: () => void;
   confirmBonusReplacement?: (message: string) => boolean;
+  onPayrollDraft?: ((plan: PayrollPlan) => void) | undefined;
 }
 
 function node<K extends keyof HTMLElementTagNameMap>(
@@ -669,6 +670,84 @@ export function createPayrollRenderer(
         })();
       });
       form.append(activate);
+    }
+    const draftPlanId = selected?.id ?? options.createId();
+    const emitDraft = () => {
+      if (!options.onPayrollDraft || saving) return;
+      try {
+        const nextAnnualBonus = nonNegativeInteger(
+          annualBonus.value,
+          "賞与（年）",
+        );
+        const bonuses = adaptAnnualBonuses({
+          bonuses: selected?.bonuses ?? [],
+          annualBonusYen: nextAnnualBonus,
+          referenceDate,
+          createId: options.createId,
+          allowMultipleReplacement: false,
+        });
+        const commutingFuelEstimate: CommutingFuelEstimateInput = {
+          averageWorkdaysPerMonthTenths:
+            storedFields.get("payroll-workdays")?.() ??
+            decimalTenths(workdays.value, "出勤日数（月平均）"),
+          roundTripDistanceKmTenths:
+            storedFields.get("payroll-distance")?.() ??
+            decimalTenths(distance.value, "往復距離（日）"),
+          fuelEfficiencyKmPerLiterTenths:
+            storedFields.get("payroll-efficiency")?.() ??
+            decimalTenths(efficiency.value, "燃費"),
+          gasolinePriceYenPerLiter: nullableNonNegativeInteger(
+            price.value,
+            "ガソリン単価（1L）",
+          ),
+        };
+        const draftPlan: PayrollPlan = {
+          id: draftPlanId,
+          memberId: self.id,
+          targetYear: currentYear,
+          active: selected?.active ?? true,
+          baseMonthlyYen: nonNegativeInteger(base.value, "基本給（月）"),
+          taxableAllowanceMonthlyYen: nonNegativeInteger(
+            allowance.value,
+            "手当（月）",
+          ),
+          averageMonthlyOvertimeMinutes:
+            storedFields.get("payroll-overtime")?.() ??
+            hoursToMinutes(overtime.value, "残業（月平均）"),
+          scheduledMonthlyMinutes:
+            storedFields.get("payroll-scheduled")?.() ??
+            hoursToMinutes(scheduled.value, "所定労働時間（月）"),
+          overtimeRateBasisPoints:
+            storedFields.get("payroll-rate")?.() ??
+            basisPoints(rate.value, "時間外倍率"),
+          monthlyNonTaxableCommutingYen:
+            selected?.monthlyNonTaxableCommutingYen ?? 0,
+          commutingFuelEstimate,
+          commutingAllowanceMode: resolveCommutingAllowanceModeForSave({
+            selectedMode: selected?.commutingAllowanceMode ?? null,
+            checkboxChecked: carCommute.checked,
+            checkboxTouched: commutingModeTouched,
+          }),
+          nonTaxableCommutingAllowanceYenPerWorkday: nonNegativeInteger(
+            dailyCommutingAllowance.value,
+            "通勤手当（日）",
+          ),
+          bonuses,
+        };
+        options.onPayrollDraft(draftPlan);
+      } catch {
+        // Incomplete or invalid raw input stays local in the input element;
+        // never emit NaN or partial invalid state into the shared Draft.
+      }
+    };
+    if (options.onPayrollDraft) {
+      form.addEventListener("input", emitDraft);
+      form.addEventListener("change", emitDraft);
+      form.addEventListener("click", (event) => {
+        if ((event.target as HTMLElement | null)?.closest("button")) {
+          queueMicrotask(emitDraft);
+        }
+      });
     }
     const submit = node(
       document,

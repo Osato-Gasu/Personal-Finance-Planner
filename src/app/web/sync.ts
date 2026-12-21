@@ -1,4 +1,5 @@
 import { pages, editor, openTakeHomeDetails } from "./editor";
+import { SharedDraftStore } from "./draft-store";
 import "./style.css";
 import "./savings.css";
 import { showSavings } from "./savings-view";
@@ -46,16 +47,33 @@ function element(selector: string) {
 }
 const status = element("#status"),
   details = element("#details");
+const draftStore = new SharedDraftStore();
+const unsavedBar = document.createElement("div");
+unsavedBar.className = "unsaved-draft-bar";
+unsavedBar.setAttribute("role", "status");
+unsavedBar.hidden = true;
+element("main").prepend(unsavedBar);
+
 const nav = element("nav");
 const trailingLinks = Array.from(nav.querySelectorAll("a"));
 const navEntries = new Map<
   string,
-  { link: HTMLAnchorElement; label: string; value: HTMLSpanElement }
+  {
+    link: HTMLAnchorElement;
+    label: string;
+    value: HTMLSpanElement;
+    dot: HTMLSpanElement;
+  }
 >();
 function registerNavLink(link: HTMLAnchorElement, href: string, label: string) {
   const labelNode = document.createElement("span");
   labelNode.className = "nav-label";
   labelNode.textContent = label;
+  const dotNode = document.createElement("span");
+  dotNode.className = "nav-dirty-dot";
+  dotNode.hidden = true;
+  dotNode.setAttribute("aria-hidden", "true");
+  labelNode.append(dotNode);
   const valueNode = document.createElement("span");
   valueNode.className = "nav-value";
   valueNode.id = "nav-value-" + (href.replace(/[^a-z0-9-]/gi, "") || "home");
@@ -63,7 +81,7 @@ function registerNavLink(link: HTMLAnchorElement, href: string, label: string) {
   link.href = href;
   link.setAttribute("aria-label", label);
   link.replaceChildren(labelNode, valueNode);
-  navEntries.set(href, { link, label, value: valueNode });
+  navEntries.set(href, { link, label, value: valueNode, dot: dotNode });
   return link;
 }
 const createLink = (href: string, label: string) =>
@@ -434,6 +452,66 @@ function choose() {
     }
   });
 }
+let renderedBarKey = "";
+function renderDraftIndicators() {
+  const dirty = draftStore.hasDraft();
+  const conflict = draftStore.hasConflict();
+  const scopes = draftStore.scopes();
+  const locked = !!pendingWrite;
+  document.body.classList.toggle("has-draft-preview", dirty);
+  const payrollEntry = navEntries.get("#/payroll");
+  if (payrollEntry) payrollEntry.dot.hidden = !scopes.includes("payroll");
+  unsavedBar.hidden = !dirty;
+  unsavedBar.classList.toggle("is-conflict", conflict);
+  if (!dirty) {
+    renderedBarKey = "";
+    unsavedBar.replaceChildren();
+    return;
+  }
+  const barKey = `${String(conflict)}:${String(locked)}:${scopes.join(",")}`;
+  if (barKey === renderedBarKey && unsavedBar.childElementCount > 0) return;
+  renderedBarKey = barKey;
+  const tag = document.createElement("span");
+  tag.className = "unsaved-draft-tag";
+  tag.textContent = conflict
+    ? "競合：別端末で更新あり（未保存：給与）"
+    : "未保存：給与（他画面に試算反映中）";
+  const saveBtn = document.createElement("button");
+  saveBtn.type = "button";
+  saveBtn.className = "unsaved-draft-save";
+  saveBtn.textContent = "保存";
+  saveBtn.disabled = conflict || locked;
+  saveBtn.onclick = () => {
+    const committed = draftStore.committed();
+    const merged = draftStore.effectiveState();
+    if (!committed || !merged || conflict) return;
+    saveBtn.disabled = true;
+    void submitWrite("save", committed.revision, JSON.stringify(merged)).catch(
+      () => {
+        renderDraftIndicators();
+      },
+    );
+  };
+  const discardBtn = document.createElement("button");
+  discardBtn.type = "button";
+  discardBtn.className = "unsaved-draft-discard";
+  discardBtn.textContent = "破棄";
+  discardBtn.onclick = () => {
+    draftStore.discard();
+    void load();
+  };
+  unsavedBar.replaceChildren(tag, saveBtn, discardBtn);
+}
+draftStore.subscribe(() => {
+  const effective = draftStore.effectiveState();
+  if (effective) updateNavSummaries(effective);
+  renderDraftIndicators();
+});
+window.addEventListener("beforeunload", (event) => {
+  if (!draftStore.hasDraft()) return;
+  event.preventDefault();
+});
+
 function display(
   copy: Copy,
   online: boolean,
@@ -441,9 +519,12 @@ function display(
   initialTakeHomeDetails?: ReadonlySet<string>,
 ) {
   const { current, syncedAt } = copy;
-  const state = businessState(current.payload);
+  const committedState = businessState(current.payload);
+  draftStore.setCommitted(current.revision, committedState);
+  const state = draftStore.effectiveState() ?? committedState;
   updateNavSummaries(state);
   updateNavCurrent();
+  renderDraftIndicators();
   add(
     "p",
     "最終同期 " +
@@ -489,6 +570,9 @@ function display(
       },
       initialMonth,
       initialTakeHomeDetails,
+      (plan) => {
+        if (id === epoch) draftStore.setPayrollDraft(plan);
+      },
     );
     const source =
       location.hash === "#/budget"
@@ -786,6 +870,9 @@ async function load(
     await remember(localStorage, copy, expected, !!optIn);
     if (id !== epoch) return;
     if (pendingWrite === awaiting) pendingWrite = undefined;
+    if (awaiting && matched)
+      draftStore.confirmSave(current.revision, businessState(current.payload));
+    else if (resumed) draftStore.discard();
     status.textContent = resumed
       ? "最新版を表示しました。前の保存結果は確認できていません。"
       : matched
