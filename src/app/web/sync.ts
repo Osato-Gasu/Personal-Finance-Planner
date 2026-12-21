@@ -46,13 +46,57 @@ function element(selector: string) {
   return node;
 }
 const status = element("#status"),
-  details = element("#details");
+  details = element("#details"),
+  headerActions = element("#header-actions");
+const syncStatusBox = document.createElement("div");
+syncStatusBox.className = "nav-sync-status";
+syncStatusBox.id = "nav-sync-status";
+const syncStateNode = document.createElement("span");
+syncStateNode.className = "nav-sync-state";
+const syncMetaNode = document.createElement("span");
+syncMetaNode.className = "nav-sync-meta";
+syncStatusBox.append(syncStateNode, syncMetaNode);
+
+const navFooter = document.createElement("div");
+navFooter.className = "nav-footer";
+const signOutBtn = document.createElement("button");
+signOutBtn.type = "button";
+signOutBtn.className = "app-signout-btn";
+signOutBtn.textContent = "サインアウト";
+signOutBtn.hidden = true;
+navFooter.append(syncStatusBox, signOutBtn);
+
+const desktopQuery = window.matchMedia("(min-width: 48rem)");
+function placeSignOutButton() {
+  if (desktopQuery.matches) {
+    if (signOutBtn.parentElement !== navFooter) navFooter.append(signOutBtn);
+  } else {
+    if (signOutBtn.parentElement !== headerActions)
+      headerActions.append(signOutBtn);
+  }
+}
+desktopQuery.addEventListener("change", placeSignOutButton);
+
+function setStatus(message: string, alert = false) {
+  const calm =
+    message === "" ||
+    message === "接続を確認しています。" ||
+    message === "確定済み";
+  const showBanner = alert || !calm;
+  status.textContent = showBanner ? message : "";
+  status.hidden = !showBanner;
+  if (message) syncStateNode.textContent = message;
+  syncStatusBox.classList.toggle("is-alert", alert);
+}
+
 const localFirst = new LocalFirstController({
   onEscalation: (event) => {
     console.error("[local-first escalation]", event);
+    setStatus("同期を確認してください。", true);
   },
   onConflicts: (report) => {
     console.warn("[local-first conflict]", report.conflicts.length);
+    setStatus("別端末と競合しています。", true);
   },
 });
 void localFirst.hydrateFromLocal();
@@ -100,7 +144,11 @@ for (const link of trailingLinks) {
   const href = link.getAttribute("href") ?? "#/";
   registerNavLink(link, href, link.textContent);
 }
-nav.replaceChildren(...coreLinks, ...trailingLinks);
+const navLinksContainer = document.createElement("div");
+navLinksContainer.className = "nav-links";
+navLinksContainer.append(...coreLinks, ...trailingLinks);
+nav.replaceChildren(navLinksContainer, navFooter);
+placeSignOutButton();
 const navType = (
   performance.getEntriesByType("navigation")[0] as
     PerformanceNavigationTiming | undefined
@@ -218,11 +266,11 @@ function matches(current: Current, awaiting: PendingWrite) {
     operation.revision === awaiting.revision
   );
 }
-function clear(message: string) {
+function clear(message: string, alert = false) {
   ++epoch;
   viewingOffline = false;
   displayedPending = undefined;
-  status.textContent = message;
+  setStatus(message, alert);
   details.replaceChildren();
   return epoch;
 }
@@ -240,6 +288,7 @@ function fail(e: unknown) {
       e.message
       ? e.message
       : "確定を確認できません。再読込して保存内容を確認してください。",
+    true,
   );
   button("再読込", load);
 }
@@ -265,7 +314,7 @@ function button(label: string, act: () => void | Promise<void>) {
 }
 function showPending(awaiting: PendingWrite, message = unconfirmed) {
   displayedPending = awaiting;
-  status.textContent = message;
+  setStatus(message, message === unconfirmed);
   if (location.hash === awaiting.route && awaiting.draft) {
     const draft = add("div");
     draft.inert = true;
@@ -421,7 +470,7 @@ function choose() {
             archive ? { kind: "archive", text, href } : { kind: "json", text },
           );
           if (attempt !== epoch) return;
-          status.textContent = "旧保存と照合してください。";
+          setStatus("旧保存と照合してください。");
           add("pre", preview.display);
           if (!archive) {
             add("p", "通常JSONから完全移行はできません。");
@@ -466,13 +515,15 @@ function display(
   const state = localFirst.currentState() ?? committedState;
   updateNavSummaries(state);
   updateNavCurrent();
-  add(
-    "p",
-    "最終同期 " +
-      new Date(syncedAt).toLocaleString("ja-JP") +
-      " ・ 確定版 " +
-      String(current.revision),
-  );
+  syncMetaNode.textContent =
+    new Date(syncedAt).toLocaleString("ja-JP", {
+      month: "numeric",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    }) +
+    " ・ v" +
+    String(current.revision);
   if (location.hash === "#/device") {
     const enabled = !!localStorage.getItem(key);
     add("p", "オフライン閲覧 " + (enabled ? "オン" : "オフ"));
@@ -672,8 +723,9 @@ let retry: number | undefined;
 let pendingProbe: Promise<boolean> | undefined;
 onRevoke(() => {
   pendingWrite = undefined;
+  signOutBtn.hidden = true;
   window.clearTimeout(retry);
-  clear("端末内の副本を消去しています。");
+  clear("端末内の副本を消去しています。", true);
 });
 function checkShell() {
   // Concurrent pageshow, online and hash changes share one decision.
@@ -754,9 +806,10 @@ async function load(
       viewingOffline = true;
       const copy = await readLatest(localStorage);
       if (id !== epoch) return;
-      status.textContent = copy
-        ? "オフライン・閲覧のみ"
-        : "オフライン用の副本はありません。";
+      setStatus(
+        copy ? "オフライン・閲覧のみ" : "オフライン用の副本はありません。",
+        true,
+      );
       if (copy) display(copy, false);
       // A failed background check must not replace the open read-only details.
       const watchConnection = async () => {
@@ -795,12 +848,19 @@ async function load(
       showPending(awaiting);
       return;
     }
-    button("サインアウト", async () => {
+    signOutBtn.hidden = false;
+    signOutBtn.disabled = false;
+    signOutBtn.onclick = () => {
+      signOutBtn.disabled = true;
       clear("サインアウト中");
-      // A failed erase is a Revoked error and is shown by the button.
-      await forget(localStorage);
-      location.replace("/cdn-cgi/access/logout");
-    });
+      void forget(localStorage)
+        .then(() => {
+          location.replace("/cdn-cgi/access/logout");
+        })
+        .catch((e: unknown) => {
+          fail(e);
+        });
+    };
     if (!current) {
       if (localStorage.getItem(key)) throw Error("保存先が一致しません。");
       status.textContent = "初回取込";
@@ -816,11 +876,14 @@ async function load(
         current.revision,
         businessState(current.payload),
       );
-    status.textContent = resumed
-      ? "最新版を表示しました。前の保存結果は確認できていません。"
-      : matched
-        ? "確定済み"
-        : unconfirmed;
+    setStatus(
+      resumed
+        ? "最新版を表示しました。前の保存結果は確認できていません。"
+        : matched
+          ? "確定済み"
+          : unconfirmed,
+      !matched || resumed,
+    );
     display(
       copy,
       true,
