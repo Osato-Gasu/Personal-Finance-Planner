@@ -96,7 +96,11 @@ export function editor(
           saveHint: "同期先で保存確認",
         })
       : route === "#/payroll"
-        ? createPayrollRenderer({ ...common, onPayrollDraft })
+        ? createPayrollRenderer({
+            ...common,
+            onPayrollDraft,
+            hideSaveButton: Boolean(onPayrollDraft),
+          })
         : route === "#/take-home"
           ? createTakeHomeRenderer({
               ...common,
