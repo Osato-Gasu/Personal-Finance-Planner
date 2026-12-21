@@ -1,4 +1,4 @@
-/* global localStorage */
+/* global document, localStorage, window */
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
@@ -60,18 +60,110 @@ function initialArchive(state) {
 export async function checkUpstreamChain(browser, origin, readState) {
   const { upstreamHistory } = await import("../dist/test-only/migration.mjs");
   const archive = initialArchive(upstreamHistory());
-  const page = await browser.newPage();
+  const context = await browser.newContext();
+  const page = await context.newPage();
   page.setDefaultTimeout(8000);
   await page.clock.setFixedTime(fixed);
   const button = (name) => page.getByRole("button", { name, exact: true });
   const field = (name) => page.getByLabel(name, { exact: true });
   const getState = () => JSON.parse(readState().payload);
+  const waitConfirmed = () =>
+    page.waitForFunction(() => {
+      const stateEl = document.querySelector(
+        "#nav-sync-status .nav-sync-state",
+      );
+      const statusEl = document.querySelector("#status");
+      const visible = Boolean(
+        stateEl &&
+        stateEl.getBoundingClientRect().width > 0 &&
+        stateEl.getBoundingClientRect().height > 0 &&
+        window.getComputedStyle(stateEl).visibility !== "hidden",
+      );
+      return (
+        stateEl?.textContent === "確定済み" &&
+        visible &&
+        Boolean(statusEl && statusEl.hidden && statusEl.textContent === "")
+      );
+    });
+  const waitVersion = (revision) =>
+    page.waitForFunction((expected) => {
+      const meta = document.querySelector("#nav-sync-status .nav-sync-meta");
+      const visible = Boolean(
+        meta &&
+        meta.getBoundingClientRect().width > 0 &&
+        meta.getBoundingClientRect().height > 0 &&
+        window.getComputedStyle(meta).visibility !== "hidden",
+      );
+      return Boolean(meta?.textContent?.endsWith("・ v" + expected) && visible);
+    }, revision);
   const navigate = async (name) => {
     await page.getByRole("link", { name, exact: true }).click();
-    await page
-      .locator("#status")
-      .filter({ hasText: /^確定済み$/u })
-      .waitFor();
+    await waitConfirmed();
+  };
+  const confirmedDiffWrite = async (
+    trigger,
+    expectedBaseMonthlyYen,
+    { reloadAfter = true, planId, expectedAnnualBonusYen } = {},
+  ) => {
+    const base = readState()?.revision ?? 0;
+    const request = page.waitForRequest(
+      (item) => item.url() === origin + "/api/diff" && item.method() === "POST",
+    );
+    const response = page.waitForResponse(
+      (item) =>
+        item.url() === origin + "/api/diff" &&
+        item.request().method() === "POST" &&
+        item.ok(),
+    );
+    const [sent, replied] = await Promise.all([request, response, trigger()]);
+    assert.equal(sent.headers()["if-match"], '"' + base + '"');
+    const body = sent.postDataJSON();
+    assert.ok(body.operationId);
+    assert.equal(body.baseRevision, base);
+    assert.ok(Array.isArray(body.diffs) && body.diffs.length > 0);
+    const payrollDiffs = body.diffs.filter(
+      (d) => d.domain === "payroll" && d.op === "set" && d.value?.id,
+    );
+    assert.ok(payrollDiffs.length > 0, "expected payroll set diff");
+    const targetDiff = planId
+      ? payrollDiffs.find((d) => d.value.id === planId)
+      : payrollDiffs[0];
+    assert.ok(targetDiff, "expected target payroll plan diff");
+    assert.equal(targetDiff.value.baseMonthlyYen, expectedBaseMonthlyYen);
+    if (expectedAnnualBonusYen !== undefined) {
+      const bonusTotal = (targetDiff.value.bonuses ?? []).reduce(
+        (sum, b) => sum + (b.grossYen ?? 0),
+        0,
+      );
+      assert.equal(bonusTotal, expectedAnnualBonusYen);
+    }
+    const data = await replied.json();
+    assert.equal(data.newRevision, base + 1);
+    assert.equal(readState().revision, base + 1);
+    assert.equal(readState().operation?.id, body.operationId);
+    for (const diff of payrollDiffs) {
+      const stored = getState().payrollPlans.find(
+        (p) => p.id === diff.value.id,
+      );
+      assert.deepEqual(stored, diff.value);
+    }
+    await waitVersion(base + 1);
+    await waitConfirmed();
+    if (reloadAfter) {
+      await page.reload();
+      await waitVersion(base + 1);
+      await waitConfirmed();
+      assert.equal(
+        await page.locator("#payroll-base").inputValue(),
+        String(expectedBaseMonthlyYen),
+      );
+      if (expectedAnnualBonusYen !== undefined) {
+        assert.equal(
+          await page.locator("#payroll-annual-bonus").inputValue(),
+          String(expectedAnnualBonusYen),
+        );
+      }
+    }
   };
   const confirmedWrite = async (trigger, action = "save") => {
     const base = readState()?.revision ?? 0;
@@ -96,10 +188,7 @@ export async function checkUpstreamChain(browser, origin, readState) {
       throw Error("保存要求を観測できません。" + alerts.join(" "), { cause });
     });
     assert.equal(sent.headers()["if-match"], '"' + base + '"');
-    await page
-      .getByText("確定版 " + (base + 1), { exact: false })
-      .first()
-      .waitFor();
+    await waitVersion(base + 1);
     assert.equal(readState().revision, base + 1);
     if (action === "save") {
       const operation = sent.postDataJSON().cashflow?.operation ?? {
@@ -190,8 +279,10 @@ export async function checkUpstreamChain(browser, origin, readState) {
     assert.equal(getState().cashflow, undefined);
 
     await navigate("給与計算");
-    await page.locator("#payroll-base").fill("50000");
-    await confirmedWrite(() => page.locator(".payroll-submit").click());
+    await confirmedDiffWrite(
+      () => page.locator("#payroll-base").fill("50000"),
+      50000,
+    );
     const payrollId = getState().payrollPlans[0].id;
     await navigate("手取り計算");
     await confirmedWrite(() => confirm("この給与連携を保存"));
@@ -304,9 +395,14 @@ export async function checkUpstreamChain(browser, origin, readState) {
     await cash(expected.initial);
 
     await navigate("給与計算");
-    await page.locator("#payroll-base").fill("49000");
-    await page.locator("#payroll-annual-bonus").fill("12000");
-    await confirmedWrite(() => page.locator(".payroll-submit").click());
+    await confirmedDiffWrite(
+      async () => {
+        await page.locator("#payroll-base").fill("49000");
+        await page.locator("#payroll-annual-bonus").fill("12000");
+      },
+      49000,
+      { planId: payrollId, expectedAnnualBonusYen: 12000 },
+    );
     await navigate("手取り計算");
     await takeHome(page, expected.initial);
     await navigate("貯金表");
@@ -315,8 +411,11 @@ export async function checkUpstreamChain(browser, origin, readState) {
     assert.deepEqual(getState().cashflow.link.sources, approved);
 
     await navigate("給与計算");
-    await page.locator("#payroll-base").fill("50000");
-    await confirmedWrite(() => page.locator(".payroll-submit").click());
+    await confirmedDiffWrite(
+      () => page.locator("#payroll-base").fill("50000"),
+      50000,
+      { planId: payrollId },
+    );
     await navigate("手取り計算");
     await takeHome(page, expected.revised);
     await navigate("家計簿");
@@ -353,7 +452,7 @@ export async function checkUpstreamChain(browser, origin, readState) {
     await cash(expected.revised, "2026-12-25");
     const revision = readState().revision;
     await page.reload();
-    await page.getByText("確定版 " + revision).waitFor();
+    await waitVersion(revision);
     await cash(expected.revised, "2026-12-25");
     await navigate("手取り計算");
     await takeHome(page, expected.revised);
@@ -432,6 +531,95 @@ export async function checkUpstreamChain(browser, origin, readState) {
       beforeLink.sources.find(({ id }) => id === salary.id),
     );
     assert.deepEqual(getState().cashflow.link.stops, beforeLink.stops);
+    // Same-screen /api/diff -> /api/save regression: editing payroll via /api/diff
+    // then saving cashflow source on #/payroll without navigating must NOT roll back payroll.
+    await navigate("給与計算");
+    const sameScreenSalary = 325000;
+    await confirmedDiffWrite(
+      async () => {
+        const baseInput = page
+          .getByRole("spinbutton", { name: /基本給/ })
+          .first();
+        await baseInput.fill(String(sameScreenSalary));
+        await baseInput.blur();
+      },
+      sameScreenSalary,
+      { reloadAfter: false, planId: payrollId },
+    );
+    await page
+      .getByText("収支表への手取りの計上日と内訳", { exact: true })
+      .click();
+    await field("計上元の手取り計画").selectOption({ label: "2026年の手取り" });
+    await confirmedWrite(() => button("手取りの計上予定を保存").click());
+    assert.equal(
+      getState().payrollPlans.find((p) => p.id === payrollId)?.baseMonthlyYen,
+      sameScreenSalary,
+    );
+    await page.reload();
+    await waitConfirmed();
+    assert.equal(
+      await page.locator("#payroll-base").inputValue(),
+      String(sameScreenSalary),
+    );
+    // Concurrent #/budget save + peer #/payroll /api/diff must refresh approved budget schedule & reference
+    // while preserving peer's payroll update in canonical state.
+    const beforeConcurrent = getState();
+    const beforeBudgetSchedule = beforeConcurrent.cashflow.schedules.find(
+      ({ kind }) => kind === "budget",
+    );
+    assert.ok(beforeBudgetSchedule, "approved budget schedule must exist");
+    const beforeBudgetSource = beforeConcurrent.cashflow.link.sources.find(
+      ({ id }) => id === beforeBudgetSchedule.id,
+    );
+    assert.ok(beforeBudgetSource, "approved budget link source must exist");
+    await navigate("家計簿");
+    await field("月間世帯生活費").fill("17000");
+    const peerTab = await context.newPage();
+    try {
+      await peerTab.clock.setFixedTime(fixed);
+      await peerTab.goto(origin + "/#/payroll");
+      const peerBase = peerTab.locator("#payroll-base");
+      await peerBase.waitFor();
+      const concurrentRev = readState().revision;
+      await peerBase.fill("330000");
+      await peerBase.blur();
+      await peerTab
+        .locator("#nav-sync-status .nav-sync-meta")
+        .filter({ hasText: `v${concurrentRev + 1}` })
+        .waitFor();
+      await page
+        .locator("#nav-sync-status .nav-sync-meta")
+        .filter({ hasText: `v${concurrentRev + 1}` })
+        .waitFor();
+      await confirmedWrite(() => button("簡易生活費を保存").click());
+      const afterConcurrent = getState();
+      assert.equal(
+        afterConcurrent.payrollPlans.find((p) => p.id === payrollId)
+          ?.baseMonthlyYen,
+        330000,
+      );
+      const afterBudgetSource = afterConcurrent.cashflow.link.sources.find(
+        ({ id }) => id === beforeBudgetSchedule.id,
+      );
+      assert.ok(afterBudgetSource, "refreshed budget link source must exist");
+      assert.notDeepEqual(afterBudgetSource, beforeBudgetSource);
+      const afterBudgetSchedule = afterConcurrent.cashflow.schedules.find(
+        ({ id, version }) =>
+          id === beforeBudgetSchedule.id &&
+          version === afterBudgetSource.version,
+      );
+      assert.ok(afterBudgetSchedule, "refreshed budget schedule must exist");
+      assert.equal(Math.abs(afterBudgetSchedule.entries[0]?.yen), 17000);
+      assert.notEqual(
+        afterBudgetSchedule.entries[0]?.yen,
+        beforeBudgetSchedule.entries[0]?.yen,
+      );
+    } finally {
+      await peerTab.close();
+    }
+    console.log(
+      "upstream chain: same-screen payroll /api/diff followed by cashflow /api/save preserves payroll OK",
+    );
     console.log(
       "upstream chain: adding repayment compares the prior approved cashflow OK",
     );
@@ -439,6 +627,6 @@ export async function checkUpstreamChain(browser, origin, readState) {
       "upstream chain: import, legacy parity, verified saves, approved cashflow and reload OK",
     );
   } finally {
-    await page.close();
+    await context.close();
   }
 }
