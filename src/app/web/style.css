@@ -483,6 +483,47 @@ main:has(.sync-editor) {
   font-size: 0.82rem;
   color: #4a6660;
 }
+.sync-editor .take-home-payroll-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.25rem 0.75rem;
+  margin: 0.45rem 0 0.9rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 0.6rem;
+  background: #f0f6f4;
+  border: 1px dashed #9fc0b7;
+}
+.sync-editor .take-home-payroll-summary dt {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #2f5b53;
+}
+.sync-editor .take-home-payroll-summary dd {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: #154f49;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+@media (min-width: 48rem) {
+  .sync-editor .take-home-payroll-summary {
+    grid-template-columns: none;
+    grid-template-rows: auto auto;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 0.1rem 1rem;
+    padding: 0.6rem 0.95rem;
+  }
+  .sync-editor .take-home-payroll-summary dt {
+    font-size: 0.76rem;
+  }
+  .sync-editor .take-home-payroll-summary dd {
+    font-size: 1.04rem;
+    text-align: left;
+  }
+}
 .sync-editor .take-home-persist > p {
   font-size: 0.84rem;
   color: #7c4a03;
