@@ -3,16 +3,16 @@ schema: 1
 id: TASK-163
 title: "同期版の手取り計算と給与・家計・収支表の一貫連携"
 kind: feature
-status: DRAFT
+status: READY
 mode: strict
 risk: high
 owner:
 branch: work/TASK-163
 touches_paths: ["src/app/web/**","src/modules/**","src/sync/**","src/domain/**","src/data/**","worker/**","tests/**","tools/**","docs/product/**","docs/ai/tasks/TASK-163.md","docs/ai/tasks/evidence/TASK-163-*.md","Personal-Finance-Planner.html"]
-verification: PENDING
+verification: NOT_RUN
 runtime: PENDING
-ci: PENDING
-next_action: "独立設計レビュー後にREADY判定。A3を先行差分として分離する。"
+ci: NOT_REQUESTED
+next_action: "A3の対照試験と修正を先行し、合格後にA1・A2・A4を実施する。"
 shared:
 ---
 
@@ -53,3 +53,7 @@ shared:
 ## 対象外・手番
 
 計算ロジック再設計、実データ・旧保存の移行、本番配備、追加認証入口は対象外。実装と一貫試験が完了するまで本人への再入力依頼は保留。DRAFT以降の正番号・設計登録、基準候補の確定と正式設計レビューはぴぴ側。今回は登録・READY化・実装・試験実行なし。
+
+## READY判定
+
+2026-12-21。設計 fadf8fc96f63b43145c446b54c446a4375ac8ce1 の独立設計レビュー（pfp163-design01、GPT-6.3 Astra Medium、読み取り専用）は必須0件。任意1件を採用。A4の期待値は製品計算から独立して固定し、年間合計不変で支給別配分が変わる場合も含める。現行の submitWrite は cashflow がなければ操作IDを発行しないため、A3を先行差分とする。一次監査・登録時点の記述は履歴。
