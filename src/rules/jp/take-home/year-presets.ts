@@ -140,6 +140,8 @@ export interface TakeHomeYearPreset {
   readonly allRules: readonly RuleRecord<unknown>[];
 }
 
+export const JAPAN_PREFECTURES = prefectures;
+
 export const takeHomeYearPreset2026: TakeHomeYearPreset = {
   id: "jp-take-home-2026-v1",
   targetYear: 2026,

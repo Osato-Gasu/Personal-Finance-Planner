@@ -912,12 +912,14 @@ export function calculateIdecoTaxBenefitComparison(
     annualSocialInsuranceYen,
     annualOtherStatutoryDeductionYen,
     annualIdecoContributionYen: 0,
+    targetYear: taxYear,
   });
   const residentTaxAfterIdecoYen = estimateCurrentYearResidentTaxYen({
     annualTaxableSalaryYen: takeHomeResult.annualTaxableSalaryYen,
     annualSocialInsuranceYen,
     annualOtherStatutoryDeductionYen,
     annualIdecoContributionYen: idecoResult.annualPaidContributionYen,
+    targetYear: taxYear,
   });
   const residentTaxBenefitYen = Math.max(
     0,

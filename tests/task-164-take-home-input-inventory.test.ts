@@ -83,8 +83,13 @@ describe("TASK-164: 適用年度プリセット（料率・初期値の一括供
       id: "plan-2027",
       memberId: member.id,
       targetYear: 2027,
-      birthDate: member.birthDate,
+      birthDate: member.birthDate ?? null,
     });
+    // 未登録年は2026年プリセットの初期値（kyokai-auto / 確認済みtrue）を流用しない
+    expect(unsupportedPlan.socialInsurance.mode).toBe("unsupported-uncomputed");
+    expect(unsupportedPlan.employment.oneEmployerFullYearConfirmed).toBe(false);
+    expect(unsupportedPlan.employment.salaryIncomeOnlyConfirmed).toBe(false);
+
     const result = calculateTakeHome(unsupportedPlan, member);
     expect(result.status).toBe("missing-rule");
     expect(result.annualTakeHomeYen).toBeNull();

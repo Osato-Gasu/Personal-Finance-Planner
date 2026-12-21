@@ -752,8 +752,69 @@ export function createCalculatedTakeHomePlan(options: {
   residencePrefecture?: PrefectureCode | null;
 }): CalculatedTakeHomePlan {
   const targetYear = options.targetYear ?? DEFAULT_TAKE_HOME_SUPPORTED_YEAR;
-  const presetDefaults =
-    getTakeHomeYearPreset(targetYear)?.defaults.planCreation;
+  const preset = getTakeHomeYearPreset(targetYear);
+  if (!preset) {
+    // Unregistered years must never reuse another year's preset defaults.
+    // Return an uncomputed, unconfirmed structural shell for legacy/test paths.
+    return {
+      id: options.id,
+      memberId: options.memberId,
+      targetYear,
+      mode: "calculated",
+      birthDate: options.birthDate ?? null,
+      residencePrefecture: options.residencePrefecture ?? null,
+      inputMode: "annual",
+      compensation: {
+        annualTaxableSalaryYen: 0,
+        annualNonTaxableCommutingYen: 0,
+        monthlyTaxableSalaryYen: 0,
+        monthlyNonTaxableCommutingYen: 0,
+        annualOtherTaxableSalaryYen: 0,
+        bonuses: [],
+        monthlyEmploymentInsuranceWagesYen: null,
+        ...legacyEmploymentInsuranceWageField(null),
+      },
+      employment: {
+        employmentType: "employee",
+        oneEmployerFullYearConfirmed: false,
+        salaryIncomeOnlyConfirmed: false,
+        employmentInsuranceCategory: "general",
+        note: "",
+      },
+      socialInsurance: {
+        mode: "unsupported-uncomputed",
+        standardRemunerationMode: "unsupported-uncomputed",
+        employerPrefecture: null,
+        standardMonthlyRemunerationYen: null,
+        monthlyRemunerationYen: null,
+        healthBonusPriorFiscalYearCumulativeYen: 0,
+        manual: {
+          annualHealthInsuranceYen: null,
+          annualCareInsuranceYen: null,
+          annualAdditionalInsuranceYen: null,
+          annualPensionYen: null,
+          annualEmploymentInsuranceYen: null,
+          annualOtherStatutoryDeductionYen: 0,
+        },
+      },
+      residentTax: {
+        mode: "unsupported-uncomputed",
+        assessmentYear: targetYear + 1,
+        annualResidentTaxYen: null,
+        zeroYenConfirmed: false,
+        municipalityNote: "",
+      },
+      deductions: {
+        annualIdecoContributionYen: 0,
+        idecoContributionMode: "manual",
+        linkedIdecoPlanId: null,
+        annualOtherIncomeDeductionsYen: 0,
+        otherIncomeDeductionsNote: "",
+      },
+      active: true,
+    };
+  }
+  const presetDefaults = preset.defaults.planCreation;
   return {
     id: options.id,
     memberId: options.memberId,
@@ -761,7 +822,7 @@ export function createCalculatedTakeHomePlan(options: {
     mode: "calculated",
     birthDate: options.birthDate ?? null,
     residencePrefecture: options.residencePrefecture ?? null,
-    inputMode: presetDefaults?.inputMode ?? "annual",
+    inputMode: presetDefaults.inputMode,
     compensation: {
       annualTaxableSalaryYen: 0,
       annualNonTaxableCommutingYen: 0,
@@ -773,26 +834,24 @@ export function createCalculatedTakeHomePlan(options: {
       ...legacyEmploymentInsuranceWageField(null),
     },
     employment: {
-      employmentType: presetDefaults?.employment.employmentType ?? "employee",
+      employmentType: presetDefaults.employment.employmentType,
       oneEmployerFullYearConfirmed:
-        presetDefaults?.employment.oneEmployerFullYearConfirmed ?? true,
+        presetDefaults.employment.oneEmployerFullYearConfirmed,
       salaryIncomeOnlyConfirmed:
-        presetDefaults?.employment.salaryIncomeOnlyConfirmed ?? true,
+        presetDefaults.employment.salaryIncomeOnlyConfirmed,
       employmentInsuranceCategory:
-        presetDefaults?.employment.employmentInsuranceCategory ?? "general",
+        presetDefaults.employment.employmentInsuranceCategory,
       note: "",
     },
     socialInsurance: {
-      mode: presetDefaults?.socialInsurance.mode ?? "kyokai-auto",
+      mode: presetDefaults.socialInsurance.mode,
       standardRemunerationMode:
-        presetDefaults?.socialInsurance.standardRemunerationMode ??
-        "estimate-from-remuneration",
+        presetDefaults.socialInsurance.standardRemunerationMode,
       employerPrefecture: null,
       standardMonthlyRemunerationYen: null,
       monthlyRemunerationYen: null,
       healthBonusPriorFiscalYearCumulativeYen:
-        presetDefaults?.socialInsurance
-          .healthBonusPriorFiscalYearCumulativeYen ?? 0,
+        presetDefaults.socialInsurance.healthBonusPriorFiscalYearCumulativeYen,
       manual: {
         annualHealthInsuranceYen: null,
         annualCareInsuranceYen: null,
@@ -800,25 +859,24 @@ export function createCalculatedTakeHomePlan(options: {
         annualPensionYen: null,
         annualEmploymentInsuranceYen: null,
         annualOtherStatutoryDeductionYen:
-          presetDefaults?.socialInsurance.annualOtherStatutoryDeductionYen ?? 0,
+          presetDefaults.socialInsurance.annualOtherStatutoryDeductionYen,
       },
     },
     residentTax: {
-      mode: presetDefaults?.residentTax.mode ?? "unsupported-uncomputed",
+      mode: presetDefaults.residentTax.mode,
       assessmentYear:
-        targetYear + (presetDefaults?.residentTax.assessmentYearOffset ?? 1),
+        targetYear + presetDefaults.residentTax.assessmentYearOffset,
       annualResidentTaxYen: null,
-      zeroYenConfirmed: presetDefaults?.residentTax.zeroYenConfirmed ?? false,
+      zeroYenConfirmed: presetDefaults.residentTax.zeroYenConfirmed,
       municipalityNote: "",
     },
     deductions: {
       annualIdecoContributionYen:
-        presetDefaults?.deductions.annualIdecoContributionYen ?? 0,
-      idecoContributionMode:
-        presetDefaults?.deductions.idecoContributionMode ?? "manual",
+        presetDefaults.deductions.annualIdecoContributionYen,
+      idecoContributionMode: presetDefaults.deductions.idecoContributionMode,
       linkedIdecoPlanId: null,
       annualOtherIncomeDeductionsYen:
-        presetDefaults?.deductions.annualOtherIncomeDeductionsYen ?? 0,
+        presetDefaults.deductions.annualOtherIncomeDeductionsYen,
       otherIncomeDeductionsNote: "",
     },
     active: true,
