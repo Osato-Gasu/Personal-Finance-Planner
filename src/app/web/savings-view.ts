@@ -1324,7 +1324,10 @@ export function showSavings(
           previous?.projection.cash.months ??
           (cashflow.nisaLink
             ? calculateNisaSavings(s, through, start, cashflow).cash.months
-            : simulateSavings({ ...s, opening: start }, through).months);
+            : approved && !approved.planId
+              ? calculateSourceSavings(s, through, approved.opening, cashflow)
+                  .cash.months
+              : simulateSavings({ ...s, opening: start }, through).months);
         showProjectionComparison(
           linkedComparison,
           before,

@@ -202,6 +202,8 @@ async function check(kind) {
       current = initial;
       await checkUpstreamConfirmation(browser, origin, () => current, true);
       current = initial;
+      await checkSupersededUpstreamConflict(browser, origin, () => current);
+      current = initial;
       const { savingsHistory } =
         await import("../dist/test-only/migration.mjs");
       current = { ...initial, payload: JSON.stringify(savingsHistory()) };
@@ -925,6 +927,100 @@ async function checkUpstreamConfirmation(
     );
   } finally {
     await page.close();
+  }
+}
+
+async function checkSupersededUpstreamConflict(browser, origin, readState) {
+  const page = await browser.newPage();
+  const peer = await browser.newPage();
+  page.setDefaultTimeout(8000);
+  peer.setDefaultTimeout(8000);
+  const saveUrl = origin + "/api/save";
+  const stateUrl = origin + "/api/state";
+  const salary = (tab) => tab.locator("#payroll-base").first();
+  const save = (tab) => tab.locator(".payroll-submit").first().click();
+  const status = page.locator("#status");
+  const pending = status.filter({ hasText: "保存結果を確認できません" });
+  const resume = page.getByRole("button", {
+    name: "未確定の編集を閉じて最新版を開く",
+  });
+  const saves = [];
+  page.on("request", (request) => {
+    if (request.url() === saveUrl) saves.push(request);
+  });
+  try {
+    const initial = readState();
+    await Promise.all([
+      page.goto(origin + "/#/payroll"),
+      peer.goto(origin + "/#/payroll"),
+    ]);
+    const queued = Promise.withResolvers();
+    await page.route(saveUrl, (route) => queued.resolve(route), { times: 1 });
+    await salary(page).fill("360000");
+    await save(page);
+    const stale = await queued.promise;
+    const advance = async (value, revision) => {
+      await salary(peer).fill(value);
+      await save(peer);
+      await peer
+        .getByText("確定版 " + revision)
+        .first()
+        .waitFor();
+    };
+    await advance("370000", initial.revision + 1);
+    const rejected = await stale.fetch({ maxRetries: 0 });
+    assert.equal(rejected.status(), 409);
+    await advance("380000", initial.revision + 2);
+    const newest = readState();
+    const compared = page.waitForResponse(stateUrl);
+    await stale.fulfill({ response: rejected });
+    assert.equal((await (await compared).json()).revision, newest.revision);
+    await pending.waitFor();
+    const assertDraft = async () => {
+      assert.equal(
+        await page.locator("[inert] #payroll-base").inputValue(),
+        "360000",
+      );
+      assert.equal(
+        await salary(page).evaluate((input) => {
+          input.focus();
+          return document.activeElement === input;
+        }),
+        false,
+      );
+      assert.equal(saves.length, 1);
+      assert.strictEqual(readState(), newest);
+    };
+    await assertDraft();
+    await page.getByRole("button", { name: "再読込", exact: true }).click();
+    await pending.waitFor();
+    await assertDraft();
+    await page.route(stateUrl, (route) => route.fulfill({ json: initial }), {
+      times: 1,
+    });
+    await resume.click();
+    await pending.waitFor();
+    await assertDraft();
+
+    await resume.click();
+    await status
+      .filter({ hasText: "前の保存結果は確認できていません" })
+      .waitFor();
+    assert.equal(await salary(page).inputValue(), "380000");
+    assert.equal(saves.length, 1);
+    assert.strictEqual(readState(), newest);
+    await salary(page).fill("390000");
+    await save(page);
+    await status.filter({ hasText: /^確定済み$/u }).waitFor();
+    assert.equal(saves.length, 2);
+    assert.equal(saves[1].headers()["if-match"], '"' + newest.revision + '"');
+    assert.equal(readState().revision, newest.revision + 1);
+    assert.equal(await salary(page).inputValue(), "390000");
+    console.log(
+      "upstream: genuine 409, newer peer saves and explicit recovery without replay OK",
+    );
+  } finally {
+    await Promise.all([page.close(), peer.close()]);
   }
 }
 

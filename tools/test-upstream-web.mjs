@@ -141,6 +141,7 @@ export async function checkUpstreamChain(browser, origin, readState) {
   };
   const cash = async (values, day = "2026-12-24") => {
     const table = page.getByRole("table", { name: "2026-12 の収支" });
+    await table.waitFor();
     const expenses = table.getByRole("row").filter({ hasText: "生活費" });
     assert.equal(await expenses.count(), 1);
     assert.equal(await table.getByRole("row").count(), 3);
@@ -281,12 +282,23 @@ export async function checkUpstreamChain(browser, origin, readState) {
     await field("基準日（当日終了時）").fill("2026-11-30");
     await field("開始残高（円）").fill("50000");
     await confirmedWrite(() => confirm("保存内容を確認"));
+    await page.getByText("予算・給与・返済の取り込み", { exact: true }).click();
+    await button(
+      "予算（月額支出） " + displayYen(expected.initial.expense) + " を反映",
+    ).click();
+    await field("適用月").fill("2026-12");
+    await field("計上日（1〜31）").fill("23");
+    await confirmedWrite(() => confirm("保存内容を確認"));
     await field("給与・手取り 2026").check();
     await field("生活費 2026-12").check();
     await field("既存の収支行との重複を確認しました").check();
     await button("上流の連携内容を確認").click();
     await confirmedWrite(() => confirm("表示した上流の連携内容を保存"));
     const approved = getState().cashflow.link.sources;
+    const oldBudgetRule = getState().savingsScenarios[0].imports[0].ruleId;
+    assert.deepEqual(getState().cashflow.link.stops, [
+      { month: "2026-12", ruleIds: [oldBudgetRule], singleIds: [] },
+    ]);
     assert.equal(getState().cashflow.repaymentPlans.length, 0);
     assert.equal(getState().cashflow.link.planId, undefined);
     await cash(expected.initial);
@@ -350,6 +362,78 @@ export async function checkUpstreamChain(browser, origin, readState) {
     assert.equal(
       getState().takeHomeCompensationBindings[0].payrollPlanId,
       payrollId,
+    );
+    await navigate("給与計算");
+    await page
+      .getByText("収支表への手取りの計上日と内訳", { exact: true })
+      .click();
+    await field("計上元の手取り計画").selectOption({ label: "2026年の手取り" });
+    await field("この支給の手取り（円）").fill(String(expected.revised.annual));
+    await confirmedWrite(() => button("手取りの計上予定を保存").click());
+    await navigate("返済計画");
+    await button("返済案を作る").click();
+    await field("返済案の名前").fill("合成返済");
+    await field("開始基準日（月末・JST）").fill("2026-11-30");
+    await button("借入先を追加").click();
+    await field("借入先の名前").fill("合成借入先");
+    await field("開始元本（円）").fill("300");
+    await field("初回定例返済日").fill("2026-12-28");
+    await field("毎月の返済日（1〜31）").fill("28");
+    await field("毎月の返済設定額（円）").fill("150");
+    await confirmedWrite(() => confirm("返済計画を保存"));
+    await navigate("貯金表");
+    await cash(expected.revised, "2026-12-25");
+    const beforeRepayment = readState();
+    const beforeLink = getState().cashflow.link;
+    assert.equal(beforeLink.planId, undefined);
+    assert.deepEqual(beforeLink.stops, [
+      { month: "2026-12", ruleIds: [oldBudgetRule], singleIds: [] },
+    ]);
+    assert.equal(getState().cashflow.nisaLink, undefined);
+    await page.getByText("既存の収支行との対応を確認", { exact: true }).click();
+    await field("返済を含む行を確認しました").check();
+    await button("連携内容を確認").click();
+    await page
+      .getByText(
+        "2026-12 最低 " +
+          displayYen(expected.revised.low) +
+          " → " +
+          displayYen(expected.revised.low - 150),
+        { exact: true },
+      )
+      .waitFor();
+    await page
+      .getByText(
+        "月末現金 " +
+          displayYen(expected.revised.closing) +
+          " → " +
+          displayYen(
+            expected.revised.closing +
+              expected.revised.annual -
+              expected.initial.annual -
+              150,
+          ),
+        { exact: true },
+      )
+      .first()
+      .waitFor();
+    assert.strictEqual(readState(), beforeRepayment);
+    await confirmedWrite(() => confirm("表示した連携内容を保存"));
+    assert.equal(
+      getState().cashflow.link.planId,
+      getState().cashflow.repaymentPlans[0].id,
+    );
+    assert.deepEqual(
+      getState().cashflow.link.sources.filter(({ id }) => id !== salary.id),
+      beforeLink.sources.filter(({ id }) => id !== salary.id),
+    );
+    assert.notDeepEqual(
+      getState().cashflow.link.sources.find(({ id }) => id === salary.id),
+      beforeLink.sources.find(({ id }) => id === salary.id),
+    );
+    assert.deepEqual(getState().cashflow.link.stops, beforeLink.stops);
+    console.log(
+      "upstream chain: adding repayment compares the prior approved cashflow OK",
     );
     console.log(
       "upstream chain: import, legacy parity, verified saves, approved cashflow and reload OK",

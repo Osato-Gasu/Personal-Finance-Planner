@@ -63,6 +63,7 @@ let epoch = 0;
 let viewingOffline = false;
 type PendingWrite = SyncOperation & {
   baseRevision: number;
+  requestFinished: boolean;
   route: string;
   draft: Node[] | undefined;
   initialMonth: string | undefined;
@@ -141,6 +142,10 @@ function showPending(awaiting: PendingWrite, message = unconfirmed) {
     draft.append(...awaiting.draft);
   }
   button("再読込", load);
+  if (awaiting.draft && awaiting.requestFinished)
+    button("未確定の編集を閉じて最新版を開く", () =>
+      load(undefined, false, undefined, awaiting),
+    );
 }
 async function submitWrite(
   action: "import" | "save" | "restore",
@@ -167,6 +172,7 @@ async function submitWrite(
         operation = pendingWrite = {
           ...stamp,
           baseRevision: revision,
+          requestFinished: false,
           route,
           draft,
           initialMonth,
@@ -196,7 +202,8 @@ async function submitWrite(
     }
     if (failure instanceof Revoked) pendingWrite = undefined;
     if (operation && pendingWrite === operation) {
-      if (id === epoch) {
+      operation.requestFinished = true;
+      if (id === epoch || displayedPending === operation) {
         clear(unconfirmed);
         showPending(operation);
       }
@@ -205,6 +212,7 @@ async function submitWrite(
     report(operation && displayedPending === operation ? epoch : id, failure);
     throw failure;
   }
+  if (operation) operation.requestFinished = true;
   if (pendingWrite === operation && (operation || id === epoch))
     await load(
       undefined,
@@ -570,6 +578,7 @@ async function load(
   optIn?: { selected: string | null },
   reachable = false,
   initialMonth?: string,
+  resume?: PendingWrite,
 ) {
   window.clearTimeout(retry);
   const id = clear("接続を確認しています。");
@@ -631,7 +640,15 @@ async function load(
     if (id !== epoch) return;
     const awaiting = pendingWrite;
     const matched = !awaiting || (!!current && matches(current, awaiting));
-    if (!matched && awaiting.draft) {
+    // A newer version rules out a future write against the old base, but
+    // cannot establish the outcome of the pending operation.
+    const resumed =
+      !matched &&
+      resume === awaiting &&
+      awaiting.requestFinished &&
+      !!current &&
+      current.revision >= awaiting.revision;
+    if (!matched && awaiting.draft && !resumed) {
       showPending(awaiting);
       return;
     }
@@ -651,7 +668,11 @@ async function load(
     await remember(localStorage, copy, expected, !!optIn);
     if (id !== epoch) return;
     if (pendingWrite === awaiting) pendingWrite = undefined;
-    status.textContent = matched ? "確定済み" : unconfirmed;
+    status.textContent = resumed
+      ? "最新版を表示しました。前の保存結果は確認できていません。"
+      : matched
+        ? "確定済み"
+        : unconfirmed;
     display(
       copy,
       true,
