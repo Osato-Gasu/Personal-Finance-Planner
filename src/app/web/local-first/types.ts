@@ -1,0 +1,150 @@
+/**
+ * Phase 1 Local-First data boundary & sync protocol types.
+ *
+ * Strictly separates:
+ * - Actuals: master/confirmed records (accounts, real payroll, budget actuals)
+ * - Assumptions: simulator parameters (expected returns, simulated contributions/payoffs)
+ * - UiPreferences: non-financial display preferences (sort order, filters) where LWW is allowed
+ */
+
+export type DomainName =
+  | "payroll"
+  | "take-home"
+  | "budget"
+  | "nisa"
+  | "repayment"
+  | "savings"
+  | "accounts"
+  | "ui";
+
+export type DataLayer = "actuals" | "assumptions" | "ui";
+
+export interface TombstoneRecord {
+  id: string;
+  deletedAt: string;
+  updatedBy: string;
+}
+
+export interface IdentifiableRow {
+  id: string;
+  deletedAt?: string | null;
+  [key: string]: unknown;
+}
+
+export interface ActualsState {
+  payroll: Record<string, unknown>;
+  budgetItems: IdentifiableRow[];
+  accounts: IdentifiableRow[];
+  monthEnds: IdentifiableRow[];
+}
+
+export interface AssumptionsState {
+  takeHomeParams: Record<string, unknown>;
+  nisaSim: Record<string, unknown>;
+  repaymentSim: Record<string, unknown>;
+  savingsSim: Record<string, unknown>;
+}
+
+export interface UiPreferencesState {
+  sortOrder?: string;
+  filters?: Record<string, string>;
+}
+
+export interface LocalFirstDocument {
+  actuals: ActualsState;
+  assumptions: AssumptionsState;
+  ui: UiPreferencesState;
+}
+
+export type FieldPath = string;
+
+export interface ConflictItem {
+  layer: Exclude<DataLayer, "ui">;
+  path: FieldPath;
+  base: unknown;
+  local: unknown;
+  remote: unknown;
+}
+
+export type ConflictChoice = "local" | "remote";
+
+export interface MergeResult {
+  merged: LocalFirstDocument;
+  conflicts: ConflictItem[];
+  autoMergedPaths: FieldPath[];
+}
+
+export interface DomainDiff {
+  domain: DomainName;
+  layer: DataLayer;
+  path: FieldPath;
+  op: "set" | "delete" | "tombstone";
+  value?: unknown;
+  rowId?: string;
+  deletedAt?: string;
+}
+
+export interface OutboxOperation {
+  operationId: string;
+  baseRevision: number;
+  diffs: readonly DomainDiff[];
+  createdAt: string;
+  status: "pending" | "in-flight" | "ambiguous";
+}
+
+export interface SyncMeta {
+  serverRevision: number;
+  inFlight: OutboxOperation | null;
+  queuedDiffs: DomainDiff[];
+  unsyncedSince: string | null;
+  consecutiveFailures: number;
+  lastErrorKind: "transient" | "permanent" | null;
+  lastErrorMessage: string | null;
+  lastSyncedAt: string | null;
+}
+
+export interface LocalFirstSnapshot {
+  localState: LocalFirstDocument;
+  committedBase: LocalFirstDocument;
+  syncMeta: SyncMeta;
+}
+
+export type EditKind = "text-or-number" | "discrete-list" | "blur-or-leave";
+
+export const SYNC_DEBOUNCE_MS = {
+  localPersist: 100,
+  textOrNumberServer: 900,
+  discreteListServer: 250,
+  blurOrLeaveServer: 0,
+} as const;
+
+export function createEmptySyncMeta(serverRevision = 0): SyncMeta {
+  return {
+    serverRevision,
+    inFlight: null,
+    queuedDiffs: [],
+    unsyncedSince: null,
+    consecutiveFailures: 0,
+    lastErrorKind: null,
+    lastErrorMessage: null,
+    lastSyncedAt: null,
+  };
+}
+
+export function createEmptyDocument(): LocalFirstDocument {
+  return {
+    actuals: {
+      payroll: {},
+      budgetItems: [],
+      accounts: [],
+      monthEnds: [],
+    },
+    assumptions: {
+      takeHomeParams: {},
+      nisaSim: {},
+      repaymentSim: {},
+      savingsSim: {},
+    },
+    ui: {},
+  };
+}
