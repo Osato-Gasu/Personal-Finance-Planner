@@ -33,4 +33,4 @@ node tools/start-portable-cutover.mjs "<HTMLの絶対パス>" "<Edgeユーザー
 
 ## 本人専用Webの同期（TASK-110）
 
-本人専用HTTPSの初回取込は選択した旧保存の業務情報だけを送る。台帳・パス・照合印・元の保存は端末で保全する。旧領域を自動で読まない。運航が取込結果と接続先を照合した後だけ tools/web-cutover.mjs の stageEntries で新規フォルダーに通常用 planner.url と復旧専用 recovery.html を生成し、各バッジの参照先を一方向に切り替える。旧ファイルは上書きしない。切替失敗時は旧入口を維持する。端末の明示選択後だけ localStorage の pfp:private:confirmed:v1 に確定内容と取得日時を保存する。接続中に認証不明なら非表示、拒否・サインアウト・無効化で消去する。切断中の失効は再接続まで反映できない。Safariとホーム画面では別々に確認する。
+本人専用HTTPSの初回取込は選択した旧保存の業務情報だけを送る。台帳・パス・照合印・元の保存は端末で保全する。旧領域を自動で読まない。運航が取込結果と接続先を照合した後だけ tools/web-cutover.mjs の stageEntries で新規フォルダーに通常用 planner.url と復旧専用 recovery.html を生成し、各バッジの参照先を一方向に切り替える。旧ファイルは上書きしない。切替失敗時は旧入口を維持する。端末の明示選択後だけ localStorage の pfp:private:confirmed:v1 に確定内容と取得日時を保存する。接続中に認証不明なら非表示、拒否・サインアウト・無効化で消去する。切断中の失効は再接続まで反映できない。Safariとホーム画面では別々に確認する。iPhone ではアプリ内ブラウザ（WebView）から開くと Cloudflare Access の認証エラーになるため、Safari で開いてホーム画面に追加する。
