@@ -311,12 +311,6 @@ export function createBudgetRenderer(options: {
         });
     };
     main.classList.add("budget-page");
-    const introduction = node(
-      options.document,
-      "p",
-      "月ごとの生活費を平準化し、本人と相手の負担・手残りを確認できます。",
-    );
-    main.append(introduction);
     const status = node(options.document, "div");
     status.className = "operation-status";
     status.setAttribute("role", ui.error ? "alert" : "status");

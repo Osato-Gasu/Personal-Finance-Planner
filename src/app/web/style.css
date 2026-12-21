@@ -423,3 +423,64 @@ main:has(.sync-editor) {
   gap: 0.45rem;
   margin: 0;
 }
+.sync-editor .payroll-commuting-mode-status {
+  display: block;
+  margin-top: 0.15rem;
+  font-size: 0.8rem;
+  color: #4a6660;
+}
+.sync-editor [data-testid="payroll-take-home-linkability"] {
+  display: inline-block;
+  width: auto;
+  margin: 0.2rem 0 0.7rem;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.sync-editor
+  [data-testid="payroll-take-home-linkability"][data-linkability="supported"] {
+  background: #e6f2ef;
+  color: #154f49;
+  border: 1px solid #b9d7cf;
+}
+.sync-editor
+  [data-testid="payroll-take-home-linkability"][data-linkability="gross-only"] {
+  background: #fff4df;
+  color: #7c4a03;
+  border: 1px solid #e6c687;
+}
+.sync-editor .payroll-practical-note {
+  margin-top: 0.9rem;
+  font-size: 0.78rem;
+  color: #536f69;
+}
+.sync-editor .budget-page > .operation-status {
+  display: inline-block;
+  margin: 0 0 0.5rem;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  background: #edf4f2;
+  color: #2f5b53;
+  font-size: 0.8rem;
+}
+.sync-editor .budget-page > .operation-status[role="alert"] {
+  display: block;
+  border-radius: 0.5rem;
+  background: #fdecec;
+  color: #8b1e1e;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.9rem;
+}
+.sync-editor .take-home-source-summary {
+  font-size: 0.82rem;
+  color: #4a6660;
+}
+.sync-editor .take-home-persist > p {
+  font-size: 0.84rem;
+  color: #7c4a03;
+  background: #fff4df;
+  border: 1px solid #e6c687;
+  border-radius: 0.45rem;
+  padding: 0.4rem 0.65rem;
+}

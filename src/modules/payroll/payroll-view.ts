@@ -63,30 +63,56 @@ function bindHelpInteractions(
     trigger.setAttribute("aria-expanded", String(open));
   };
   let pointerFocus = false;
+  let hoverOpened = false;
+  let pinned = false;
   trigger.addEventListener("pointerdown", () => {
     pointerFocus = true;
   });
   trigger.addEventListener("pointerenter", (event) => {
-    if (event.pointerType === "mouse") setOpen(true);
+    if (event.pointerType === "mouse") {
+      if (panel.hidden) {
+        hoverOpened = true;
+        setOpen(true);
+      }
+    }
   });
   trigger.addEventListener("pointerleave", (event) => {
-    if (event.pointerType === "mouse" && document.activeElement !== trigger)
+    if (
+      event.pointerType === "mouse" &&
+      !pinned &&
+      document.activeElement !== trigger
+    ) {
+      hoverOpened = false;
       setOpen(false);
+    }
   });
   trigger.addEventListener("focus", () => {
     if (!pointerFocus) setOpen(true);
   });
   trigger.addEventListener("blur", () => {
     pointerFocus = false;
+    hoverOpened = false;
+    pinned = false;
     setOpen(false);
   });
   trigger.addEventListener("click", () => {
-    setOpen(panel.hidden !== false);
+    if (hoverOpened && !pinned) {
+      pinned = true;
+      hoverOpened = false;
+      setOpen(true);
+    } else {
+      const next = panel.hidden !== false;
+      pinned = next;
+      hoverOpened = false;
+      setOpen(next);
+    }
     pointerFocus = false;
   });
   trigger.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
     event.preventDefault();
+    hoverOpened = false;
+    pinned = false;
     setOpen(false);
   });
 }
@@ -408,12 +434,12 @@ export function createPayrollRenderer(
     const updateCommutingModePresentation = () => {
       if (initialCommutingMode === "legacy-monthly" && !commutingModeTouched) {
         commutingModeStatus.textContent =
-          "旧月額を使用中。チェックを操作して新方式へ切り替えます。";
+          "旧月額を使用中（チェック操作で新方式へ切替）";
         return;
       }
       commutingModeStatus.textContent = carCommute.checked
-        ? "車通勤ON：出勤日数と日額から通勤手当を計算します。"
-        : "車通勤OFF：通勤手当とガソリン代試算は0円です。入力値は保持します。";
+        ? "計算対象（出勤日数×日額）"
+        : "0円（入力値保持）";
     };
     updateCommutingModePresentation();
     commutingToggle.append(commutingToggleHeading, commutingModeStatus);
@@ -772,7 +798,7 @@ export function createPayrollRenderer(
         document,
         "p",
         supported
-          ? `${String(selected.targetYear)}年の給与計画は手取り自動連携に対応しています。`
+          ? `${String(selected.targetYear)}年 手取り連携可`
           : `この年は給与総支給のみ計算できます。手取り自動連携は${String(DEFAULT_TAKE_HOME_SUPPORTED_YEAR)}年のみ対応しています。`,
       );
       linkability.setAttribute("role", "status");
