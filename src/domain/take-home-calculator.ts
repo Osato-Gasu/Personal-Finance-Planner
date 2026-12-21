@@ -15,33 +15,13 @@ import type {
   TakeHomePlan,
   TakeHomeResult,
 } from "./take-home-plan";
-import {
-  basicDeduction2026,
-  incomeDeductionRules2026,
-  incomeTaxBrackets2026,
-  reconstructionIncomeTax2026,
-  salaryIncomeDeduction2026,
-  taxableIncomeRounding2026,
-} from "../rules/jp/take-home/income-tax/rules-2026";
-import {
-  additionalInsuranceRules2026,
-  careInsuranceRules2026,
-  careInsuranceEligibility2026,
-  employmentInsuranceRules2026,
-  healthInsuranceEligibility2026,
-  healthInsuranceRules2026,
-  healthStandardRemunerationTable,
-  pensionRule2026,
-  pensionInsuranceEligibility2026,
-  pensionStandardRemunerationTable,
-  standardBonusRule2026,
-  type StandardRemunerationTable,
-} from "../rules/jp/take-home/social-insurance/rules-2026";
+import type { StandardRemunerationTable } from "../rules/jp/take-home/social-insurance/rules-2026";
 import type { RuleRecord } from "../rules/jp/take-home/metadata";
 import {
-  DEFAULT_TAKE_HOME_SUPPORTED_YEAR,
-  isTakeHomeSupportedYear,
-} from "./take-home-support";
+  getTakeHomeYearPreset,
+  takeHomeYearPreset2026,
+  type TakeHomeYearPreset,
+} from "../rules/jp/take-home/year-presets";
 
 function checked(value: number, field: string): number {
   if (!Number.isSafeInteger(value) || value < 0)
@@ -141,12 +121,16 @@ function applied(rule: RuleRecord<unknown>): AppliedRule {
   };
 }
 
-export function salaryIncomeYen2026(salaryYen: number): number {
+function salaryIncomeYenForPreset(
+  salaryYen: number,
+  preset: TakeHomeYearPreset,
+): number {
+  const rule = preset.incomeTax.salaryIncomeDeduction;
   checked(salaryYen, "salary");
-  if (salaryYen > salaryIncomeDeduction2026.value.supportedSalaryMaximumYen) {
+  if (salaryYen > rule.value.supportedSalaryMaximumYen) {
     throw new RangeError("salary is outside the supported range");
   }
-  const band = salaryIncomeDeduction2026.value.bands.find(
+  const band = rule.value.bands.find(
     (candidate) => salaryYen <= candidate.maximumYen,
   );
   if (!band) throw new Error("missing salary income band");
@@ -163,9 +147,16 @@ export function salaryIncomeYen2026(salaryYen: number): number {
   );
 }
 
-export function basicDeductionYen2026(totalIncomeYen: number): number {
+export function salaryIncomeYen2026(salaryYen: number): number {
+  return salaryIncomeYenForPreset(salaryYen, takeHomeYearPreset2026);
+}
+
+function basicDeductionYenForPreset(
+  totalIncomeYen: number,
+  preset: TakeHomeYearPreset,
+): number {
   return (
-    basicDeduction2026.value.find(
+    preset.incomeTax.basicDeduction.value.find(
       (band) =>
         band.incomeMaximumYen === null ||
         totalIncomeYen <= band.incomeMaximumYen,
@@ -173,8 +164,15 @@ export function basicDeductionYen2026(totalIncomeYen: number): number {
   );
 }
 
-export function nationalIncomeTaxYen2026(taxableIncomeYen: number): number {
-  const bracket = incomeTaxBrackets2026.value.find(
+export function basicDeductionYen2026(totalIncomeYen: number): number {
+  return basicDeductionYenForPreset(totalIncomeYen, takeHomeYearPreset2026);
+}
+
+function nationalIncomeTaxYenForPreset(
+  taxableIncomeYen: number,
+  preset: TakeHomeYearPreset,
+): number {
+  const bracket = preset.incomeTax.brackets.value.find(
     (candidate) =>
       taxableIncomeYen >= candidate.taxableIncomeMinimumYen &&
       (candidate.taxableIncomeMaximumYen === null ||
@@ -187,6 +185,13 @@ export function nationalIncomeTaxYen2026(taxableIncomeYen: number): number {
         BigInt(bracket.rateDenominator),
     ) - bracket.deductionYen,
     "income tax",
+  );
+}
+
+export function nationalIncomeTaxYen2026(taxableIncomeYen: number): number {
+  return nationalIncomeTaxYenForPreset(
+    taxableIncomeYen,
+    takeHomeYearPreset2026,
   );
 }
 
@@ -230,6 +235,7 @@ function ageBoundaryDate(
 }
 
 function monthsFromInclusiveUntilExclusive(
+  targetYear: number,
   from: Date,
   until: Date,
 ): Set<number> {
@@ -237,36 +243,74 @@ function monthsFromInclusiveUntilExclusive(
   const fromKey = from.getUTCFullYear() * 12 + from.getUTCMonth();
   const untilKey = until.getUTCFullYear() * 12 + until.getUTCMonth();
   for (let month = 1; month <= 12; month += 1) {
-    const key = DEFAULT_TAKE_HOME_SUPPORTED_YEAR * 12 + month - 1;
+    const key = targetYear * 12 + month - 1;
     if (key >= fromKey && key < untilKey) result.add(month);
   }
   return result;
 }
 
-function careEligibilityMonths(birthDate: string): Set<number> {
+function careEligibilityMonths(
+  birthDate: string,
+  preset: TakeHomeYearPreset,
+): Set<number> {
+  const careEligibility = preset.socialInsurance.careEligibility;
   return monthsFromInclusiveUntilExclusive(
+    preset.targetYear,
     ageBoundaryDate(
       birthDate,
-      careInsuranceEligibility2026.value.minimumAge,
-      careInsuranceEligibility2026.value.ageReachedOn,
+      careEligibility.value.minimumAge,
+      careEligibility.value.ageReachedOn,
     ),
     ageBoundaryDate(
       birthDate,
-      careInsuranceEligibility2026.value.maximumAgeExclusive,
-      careInsuranceEligibility2026.value.ageReachedOn,
+      careEligibility.value.maximumAgeExclusive,
+      careEligibility.value.ageReachedOn,
     ),
   );
 }
 
 function insurancePremiumMonths(
+  targetYear: number,
   birthDate: string,
   age: number,
   lostOn: "birthday" | "day-before-birthday",
 ): Set<number> {
   return monthsFromInclusiveUntilExclusive(
+    targetYear,
     new Date(Date.UTC(1900, 0, 1)),
     ageBoundaryDate(birthDate, age, lostOn),
   );
+}
+
+function socialInsuranceEligibilityMonthsForPreset(
+  birthDate: string,
+  preset: TakeHomeYearPreset,
+): {
+  health: readonly number[];
+  care: readonly number[];
+  pension: readonly number[];
+} {
+  const healthEligibility = preset.socialInsurance.healthEligibility;
+  const pensionEligibility = preset.socialInsurance.pensionEligibility;
+  return {
+    health: [
+      ...insurancePremiumMonths(
+        preset.targetYear,
+        birthDate,
+        healthEligibility.value.maximumAgeExclusive,
+        healthEligibility.value.qualificationLostOn,
+      ),
+    ],
+    care: [...careEligibilityMonths(birthDate, preset)],
+    pension: [
+      ...insurancePremiumMonths(
+        preset.targetYear,
+        birthDate,
+        pensionEligibility.value.maximumAgeExclusive,
+        pensionEligibility.value.qualificationLostOn,
+      ),
+    ],
+  };
 }
 
 export function socialInsuranceEligibilityMonths2026(birthDate: string): {
@@ -274,33 +318,20 @@ export function socialInsuranceEligibilityMonths2026(birthDate: string): {
   care: readonly number[];
   pension: readonly number[];
 } {
-  return {
-    health: [
-      ...insurancePremiumMonths(
-        birthDate,
-        healthInsuranceEligibility2026.value.maximumAgeExclusive,
-        healthInsuranceEligibility2026.value.qualificationLostOn,
-      ),
-    ],
-    care: [...careEligibilityMonths(birthDate)],
-    pension: [
-      ...insurancePremiumMonths(
-        birthDate,
-        pensionInsuranceEligibility2026.value.maximumAgeExclusive,
-        pensionInsuranceEligibility2026.value.qualificationLostOn,
-      ),
-    ],
-  };
+  return socialInsuranceEligibilityMonthsForPreset(
+    birthDate,
+    takeHomeYearPreset2026,
+  );
 }
 
 function reachesAgeDuringSupportYear(
+  targetYear: number,
   birthDate: string,
   age: number,
   reachedOn: "birthday" | "day-before-birthday",
 ): boolean {
   return (
-    ageBoundaryDate(birthDate, age, reachedOn).getUTCFullYear() ===
-    DEFAULT_TAKE_HOME_SUPPORTED_YEAR
+    ageBoundaryDate(birthDate, age, reachedOn).getUTCFullYear() === targetYear
   );
 }
 
@@ -314,33 +345,52 @@ interface SocialResult {
   basis: TakeHomeResult["socialInsuranceBasis"];
 }
 
-function automaticSocial(plan: CalculatedTakeHomePlan): SocialResult | string {
+function automaticSocial(
+  plan: CalculatedTakeHomePlan,
+  preset: TakeHomeYearPreset,
+): SocialResult | string {
+  const targetYear = preset.targetYear;
+  const {
+    healthRules,
+    healthEligibility,
+    careRules,
+    careEligibility,
+    additionalRules,
+    pensionRule,
+    pensionEligibility,
+    employmentRules,
+    healthStandardRemunerationTable,
+    pensionStandardRemunerationTable,
+    standardBonusRule,
+  } = preset.socialInsurance;
   const prefecture = plan.socialInsurance.employerPrefecture;
   if (!prefecture) return "事業所都道府県が未入力です";
   if (!plan.birthDate) return "生年月日が未入力です";
-  const eligibility = socialInsuranceEligibilityMonths2026(plan.birthDate);
+  const eligibility = socialInsuranceEligibilityMonthsForPreset(
+    plan.birthDate,
+    preset,
+  );
   const careMonths = new Set(eligibility.care);
   const healthMonths = new Set(eligibility.health);
   const pensionMonths = new Set(eligibility.pension);
   if (
     reachesAgeDuringSupportYear(
+      targetYear,
       plan.birthDate,
-      healthInsuranceEligibility2026.value.maximumAgeExclusive,
-      healthInsuranceEligibility2026.value.qualificationLostOn,
+      healthEligibility.value.maximumAgeExclusive,
+      healthEligibility.value.qualificationLostOn,
     )
   ) {
-    return "2026年中の75歳到達後に必要な後期高齢者医療保険料は自動計算対象外です";
+    return `${String(targetYear)}年中の75歳到達後に必要な後期高齢者医療保険料は自動計算対象外です`;
   }
   if (healthMonths.size === 0)
     return "75歳以上の健康保険は協会けんぽ自動計算対象外です";
   const careFirstCategoryStart = ageBoundaryDate(
     plan.birthDate,
-    careInsuranceEligibility2026.value.maximumAgeExclusive,
-    careInsuranceEligibility2026.value.ageReachedOn,
+    careEligibility.value.maximumAgeExclusive,
+    careEligibility.value.ageReachedOn,
   );
-  const supportYearEnd = new Date(
-    Date.UTC(DEFAULT_TAKE_HOME_SUPPORTED_YEAR, 11, 31),
-  );
+  const supportYearEnd = new Date(Date.UTC(targetYear, 11, 31));
   if (careFirstCategoryStart <= supportYearEnd) {
     return "65～74歳の介護保険第1号被保険者の保険料は自動計算対象外です。第1号介護保険料を0円として扱っていません。社会保険計算方法を年額手入力へ切り替え、項目別に入力してください";
   }
@@ -364,6 +414,10 @@ function automaticSocial(plan: CalculatedTakeHomePlan): SocialResult | string {
     )
   )
     return "標準報酬月額が公式等級に一致しません";
+  const pensionValues =
+    pensionStandardRemunerationTable.value.standardMonthlyValuesYen;
+  const pensionMinimum = pensionValues[0] ?? 88_000;
+  const pensionMaximum = pensionValues[pensionValues.length - 1] ?? 650_000;
   const healthStandard =
     plan.socialInsurance.standardRemunerationMode ===
     "exact-standard-remuneration"
@@ -372,7 +426,7 @@ function automaticSocial(plan: CalculatedTakeHomePlan): SocialResult | string {
   const pensionStandard =
     plan.socialInsurance.standardRemunerationMode ===
     "exact-standard-remuneration"
-      ? Math.min(650_000, Math.max(88_000, remuneration))
+      ? Math.min(pensionMaximum, Math.max(pensionMinimum, remuneration))
       : standardFrom(pensionStandardRemunerationTable.value, remuneration);
   let health = 0;
   let care = 0;
@@ -380,10 +434,10 @@ function automaticSocial(plan: CalculatedTakeHomePlan): SocialResult | string {
   let pension = 0;
   const selected = new Map<string, RuleRecord<unknown>>();
   for (let month = 1; month <= 12; month += 1) {
-    const date = `2026-${String(month).padStart(2, "0")}-15`;
-    const healthRule = ruleOn(healthInsuranceRules2026, date);
-    const careRule = ruleOn(careInsuranceRules2026, date);
-    const additionalRule = ruleOn(additionalInsuranceRules2026, date);
+    const date = `${String(targetYear)}-${String(month).padStart(2, "0")}-15`;
+    const healthRule = ruleOn(healthRules, date);
+    const careRule = ruleOn(careRules, date);
+    const additionalRule = ruleOn(additionalRules, date);
     if (healthMonths.has(month)) {
       health += employeeRounded(
         healthStandard,
@@ -408,14 +462,14 @@ function automaticSocial(plan: CalculatedTakeHomePlan): SocialResult | string {
     if (pensionMonths.has(month)) {
       pension += employeeRounded(
         pensionStandard,
-        pensionRule2026.value.fullRateNumerator,
-        pensionRule2026.value.fullRateDenominator,
+        pensionRule.value.fullRateNumerator,
+        pensionRule.value.fullRateDenominator,
       );
     }
     for (const rule of [healthRule, careRule, additionalRule])
       selected.set(rule.metadata.id, rule);
   }
-  let healthFiscalYear = 2025;
+  let healthFiscalYear = targetYear - 1;
   let healthFiscalUsed =
     plan.socialInsurance.healthBonusPriorFiscalYearCumulativeYen;
   const pensionUsedByMonth = new Map<number, number>();
@@ -426,58 +480,54 @@ function automaticSocial(plan: CalculatedTakeHomePlan): SocialResult | string {
     .sort((left, right) => left.paymentDate.localeCompare(right.paymentDate));
   for (const bonus of socialBonuses) {
     const month = Number(bonus.paymentDate.slice(5, 7));
-    const bonusFiscalYear = month <= 3 ? 2025 : 2026;
+    const bonusFiscalYear = month <= 3 ? targetYear - 1 : targetYear;
     if (bonusFiscalYear !== healthFiscalYear) {
       healthFiscalYear = bonusFiscalYear;
       healthFiscalUsed = 0;
     }
-    const standardBonus = Math.floor(bonus.grossYen / 1000) * 1000;
+    const bonusRoundingUnit = standardBonusRule.value.roundingUnitYen;
+    const standardBonus =
+      Math.floor(bonus.grossYen / bonusRoundingUnit) * bonusRoundingUnit;
     const healthRemaining = Math.max(
       0,
-      standardBonusRule2026.value.healthFiscalYearMaximumYen - healthFiscalUsed,
+      standardBonusRule.value.healthFiscalYearMaximumYen - healthFiscalUsed,
     );
     const healthBase = Math.min(standardBonus, healthRemaining);
     healthFiscalUsed += healthBase;
-    const healthRule = ruleOn(healthInsuranceRules2026, bonus.paymentDate);
-    const careRule = ruleOn(careInsuranceRules2026, bonus.paymentDate);
-    const additionalRule = ruleOn(
-      additionalInsuranceRules2026,
-      bonus.paymentDate,
-    );
+    const healthRule = ruleOn(healthRules, bonus.paymentDate);
+    const careRule = ruleOn(careRules, bonus.paymentDate);
+    const additionalRule = ruleOn(additionalRules, bonus.paymentDate);
     if (healthMonths.has(month)) {
       health += employeeRounded(
         healthBase,
         healthRule.value.fullRateNumeratorByPrefecture[prefecture],
-        10_000,
+        healthRule.value.fullRateDenominator,
       );
     }
     if (careMonths.has(month))
       care += employeeRounded(
         healthBase,
         careRule.value.fullRateNumerator,
-        10_000,
+        careRule.value.fullRateDenominator,
       );
     if (healthMonths.has(month)) {
       additional += employeeRounded(
         healthBase,
         additionalRule.value.fullRateNumerator,
-        10_000,
+        additionalRule.value.fullRateDenominator,
       );
     }
     const already = pensionUsedByMonth.get(month) ?? 0;
     const pensionBase = Math.min(
       standardBonus,
-      Math.max(
-        0,
-        standardBonusRule2026.value.pensionMonthlyMaximumYen - already,
-      ),
+      Math.max(0, standardBonusRule.value.pensionMonthlyMaximumYen - already),
     );
     pensionUsedByMonth.set(month, already + pensionBase);
     if (pensionMonths.has(month)) {
       pension += employeeRounded(
         pensionBase,
-        pensionRule2026.value.fullRateNumerator,
-        1000,
+        pensionRule.value.fullRateNumerator,
+        pensionRule.value.fullRateDenominator,
       );
     }
     bonusBasis.push({
@@ -511,8 +561,8 @@ function automaticSocial(plan: CalculatedTakeHomePlan): SocialResult | string {
     if (monthlyWage === null || monthlyWage === undefined) {
       return "雇用保険の月別対象賃金（賞与を除く）は12か月すべての入力が必要です";
     }
-    const date = `2026-${String(month).padStart(2, "0")}-15`;
-    const rule = ruleOn(employmentInsuranceRules2026, date);
+    const date = `${String(targetYear)}-${String(month).padStart(2, "0")}-15`;
+    const rule = ruleOn(employmentRules, date);
     const payments = [
       monthlyWage,
       ...plan.compensation.bonuses
@@ -539,12 +589,12 @@ function automaticSocial(plan: CalculatedTakeHomePlan): SocialResult | string {
     selected.set(rule.metadata.id, rule);
   }
   for (const rule of [
-    pensionRule2026,
-    healthInsuranceEligibility2026,
-    pensionInsuranceEligibility2026,
+    pensionRule,
+    healthEligibility,
+    pensionEligibility,
     healthStandardRemunerationTable,
     pensionStandardRemunerationTable,
-    standardBonusRule2026,
+    standardBonusRule,
   ]) {
     selected.set(rule.metadata.id, rule);
   }
@@ -628,6 +678,7 @@ function taxableAndTax(
   social: number,
   ideco: number,
   other: number,
+  preset: TakeHomeYearPreset,
 ): {
   taxable: number;
   nationalTax: number;
@@ -636,14 +687,14 @@ function taxableAndTax(
   combinedTax: number;
 } {
   const deduction = add(
-    [basicDeductionYen2026(salaryIncome), social, ideco, other],
+    [basicDeductionYenForPreset(salaryIncome, preset), social, ideco, other],
     "income deductions",
   );
-  const unit = taxableIncomeRounding2026.value.unitYen;
+  const unit = preset.incomeTax.taxableIncomeRounding.value.unitYen;
   const taxable =
     Math.floor(Math.max(0, salaryIncome - deduction) / unit) * unit;
-  const nationalTax = nationalIncomeTaxYen2026(taxable);
-  const reconstruction = reconstructionIncomeTax2026.value;
+  const nationalTax = nationalIncomeTaxYenForPreset(taxable, preset);
+  const reconstruction = preset.incomeTax.reconstructionTax.value;
   const reconstructionTax = Number(
     (BigInt(nationalTax) * BigInt(reconstruction.rateNumerator)) /
       BigInt(reconstruction.rateDenominator),
@@ -714,7 +765,8 @@ export function calculateTakeHome(
       }
       annualIdecoContributionYen = linkedIdeco.annualContributionYen;
     }
-    if (!isTakeHomeSupportedYear(plan.targetYear))
+    const preset = getTakeHomeYearPreset(plan.targetYear);
+    if (!preset)
       return emptyResult(
         plan,
         "missing-rule",
@@ -742,7 +794,8 @@ export function calculateTakeHome(
           );
     checked(annualSalary, "annual salary");
     if (
-      annualSalary > salaryIncomeDeduction2026.value.supportedSalaryMaximumYen
+      annualSalary >
+      preset.incomeTax.salaryIncomeDeduction.value.supportedSalaryMaximumYen
     )
       return emptyResult(
         plan,
@@ -794,7 +847,7 @@ export function calculateTakeHome(
         },
       };
     } else {
-      const automatic = automaticSocial(plan);
+      const automatic = automaticSocial(plan, preset);
       if (typeof automatic === "string")
         return emptyResult(
           plan,
@@ -817,7 +870,7 @@ export function calculateTakeHome(
       }
       residentTax = plan.residentTax.annualResidentTaxYen ?? 0;
     } else return emptyResult(plan, "incomplete", "住民税は自動計算しません");
-    const salaryIncome = salaryIncomeYen2026(annualSalary);
+    const salaryIncome = salaryIncomeYenForPreset(annualSalary, preset);
     const socialTotal = add(
       [
         social.health,
@@ -834,12 +887,14 @@ export function calculateTakeHome(
       socialTotal,
       0,
       plan.deductions.annualOtherIncomeDeductionsYen,
+      preset,
     );
     const afterIdeco = taxableAndTax(
       salaryIncome,
       socialTotal,
       annualIdecoContributionYen,
       plan.deductions.annualOtherIncomeDeductionsYen,
+      preset,
     );
     const annualGross = add(
       [
@@ -866,12 +921,12 @@ export function calculateTakeHome(
       );
     }
     const rules = [
-      salaryIncomeDeduction2026,
-      basicDeduction2026,
-      taxableIncomeRounding2026,
-      incomeTaxBrackets2026,
-      reconstructionIncomeTax2026,
-      ...incomeDeductionRules2026,
+      preset.incomeTax.salaryIncomeDeduction,
+      preset.incomeTax.basicDeduction,
+      preset.incomeTax.taxableIncomeRounding,
+      preset.incomeTax.brackets,
+      preset.incomeTax.reconstructionTax,
+      ...preset.incomeTax.incomeDeductions,
     ].map(applied);
     return {
       status: "complete",

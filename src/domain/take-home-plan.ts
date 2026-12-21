@@ -3,6 +3,7 @@ import type {
   PrefectureCode,
 } from "../rules/jp/take-home/social-insurance/rules-2026";
 import { DEFAULT_TAKE_HOME_SUPPORTED_YEAR } from "./take-home-support";
+import { getTakeHomeYearPreset } from "../rules/jp/take-home/year-presets";
 
 export type ISODate = string;
 export type TakeHomePlanStatus =
@@ -751,6 +752,8 @@ export function createCalculatedTakeHomePlan(options: {
   residencePrefecture?: PrefectureCode | null;
 }): CalculatedTakeHomePlan {
   const targetYear = options.targetYear ?? DEFAULT_TAKE_HOME_SUPPORTED_YEAR;
+  const presetDefaults =
+    getTakeHomeYearPreset(targetYear)?.defaults.planCreation;
   return {
     id: options.id,
     memberId: options.memberId,
@@ -758,7 +761,7 @@ export function createCalculatedTakeHomePlan(options: {
     mode: "calculated",
     birthDate: options.birthDate ?? null,
     residencePrefecture: options.residencePrefecture ?? null,
-    inputMode: "annual",
+    inputMode: presetDefaults?.inputMode ?? "annual",
     compensation: {
       annualTaxableSalaryYen: 0,
       annualNonTaxableCommutingYen: 0,
@@ -770,40 +773,52 @@ export function createCalculatedTakeHomePlan(options: {
       ...legacyEmploymentInsuranceWageField(null),
     },
     employment: {
-      employmentType: "employee",
-      oneEmployerFullYearConfirmed: true,
-      salaryIncomeOnlyConfirmed: true,
-      employmentInsuranceCategory: "general",
+      employmentType: presetDefaults?.employment.employmentType ?? "employee",
+      oneEmployerFullYearConfirmed:
+        presetDefaults?.employment.oneEmployerFullYearConfirmed ?? true,
+      salaryIncomeOnlyConfirmed:
+        presetDefaults?.employment.salaryIncomeOnlyConfirmed ?? true,
+      employmentInsuranceCategory:
+        presetDefaults?.employment.employmentInsuranceCategory ?? "general",
       note: "",
     },
     socialInsurance: {
-      mode: "kyokai-auto",
-      standardRemunerationMode: "estimate-from-remuneration",
+      mode: presetDefaults?.socialInsurance.mode ?? "kyokai-auto",
+      standardRemunerationMode:
+        presetDefaults?.socialInsurance.standardRemunerationMode ??
+        "estimate-from-remuneration",
       employerPrefecture: null,
       standardMonthlyRemunerationYen: null,
       monthlyRemunerationYen: null,
-      healthBonusPriorFiscalYearCumulativeYen: 0,
+      healthBonusPriorFiscalYearCumulativeYen:
+        presetDefaults?.socialInsurance
+          .healthBonusPriorFiscalYearCumulativeYen ?? 0,
       manual: {
         annualHealthInsuranceYen: null,
         annualCareInsuranceYen: null,
         annualAdditionalInsuranceYen: null,
         annualPensionYen: null,
         annualEmploymentInsuranceYen: null,
-        annualOtherStatutoryDeductionYen: 0,
+        annualOtherStatutoryDeductionYen:
+          presetDefaults?.socialInsurance.annualOtherStatutoryDeductionYen ?? 0,
       },
     },
     residentTax: {
-      mode: "unsupported-uncomputed",
-      assessmentYear: targetYear + 1,
+      mode: presetDefaults?.residentTax.mode ?? "unsupported-uncomputed",
+      assessmentYear:
+        targetYear + (presetDefaults?.residentTax.assessmentYearOffset ?? 1),
       annualResidentTaxYen: null,
-      zeroYenConfirmed: false,
+      zeroYenConfirmed: presetDefaults?.residentTax.zeroYenConfirmed ?? false,
       municipalityNote: "",
     },
     deductions: {
-      annualIdecoContributionYen: 0,
-      idecoContributionMode: "manual",
+      annualIdecoContributionYen:
+        presetDefaults?.deductions.annualIdecoContributionYen ?? 0,
+      idecoContributionMode:
+        presetDefaults?.deductions.idecoContributionMode ?? "manual",
       linkedIdecoPlanId: null,
-      annualOtherIncomeDeductionsYen: 0,
+      annualOtherIncomeDeductionsYen:
+        presetDefaults?.deductions.annualOtherIncomeDeductionsYen ?? 0,
       otherIncomeDeductionsNote: "",
     },
     active: true,

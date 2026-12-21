@@ -35,6 +35,7 @@ export function editor(
   initialMonth?: string,
   initialTakeHomeDetails?: ReadonlySet<string>,
   onPayrollDraft?: (plan: PayrollPlan) => void,
+  isPayrollPendingSync = false,
 ) {
   const now = () => new Date().toISOString();
   const getReferenceDate = () =>
@@ -105,6 +106,7 @@ export function editor(
           ? createTakeHomeRenderer({
               ...common,
               browserWindow: window,
+              isPayrollPendingSync,
               announceNumeric: (message) => {
                 numericStatus.textContent = message;
               },

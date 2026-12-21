@@ -834,6 +834,9 @@ async function display(
     const lastEmittedPayrollPlans = new Map(
       state.payrollPlans.map((plan) => [plan.id, structuredClone(plan)]),
     );
+    const isPayrollPendingSync =
+      JSON.stringify(state.payrollPlans) !==
+      JSON.stringify(committedState.payrollPlans);
     editor(
       details,
       state,
@@ -918,6 +921,7 @@ async function display(
         }
         localFirst.applyPayrollEdit(plan);
       },
+      isPayrollPendingSync,
     );
     const source =
       location.hash === "#/budget"

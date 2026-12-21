@@ -681,6 +681,96 @@ main:has(.sync-editor) {
   border-radius: 0.45rem;
   padding: 0.4rem 0.65rem;
 }
+.sync-editor .take-home-resident-tax-badge {
+  display: inline-block;
+  width: auto;
+  margin: 0.15rem 0 0.4rem;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  background: #e6f2ef;
+  color: #154f49;
+  border: 1px solid #b9d7cf;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.sync-editor .take-home-pending-badge {
+  margin: 0.35rem 0 0.6rem;
+  padding: 0.45rem 0.7rem;
+  border-radius: 0.5rem;
+  background: #fff4df;
+  border: 1px solid #e6c687;
+  color: #7c4a03;
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+.sync-editor .take-home-layer {
+  margin: 0.6rem 0;
+  padding: 0.85rem 0.95rem;
+  border-radius: 0.65rem;
+  border: 1px solid #dce6e3;
+  background: #fbfdfb;
+}
+.sync-editor .take-home-layer > h4 {
+  margin: 0 0 0.5rem;
+  font-size: 0.94rem;
+  color: #154f49;
+}
+.sync-editor .take-home-link-action {
+  display: inline-block;
+  margin-top: 0.25rem;
+  padding: 0.35rem 0.75rem;
+  border-radius: 0.45rem;
+  background: #e6f2ef;
+  border: 1px solid #b9d7cf;
+  color: #154f49;
+  font-size: 0.86rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+.sync-editor .take-home-link-action:hover {
+  background: #d6ece6;
+}
+.sync-editor .take-home-primary-resident {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.45rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid #e4ece9;
+}
+.sync-editor .take-home-primary-resident > p {
+  width: auto;
+  margin: 0;
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+.sync-editor .take-home-secondary-action {
+  background: #edf4f2;
+  color: #154f49;
+  border: 1px solid #b9d7cf;
+  padding: 0.45rem 0.8rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.sync-editor .take-home-field-note {
+  margin: 0.2rem 0 0.5rem;
+  font-size: 0.8rem;
+  color: #4a6660;
+}
+.sync-editor .take-home-details {
+  margin-top: 0.75rem;
+  padding: 0.75rem 0.95rem;
+  border-radius: 0.65rem;
+  border: 1px solid #d5e2de;
+  background: white;
+}
+.sync-editor .take-home-details > summary {
+  font-weight: 700;
+  color: #154f49;
+  cursor: pointer;
+}
 
 /* Sticky KPI strip inside main (no double scroll, no duplicated DOM) */
 .sync-editor .payroll-layout {

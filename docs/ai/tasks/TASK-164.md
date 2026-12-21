@@ -1,8 +1,8 @@
 ---
 id: TASK-164
 title: "同期版の手取り計算：入力棚卸しと通常／詳細の設計"
-status: DRAFT
-branch: design/TASK-164-take-home-input-inventory
+status: READY
+branch: work/TASK-164
 base: 2c179babc9f858f7bc28a45fe44196c71b147a0d
 depends: ["TASK-163"]
 ---
@@ -47,3 +47,13 @@ depends: ["TASK-163"]
 - A2 合成の既存データと同一条件から、既存のルール試験・給与→手取り→家計／収支の連携試験を円単位で維持。賞与あり／なし、通勤あり／なし、手入力と自動、iDeCo有効／切断、同年度手入力／別年度、保存済み報酬上書き、月別雇保override／年額方式の比較。直入力・月額・その他課税0でも保存済み12か月配列が実効値として見えて残る対照と、その他法定控除が自動／手入力の両方式で効く対照を取る。住民税は同年度の空欄＋確認なし（概算候補）、空欄＋0円確認、明示0円、別年度の保存額（当年未使用）を分け、詳細開閉・再読込で値／由来／区別を維持する。変更を認めた仕様は別の期待値と承認記録を置く。
 - A3 開閉・画面移動・再表示だけでは保存0。「給与を編集中・未同期（暫定再計算は維持）」と「手取り未登録・新規プレビューのみ（家計の正式な採用元にしない）」を別ケースにする。保存失敗・競合・再読込で既存版、年額と月平均、入力元、未確認フラグと家計・承認済み収支表を保全。給与が変わったとき、同期確定済みの給与と反映待ちの給与を見分けられること。反映待ちの表示を確定済み収支表や枠の改定に再利用しない。新しい課税給与は取り込み、保存済みの報酬等の上書き・旧手入力は無断で更新しない。検証は合成データのみ、Project所定VM、Node 24で npm run test:rules、npm run typecheck、npm run test:web（tools/test-upstream-web.mjs の合成一貫試験を含む）と対象回帰を次TASKで固定。
 - 制度上の参照（改定や法令準拠の認定ではない）：国税庁 https://www.nta.go.jp/users/gensen/2026kiso/index.htm ／ 協会けんぽ https://www.kyoukaikenpo.or.jp/about/business/insurance_rate/rate_prefectures/r08/ ／ 日本年金機構 https://www.nenkin.go.jp/service/kounen/hokenryo/hoshu/20150515-01.html ／ 厚労省 https://www.mhlw.go.jp/content/001692566.pdf ／ 水戸市 https://www.city.mito.lg.jp/uploaded/attachment/72192.pdf#page=17
+
+## READY判定・実装着手（2026-12-21）
+- **適用版・読取版**：基準 Main `2c179babc9f858f7bc28a45fe44196c71b147a0d`、設計正本 `design/TASK-164-take-home-input-inventory`（`dc77ddfde6aaeb0c2f31d27dfa7403d9d81718a5`）、共通規定読取・適用版 `Osato-Gasu/ai-dev-workflow@b03d4088c86ee4d37663db0b56e1723fe204de07`（`AGENTS.md`・`RULES.md`）。
+- **端末・作業環境（DEV-01）**：`PCN-HN2402`、作業領域 `Development\work\資産管理\TASK-164\{checkout,evidence,tmp}`、作業枝 `work/TASK-164`。正本クローン・`run`・既存作業木への書込みなし。
+- **ぴぴ採否条件・範囲**：料率と初期値は「適用年度プリセット」から一括供給する構造へ集約し、年度内の料率切替を保持したまま未登録年に2026年値を流用しない。その他控除の「費用系／資産系」分類・受渡し・二重計上防止は別TASKとし今回範囲外。
+- **独立実装レビュー（DEV-04）**：要（理由：`src/domain/**`・`src/rules/**`・`src/modules/take-home/**` を含む高リスク計算・UI・同期境界変更。`codex exec -m gpt-6.3-astra`、Medium、読み取り専用、`--ephemeral` で必須0まで実施）。
+- **着手解釈（DEV-01）**：
+  - 今回変えること：手取り計算の料率・初期値を適用年度プリセットへ集約し、同期版手取り画面を「給与計算からの引き継ぎ／主要項目／詳細（折りたたみ＋初期値）」の3層へ整理する（M1・M2・M3・O1・O2の設計条件を実装）。
+  - 守る境界：既存の計算結果・連携（給与→手取り→家計／収支）を円単位で維持し、既存保存値を初期値で上書きせず、未確認を0円扱いしない。未登録年に2026年ルールを流用しない。給与編集中の暫定表示と未登録プレビューの非採用境界（M3）を保つ。その他控除の費用系／資産系分類は入れない。
+  - 合格条件：A1〜A3、`npm run test:rules`・`npm run typecheck`・`npm run lint`・`npm run format:check`・`npm test`・`npm run verify:launcher`・`npm run test:web`（所定VM・Node 24・合成データ）・独立実装レビュー必須0・CI合格・Main統合・自動スモーク・本番配備・PC/スマホ実画面確認（合成データ）・DONE記録・清掃完了。
