@@ -8,9 +8,9 @@ import "../numeric-fields.css";
 import { refreshApprovedBudget } from "../../domain/cashflow-sources";
 
 export const pages = [
-  ["#/budget", "家計簿"],
   ["#/payroll", "給与計算"],
   ["#/take-home", "手取り計算"],
+  ["#/budget", "家計簿"],
   ["#/month-end", "月末確定"],
 ] as const;
 

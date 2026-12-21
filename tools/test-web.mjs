@@ -366,6 +366,24 @@ async function check(kind) {
       const other = await browser.newPage();
       try {
         await other.goto(origin + "/#/");
+        await other
+          .getByRole("heading", { level: 1, name: "給与計算", exact: true })
+          .waitFor();
+        assert.deepEqual(
+          await other.locator("nav a .nav-label").allTextContents(),
+          [
+            "給与計算",
+            "手取り計算",
+            "家計簿",
+            "NISA計画",
+            "返済計画",
+            "貯金表",
+            "月末確定",
+            "ホーム",
+            "端末設定",
+          ],
+        );
+        await other.getByRole("link", { name: "ホーム", exact: true }).click();
         await other.getByText("確定版 1", { exact: false }).waitFor();
         await page.getByRole("textbox").first().fill("合成PC");
         await page.getByText("表示名を保存").first().click();
@@ -529,6 +547,7 @@ async function check(kind) {
       const peer = await context.newPage();
       try {
         await peer.goto(origin + "/#/");
+        await peer.getByRole("link", { name: "ホーム", exact: true }).click();
         await peer.getByText("合成携帯", { exact: true }).waitFor();
         await offline(true);
         await show("閲覧のみ");
