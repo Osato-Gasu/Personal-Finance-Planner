@@ -1,5 +1,6 @@
 import { Store } from "../store";
 import type { AppState } from "../../domain/state";
+import type { PayrollPlan } from "../../domain/payroll";
 import { createBudgetRenderer } from "../../modules/budget/budget-view";
 import { createPayrollRenderer } from "../../modules/payroll/payroll-view";
 import { createMonthEndRenderer } from "../../modules/month-end/month-end-view";
@@ -33,6 +34,7 @@ export function editor(
   commit: (body: string) => Promise<void>,
   initialMonth?: string,
   initialTakeHomeDetails?: ReadonlySet<string>,
+  onPayrollDraft?: (plan: PayrollPlan) => void,
 ) {
   const now = () => new Date().toISOString();
   const getReferenceDate = () =>
@@ -94,7 +96,7 @@ export function editor(
           saveHint: "同期先で保存確認",
         })
       : route === "#/payroll"
-        ? createPayrollRenderer(common)
+        ? createPayrollRenderer({ ...common, onPayrollDraft })
         : route === "#/take-home"
           ? createTakeHomeRenderer({
               ...common,
