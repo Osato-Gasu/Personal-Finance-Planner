@@ -1,4 +1,4 @@
-import { businessState, type Current } from "./state";
+import { businessState, validOperationId, type Current } from "./state";
 export class SaveRejected extends Error {}
 // 409 only. A browser may resend a POST whose response it lost after the
 // server committed it, so the caller must still read the result by GET.
@@ -25,12 +25,26 @@ export function checked(data: unknown): Current {
   )
     throw Error();
   businessState(data.payload);
-  return {
+  const result: Current = {
     revision: data.revision,
     payload: data.payload,
     savedAt: data.savedAt,
     history: data.history as number[],
   };
+  if ("operation" in data && data.operation !== undefined) {
+    const operation = data.operation;
+    if (
+      !operation ||
+      typeof operation !== "object" ||
+      !("id" in operation) ||
+      !validOperationId(operation.id) ||
+      !("revision" in operation) ||
+      operation.revision !== data.revision
+    )
+      throw Error();
+    result.operation = { id: operation.id, revision: data.revision };
+  }
+  return result;
 }
 export function readOffline(storage: Storage): Copy | null {
   if (pending.has(storage)) {
@@ -131,6 +145,7 @@ export async function exchange(
     action: "import" | "save" | "restore";
     revision: number;
     body: string;
+    operationId?: string;
   },
 ) {
   const response = await fetch("/api/" + (write?.action ?? "state"), {
@@ -144,6 +159,9 @@ export async function exchange(
           headers: {
             "Content-Type": "application/json",
             "If-Match": JSON.stringify(String(write.revision)),
+            ...(write.operationId
+              ? { "X-Pfp-Operation-Id": write.operationId }
+              : {}),
           },
           body: write.body,
         }

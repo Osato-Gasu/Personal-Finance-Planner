@@ -34,3 +34,12 @@ export function savingsHistory() {
   });
   return state;
 }
+
+export function upstreamHistory() {
+  const state = createInitialState();
+  const self = state.members[0];
+  if (!self) throw Error();
+  self.birthDate = "1990-07-01";
+  self.residencePrefecture = "JP-13";
+  return state;
+}

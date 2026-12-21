@@ -6,6 +6,7 @@ import {
 } from "./cashflow";
 import { resolveTakeHomeForIncomeLink } from "./linked-value";
 import type { AppState } from "./state";
+import { resolveEffectiveTakeHomePlan } from "./take-home-linked-calculator";
 
 export function takeHomeDepositsBasis(
   state: AppState,
@@ -34,6 +35,12 @@ export function takeHomeDepositsBasis(
   );
   if (result?.status !== "complete" || result.annualTakeHomeYen === null)
     throw Error("手取り額を確定できません。");
+  const effective = resolveEffectiveTakeHomePlan(state, source);
+  if (
+    effective.status === "unavailable" ||
+    effective.plan.mode !== "calculated"
+  )
+    throw Error("支給別の給与条件を確認できません。");
   return {
     year,
     annual: result.annualTakeHomeYen,
@@ -43,8 +50,92 @@ export function takeHomeDepositsBasis(
       result.annualTakeHomeYen,
       result.annualGrossYen,
       result.appliedRules,
+      effective.plan.compensation,
+      effective.plan.socialInsurance,
+      effective.plan.deductions,
+      effective.plan.residentTax,
     ]),
   };
+}
+
+export function sourceCutoff(
+  state: AppState,
+  memberId: string,
+  basis: string,
+  today: string,
+) {
+  return (state.monthEnds ?? []).reduce(
+    (after, row) =>
+      row.memberId === memberId &&
+      row.activeId !== null &&
+      row.closingDate > after
+        ? row.closingDate
+        : after,
+    today > basis ? today : basis,
+  );
+}
+
+export function refreshApprovedBudget(
+  previous: AppState,
+  next: AppState,
+  today: string,
+  version: () => string,
+): AppState {
+  let data = next.cashflow;
+  const link = data?.link;
+  if (!data || !link?.sources) return next;
+  const after = sourceCutoff(next, link.memberId, link.opening.date, today);
+  const sources = link.sources.map((ref) => {
+    if (!data) return ref;
+    const old = latestSchedules(data, link.memberId).find(
+      ({ id }) => id === ref.id,
+    );
+    if (
+      old?.kind !== "budget" ||
+      old.version !== ref.version ||
+      old.entries.some(({ date }) => date <= after) ||
+      data.link?.includedPayments?.some(
+        ({ sourceId }) => sourceId === ref.id,
+      ) ||
+      data.nisaLink?.offsets.some(
+        ({ rowId, source }) =>
+          source === "linked" &&
+          old.entries.some(
+            ({ id }) => rowId === JSON.stringify([old.memberId, old.id, id]),
+          ),
+      )
+    )
+      return ref;
+    try {
+      verifySourceBasis(previous, old);
+      const month = old.entries[0]?.date.slice(0, 7);
+      if (!month) return ref;
+      const replacement = deriveScheduledBudget(
+        next,
+        link.memberId,
+        month,
+        new Map(old.entries.map(({ id, date }) => [id, date])),
+        old.id,
+        version(),
+      );
+      if (
+        replacement.inputBasis === old.inputBasis ||
+        replacement.entries.length !== old.entries.length ||
+        replacement.entries.some(
+          ({ id, label }) =>
+            !old.entries.some((row) => row.id === id && row.label === label),
+        )
+      )
+        return ref;
+      data = saveUpstreamSchedule(data, replacement);
+      return { ...ref, version: replacement.version };
+    } catch {
+      return ref;
+    }
+  });
+  return data === next.cashflow
+    ? next
+    : { ...next, cashflow: { ...data, link: { ...link, sources } } };
 }
 
 export function budgetPaymentsBasis(state: AppState, memberId: string) {

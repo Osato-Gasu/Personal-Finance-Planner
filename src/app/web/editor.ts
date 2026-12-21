@@ -3,12 +3,28 @@ import type { AppState } from "../../domain/state";
 import { createBudgetRenderer } from "../../modules/budget/budget-view";
 import { createPayrollRenderer } from "../../modules/payroll/payroll-view";
 import { createMonthEndRenderer } from "../../modules/month-end/month-end-view";
+import { createTakeHomeRenderer } from "../../modules/take-home/take-home-view";
+import "../numeric-fields.css";
+import { refreshApprovedBudget } from "../../domain/cashflow-sources";
 
 export const pages = [
   ["#/budget", "家計簿"],
   ["#/payroll", "給与計算"],
+  ["#/take-home", "手取り計算"],
   ["#/month-end", "月末確定"],
 ] as const;
+
+export function openTakeHomeDetails(root: ParentNode) {
+  return new Set(
+    Array.from(
+      root.querySelectorAll<HTMLElement>(
+        "details[open][data-take-home-advanced-plan-id]",
+      ),
+      (detail) => detail.dataset.takeHomeAdvancedPlanId ?? "",
+    ),
+  );
+}
+
 export function editor(
   root: HTMLElement,
   state: AppState,
@@ -16,6 +32,7 @@ export function editor(
   active: () => boolean,
   commit: (body: string) => Promise<void>,
   initialMonth?: string,
+  initialTakeHomeDetails?: ReadonlySet<string>,
 ) {
   const now = () => new Date().toISOString();
   const getReferenceDate = () =>
@@ -28,7 +45,13 @@ export function editor(
     state,
     {
       save(next) {
-        staged = JSON.stringify(next);
+        staged = JSON.stringify(
+          route === "#/budget"
+            ? refreshApprovedBudget(state, next, getReferenceDate(), () =>
+                crypto.randomUUID(),
+              )
+            : next,
+        );
       },
     },
     now,
@@ -46,11 +69,15 @@ export function editor(
   );
   const host = document.createElement("div");
   host.className = "sync-editor";
-  root.append(host);
+  const numericStatus = document.createElement("span");
+  numericStatus.className = "numeric-sr-only";
+  numericStatus.setAttribute("role", "status");
+  root.append(host, numericStatus);
   function requestRender() {
     if (!active()) return;
+    const open = openTakeHomeDetails(host);
     host.replaceChildren();
-    render(host);
+    render(host, open);
   }
   const common = {
     document,
@@ -68,11 +95,19 @@ export function editor(
         })
       : route === "#/payroll"
         ? createPayrollRenderer(common)
-        : createMonthEndRenderer({
-            ...common,
-            now,
-            writable: true,
-            initialMonth,
-          });
-  requestRender();
+        : route === "#/take-home"
+          ? createTakeHomeRenderer({
+              ...common,
+              browserWindow: window,
+              announceNumeric: (message) => {
+                numericStatus.textContent = message;
+              },
+            })
+          : createMonthEndRenderer({
+              ...common,
+              now,
+              writable: true,
+              initialMonth,
+            });
+  render(host, initialTakeHomeDetails);
 }

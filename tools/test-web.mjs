@@ -14,6 +14,7 @@ import {
   checkSavings,
 } from "./test-savings-web.mjs";
 import { checkNisaCashflow } from "./test-nisa-web.mjs";
+import { checkUpstreamChain } from "./test-upstream-web.mjs";
 import { chromium } from "playwright-core";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -21,8 +22,10 @@ const browser = await chromium.launch({
   channel: process.env.PORTABLE_BROWSER_CHANNEL || "msedge",
   headless: true,
 });
+const chainOnly = process.argv.includes("--upstream-chain");
 try {
-  for (const kind of ["web", "synthetic", "sync"]) await check(kind);
+  for (const kind of chainOnly ? ["sync"] : ["web", "synthetic", "sync"])
+    await check(kind);
 } finally {
   await browser.close();
 }
@@ -87,7 +90,7 @@ async function check(kind) {
       delayedProbe.resolve(res);
       return;
     }
-    if (current && url.startsWith("/api/")) {
+    if (kind === "sync" && url.startsWith("/api/")) {
       res.setHeader("Content-Type", "application/json");
       if (droppedState && url === "/api/state" && req.method === "GET") {
         // Drop every attempt, including transparent browser resends, until
@@ -105,26 +108,41 @@ async function check(kind) {
         return;
       }
       if (url === "/api/state" && req.method === "GET") {
-        res.end(JSON.stringify(current));
+        res.end(JSON.stringify(current ?? null));
         return;
       }
-      if (url === "/api/save" && req.method === "POST") {
+      if (
+        (url === "/api/save" || url === "/api/import") &&
+        req.method === "POST"
+      ) {
         let payload = "";
         req.setEncoding("utf8");
         req.on("data", (part) => {
           payload += part;
         });
         req.on("end", () => {
-          if (interruptedCashflow === "conflict") {
+          if (current && interruptedCashflow === "conflict") {
             // Another device commits first without this tab's operation.
             interruptedCashflow = undefined;
             current = { ...current, revision: current.revision + 1 };
           }
-          if (req.headers["if-match"] !== '"' + current.revision + '"') {
+          const base = current?.revision ?? 0;
+          if (
+            req.headers["if-match"] !== '"' + base + '"' ||
+            (url === "/api/import") !== (base === 0)
+          ) {
             res.writeHead(409).end("null");
             return;
           }
-          current = { ...current, payload, revision: current.revision + 1 };
+          const revision = base + 1;
+          const id = req.headers["x-pfp-operation-id"];
+          current = {
+            savedAt: new Date().toISOString(),
+            history: current ? [base, ...current.history] : [],
+            payload,
+            revision,
+            operation: id ? { id, revision } : undefined,
+          };
           if (interruptedCashflow === "post") {
             interruptedCashflow = undefined;
             req.socket.destroy();
@@ -171,7 +189,21 @@ async function check(kind) {
   try {
     const origin = "http://127.0.0.1:" + server.address().port;
     if (kind === "sync") {
+      const chain = async () => {
+        current = undefined;
+        await checkUpstreamChain(browser, origin, () => current);
+      };
+      if (chainOnly) {
+        await chain();
+        return;
+      }
       const initial = current;
+      await checkUpstreamConfirmation(browser, origin, () => current);
+      current = initial;
+      await checkUpstreamConfirmation(browser, origin, () => current, true);
+      current = initial;
+      await checkSupersededUpstreamConflict(browser, origin, () => current);
+      current = initial;
       const { savingsHistory } =
         await import("../dist/test-only/migration.mjs");
       current = { ...initial, payload: JSON.stringify(savingsHistory()) };
@@ -228,6 +260,7 @@ async function check(kind) {
           interruptedCashflow = phase;
         },
       );
+      await chain();
       current = initial;
       requests.length = 0;
     }
@@ -732,6 +765,262 @@ async function check(kind) {
     await context.close();
     server.close();
     server.closeAllConnections();
+  }
+}
+
+async function checkUpstreamConfirmation(
+  browser,
+  origin,
+  readState,
+  lost = false,
+) {
+  const page = await browser.newPage();
+  const status = page.locator("#status");
+  const save = () => page.locator(".payroll-submit").first().click();
+  const salary = page.getByRole("spinbutton", { name: /基本給/ }).first();
+  const salaryDraft = page.locator("#details [inert] .sync-editor");
+  const reload = () =>
+    page.getByRole("button", { name: "再読込", exact: true }).click();
+  const pending = () =>
+    status.filter({ hasText: "保存結果を確認できません" }).waitFor();
+  const confirmed = () => status.filter({ hasText: /^確定済み$/u }).waitFor();
+  const saveUrl = origin + "/api/save";
+  const stateUrl = origin + "/api/state";
+  const saves = [];
+  let nextPost;
+  let nextState;
+  let rejectPost = false;
+  page.on("request", (request) => {
+    if (request.url() === saveUrl) saves.push(request);
+  });
+  try {
+    const initial = readState();
+    assert.equal(JSON.parse(initial.payload).cashflow, undefined);
+    await page.route(saveUrl, (route) => {
+      if (nextPost) {
+        const held = nextPost;
+        nextPost = undefined;
+        held.resolve(route);
+        return;
+      }
+      if (rejectPost) return route.fulfill({ status: 403, json: null });
+      return route.continue();
+    });
+    await page.route(stateUrl, (route) => {
+      if (!nextState) return route.continue();
+      const operation = nextState;
+      nextState = undefined;
+      return route.fulfill({
+        json: { ...initial, revision: initial.revision + 1, operation },
+      });
+    });
+    await page.goto(origin + "/#/payroll");
+    await salary.fill("340000");
+    const queued = (nextPost = Promise.withResolvers());
+    await save();
+    const post = await queued.promise;
+    const request = post.request();
+    const id = request.headers()["x-pfp-operation-id"];
+    assert.ok(id);
+    assert.equal(request.headers()["if-match"], '"' + initial.revision + '"');
+    assert.equal(request.postDataJSON().cashflow, undefined);
+
+    for (const event of lost ? [] : ["hashchange", "online", "pageshow"]) {
+      const response = page.waitForResponse(stateUrl);
+      await page.evaluate(
+        (name) => window.dispatchEvent(new Event(name)),
+        event,
+      );
+      assert.equal((await (await response).json()).revision, initial.revision);
+      await pending();
+      await salaryDraft.waitFor();
+      assert.equal(
+        (await salaryDraft.locator('input[type="number"]').count()) > 0,
+        true,
+      );
+      assert.equal(saves.length, 1);
+    }
+
+    if (!lost) {
+      for (const operation of [
+        {
+          id: "01234567-0123-4123-8123-0123456789ab",
+          revision: initial.revision + 1,
+        },
+        { id, revision: initial.revision },
+      ]) {
+        nextState = operation;
+        const compared = page.waitForResponse(stateUrl);
+        await reload();
+        const response = await compared;
+        assert.equal(response.status(), 200);
+        assert.deepEqual((await response.json()).operation, operation);
+        await pending().catch(async (cause) => {
+          throw Error(
+            "別操作・別版の取得後の表示は「" +
+              (await status.textContent()) +
+              "」です。",
+            { cause },
+          );
+        });
+        assert.equal(readState().revision, initial.revision);
+        assert.equal(saves.length, 1);
+      }
+    }
+    const committed = await post.fetch({ maxRetries: 0 });
+    assert.equal(committed.status(), 200);
+    if (lost) {
+      await post.abort("failed");
+      await pending();
+      await reload();
+    } else await post.fulfill({ response: committed });
+    assert.deepEqual(readState().operation, {
+      id,
+      revision: initial.revision + 1,
+    });
+    assert.equal(JSON.parse(readState().payload).cashflow, undefined);
+    await confirmed();
+    assert.equal(await salary.inputValue(), "340000");
+    assert.equal(saves.length, 1);
+    await salary.fill("350000");
+    await save();
+    await confirmed();
+    assert.equal(saves.length, 2);
+    assert.notEqual(readState().operation.id, id);
+    assert.equal(
+      saves[1].headers()["if-match"],
+      '"' + (initial.revision + 1) + '"',
+    );
+    assert.equal(readState().revision, initial.revision + 2);
+    assert.equal(await salary.inputValue(), "350000");
+    if (!lost) {
+      const delayedConflict = (nextPost = Promise.withResolvers());
+      await salary.fill("360000");
+      await save();
+      const rejected = await delayedConflict.promise;
+      await page.context().setOffline(true);
+      await status
+        .filter({ hasText: "オフライン用の副本はありません" })
+        .waitFor();
+      assert.equal(await page.locator(".sync-editor input").count(), 0);
+      await page.context().setOffline(false);
+      await pending();
+      await rejected.fulfill({ status: 409, json: null });
+      await status.filter({ hasText: "別の端末で更新されました" }).waitFor();
+      assert.equal(saves.length, 3);
+      assert.equal(readState().revision, initial.revision + 2);
+
+      await reload();
+      await confirmed();
+      rejectPost = true;
+      await salary.fill("360000");
+      await save();
+      await status.filter({ hasText: "認証を確認できない" }).waitFor();
+      assert.equal(await page.locator(".sync-editor input").count(), 0);
+      assert.equal(saves.length, 4);
+      assert.equal(readState().revision, initial.revision + 2);
+    }
+    console.log(
+      lost
+        ? "upstream: lost first payroll response reconciled"
+        : "upstream: old GETs preserved the pending operation",
+    );
+  } finally {
+    await page.close();
+  }
+}
+
+async function checkSupersededUpstreamConflict(browser, origin, readState) {
+  const page = await browser.newPage();
+  const peer = await browser.newPage();
+  page.setDefaultTimeout(8000);
+  peer.setDefaultTimeout(8000);
+  const saveUrl = origin + "/api/save";
+  const stateUrl = origin + "/api/state";
+  const salary = (tab) => tab.locator("#payroll-base").first();
+  const save = (tab) => tab.locator(".payroll-submit").first().click();
+  const status = page.locator("#status");
+  const pending = status.filter({ hasText: "保存結果を確認できません" });
+  const resume = page.getByRole("button", {
+    name: "未確定の編集を閉じて最新版を開く",
+  });
+  const saves = [];
+  page.on("request", (request) => {
+    if (request.url() === saveUrl) saves.push(request);
+  });
+  try {
+    const initial = readState();
+    await Promise.all([
+      page.goto(origin + "/#/payroll"),
+      peer.goto(origin + "/#/payroll"),
+    ]);
+    const queued = Promise.withResolvers();
+    await page.route(saveUrl, (route) => queued.resolve(route), { times: 1 });
+    await salary(page).fill("360000");
+    await save(page);
+    const stale = await queued.promise;
+    const advance = async (value, revision) => {
+      await salary(peer).fill(value);
+      await save(peer);
+      await peer
+        .getByText("確定版 " + revision)
+        .first()
+        .waitFor();
+    };
+    await advance("370000", initial.revision + 1);
+    const rejected = await stale.fetch({ maxRetries: 0 });
+    assert.equal(rejected.status(), 409);
+    await advance("380000", initial.revision + 2);
+    const newest = readState();
+    const compared = page.waitForResponse(stateUrl);
+    await stale.fulfill({ response: rejected });
+    assert.equal((await (await compared).json()).revision, newest.revision);
+    await pending.waitFor();
+    const assertDraft = async () => {
+      assert.equal(
+        await page.locator("[inert] #payroll-base").inputValue(),
+        "360000",
+      );
+      assert.equal(
+        await salary(page).evaluate((input) => {
+          input.focus();
+          return document.activeElement === input;
+        }),
+        false,
+      );
+      assert.equal(saves.length, 1);
+      assert.strictEqual(readState(), newest);
+    };
+    await assertDraft();
+    await page.getByRole("button", { name: "再読込", exact: true }).click();
+    await pending.waitFor();
+    await assertDraft();
+    await page.route(stateUrl, (route) => route.fulfill({ json: initial }), {
+      times: 1,
+    });
+    await resume.click();
+    await pending.waitFor();
+    await assertDraft();
+
+    await resume.click();
+    await status
+      .filter({ hasText: "前の保存結果は確認できていません" })
+      .waitFor();
+    assert.equal(await salary(page).inputValue(), "380000");
+    assert.equal(saves.length, 1);
+    assert.strictEqual(readState(), newest);
+    await salary(page).fill("390000");
+    await save(page);
+    await status.filter({ hasText: /^確定済み$/u }).waitFor();
+    assert.equal(saves.length, 2);
+    assert.equal(saves[1].headers()["if-match"], '"' + newest.revision + '"');
+    assert.equal(readState().revision, newest.revision + 1);
+    assert.equal(await salary(page).inputValue(), "390000");
+    console.log(
+      "upstream: genuine 409, newer peer saves and explicit recovery without replay OK",
+    );
+  } finally {
+    await Promise.all([page.close(), peer.close()]);
   }
 }
 

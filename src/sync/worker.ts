@@ -1,12 +1,14 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
-import { businessState, limit } from "./state";
+import { businessState, limit, validOperationId } from "./state";
 import { latestRepaymentPlans, projectRepayment } from "../domain/cashflow";
 import {
   assertRepaymentBridge,
   linkedPlan,
   validateCurrentSchedules,
   validateSavingsLinkChange,
+  validateSourceSwitch,
 } from "../domain/cashflow-projection";
+import { jstDate } from "../domain/month-end";
 import { verifySourceBasis } from "../domain/cashflow-sources";
 import { resolveStart } from "../domain/savings-import";
 import { projectNisaCash } from "../domain/nisa-cashflow";
@@ -80,10 +82,18 @@ async function api(request: Request, env: Env, path: string) {
         savedAt: string;
         history: string;
       }>();
-    return reply(
-      200,
-      row ? { ...row, history: JSON.parse(row.history) as number[] } : null,
-    );
+    if (!row) return reply(200);
+    // The optional stamp shares the revision's atomic write. Strip it from
+    // the public timestamp and keep the business payload byte for byte.
+    const [savedAt, id] = row.savedAt.split("|");
+    return reply(200, {
+      ...row,
+      savedAt,
+      history: JSON.parse(row.history) as number[],
+      ...(validOperationId(id)
+        ? { operation: { id, revision: row.revision } }
+        : {}),
+    });
   }
   if (
     request.method !== "POST" ||
@@ -98,6 +108,12 @@ async function api(request: Request, env: Env, path: string) {
   const match = request.headers.get("If-Match");
   if (!match || !/^"(0|[1-9]\d*)"$/.test(match)) return reply(400);
   const version = Number(match.slice(1, -1));
+  const operationId = request.headers.get("X-Pfp-Operation-Id");
+  if (
+    operationId !== null &&
+    (path !== "/api/save" || !validOperationId(operationId))
+  )
+    return reply(400);
   if (
     !Number.isSafeInteger(version) ||
     (path === "/api/import") !== (version === 0)
@@ -124,6 +140,7 @@ async function api(request: Request, env: Env, path: string) {
         .bind(target, version);
     } else {
       const incoming = businessState(body);
+      if (operationId && incoming.cashflow) return reply(400);
       if (version !== 0) {
         if (
           incoming.cashflow &&
@@ -219,29 +236,43 @@ async function api(request: Request, env: Env, path: string) {
             }
           }
           const link = incoming.cashflow.link;
+          const changedLink =
+            JSON.stringify(previous.cashflow?.link) !== JSON.stringify(link);
+          if (changedLink)
+            validateSourceSwitch(
+              incoming,
+              previous.cashflow,
+              incoming.cashflow,
+              jstDate(new Date().toISOString()),
+            );
           if (scenario && link) {
             const opening = resolveStart(incoming, scenario);
             const before = previous.savingsScenarios?.[0];
-            const sameLink =
-              JSON.stringify(previous.cashflow?.link) === JSON.stringify(link);
-            if (!sameLink) {
+            if (changedLink) {
               const next = linkedPlan(incoming.cashflow);
-              if (opening.mode !== "manual" || !next) return reply(400);
-              if (
-                !latestRepaymentPlans(
-                  incoming.cashflow,
-                  link.memberId,
-                ).includes(next)
-              )
-                return reply(400);
-              if (previous.cashflow)
-                assertRepaymentBridge(
-                  before ?? scenario,
-                  previous.cashflow,
-                  opening,
-                  next,
-                );
-              validateCurrentSchedules(incoming, incoming.cashflow, link);
+              if (opening.mode !== "manual") return reply(400);
+              if (next) {
+                if (
+                  !latestRepaymentPlans(
+                    incoming.cashflow,
+                    link.memberId,
+                  ).includes(next)
+                )
+                  return reply(400);
+                if (previous.cashflow)
+                  assertRepaymentBridge(
+                    before ?? scenario,
+                    previous.cashflow,
+                    opening,
+                    next,
+                  );
+              }
+              validateCurrentSchedules(
+                incoming,
+                incoming.cashflow,
+                link,
+                previous.cashflow?.link,
+              );
               validateSavingsLinkChange(
                 undefined,
                 scenario,
@@ -282,9 +313,9 @@ async function api(request: Request, env: Env, path: string) {
               .bind(body)
           : db
               .prepare(
-                `UPDATE app_state SET payload=?,revision=revision+1,savedAt=${now} WHERE id=1 AND revision=? RETURNING revision`,
+                `UPDATE app_state SET payload=?,revision=revision+1,savedAt=${now}||? WHERE id=1 AND revision=? RETURNING revision`,
               )
-              .bind(body, version);
+              .bind(body, operationId ? "|" + operationId : "", version);
     }
   } catch {
     return reply(400);

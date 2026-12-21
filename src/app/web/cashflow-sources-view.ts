@@ -112,6 +112,7 @@ export function editCashflowSource(
     element(form, "label", "計上元の手取り計画"),
     "select",
   );
+  select.setAttribute("aria-label", "計上元の手取り計画");
   select.add(new Option("選択", ""));
   for (const source of state.takeHomePlans)
     if (

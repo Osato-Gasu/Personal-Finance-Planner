@@ -328,7 +328,7 @@ export function showNisaSavingsControls(
         "既存の収支・給与控除・生活費との重複と内訳を確認しました",
         "checkbox",
       );
-      const noDebt = !data.link
+      const noDebt = !data.link?.planId
         ? field(
             detail,
             "この基準時点の対象借入・返済予定はないと確認",

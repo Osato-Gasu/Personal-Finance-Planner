@@ -11,7 +11,11 @@ import {
   type RepaymentTerms,
   type UpstreamSchedule,
 } from "./cashflow";
-import { latestSchedules, verifySourceBasis } from "./cashflow-sources";
+import {
+  latestSchedules,
+  sourceCutoff,
+  verifySourceBasis,
+} from "./cashflow-sources";
 import type { AppState } from "./state";
 import {
   simulateSavings,
@@ -181,31 +185,242 @@ export function projectedSchedules(
 }
 
 export function upstreamNeedsReview(state: AppState, data: CashflowState) {
+  return upstreamReviewKinds(state, data).size > 0;
+}
+
+export function upstreamReviewKinds(state: AppState, data: CashflowState) {
+  const kinds = new Set<UpstreamSchedule["kind"]>();
   const link = data.link;
-  if (!link) return false;
-  try {
-    validateCurrentSchedules(state, data, link);
-    return false;
-  } catch {
-    return true;
+  if (!link) return kinds;
+  const latest = latestSchedules(data, link.memberId);
+  for (const source of projectedSchedules(data, link)) {
+    try {
+      assertCurrentSchedule(state, latest, source);
+    } catch {
+      kinds.add(source.kind);
+    }
   }
+  return kinds;
+}
+
+function assertCurrentSchedule(
+  state: AppState,
+  latest: readonly UpstreamSchedule[],
+  source: UpstreamSchedule,
+) {
+  if (
+    !latest.some(
+      ({ id, version }) => id === source.id && version === source.version,
+    )
+  )
+    throw Error("上流の計上予定が更新されました。版を確認してください。");
+  verifySourceBasis(state, source);
 }
 
 export function validateCurrentSchedules(
   state: AppState,
   data: CashflowState,
   link: ProjectionLink,
+  previous?: ProjectionLink,
 ) {
   const latest = latestSchedules(data, link.memberId);
   for (const source of projectedSchedules(data, link)) {
     if (
-      !latest.some(
+      previous?.sources?.some(
         ({ id, version }) => id === source.id && version === source.version,
       )
     )
-      throw Error("上流の計上予定が更新されました。版を確認してください。");
-    verifySourceBasis(state, source);
+      continue;
+    assertCurrentSchedule(state, latest, source);
   }
+}
+
+function projectedSourceSchedules(data: CashflowState, link: ProjectionLink) {
+  return projectedSchedules(data, link).map((schedule) => {
+    const after = link.sources?.find(({ id }) => id === schedule.id)?.after;
+    return after
+      ? {
+          ...schedule,
+          entries: schedule.entries.filter(({ date }) => date > after),
+        }
+      : schedule;
+  });
+}
+
+function coveredMonths(schedule: UpstreamSchedule, after?: string) {
+  const date = schedule.entries[0]?.date;
+  if (!date) throw Error("基準日より後の計上予定を確認してください。");
+  if (schedule.kind === "budget") return [date.slice(0, 7)];
+  const year = date.slice(0, 4);
+  return Array.from(
+    { length: 12 },
+    (_, index) => year + "-" + String(index + 1).padStart(2, "0"),
+  ).filter((month) => !after || month >= after.slice(0, 7));
+}
+
+function sourceStops(
+  scenario: SavingsScenario,
+  data: CashflowState,
+  link: ProjectionLink,
+) {
+  const schedules = projectedSourceSchedules(data, link);
+  const months = new Map<
+    string,
+    { salary?: UpstreamSchedule; budget?: UpstreamSchedule }
+  >();
+  for (const schedule of schedules) {
+    const after = link.sources?.find(({ id }) => id === schedule.id)?.after;
+    for (const month of coveredMonths(schedule, after)) {
+      const entry = months.get(month) ?? {};
+      if (entry[schedule.kind])
+        throw Error("同じ種類と月の計上予定が重複しています。");
+      entry[schedule.kind] = schedule;
+      months.set(month, entry);
+    }
+  }
+  const last = [...months.keys()].sort().at(-1);
+  if (!last) return [];
+  const imported = new Map(
+    scenario.imports?.map(({ ruleId, source }) => [ruleId, source.kind]),
+  );
+  return simulateSavings(
+    { ...scenario, opening: { mode: "manual", ...link.opening } },
+    last,
+  ).months.flatMap(({ month, rows }) => {
+    const scope = months.get(month);
+    const ruleIds = rows.flatMap((row) => {
+      const kind = imported.get(row.id);
+      const source =
+        kind === "salary" || kind === "budget" ? scope?.[kind] : undefined;
+      if (!source || row.source !== "rule") return [];
+      const after = link.sources?.find(({ id }) => id === source.id)?.after;
+      if (after && row.date <= after)
+        throw Error(
+          "停止する既存行が基準日以前です。計上予定の適用月を確認してください。",
+        );
+      return [row.id];
+    });
+    return ruleIds.length ? [{ month, ruleIds, singleIds: [] }] : [];
+  });
+}
+
+export function sourceApproval(
+  state: AppState,
+  memberId: string,
+  opening: Opening,
+  data: CashflowState,
+  schedules: readonly UpstreamSchedule[],
+  today: string,
+) {
+  const after = sourceCutoff(state, memberId, opening.date, today);
+  return schedules.map(({ id, version }) => {
+    const previous = data.link?.sources?.find((ref) => ref.id === id);
+    return previous ? { ...previous, version } : { id, version, after };
+  });
+}
+
+export function validateSourceSwitch(
+  state: AppState,
+  previous: CashflowState | undefined,
+  next: CashflowState,
+  today: string,
+) {
+  const link = next.link;
+  const old = previous?.link;
+  if (!old?.sources?.length && !link?.sources?.length) return;
+  const basis = link ?? old;
+  if (!basis) return;
+  const after = sourceCutoff(state, basis.memberId, basis.opening.date, today);
+  const historical = (
+    data: CashflowState | undefined,
+    value: ProjectionLink | undefined,
+  ) =>
+    !data || !value
+      ? []
+      : projectedSourceSchedules(data, value)
+          .flatMap((schedule) =>
+            schedule.entries
+              .filter(({ date }) => date <= after)
+              .map((entry) => [schedule.memberId, schedule.id, entry]),
+          )
+          .map((entry) => JSON.stringify(entry))
+          .sort();
+  if (
+    JSON.stringify(historical(previous, old)) !==
+    JSON.stringify(historical(next, link))
+  )
+    throw Error("基準日以前の承認済み計上行を変更できません。");
+  if (
+    old &&
+    link &&
+    old.planId === link.planId &&
+    old.version === link.version
+  ) {
+    const pastStops = (value: ProjectionLink) =>
+      value.stops.filter(({ month }) => month < after.slice(0, 7));
+    if (JSON.stringify(pastStops(old)) !== JSON.stringify(pastStops(link)))
+      throw Error("過去の月の停止範囲を変更できません。");
+  }
+}
+
+export function confirmSourceLink(
+  state: AppState,
+  scenario: SavingsScenario,
+  opening: Opening,
+  data: CashflowState,
+  schedules: readonly UpstreamSchedule[],
+  today: string,
+): CashflowState {
+  if (linkedPlan(data) || !schedules.length)
+    throw Error("連携する上流の計上予定を選択してください。");
+  const link: ProjectionLink = {
+    memberId: scenario.memberId,
+    opening,
+    sources: sourceApproval(
+      state,
+      scenario.memberId,
+      opening,
+      data,
+      schedules,
+      today,
+    ),
+    stops: [],
+  };
+  validateCurrentSchedules(state, data, link, data.link);
+  link.stops = sourceStops(scenario, data, link);
+  const next = { ...data, link };
+  validateSourceSwitch(state, data, next, today);
+  return next;
+}
+
+export function calculateSourceSavings(
+  scenario: SavingsScenario,
+  through: string,
+  opening: Opening,
+  data: CashflowState,
+) {
+  const link = data.link;
+  if (
+    !link ||
+    link.planId ||
+    link.memberId !== scenario.memberId ||
+    link.opening.date !== opening.date ||
+    link.opening.yen !== opening.yen
+  )
+    throw Error("上流の計上予定と収支表の基準を確認してください。");
+  const projection = {
+    stops: link.stops,
+    rows: upstreamRows(projectedSourceSchedules(data, link), new Map()),
+  };
+  return {
+    cash: simulateSavings(
+      { ...scenario, opening: { mode: "manual", ...opening } },
+      through,
+      undefined,
+      projection,
+    ),
+    projection,
+  };
 }
 
 function includedAmounts(
@@ -281,34 +496,40 @@ export function prepareRepaymentLink(
   schedules: readonly UpstreamSchedule[] = [],
   includedPayments: readonly PaymentInclusion[] = [],
   legacy: LegacyEvidence = { plans: [], matches: [] },
+  approvedSources?: ProjectionLink["sources"],
 ): ProjectionLink {
   assertOpening(scenario, plan, opening);
   const repayment = projectRepayment(plan);
-  includedAmounts(schedules, includedPayments, repayment);
-  const last = repayment.months.at(-1)?.month;
-  if (!last) throw Error("返済試算の期間を確認してください。");
+  const effective = schedules.map((schedule) => {
+    const after = approvedSources?.find(({ id }) => id === schedule.id)?.after;
+    return after
+      ? {
+          ...schedule,
+          entries: schedule.entries.filter(({ date }) => date > after),
+        }
+      : schedule;
+  });
+  includedAmounts(effective, includedPayments, repayment);
+  const lastRepayment = repayment.months.at(-1)?.month;
+  if (!lastRepayment) throw Error("返済試算の期間を確認してください。");
+  let last = lastRepayment;
   const ruleIds = new Set(replacements.rules);
   const oldKinds = new Map(
     scenario.imports?.map(({ ruleId, source }) => [ruleId, source.kind]),
   );
   const sourceMonths = new Map<UpstreamSchedule["kind"], Set<string>>();
-  for (const schedule of schedules) {
+  for (const schedule of effective) {
     if (schedule.memberId !== scenario.memberId)
       throw Error("給与・手取りまたは予算のメンバーを確認してください。");
-    const date = schedule.entries[0]?.date;
-    if (!date) throw Error("計上予定に日付がありません。");
-    const months =
-      schedule.kind === "salary"
-        ? Array.from(
-            { length: 12 },
-            (_, index) =>
-              date.slice(0, 4) + "-" + String(index + 1).padStart(2, "0"),
-          )
-        : [date.slice(0, 7)];
+    const after = approvedSources?.find(({ id }) => id === schedule.id)?.after;
+    const applicableMonths = coveredMonths(schedule, after);
     const previousMonths = sourceMonths.get(schedule.kind) ?? new Set<string>();
-    if (months.some((month) => previousMonths.has(month)))
+    if (applicableMonths.some((month) => previousMonths.has(month)))
       throw Error("同じ種類と月の計上予定が重複しています。");
-    for (const month of months) previousMonths.add(month);
+    for (const month of applicableMonths) {
+      previousMonths.add(month);
+      if (month > last) last = month;
+    }
     sourceMonths.set(schedule.kind, previousMonths);
   }
   for (const id of ruleIds)
@@ -326,20 +547,43 @@ export function prepareRepaymentLink(
   );
   const stops: ProjectionLink["stops"][number][] = [];
   for (const month of previous.months) {
-    const replacing = month.rows.filter(({ id, source }) =>
-      source === "rule" ? ruleIds.has(id) : singleIds.has(id),
-    );
-    const sourceRows = month.rows.filter(({ id, source }) => {
+    const replacing =
+      month.month > lastRepayment
+        ? []
+        : month.rows.filter(({ id, source }) =>
+            source === "rule" ? ruleIds.has(id) : singleIds.has(id),
+          );
+    const sourceRows = month.rows.filter(({ id, source, date }) => {
       const kind = oldKinds.get(id);
-      return (
+      const stops =
         source === "rule" &&
         (kind === "salary" || kind === "budget") &&
-        sourceMonths.get(kind)?.has(month.month)
-      );
+        sourceMonths.get(kind)?.has(month.month);
+      if (
+        stops &&
+        effective.some(
+          (schedule) =>
+            schedule.kind === kind &&
+            schedule.entries[0]?.date.slice(
+              0,
+              schedule.kind === "salary" ? 4 : 7,
+            ) === month.month.slice(0, schedule.kind === "salary" ? 4 : 7) &&
+            (approvedSources?.find((ref) => ref.id === schedule.id)?.after ??
+              "") >= date,
+        )
+      )
+        throw Error(
+          "停止する既存行が基準日以前です。計上予定の適用月を確認してください。",
+        );
+      return stops;
     });
-    const oldPayments = month.rows.filter(
-      ({ id, source }) => source === "rule" && oldKinds.get(id) === "repayment",
-    );
+    const oldPayments =
+      month.month > lastRepayment
+        ? []
+        : month.rows.filter(
+            ({ id, source }) =>
+              source === "rule" && oldKinds.get(id) === "repayment",
+          );
     if (oldPayments.length) {
       matchLegacyPayments(
         month.month,
@@ -381,7 +625,11 @@ export function prepareRepaymentLink(
     version: plan.version,
     opening: { ...opening },
     ...(schedules.length
-      ? { sources: schedules.map(({ id, version }) => ({ id, version })) }
+      ? {
+          sources:
+            approvedSources ??
+            schedules.map(({ id, version }) => ({ id, version })),
+        }
       : {}),
     ...(includedPayments.length ? { includedPayments } : {}),
     ...(legacy.matches.length ? { legacyRepayments: [...usedLegacy] } : {}),
@@ -401,6 +649,7 @@ export function confirmRepaymentLink(
   schedules: readonly UpstreamSchedule[] = [],
   includedPayments: readonly PaymentInclusion[] = [],
   legacyRepayments: readonly LegacyRepaymentMatch[] = [],
+  approvedSources?: ProjectionLink["sources"],
 ): CashflowState {
   const selected = latestRepaymentPlans(data, scenario.memberId).find(
     ({ id }) => id === plan.id,
@@ -422,6 +671,7 @@ export function confirmRepaymentLink(
     schedules,
     includedPayments,
     { plans: data.repaymentPlans, matches: legacyRepayments },
+    approvedSources,
   );
   return {
     ...data,
@@ -506,7 +756,7 @@ export function calculateLinkedSavings(
   if (opening.yen !== link.opening.yen)
     throw Error("収支表の基準残高が更新されました。連携を確認してください。");
   const repayment = projectRepayment(plan, change);
-  const schedules = projectedSchedules(data, link);
+  const schedules = projectedSourceSchedules(data, link);
   const base =
     change && link.includedPayments?.length
       ? projectRepayment(plan)
@@ -569,20 +819,23 @@ export function validateSavingsLinkChange(
 ) {
   const link = data.link;
   const plan = linkedPlan(data);
-  if (!link || !plan) return;
+  if (!link) return;
   if (opening.date !== link.opening.date || opening.yen !== link.opening.yen)
     throw Error("連携を見直してから基準日または開始残高を変更してください。");
   const manual = link.manualRepayments ?? { rules: [], singles: [] };
-  const proposed = prepareRepaymentLink(
-    next,
-    opening,
-    plan,
-    manual,
-    projectedSchedules(data, link),
-    link.includedPayments,
-    { plans: data.repaymentPlans, matches: link.legacyRepayments ?? [] },
-  );
-  if (JSON.stringify(proposed.stops) !== JSON.stringify(link.stops))
+  const proposed = plan
+    ? prepareRepaymentLink(
+        next,
+        opening,
+        plan,
+        manual,
+        projectedSchedules(data, link),
+        link.includedPayments,
+        { plans: data.repaymentPlans, matches: link.legacyRepayments ?? [] },
+        link.sources,
+      ).stops
+    : sourceStops(next, data, link);
+  if (JSON.stringify(proposed) !== JSON.stringify(link.stops))
     throw Error("連携済みの返済行・月別設定を確認してください。");
   if (!previous || !link.stops.length) return;
   const last = link.stops.at(-1)?.month;
