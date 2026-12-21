@@ -1,5 +1,12 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { businessState, limit, validOperationId } from "./state";
+import {
+  applyDomainDiffs,
+  DIFF_PAYLOAD_LIMIT,
+  parseAndValidateDiffRequest,
+  type TombstoneEntry,
+} from "./diff-api";
+import type { LocalFirstDocument } from "../app/web/local-first/types";
 import { latestRepaymentPlans, projectRepayment } from "../domain/cashflow";
 import {
   assertRepaymentBridge,
@@ -93,6 +100,206 @@ async function api(request: Request, env: Env, path: string) {
       ...(validOperationId(id)
         ? { operation: { id, revision: row.revision } }
         : {}),
+    });
+  }
+  if (request.method === "GET" && path === "/api/diff-state") {
+    const row = await db
+      .prepare(
+        "SELECT revision, document, updatedAt, (SELECT json_group_array(json_object('collection', collection, 'rowId', rowId, 'deletedAt', deletedAt)) FROM local_first_tombstones) AS tombstones FROM local_first_state WHERE id=1",
+      )
+      .first<{
+        revision: number;
+        document: string;
+        updatedAt: string;
+        tombstones: string;
+      }>();
+    if (!row) return reply(200);
+    const [updatedAt, opId] = row.updatedAt.split("|");
+    return reply(200, {
+      revision: row.revision,
+      state: JSON.parse(row.document) as LocalFirstDocument,
+      tombstones: JSON.parse(row.tombstones) as TombstoneEntry[],
+      updatedAt,
+      ...(validOperationId(opId)
+        ? { operation: { id: opId, revision: row.revision } }
+        : {}),
+    });
+  }
+  if (request.method === "GET" && path.startsWith("/api/ops/")) {
+    const opId = path.slice("/api/ops/".length);
+    if (!validOperationId(opId))
+      return reply(400, { error: "Invalid operationId" });
+    const opRow = await db
+      .prepare(
+        "SELECT operationId, revision FROM local_first_ops WHERE operationId=?",
+      )
+      .bind(opId)
+      .first<{ operationId: string; revision: number }>();
+    if (opRow) {
+      return reply(200, {
+        found: true,
+        operationId: opRow.operationId,
+        newRevision: opRow.revision,
+      });
+    }
+    // Fallback check against the atomic stamp on local_first_state.updatedAt
+    // (protects against a crash between state update and ops table insert).
+    const stateRow = await db
+      .prepare("SELECT revision, updatedAt FROM local_first_state WHERE id=1")
+      .first<{ revision: number; updatedAt: string }>();
+    if (stateRow) {
+      const [, stampedOpId] = stateRow.updatedAt.split("|");
+      if (stampedOpId === opId) {
+        return reply(200, {
+          found: true,
+          operationId: opId,
+          newRevision: stateRow.revision,
+        });
+      }
+    }
+    return reply(200, { found: false, operationId: opId });
+  }
+  if (request.method === "POST" && path === "/api/diff") {
+    if (
+      request.headers.get("Origin") !== env.ORIGIN ||
+      request.headers.get("Content-Type") !== "application/json"
+    )
+      return reply(403);
+    const rawBody = await request.text();
+    if (new TextEncoder().encode(rawBody).length > DIFF_PAYLOAD_LIMIT)
+      return reply(413, { error: "Payload too large" });
+    const parsed = parseAndValidateDiffRequest(
+      rawBody,
+      request.headers.get("If-Match"),
+    );
+    if (!parsed.ok)
+      return reply(parsed.error.status, { error: parsed.error.error });
+    const { operationId, baseRevision, diffs } = parsed.data;
+
+    // 1. Idempotent replay check.
+    const existingOp = await db
+      .prepare(
+        "SELECT operationId, revision FROM local_first_ops WHERE operationId=?",
+      )
+      .bind(operationId)
+      .first<{ operationId: string; revision: number }>();
+    if (existingOp) {
+      return reply(200, {
+        applied: true,
+        idempotent: true,
+        operationId,
+        newRevision: existingOp.revision,
+      });
+    }
+
+    // 2. Read current state & tombstones.
+    const currentRow = await db
+      .prepare(
+        "SELECT revision, document, updatedAt, (SELECT json_group_array(json_object('collection', collection, 'rowId', rowId, 'deletedAt', deletedAt)) FROM local_first_tombstones) AS tombstones FROM local_first_state WHERE id=1",
+      )
+      .first<{
+        revision: number;
+        document: string;
+        updatedAt: string;
+        tombstones: string;
+      }>();
+
+    if (currentRow) {
+      const [, stampedOpId] = currentRow.updatedAt.split("|");
+      if (stampedOpId === operationId) {
+        return reply(200, {
+          applied: true,
+          idempotent: true,
+          operationId,
+          newRevision: currentRow.revision,
+        });
+      }
+    }
+
+    const currentRevision = currentRow?.revision ?? 0;
+    const currentDoc = currentRow
+      ? (JSON.parse(currentRow.document) as LocalFirstDocument)
+      : null;
+    const existingTombstones = currentRow
+      ? (JSON.parse(currentRow.tombstones) as TombstoneEntry[])
+      : [];
+
+    if (currentRevision !== baseRevision) {
+      return reply(409, {
+        serverRevision: currentRevision,
+        serverState: currentDoc,
+        tombstones: existingTombstones,
+      });
+    }
+
+    // 3. Apply diffs enforcing tombstone persistence.
+    const { nextDocument, tombstonesToPersist } = applyDomainDiffs(
+      currentDoc,
+      diffs,
+      existingTombstones,
+    );
+    const nextJson = JSON.stringify(nextDocument);
+    if (new TextEncoder().encode(nextJson).length > DIFF_PAYLOAD_LIMIT)
+      return reply(413, { error: "Resulting document exceeds size limit" });
+
+    // 4. Atomic optimistic concurrency write.
+    const writeStmt =
+      baseRevision === 0
+        ? db
+            .prepare(
+              `INSERT INTO local_first_state (id, revision, document, updatedAt) VALUES (1, 1, ?, ${now}||'|'||?) ON CONFLICT(id) DO NOTHING RETURNING revision`,
+            )
+            .bind(nextJson, operationId)
+        : db
+            .prepare(
+              `UPDATE local_first_state SET document=?, revision=revision+1, updatedAt=${now}||'|'||? WHERE id=1 AND revision=? RETURNING revision`,
+            )
+            .bind(nextJson, operationId, baseRevision);
+
+    const written = await writeStmt.first<{ revision: number }>();
+    if (!written) {
+      const latest = await db
+        .prepare(
+          "SELECT revision, document, (SELECT json_group_array(json_object('collection', collection, 'rowId', rowId, 'deletedAt', deletedAt)) FROM local_first_tombstones) AS tombstones FROM local_first_state WHERE id=1",
+        )
+        .first<{ revision: number; document: string; tombstones: string }>();
+      return reply(409, {
+        serverRevision: latest?.revision ?? 0,
+        serverState: latest
+          ? (JSON.parse(latest.document) as LocalFirstDocument)
+          : null,
+        tombstones: latest
+          ? (JSON.parse(latest.tombstones) as TombstoneEntry[])
+          : [],
+      });
+    }
+
+    // 5. Record operationId for GET reconciliation & idempotency.
+    await db
+      .prepare(
+        `INSERT OR IGNORE INTO local_first_ops (operationId, revision, createdAt) VALUES (?, ?, ${now})`,
+      )
+      .bind(operationId, written.revision)
+      .first();
+
+    // 6. Persist tombstones durably so deleted UUID rows never resurrect.
+    for (const tomb of tombstonesToPersist) {
+      await db
+        .prepare(
+          `INSERT INTO local_first_tombstones (collection, rowId, deletedAt) VALUES (?, ?, ?)
+           ON CONFLICT(collection, rowId) DO UPDATE SET
+             deletedAt = CASE WHEN excluded.deletedAt > local_first_tombstones.deletedAt THEN excluded.deletedAt ELSE local_first_tombstones.deletedAt END`,
+        )
+        .bind(tomb.collection, tomb.rowId, tomb.deletedAt)
+        .first();
+    }
+
+    return reply(200, {
+      applied: true,
+      idempotent: false,
+      operationId,
+      newRevision: written.revision,
+      serverState: nextDocument,
     });
   }
   if (
