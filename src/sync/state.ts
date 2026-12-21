@@ -23,4 +23,16 @@ export type Current = {
   payload: string;
   savedAt: string;
   history: number[];
+  operation?: SyncOperation;
 };
+
+export type SyncOperation = { id: string; revision: number };
+
+export function validOperationId(id: unknown): id is string {
+  return (
+    typeof id === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      id,
+    )
+  );
+}

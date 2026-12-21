@@ -85,6 +85,7 @@ function call(
   body?: string,
   token = valid,
   origin = env.ORIGIN,
+  operationId?: string,
 ) {
   return worker.fetch(
     new Request(env.ORIGIN + "/api/" + path, {
@@ -93,6 +94,7 @@ function call(
         Origin: origin,
         "If-Match": '"' + String(revision) + '"',
         "Content-Type": "application/json",
+        ...(operationId ? { "X-Pfp-Operation-Id": operationId } : {}),
       },
       ...(body === undefined ? {} : { method: "POST", body }),
     }),
@@ -182,6 +184,40 @@ it("imports once, serializes concurrent writers, restores and rolls back failed 
   expect((await call("save", 35, full + "あ")).status).toBe(413);
   expect((await call("save", 35, '{"invalid":true}')).status).toBe(400);
   expect(await current()).toEqual(after);
+});
+it("confirms a legacy save atomically without creating cashflow or reviving its stamp on restore", async () => {
+  const original = await current();
+  const id = crypto.randomUUID();
+  await expect(current()).resolves.not.toHaveProperty("operation");
+  expect(
+    (await call("save", original.revision, raw, valid, env.ORIGIN, "invalid"))
+      .status,
+  ).toBe(400);
+  expect(await current()).toEqual(original);
+
+  const body = raw.replace("本人", "合成保存");
+  const save = (revision: number) =>
+    call("save", revision, body, valid, env.ORIGIN, id);
+  expect((await save(original.revision)).status).toBe(200);
+  const committed = await current();
+  expect(committed).toMatchObject({
+    revision: original.revision + 1,
+    payload: body,
+    operation: { id, revision: original.revision + 1 },
+  });
+  expect(JSON.parse(committed.payload)).not.toHaveProperty("cashflow");
+  expect((await save(original.revision)).status).toBe(409);
+  expect(await current()).toEqual(committed);
+  expect((await call("save", committed.revision, raw)).status).toBe(200);
+  expect(
+    (await call("restore", committed.revision + 1, String(committed.revision)))
+      .status,
+  ).toBe(200);
+  expect(await current()).toMatchObject({
+    revision: committed.revision + 2,
+    payload: body,
+  });
+  await expect(current()).resolves.not.toHaveProperty("operation");
 });
 it("keeps only an opted-in confirmed copy and makes no automatic retry", async () => {
   const items = new Map<string, string>();

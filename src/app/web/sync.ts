@@ -5,7 +5,6 @@ import { showSavings } from "./savings-view";
 import { showRepaymentPlans } from "./repayment-plans-view";
 import { showNisaPlans } from "./nisa-plans-view";
 import { editCashflowSource } from "./cashflow-sources-view";
-import type { CashflowState } from "../../domain/cashflow";
 import {
   previewMigration,
   migrationInventory,
@@ -15,7 +14,12 @@ import {
   maxPortableArchiveBytes,
 } from "../../data/portable-storage";
 import { reduceState } from "../../domain/state";
-import { businessState, limit } from "../../sync/state";
+import {
+  businessState,
+  limit,
+  type Current,
+  type SyncOperation,
+} from "../../sync/state";
 import {
   exchange,
   forget,
@@ -57,10 +61,35 @@ for (const [href, label] of pages) {
 }
 let epoch = 0;
 let viewingOffline = false;
-let pendingWrite: NonNullable<CashflowState["operation"]> | undefined;
+type PendingWrite = SyncOperation & {
+  baseRevision: number;
+  route: string;
+  draft: Node[] | undefined;
+  initialMonth: string | undefined;
+};
+let pendingWrite: PendingWrite | undefined;
+let displayedPending: PendingWrite | undefined;
+const unconfirmed =
+  "保存結果を確認できません。再読込して確定内容を確認してください。";
+
+function confirmation(current: Current) {
+  return (
+    current.operation ?? businessState(current.payload).cashflow?.operation
+  );
+}
+
+function matches(current: Current, awaiting: PendingWrite) {
+  const operation = confirmation(current);
+  return (
+    current.revision === awaiting.revision &&
+    operation?.id === awaiting.id &&
+    operation.revision === awaiting.revision
+  );
+}
 function clear(message: string) {
   ++epoch;
   viewingOffline = false;
+  displayedPending = undefined;
   status.textContent = message;
   details.replaceChildren();
   return epoch;
@@ -102,29 +131,58 @@ function button(label: string, act: () => void | Promise<void>) {
     }
   };
 }
+function showPending(awaiting: PendingWrite, message = unconfirmed) {
+  displayedPending = awaiting;
+  status.textContent = message;
+  if (location.hash === awaiting.route && awaiting.draft) {
+    const draft = add("div");
+    draft.inert = true;
+    draft.append(...awaiting.draft);
+  }
+  button("再読込", load);
+}
 async function submitWrite(
   action: "import" | "save" | "restore",
   revision: number,
   body: string,
   initialMonth?: string,
+  trackLink = false,
 ) {
+  if (pendingWrite) throw Error(unconfirmed);
+  const route = location.hash;
+  const upstream =
+    trackLink || ["#/payroll", "#/take-home", "#/budget"].includes(route);
+  const draft = upstream ? Array.from(details.childNodes) : undefined;
   const id = clear("保存を確認しています。");
-  let operation: typeof pendingWrite;
+  let operation: PendingWrite | undefined;
+  let operationId: string | undefined;
   try {
-    if (pendingWrite)
-      throw Error("保存結果を確認できません。再読込してください。");
     if (action === "save") {
       const state = businessState(body);
-      if (state.cashflow) {
-        operation = { id: crypto.randomUUID(), revision: revision + 1 };
-        pendingWrite = operation;
-        body = JSON.stringify({
-          ...state,
-          cashflow: { ...state.cashflow, operation },
-        });
+      if (state.cashflow || upstream) {
+        const stamp = { id: crypto.randomUUID(), revision: revision + 1 };
+        operation = pendingWrite = {
+          ...stamp,
+          baseRevision: revision,
+          route,
+          draft,
+          initialMonth,
+        };
+        if (state.cashflow)
+          body = JSON.stringify({
+            ...state,
+            cashflow: { ...state.cashflow, operation: stamp },
+          });
+        else operationId = stamp.id;
+        if (draft) showPending(operation, "保存を確認しています。");
       }
     }
-    await exchange(localStorage, { action, revision, body });
+    await exchange(localStorage, {
+      action,
+      revision,
+      body,
+      ...(operationId ? { operationId } : {}),
+    });
   } catch (e) {
     let failure = e;
     if (operation && pendingWrite === operation) {
@@ -133,22 +191,23 @@ async function submitWrite(
       else if (e instanceof SaveRejected) pendingWrite = undefined;
     }
     if (failure instanceof Revoked) pendingWrite = undefined;
-    const error =
-      operation && pendingWrite === operation
-        ? Error(
-            "保存結果を確認できません。再読込して確定内容を確認してください。",
-          )
-        : failure;
-    report(id, error);
-    throw error;
+    if (operation && pendingWrite === operation) {
+      if (id === epoch) {
+        clear(unconfirmed);
+        showPending(operation);
+      }
+      throw Error(unconfirmed, { cause: e });
+    }
+    report(operation && displayedPending === operation ? epoch : id, failure);
+    throw failure;
   }
-  const verification = { matched: false };
-  if (id === epoch && pendingWrite === operation)
-    await load(undefined, true, initialMonth, (matched) => {
-      verification.matched = matched;
-    });
-  if (operation && !verification.matched)
-    throw Error("保存結果を確認できません。");
+  if (pendingWrite === operation && (operation || id === epoch))
+    await load(
+      undefined,
+      true,
+      location.hash === route ? initialMonth : undefined,
+    );
+  if (operation && pendingWrite === operation) throw Error(unconfirmed);
 }
 
 // Chromium resends a POST on a reused connection that closed before any
@@ -163,9 +222,9 @@ async function settleConflict(
   try {
     const latest = await exchange(localStorage);
     if (latest && pendingWrite === awaiting) {
-      const operation = businessState(latest.payload).cashflow?.operation;
+      const operation = confirmation(latest);
       if (
-        latest.revision < awaiting.revision ||
+        latest.revision <= awaiting.baseRevision ||
         (latest.revision === awaiting.revision && operation?.id !== awaiting.id)
       ) {
         pendingWrite = undefined;
@@ -182,9 +241,10 @@ async function save(
   action: "import" | "save" | "restore",
   revision: number,
   body: string,
+  trackLink = false,
 ) {
   try {
-    await submitWrite(action, revision, body);
+    await submitWrite(action, revision, body, undefined, trackLink);
   } catch {
     // submitWrite displays the failure without repeating a request.
   }
@@ -370,6 +430,10 @@ function display(copy: Copy, online: boolean, initialMonth?: string) {
                   cashflow,
                   savingsScenarios: [scenario],
                 }),
+                !!(
+                  cashflow.link?.sources?.length ||
+                  state.cashflow?.link?.sources?.length
+                ),
               );
           }
         : null,
@@ -447,6 +511,7 @@ let cachedStart = document.documentElement.hasAttribute("data-offline-shell");
 let retry: number | undefined;
 let pendingProbe: Promise<boolean> | undefined;
 onRevoke(() => {
+  pendingWrite = undefined;
   window.clearTimeout(retry);
   clear("端末内の副本を消去しています。");
 });
@@ -495,11 +560,9 @@ async function load(
   optIn?: { selected: string | null },
   reachable = false,
   initialMonth?: string,
-  onVerification?: (matched: boolean) => void,
 ) {
   window.clearTimeout(retry);
   const id = clear("接続を確認しています。");
-  const awaiting = pendingWrite;
   element("h1").textContent =
     location.hash === "#/device"
       ? "端末設定"
@@ -556,6 +619,12 @@ async function load(
       throw Error("端末設定が変更されました。再読込してください。");
     const current = await exchange(localStorage);
     if (id !== epoch) return;
+    const awaiting = pendingWrite;
+    const matched = !awaiting || (!!current && matches(current, awaiting));
+    if (!matched && awaiting.draft) {
+      showPending(awaiting);
+      return;
+    }
     button("サインアウト", async () => {
       clear("サインアウト中");
       // A failed erase is a Revoked error and is shown by the button.
@@ -571,26 +640,18 @@ async function load(
     const copy = { current, syncedAt: new Date().toISOString() };
     await remember(localStorage, copy, expected, !!optIn);
     if (id !== epoch) return;
-    const operation = businessState(current.payload).cashflow?.operation;
     if (pendingWrite === awaiting) pendingWrite = undefined;
-    const matched =
-      !awaiting ||
-      (current.revision === awaiting.revision &&
-        operation?.id === awaiting.id &&
-        operation.revision === awaiting.revision);
-    status.textContent = matched
-      ? "確定済み"
-      : "保存結果を確認できません。現在の確定版を表示します。";
-    onVerification?.(matched);
-    display(copy, true, initialMonth);
-  } catch (e) {
-    if (e instanceof Revoked) pendingWrite = undefined;
-    report(
-      id,
-      awaiting && pendingWrite === awaiting
-        ? Error("保存結果を確認できません。再読込してください。")
-        : e,
+    status.textContent = matched ? "確定済み" : unconfirmed;
+    display(
+      copy,
+      true,
+      initialMonth ??
+        (awaiting?.route === location.hash ? awaiting.initialMonth : undefined),
     );
+  } catch (e) {
+    if (id === epoch && pendingWrite && !(e instanceof Revoked))
+      showPending(pendingWrite);
+    else report(id, e);
   }
 }
 for (const event of ["online", "offline", "hashchange", "pageshow"])

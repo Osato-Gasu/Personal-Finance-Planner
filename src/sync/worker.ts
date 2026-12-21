@@ -1,5 +1,5 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
-import { businessState, limit } from "./state";
+import { businessState, limit, validOperationId } from "./state";
 import { latestRepaymentPlans, projectRepayment } from "../domain/cashflow";
 import {
   assertRepaymentBridge,
@@ -80,10 +80,18 @@ async function api(request: Request, env: Env, path: string) {
         savedAt: string;
         history: string;
       }>();
-    return reply(
-      200,
-      row ? { ...row, history: JSON.parse(row.history) as number[] } : null,
-    );
+    if (!row) return reply(200);
+    // The optional stamp shares the revision's atomic write. Strip it from
+    // the public timestamp and keep the business payload byte for byte.
+    const [savedAt, id] = row.savedAt.split("|");
+    return reply(200, {
+      ...row,
+      savedAt,
+      history: JSON.parse(row.history) as number[],
+      ...(validOperationId(id)
+        ? { operation: { id, revision: row.revision } }
+        : {}),
+    });
   }
   if (
     request.method !== "POST" ||
@@ -98,6 +106,12 @@ async function api(request: Request, env: Env, path: string) {
   const match = request.headers.get("If-Match");
   if (!match || !/^"(0|[1-9]\d*)"$/.test(match)) return reply(400);
   const version = Number(match.slice(1, -1));
+  const operationId = request.headers.get("X-Pfp-Operation-Id");
+  if (
+    operationId !== null &&
+    (path !== "/api/save" || !validOperationId(operationId))
+  )
+    return reply(400);
   if (
     !Number.isSafeInteger(version) ||
     (path === "/api/import") !== (version === 0)
@@ -282,9 +296,9 @@ async function api(request: Request, env: Env, path: string) {
               .bind(body)
           : db
               .prepare(
-                `UPDATE app_state SET payload=?,revision=revision+1,savedAt=${now} WHERE id=1 AND revision=? RETURNING revision`,
+                `UPDATE app_state SET payload=?,revision=revision+1,savedAt=${now}||? WHERE id=1 AND revision=? RETURNING revision`,
               )
-              .bind(body, version);
+              .bind(body, operationId ? "|" + operationId : "", version);
     }
   } catch {
     return reply(400);
