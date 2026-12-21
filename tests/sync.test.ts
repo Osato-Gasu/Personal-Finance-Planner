@@ -5,12 +5,16 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import worker, { type Env } from "../src/sync/worker";
 import { limit, type Current } from "../src/sync/state";
 import {
+  establish,
   exchange,
   key,
+  predatesSession,
   readOffline,
   remember,
   forget,
   invalidation,
+  Revoked,
+  SessionChanged,
 } from "../src/sync/client";
 import { syntheticHistory } from "./fixtures/migration";
 import { deriveScheduledBudget } from "../src/domain/cashflow-sources";
@@ -49,6 +53,21 @@ const env: Env = {
           return Promise.resolve((query.get(...values) ?? null) as T | null);
         },
       };
+    },
+    async batch(statements: { first<R>(): Promise<R | null> }[]) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const results: Array<{ results: unknown[] }> = [];
+        for (const stmt of statements) {
+          const row = await stmt.first();
+          results.push({ results: row === null ? [] : [row] });
+        }
+        db.exec("COMMIT");
+        return results;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
     },
   },
   ASSETS: { fetch: () => Promise.resolve(new Response("asset")) },
@@ -408,6 +427,166 @@ it("does not revive a revoked copy after a lock or storage failure", async () =>
     items.set(key, old ?? "");
     expect(readOffline(open())).toBeNull();
   }
+});
+
+it("lets only the session that made a request revoke the shared copy", async () => {
+  vi.stubGlobal("navigator", {
+    locks: {
+      request: async (_name: string, run: () => void) => {
+        await Promise.resolve();
+        run();
+      },
+    },
+  });
+  const copy = {
+    current: {
+      payload: raw,
+      revision: 2,
+      history: [1],
+      savedAt: "2026-12-10T00:00:00.000Z",
+    },
+    syncedAt: "2026-12-10T01:00:00.000Z",
+  };
+  const denials = [
+    () => new Response("null", { status: 401 }),
+    () => new Response("null", { status: 403 }),
+    () => new Response("<html>", { headers: { "Content-Type": "text/html" } }),
+  ];
+  for (const denial of denials)
+    for (const write of [
+      undefined,
+      { action: "save" as const, revision: 2, body: raw },
+    ])
+      for (const replaced of [true, false]) {
+        const items = new Map<string, string>();
+        // Each tab has its own Storage object over the same origin data.
+        const open = () =>
+          ({
+            getItem: (k: string) => items.get(k) ?? null,
+            setItem: (k: string, v: string) => items.set(k, v),
+            removeItem: (k: string) => items.delete(k),
+          }) as unknown as Storage;
+        const tabA = open(),
+          tabB = open();
+        await remember(tabA, copy, null, true);
+        let release!: (response: Response) => void;
+        const held = new Promise<Response>((resolve) => {
+          release = resolve;
+        });
+        vi.stubGlobal("fetch", () => held);
+        const result = exchange(tabA, write).catch((e: unknown) => e);
+        if (replaced) {
+          await forget(tabB);
+          await remember(tabB, copy, tabB.getItem(invalidation), true);
+        }
+        const generation = tabB.getItem(invalidation);
+        release(denial());
+        expect(await result).toBeInstanceOf(
+          replaced ? SessionChanged : Revoked,
+        );
+        if (replaced) {
+          expect(tabB.getItem(invalidation)).toBe(generation);
+          expect(readOffline(tabB)).toEqual(copy);
+        } else {
+          expect(tabB.getItem(invalidation)).not.toBe(generation);
+          expect(readOffline(tabB)).toBeNull();
+        }
+      }
+});
+
+it("ignores a denial requested between a revocation and the next sign-in", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: 1000 });
+  try {
+    vi.stubGlobal("navigator", {
+      locks: {
+        request: async (_name: string, run: () => void) => {
+          await Promise.resolve();
+          run();
+        },
+      },
+    });
+    const items = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => items.get(k) ?? null,
+      setItem: (k: string, v: string) => items.set(k, v),
+      removeItem: (k: string) => items.delete(k),
+    } as unknown as Storage;
+    const request = () => {
+      let release!: (response: Response) => void;
+      const held = new Promise<Response>((resolve) => {
+        release = resolve;
+      });
+      vi.stubGlobal("fetch", () => held);
+      const result = exchange(storage).catch((e: unknown) => e);
+      return () => {
+        release(new Response("null", { status: 403 }));
+        return result;
+      };
+    };
+    // No session on record: every denial still erases.
+    expect(predatesSession(storage, 1)).toBe(false);
+    await forget(storage);
+    expect(predatesSession(storage, 1)).toBe(false);
+    const generation = items.get(invalidation) ?? null;
+    // Signed out at 1000, denied request from 1500, sign-in confirmed by a
+    // read from 2000 to 2500, denied request from 2200.
+    vi.setSystemTime(1500);
+    const before = request();
+    vi.setSystemTime(2200);
+    const during = request();
+    vi.setSystemTime(2500);
+    establish(storage, "another generation", 2000);
+    expect(predatesSession(storage, 1500)).toBe(false);
+    establish(storage, generation, 2000);
+    expect(await before()).toBeInstanceOf(SessionChanged);
+    expect(items.get(invalidation)).toBe(generation);
+    expect(predatesSession(storage, 1500)).toBe(true);
+    for (const startedAt of [2000, 2200, NaN, Infinity, -1, 0, 1.5])
+      expect(predatesSession(storage, startedAt)).toBe(false);
+    // A malformed record proves nothing either.
+    const established = "pfp:private:confirmed:v1:established";
+    const record = items.get(established) ?? "";
+    for (const time of ["2000.5", "", "NaN", "synthetic"]) {
+      items.set(established, time + "|" + (generation ?? ""));
+      expect(predatesSession(storage, 1500)).toBe(false);
+    }
+    items.set(established, record);
+    // Later reads of the same session do not move its start.
+    vi.setSystemTime(3000);
+    establish(storage, generation, 3000);
+    expect(predatesSession(storage, 2500)).toBe(false);
+    // A clock set back proves nothing.
+    vi.setSystemTime(1900);
+    expect(predatesSession(storage, 1500)).toBe(false);
+    // The confirming read started before this request, so its late success
+    // does not excuse the denial.
+    vi.setSystemTime(3500);
+    expect(await during()).toBeInstanceOf(Revoked);
+    expect(items.get(invalidation)).not.toBe(generation);
+    // A revoked session leaves no start time to the next generation.
+    expect(predatesSession(storage, 1500)).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("erases the shared copy on a denial when the generation is unreadable", async () => {
+  const items = new Map([[key, "synthetic"]]);
+  let readable = false;
+  const storage = {
+    getItem(k: string) {
+      if (!readable) throw Error("read");
+      return items.get(k) ?? null;
+    },
+    setItem: (k: string, v: string) => items.set(k, v),
+    removeItem: (k: string) => items.delete(k),
+  } as unknown as Storage;
+  vi.stubGlobal("fetch", () => {
+    readable = true;
+    return Promise.resolve(new Response("null", { status: 403 }));
+  });
+  await expect(exchange(storage)).rejects.toBeInstanceOf(Revoked);
+  expect(items.has(key)).toBe(false);
 });
 
 it("rejects an older Web writer and confirms a captured operation without replay", async () => {

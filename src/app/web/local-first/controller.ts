@@ -1,9 +1,13 @@
 import type { PayrollPlan } from "../../../domain/payroll";
 import type { AppState } from "../../../domain/state";
+import { appStateToLocalFirstDocument } from "../../../sync/local-first-projection";
+import { applyDomainDiffsToAppState } from "../../../sync/diff-api";
+export { appStateToLocalFirstDocument };
 import {
   AtomicLocalStore,
   createIndexedDbBackend,
   MemoryLocalFirstBackend,
+  type ClearMode,
   type LocalFirstIdbBackend,
   type WriteFailureEvent,
 } from "./idb-store";
@@ -38,64 +42,6 @@ import {
 } from "./types";
 
 /**
- * Pure projection from AppState -> LocalFirstDocument respecting the
- * Actuals / Assumptions / UI boundary:
- * - Actuals: payroll plans, budget items, confirmed month-ends
- * - Assumptions: take-home params, NISA/repayment/savings simulation settings
- * - UI: non-financial display preferences (LWW allowed)
- */
-export function appStateToLocalFirstDocument(
-  state: AppState,
-): LocalFirstDocument {
-  const payroll: Record<string, unknown> = {};
-  for (const plan of state.payrollPlans) {
-    payroll[plan.id] = structuredClone(plan);
-  }
-  const takeHomeParams: Record<string, unknown> = {};
-  for (const plan of state.takeHomePlans) {
-    takeHomeParams[plan.id] = structuredClone(plan);
-  }
-  const budgetItems = state.budget.items.map((item) => ({
-    ...structuredClone(item),
-    id: item.id,
-  }));
-  const monthEnds = (state.monthEnds ?? []).map((entry) => ({
-    ...structuredClone(entry),
-    id: `${entry.memberId}:${entry.month}`,
-  }));
-  const nisaSim: Record<string, unknown> = {
-    nisaPlans: structuredClone(state.cashflow?.nisaPlans ?? []),
-    ...(state.cashflow?.nisaLink
-      ? { nisaLink: structuredClone(state.cashflow.nisaLink) }
-      : {}),
-  };
-  const repaymentSim: Record<string, unknown> = {
-    repaymentPlans: structuredClone(state.cashflow?.repaymentPlans ?? []),
-    ...(state.cashflow?.link
-      ? { link: structuredClone(state.cashflow.link) }
-      : {}),
-  };
-  const savingsSim: Record<string, unknown> = {
-    scenarios: structuredClone(state.savingsScenarios ?? []),
-  };
-  return {
-    actuals: {
-      payroll,
-      budgetItems,
-      accounts: [],
-      monthEnds,
-    },
-    assumptions: {
-      takeHomeParams,
-      nisaSim,
-      repaymentSim,
-      savingsSim,
-    },
-    ui: {},
-  };
-}
-
-/**
  * Applies a payroll plan update onto an AppState without mutating the input.
  * Downstream views (take-home, budget, summaries, simulators) always derive
  * fresh results from this current state.
@@ -123,15 +69,30 @@ export interface LocalFirstEscalation {
   at: string;
 }
 
+export const LOCAL_FIRST_PURGE_PENDING_KEY = "pfp:local-first:purge-pending:v1";
+export const LOCAL_FIRST_SESSION_TOKEN_KEY = "pfp:local-first:session-token:v1";
+
 export interface LocalFirstControllerOptions {
   backend?: LocalFirstIdbBackend;
   transport?: OutboxTransport;
+  fetchImpl?: typeof fetch;
   channel?: ChannelAdapter;
   locks?: LockAdapter;
   now?: () => string;
   createId?: () => string;
+  purgeStorage?: Pick<Storage, "getItem" | "setItem" | "removeItem">;
   onEscalation?: (event: LocalFirstEscalation) => void;
   onConflicts?: (report: ConflictReport) => void;
+  onAuthRevoked?: () => void;
+}
+
+function isAuthRevokedResponse(res: Response): boolean {
+  return (
+    res.status === 401 ||
+    res.status === 403 ||
+    res.type === "opaqueredirect" ||
+    Boolean(res.headers.get("Content-Type")?.includes("text/html"))
+  );
 }
 
 /**
@@ -141,6 +102,7 @@ export interface LocalFirstControllerOptions {
  */
 export function createHttpDiffTransport(
   fetchImpl: typeof fetch = fetch,
+  onAuthRevoked?: () => void,
 ): OutboxTransport {
   return {
     async send(op: OutboxOperation): Promise<OutboxSendOutcome> {
@@ -157,7 +119,16 @@ export function createHttpDiffTransport(
             diffs: op.diffs,
           }),
           credentials: "same-origin",
+          redirect: "manual",
         });
+        if (isAuthRevokedResponse(res)) {
+          onAuthRevoked?.();
+          return {
+            kind: "failed",
+            status: res.status || 403,
+            message: "認証を確認できないため副本を消去しました。",
+          };
+        }
         if (res.ok) {
           const data = (await res.json()) as { newRevision?: number };
           if (typeof data.newRevision === "number") {
@@ -188,7 +159,12 @@ export function createHttpDiffTransport(
         headers: { Accept: "application/json" },
         cache: "no-store",
         credentials: "same-origin",
+        redirect: "manual",
       });
+      if (isAuthRevokedResponse(res)) {
+        onAuthRevoked?.();
+        throw new Error("HTTP 403");
+      }
       if (!res.ok) throw new Error(`HTTP ${String(res.status)}`);
       const data = (await res.json()) as
         { found: true; newRevision: number } | { found: false };
@@ -221,6 +197,65 @@ function createPassthroughLocks(): LockAdapter {
 
 const STALLED_UNSYNCED_MS = 3 * 60 * 1000;
 
+function readDocValueAtPath(doc: LocalFirstDocument, path: string): unknown {
+  const bracketMatch = /^([^.]+)\.([^[]+)\[([^\]]+)\]\.(.+)$/.exec(path);
+  if (bracketMatch) {
+    const [, layerKey, listKey, rowId, fieldKey] = bracketMatch;
+    if (
+      (layerKey === "actuals" || layerKey === "assumptions") &&
+      listKey &&
+      rowId &&
+      fieldKey
+    ) {
+      const container = doc[layerKey] as unknown as Record<
+        string,
+        Array<{ id: string } & Record<string, unknown>>
+      >;
+      const row = container[listKey]?.find((item) => item.id === rowId);
+      return row ? row[fieldKey] : undefined;
+    }
+    return undefined;
+  }
+  const parts = path.split(".");
+  if (parts.length >= 4) {
+    const [layerKey, sectionKey, recordKey, ...nestedKeys] = parts;
+    if (
+      (layerKey === "actuals" || layerKey === "assumptions") &&
+      sectionKey &&
+      recordKey &&
+      nestedKeys.length > 0
+    ) {
+      const section = (
+        doc[layerKey] as unknown as Record<string, Record<string, unknown>>
+      )[sectionKey];
+      let cur: unknown = section?.[recordKey];
+      for (const seg of nestedKeys) {
+        if (cur && typeof cur === "object" && !Array.isArray(cur)) {
+          cur = (cur as Record<string, unknown>)[seg];
+        } else {
+          return undefined;
+        }
+      }
+      return cur;
+    }
+    return undefined;
+  }
+  if (parts.length === 3) {
+    const [layerKey, sectionKey, fieldKey] = parts;
+    if (
+      (layerKey === "actuals" || layerKey === "assumptions") &&
+      sectionKey &&
+      fieldKey
+    ) {
+      const section = (
+        doc[layerKey] as unknown as Record<string, Record<string, unknown>>
+      )[sectionKey];
+      return section?.[fieldKey];
+    }
+  }
+  return undefined;
+}
+
 /**
  * Phase 3 Local-First controller:
  * - Synchronous in-memory current AppState backed by atomic IndexedDB snapshot
@@ -232,28 +267,54 @@ const STALLED_UNSYNCED_MS = 3 * 60 * 1000;
  */
 export class LocalFirstController {
   readonly #store: AtomicLocalStore;
-  readonly #transport: OutboxTransport;
+  readonly #customTransport: OutboxTransport | undefined;
+  readonly #fetchImpl: typeof fetch;
   readonly #tabs: TabCoordinator;
   readonly #now: () => string;
   readonly #createId: () => string;
   readonly #onEscalation: ((event: LocalFirstEscalation) => void) | undefined;
   readonly #onConflicts: ((report: ConflictReport) => void) | undefined;
+  readonly #onAuthRevoked: (() => void) | undefined;
+  readonly #purgeStorage:
+    Pick<Storage, "getItem" | "setItem" | "removeItem"> | undefined;
   readonly #listeners = new Set<() => void>();
+  #authRevoked = false;
+  #revokeEpoch = 0;
+  #revokePromise: Promise<boolean> | null = null;
+  #idbQueue: Promise<unknown> = Promise.resolve();
+  #activeSessionToken: string | null = null;
+  #localStoreUnverified = false;
+  #observedForeignGeneration = false;
 
   #currentState: AppState | null = null;
+  #committedServerState: AppState | null = null;
   #localDoc: LocalFirstDocument = createEmptyDocument();
   #committedBase: LocalFirstDocument = createEmptyDocument();
+  #lastPersistedLocalDoc: LocalFirstDocument | null = null;
   #outbox: SingleFlightOutbox;
   #localTimer: number | undefined;
   #serverTimer: number | undefined;
   #retryTimer: number | undefined;
   #pendingConflicts: ConflictReport | null = null;
+  #hydratePromise: Promise<LocalFirstSnapshot | null> | null = null;
+  #localEditGen = 0;
+  #persistedEditGen = 0;
+  #ownConfirmedRevision = 0;
+  #fullStateRevision = 0;
 
   constructor(options: LocalFirstControllerOptions = {}) {
     this.#now = options.now ?? (() => new Date().toISOString());
     this.#createId = options.createId ?? (() => crypto.randomUUID());
     this.#onEscalation = options.onEscalation;
     this.#onConflicts = options.onConflicts;
+    this.#onAuthRevoked = options.onAuthRevoked;
+    this.#purgeStorage =
+      options.purgeStorage ??
+      (typeof localStorage !== "undefined" ? localStorage : undefined);
+    const initialToken = this.#readSessionToken();
+    if (initialToken.ok && initialToken.token) {
+      this.#activeSessionToken = initialToken.token;
+    }
 
     const backend =
       options.backend ??
@@ -276,7 +337,8 @@ export class LocalFirstController {
       },
     });
 
-    this.#transport = options.transport ?? createHttpDiffTransport();
+    this.#customTransport = options.transport;
+    this.#fetchImpl = options.fetchImpl ?? fetch;
 
     const channel =
       options.channel ??
@@ -298,7 +360,7 @@ export class LocalFirstController {
 
     this.#outbox = new SingleFlightOutbox({
       initialMeta: createEmptySyncMeta(0),
-      transport: this.#transport,
+      transport: this.#createBoundTransport(),
       now: this.#now,
       createId: this.#createId,
     });
@@ -310,6 +372,24 @@ export class LocalFirstController {
 
   currentState(): AppState | null {
     return this.#currentState;
+  }
+
+  ownConfirmedRevision(): number {
+    return this.#ownConfirmedRevision;
+  }
+
+  needsFullStateReload(): boolean {
+    return this.#outbox.meta().serverRevision > this.#fullStateRevision;
+  }
+
+  hasPendingEdits(): boolean {
+    const meta = this.#outbox.meta();
+    return (
+      meta.inFlight !== null ||
+      meta.queuedDiffs.length > 0 ||
+      this.#pendingConflicts !== null ||
+      (meta.pendingConflicts?.length ?? 0) > 0
+    );
   }
 
   snapshot(): LocalFirstSnapshot {
@@ -332,23 +412,415 @@ export class LocalFirstController {
   /**
    * Loads the last persisted local snapshot from IndexedDB immediately on startup.
    */
-  async hydrateFromLocal(): Promise<LocalFirstSnapshot | null> {
-    const saved = await this.#store.load();
-    if (!saved) return null;
-    this.#localDoc = saved.localState;
-    this.#committedBase = saved.committedBase;
-    this.#outbox = new SingleFlightOutbox({
-      initialMeta: saved.syncMeta,
-      transport: this.#transport,
-      now: this.#now,
-      createId: this.#createId,
-    });
-    return saved;
+  async hydrateFromLocal(force = false): Promise<LocalFirstSnapshot | null> {
+    if (this.#isAuthRevoked()) return null;
+    if (!force && this.#hydratePromise) return this.#hydratePromise;
+    const revokeEpochAtStart = this.#revokeEpoch;
+    let runRef: Promise<LocalFirstSnapshot | null> | null = null;
+    const runState = { unverified: false };
+    const markUnverified = (): null => {
+      runState.unverified = true;
+      if (this.#revokeEpoch === revokeEpochAtStart) {
+        this.#localStoreUnverified = true;
+        if (runRef && this.#hydratePromise === runRef) {
+          this.#hydratePromise = null;
+        }
+      }
+      return null;
+    };
+    const run = (async () => {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const purgeState = this.#readPurgePending();
+        if (!purgeState.ok) {
+          return markUnverified();
+        }
+        if (purgeState.pendingToken !== null) {
+          const clearTarget = this.#clearTargetForPendingMarker(
+            purgeState.pendingToken,
+          );
+          const clearResult = await this.#enqueueIdbOp(() =>
+            this.#store.clear(clearTarget),
+          );
+          if (
+            this.#isAuthRevoked() ||
+            this.#revokeEpoch !== revokeEpochAtStart
+          ) {
+            return null;
+          }
+          if (clearResult === "failed") {
+            return markUnverified();
+          }
+          this.#clearPurgePendingIfMatches(purgeState.pendingToken);
+          if (clearResult === "cleared") {
+            this.#localStoreUnverified = false;
+            return null;
+          }
+          // clearResult === "skipped-mismatch": a newer session snapshot already
+          // exists in IndexedDB; remember on the controller that a foreign
+          // generation was observed so even across subsequent retries/errors
+          // this tab never adopts revocation ownership of the newer generation.
+          this.#observedForeignGeneration = true;
+        }
+        const tokenBeforeLoad = this.#readSessionToken();
+        if (!tokenBeforeLoad.ok) {
+          return markUnverified();
+        }
+        if (
+          !this.#observedForeignGeneration &&
+          attempt === 0 &&
+          tokenBeforeLoad.token &&
+          !this.#activeSessionToken
+        ) {
+          this.#activeSessionToken = tokenBeforeLoad.token;
+        }
+        let saved: LocalFirstSnapshot | null;
+        try {
+          saved = await this.#store.load();
+        } catch {
+          return markUnverified();
+        }
+        if (this.#isAuthRevoked() || this.#revokeEpoch !== revokeEpochAtStart) {
+          return null;
+        }
+        if (!saved) {
+          this.#localStoreUnverified = false;
+          return null;
+        }
+        if (this.#purgeStorage) {
+          const purgeAfterLoad = this.#readPurgePending();
+          const tokenAfterLoad = this.#readSessionToken();
+          if (!purgeAfterLoad.ok || !tokenAfterLoad.ok) {
+            return markUnverified();
+          }
+          if (purgeAfterLoad.pendingToken !== null) {
+            return markUnverified();
+          }
+          if (
+            !saved.syncMeta.sessionToken ||
+            tokenAfterLoad.token !== saved.syncMeta.sessionToken
+          ) {
+            // Only clear when confirmed stale (token-less legacy or matches pre-load revoked token);
+            // never clear a newer session snapshot written concurrently by another tab.
+            if (
+              !saved.syncMeta.sessionToken ||
+              tokenAfterLoad.token === null ||
+              (tokenBeforeLoad.token !== null &&
+                saved.syncMeta.sessionToken === tokenBeforeLoad.token)
+            ) {
+              const clearTarget: ClearMode = saved.syncMeta.sessionToken
+                ? { mode: "token", token: saved.syncMeta.sessionToken }
+                : { mode: "legacy-without-token" };
+              const clearResult = await this.#enqueueIdbOp(() =>
+                this.#store.clear(clearTarget),
+              );
+              if (
+                this.#isAuthRevoked() ||
+                this.#revokeEpoch !== revokeEpochAtStart
+              ) {
+                return null;
+              }
+              if (clearResult === "failed") {
+                return markUnverified();
+              }
+              if (clearResult === "skipped-mismatch") {
+                // Another tab wrote a newer session snapshot before our legacy/stale
+                // clear ran; persist foreign-generation detection on the controller
+                // so subsequent retries never grant revocation ownership to this tab.
+                this.#observedForeignGeneration = true;
+                continue;
+              }
+              this.#localStoreUnverified = false;
+              return null;
+            }
+            // Loaded snapshot belongs to another generation that we must not clear;
+            // keep local store unverified so reconcileServerState() does not overwrite it.
+            this.#observedForeignGeneration = true;
+            return markUnverified();
+          }
+        }
+        this.#localStoreUnverified = false;
+        if (
+          !this.#observedForeignGeneration &&
+          attempt === 0 &&
+          saved.syncMeta.sessionToken &&
+          !this.#activeSessionToken
+        ) {
+          this.#activeSessionToken = saved.syncMeta.sessionToken;
+        }
+        this.#localDoc = saved.localState;
+        this.#committedBase = saved.committedBase;
+        this.#lastPersistedLocalDoc = structuredClone(saved.localState);
+        this.#outbox = new SingleFlightOutbox({
+          initialMeta: saved.syncMeta,
+          transport: this.#createBoundTransport(),
+          now: this.#now,
+          createId: this.#createId,
+        });
+        if (saved.syncMeta.pendingConflicts?.length) {
+          this.#pendingConflicts = {
+            conflicts: structuredClone(saved.syncMeta.pendingConflicts),
+            serverRevision: saved.syncMeta.serverRevision,
+            remoteDocument: structuredClone(saved.committedBase),
+          };
+        }
+        return saved;
+      }
+      return markUnverified();
+    })();
+    runRef = run;
+    if (!force && !runState.unverified) this.#hydratePromise = run;
+    return run;
+  }
+
+  #reevaluateConflicts(
+    existingLists: readonly (readonly ConflictItem[])[],
+    localDoc: LocalFirstDocument,
+    remoteDoc: LocalFirstDocument,
+    newConflicts: readonly ConflictItem[] = [],
+  ): ConflictItem[] {
+    const conflictMap = new Map<string, ConflictItem>();
+    for (const list of existingLists) {
+      for (const prev of list) {
+        if (prev.source === "peer-tab") {
+          if (JSON.stringify(prev.local) === JSON.stringify(prev.remote)) {
+            continue;
+          }
+          conflictMap.set(prev.path, structuredClone(prev));
+          continue;
+        }
+        const latestLocal = readDocValueAtPath(localDoc, prev.path);
+        const latestRemote = readDocValueAtPath(remoteDoc, prev.path);
+        if (JSON.stringify(latestLocal) === JSON.stringify(latestRemote)) {
+          continue;
+        }
+        conflictMap.set(prev.path, {
+          ...structuredClone(prev),
+          local: structuredClone(latestLocal),
+          remote: structuredClone(latestRemote),
+        });
+      }
+    }
+    for (const nextConflict of newConflicts) {
+      const existing = conflictMap.get(nextConflict.path);
+      if (existing?.source === "peer-tab") {
+        // Keep peer-tab unsent conflict in place until resolved first so the peer's
+        // unsent value is never silently discarded by a newer server update.
+        continue;
+      }
+      conflictMap.set(nextConflict.path, structuredClone(nextConflict));
+    }
+    return Array.from(conflictMap.values());
   }
 
   async reloadFromLocalStore(): Promise<void> {
-    await this.hydrateFromLocal();
+    if (this.#isAuthRevoked()) return;
+    const revokeEpochAtStart = this.#revokeEpoch;
+    let verified: LocalFirstSnapshot | null = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const purgeState = this.#readPurgePending();
+      if (!purgeState.ok) {
+        this.#localStoreUnverified = true;
+        return;
+      }
+      if (purgeState.pendingToken !== null) {
+        const clearTarget = this.#clearTargetForPendingMarker(
+          purgeState.pendingToken,
+        );
+        const clearResult = await this.#enqueueIdbOp(() =>
+          this.#store.clear(clearTarget),
+        );
+        if (this.#isAuthRevoked() || this.#revokeEpoch !== revokeEpochAtStart) {
+          return;
+        }
+        if (clearResult === "failed") {
+          this.#localStoreUnverified = true;
+          return;
+        }
+        this.#clearPurgePendingIfMatches(purgeState.pendingToken);
+        if (clearResult === "cleared") {
+          this.#localStoreUnverified = false;
+          return;
+        }
+      }
+      const tokenBeforeLoad = this.#readSessionToken();
+      if (!tokenBeforeLoad.ok) {
+        this.#localStoreUnverified = true;
+        return;
+      }
+      // Never adopt a shared session token during a remote-tab reload notification:
+      // if this tab never authenticated or belongs to an older generation, adopting
+      // another tab's newer token would let a delayed revocation wipe the newer session.
+      let saved: LocalFirstSnapshot | null;
+      try {
+        saved = await this.#store.load();
+      } catch {
+        this.#localStoreUnverified = true;
+        return;
+      }
+      if (this.#isAuthRevoked() || this.#revokeEpoch !== revokeEpochAtStart) {
+        return;
+      }
+      if (!saved) {
+        this.#localStoreUnverified = false;
+        return;
+      }
+      if (this.#purgeStorage) {
+        const purgeAfterLoad = this.#readPurgePending();
+        const tokenAfterLoad = this.#readSessionToken();
+        if (
+          !purgeAfterLoad.ok ||
+          !tokenAfterLoad.ok ||
+          purgeAfterLoad.pendingToken !== null
+        ) {
+          this.#localStoreUnverified = true;
+          return;
+        }
+        if (
+          !saved.syncMeta.sessionToken ||
+          tokenAfterLoad.token !== saved.syncMeta.sessionToken
+        ) {
+          if (
+            !saved.syncMeta.sessionToken ||
+            tokenAfterLoad.token === null ||
+            (tokenBeforeLoad.token !== null &&
+              saved.syncMeta.sessionToken === tokenBeforeLoad.token)
+          ) {
+            const clearTarget: ClearMode = saved.syncMeta.sessionToken
+              ? { mode: "token", token: saved.syncMeta.sessionToken }
+              : { mode: "legacy-without-token" };
+            const clearResult = await this.#enqueueIdbOp(() =>
+              this.#store.clear(clearTarget),
+            );
+            if (
+              this.#isAuthRevoked() ||
+              this.#revokeEpoch !== revokeEpochAtStart
+            ) {
+              return;
+            }
+            if (clearResult === "failed") {
+              this.#localStoreUnverified = true;
+              return;
+            }
+            if (clearResult === "skipped-mismatch") {
+              this.#observedForeignGeneration = true;
+              continue;
+            }
+            this.#localStoreUnverified = false;
+            return;
+          }
+          this.#observedForeignGeneration = true;
+          this.#localStoreUnverified = true;
+          return;
+        }
+        // Only merge remote-tab updates that belong to this tab's own session generation.
+        if (
+          this.#activeSessionToken === null ||
+          saved.syncMeta.sessionToken !== this.#activeSessionToken
+        ) {
+          this.#observedForeignGeneration = true;
+          return;
+        }
+      }
+      this.#localStoreUnverified = false;
+      verified = saved;
+      break;
+    }
+    if (!verified) {
+      this.#localStoreUnverified = true;
+      return;
+    }
+    const saved = verified;
+    if (this.#localEditGen > this.#persistedEditGen) {
+      // Protect unsaved local edits in this tab by 3-way merging against
+      // this tab's last persisted local document so own prior writes are never
+      // misclassified as conflicts with peer edits.
+      const mergeBase = this.#lastPersistedLocalDoc ?? this.#committedBase;
+      const merged = mergeDocuments3Way(
+        mergeBase,
+        this.#localDoc,
+        saved.localState,
+      );
+      this.#committedBase = saved.committedBase;
+      this.#localDoc = merged.merged;
+      const diffs = computeDomainDiffs(this.#committedBase, this.#localDoc);
+      const peerConflicts = merged.conflicts.map((conflict) => ({
+        ...conflict,
+        source: "peer-tab" as const,
+      }));
+      const allConflicts = this.#reevaluateConflicts(
+        [],
+        this.#localDoc,
+        this.#committedBase,
+        [...(saved.syncMeta.pendingConflicts ?? []), ...peerConflicts],
+      );
+      this.#pendingConflicts =
+        allConflicts.length > 0
+          ? {
+              conflicts: structuredClone(allConflicts),
+              serverRevision: saved.syncMeta.serverRevision,
+              remoteDocument: structuredClone(saved.committedBase),
+            }
+          : null;
+      this.#outbox = new SingleFlightOutbox({
+        initialMeta: {
+          ...saved.syncMeta,
+          queuedDiffs: diffs,
+          pendingConflicts: structuredClone(allConflicts),
+        },
+        transport: this.#createBoundTransport(),
+        now: this.#now,
+        createId: this.#createId,
+      });
+      this.#rebuildCurrentStateFromDoc();
+      await this.#persistAtomic();
+      if (this.#isAuthRevoked() || this.#revokeEpoch !== revokeEpochAtStart) {
+        return;
+      }
+      this.#emit();
+      return;
+    }
+
+    this.#localDoc = saved.localState;
+    this.#committedBase = saved.committedBase;
+    this.#lastPersistedLocalDoc = structuredClone(saved.localState);
+    // Preserve persisted peer-tab conflicts verbatim (do not overwrite peer unsent values with committedBase).
+    const allConflicts = structuredClone(saved.syncMeta.pendingConflicts ?? []);
+    this.#outbox = new SingleFlightOutbox({
+      initialMeta: {
+        ...saved.syncMeta,
+        pendingConflicts: structuredClone(allConflicts),
+      },
+      transport: this.#createBoundTransport(),
+      now: this.#now,
+      createId: this.#createId,
+    });
+    this.#pendingConflicts =
+      allConflicts.length > 0
+        ? {
+            conflicts: structuredClone(allConflicts),
+            serverRevision: saved.syncMeta.serverRevision,
+            remoteDocument: structuredClone(saved.committedBase),
+          }
+        : null;
+    this.#rebuildCurrentStateFromDoc();
     this.#emit();
+  }
+
+  #rebuildCurrentStateFromDoc(): void {
+    const baseState = this.#committedServerState ?? this.#currentState;
+    if (!baseState) return;
+    const diffs = computeDomainDiffs(
+      appStateToLocalFirstDocument(baseState),
+      this.#localDoc,
+    );
+    if (diffs.length === 0) {
+      this.#currentState = structuredClone(baseState);
+      return;
+    }
+    const applied = applyDomainDiffsToAppState(baseState, diffs, []);
+    if (applied.ok) {
+      this.#currentState = applied.nextState;
+    }
   }
 
   /**
@@ -359,18 +831,44 @@ export class LocalFirstController {
     serverRevision: number,
     serverState: AppState,
   ): Promise<ConflictReport | null> {
+    this.#authRevoked = false;
+    this.#revokePromise = null;
+    const revokeEpochAtStart = this.#revokeEpoch;
+    if (this.#localStoreUnverified && this.#currentState) {
+      await this.reloadFromLocalStore();
+    } else {
+      await this.hydrateFromLocal();
+    }
+    if (this.#isAuthRevoked() || this.#revokeEpoch !== revokeEpochAtStart) {
+      return null;
+    }
+    this.#committedServerState = structuredClone(serverState);
+    this.#fullStateRevision = serverRevision;
+    this.#ownConfirmedRevision = serverRevision;
     const remoteDoc = appStateToLocalFirstDocument(serverState);
     const meta = this.#outbox.meta();
     const hasLocalPending =
-      meta.inFlight !== null || meta.queuedDiffs.length > 0;
+      meta.inFlight !== null ||
+      meta.queuedDiffs.length > 0 ||
+      this.#pendingConflicts !== null ||
+      (meta.pendingConflicts?.length ?? 0) > 0;
 
     if (!this.#currentState && !hasLocalPending) {
       this.#currentState = serverState;
       this.#localDoc = remoteDoc;
       this.#committedBase = remoteDoc;
       this.#outbox = new SingleFlightOutbox({
-        initialMeta: { ...meta, serverRevision },
-        transport: this.#transport,
+        initialMeta: {
+          ...meta,
+          serverRevision,
+          inFlight: null,
+          lastErrorKind: null,
+          lastErrorMessage: null,
+          consecutiveFailures: 0,
+          unsyncedSince: null,
+          pendingConflicts: [],
+        },
+        transport: this.#createBoundTransport(),
         now: this.#now,
         createId: this.#createId,
       });
@@ -384,8 +882,17 @@ export class LocalFirstController {
       this.#localDoc = remoteDoc;
       this.#committedBase = remoteDoc;
       this.#outbox = new SingleFlightOutbox({
-        initialMeta: { ...meta, serverRevision },
-        transport: this.#transport,
+        initialMeta: {
+          ...meta,
+          serverRevision,
+          inFlight: null,
+          lastErrorKind: null,
+          lastErrorMessage: null,
+          consecutiveFailures: 0,
+          unsyncedSince: null,
+          pendingConflicts: [],
+        },
+        transport: this.#createBoundTransport(),
         now: this.#now,
         createId: this.#createId,
       });
@@ -406,22 +913,50 @@ export class LocalFirstController {
       this.#committedBase,
       this.#localDoc,
     );
+    const mergedAppState =
+      updatedDiffs.length > 0
+        ? applyDomainDiffsToAppState(serverState, updatedDiffs, [])
+        : null;
+    this.#currentState = mergedAppState?.ok
+      ? mergedAppState.nextState
+      : serverState;
+    // Merge existing unresolved conflicts with newly detected conflicts by path,
+    // re-evaluating existing conflicts against the latest local & remote documents.
+    const persistedConflicts = this.#reevaluateConflicts(
+      [meta.pendingConflicts ?? [], this.#pendingConflicts?.conflicts ?? []],
+      merge.merged,
+      remoteDoc,
+      merge.conflicts,
+    );
+    const hasConflicts = persistedConflicts.length > 0;
     const nextMeta: SyncMeta = {
       ...meta,
       serverRevision,
+      inFlight: null,
       queuedDiffs: updatedDiffs,
+      lastErrorKind: null,
+      lastErrorMessage: null,
+      consecutiveFailures: 0,
+      unsyncedSince:
+        updatedDiffs.length > 0 || hasConflicts
+          ? (meta.unsyncedSince ?? this.#now())
+          : null,
+      pendingConflicts: hasConflicts ? structuredClone(persistedConflicts) : [],
     };
     this.#outbox = new SingleFlightOutbox({
       initialMeta: nextMeta,
-      transport: this.#transport,
+      transport: this.#createBoundTransport(),
       now: this.#now,
       createId: this.#createId,
     });
     await this.#persistAtomic();
+    if (this.#isAuthRevoked() || this.#revokeEpoch !== revokeEpochAtStart) {
+      return null;
+    }
 
-    if (merge.conflicts.length > 0) {
+    if (hasConflicts) {
       const report: ConflictReport = {
-        conflicts: merge.conflicts,
+        conflicts: structuredClone(persistedConflicts),
         serverRevision,
         remoteDocument: remoteDoc,
       };
@@ -444,22 +979,79 @@ export class LocalFirstController {
     conflict: ConflictItem,
     choice: ConflictChoice,
   ): Promise<void> {
-    this.#localDoc = resolveConflictChoice(this.#localDoc, conflict, choice);
-    if (this.#pendingConflicts) {
-      const remaining = this.#pendingConflicts.conflicts.filter(
-        (c) => c.path !== conflict.path,
+    const active = this.#pendingConflicts?.conflicts.find(
+      (c) =>
+        c.path === conflict.path &&
+        JSON.stringify(c.local) === JSON.stringify(conflict.local) &&
+        JSON.stringify(c.remote) === JSON.stringify(conflict.remote),
+    );
+    if (!active) return;
+    this.#localDoc = resolveConflictChoice(this.#localDoc, active, choice);
+    const remaining = this.#pendingConflicts
+      ? this.#pendingConflicts.conflicts.filter((c) => c.path !== conflict.path)
+      : [];
+    // If a peer-tab unsent conflict was resolved while the server had already
+    // advanced this same path beyond the conflict's base, surface a follow-up
+    // server conflict between the chosen value and the latest server value so
+    // all three candidates remain selectable without silent overwrites.
+    if (active.source === "peer-tab") {
+      const chosenValue = choice === "local" ? active.local : active.remote;
+      const latestServerValue = readDocValueAtPath(
+        this.#committedBase,
+        active.path,
       );
-      this.#pendingConflicts =
-        remaining.length > 0
-          ? { ...this.#pendingConflicts, conflicts: remaining }
-          : null;
+      if (
+        JSON.stringify(latestServerValue) !== JSON.stringify(active.base) &&
+        JSON.stringify(chosenValue) !== JSON.stringify(latestServerValue)
+      ) {
+        remaining.push({
+          layer: active.layer,
+          path: active.path,
+          base: structuredClone(active.base),
+          local: structuredClone(chosenValue),
+          remote: structuredClone(latestServerValue),
+          source: "server",
+        });
+      }
     }
+    this.#pendingConflicts =
+      remaining.length > 0 && this.#pendingConflicts
+        ? { ...this.#pendingConflicts, conflicts: remaining }
+        : null;
     const diffs = computeDomainDiffs(this.#committedBase, this.#localDoc);
-    this.#outbox.enqueue(diffs);
+    const baseServerState = this.#committedServerState ?? this.#currentState;
+    if (baseServerState) {
+      if (diffs.length === 0) {
+        this.#currentState = structuredClone(baseServerState);
+      } else {
+        const applied = applyDomainDiffsToAppState(baseServerState, diffs, []);
+        this.#currentState = applied.ok
+          ? applied.nextState
+          : structuredClone(baseServerState);
+      }
+    }
+    const meta = this.#outbox.meta();
+    this.#outbox = new SingleFlightOutbox({
+      initialMeta: {
+        ...meta,
+        inFlight: null,
+        queuedDiffs: diffs,
+        pendingConflicts: structuredClone(remaining),
+        unsyncedSince:
+          diffs.length > 0 || remaining.length > 0
+            ? (meta.unsyncedSince ?? this.#now())
+            : null,
+      },
+      transport: this.#createBoundTransport(),
+      now: this.#now,
+      createId: this.#createId,
+    });
     await this.#persistAtomic();
     this.#tabs.broadcastUpdate();
     this.#emit();
-    this.#scheduleServerFlush(SYNC_DEBOUNCE_MS.blurOrLeaveServer);
+    if (remaining.length === 0 && diffs.length > 0) {
+      this.#scheduleServerFlush(SYNC_DEBOUNCE_MS.blurOrLeaveServer);
+    }
   }
 
   /**
@@ -472,27 +1064,28 @@ export class LocalFirstController {
     const diffs = computeDomainDiffs(this.#localDoc, nextDoc);
     this.#currentState = nextState;
     this.#localDoc = nextDoc;
+
+    if (diffs.length > 0) {
+      this.#outbox.enqueue(diffs);
+      this.#localEditGen += 1;
+      this.#scheduleLocalPersist();
+
+      const delay =
+        kind === "blur-or-leave"
+          ? SYNC_DEBOUNCE_MS.blurOrLeaveServer
+          : kind === "discrete-list"
+            ? SYNC_DEBOUNCE_MS.discreteListServer
+            : SYNC_DEBOUNCE_MS.textOrNumberServer;
+      this.#scheduleServerFlush(delay);
+    }
     this.#emit();
-
-    if (diffs.length === 0) return;
-
-    this.#outbox.enqueue(diffs);
-    this.#scheduleLocalPersist();
-
-    const delay =
-      kind === "blur-or-leave"
-        ? SYNC_DEBOUNCE_MS.blurOrLeaveServer
-        : kind === "discrete-list"
-          ? SYNC_DEBOUNCE_MS.discreteListServer
-          : SYNC_DEBOUNCE_MS.textOrNumberServer;
-    this.#scheduleServerFlush(delay);
   }
 
   /**
    * Convenience helper for live payroll edits.
    */
   applyPayrollEdit(plan: PayrollPlan, kind: EditKind = "text-or-number"): void {
-    if (!this.#currentState) return;
+    if (this.#pendingConflicts !== null || !this.#currentState) return;
     const next = applyPayrollPlanToState(this.#currentState, plan);
     this.applyStateEdit(next, kind);
   }
@@ -502,10 +1095,207 @@ export class LocalFirstController {
    * Outbox send (called on blur, route change, tab hidden, or online recovery).
    */
   async flushNow(): Promise<void> {
+    if (this.#isAuthRevoked()) return;
     this.#clearTimers();
+    if (this.#localStoreUnverified && this.#currentState) {
+      await this.reloadFromLocalStore();
+    } else {
+      await this.hydrateFromLocal();
+    }
+    if (this.#isAuthRevoked()) return;
+    if (!this.#currentState && !this.hasPendingEdits()) return;
     await this.#persistAtomic();
+    if (this.#isAuthRevoked() || !this.#hasActiveSessionOwnership()) return;
     this.#tabs.broadcastUpdate();
     await this.#runOutboxStep();
+  }
+
+  #enqueueIdbOp<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.#idbQueue.then(fn, fn);
+    this.#idbQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  #readPurgePending():
+    { ok: true; pendingToken: string | null } | { ok: false } {
+    if (!this.#purgeStorage) return { ok: true, pendingToken: null };
+    try {
+      const raw = this.#purgeStorage.getItem(LOCAL_FIRST_PURGE_PENDING_KEY);
+      return {
+        ok: true,
+        pendingToken: raw && raw.length > 0 ? raw : null,
+      };
+    } catch {
+      return { ok: false };
+    }
+  }
+
+  #setPurgePendingToken(token: string): boolean {
+    if (!this.#purgeStorage) return true;
+    try {
+      this.#purgeStorage.setItem(LOCAL_FIRST_PURGE_PENDING_KEY, token);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  #clearPurgePendingIfMatches(expected: string): boolean {
+    if (!this.#purgeStorage) return true;
+    try {
+      const current = this.#purgeStorage.getItem(LOCAL_FIRST_PURGE_PENDING_KEY);
+      if (current === expected) {
+        this.#purgeStorage.removeItem(LOCAL_FIRST_PURGE_PENDING_KEY);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  #readSessionToken(): { ok: true; token: string | null } | { ok: false } {
+    if (!this.#purgeStorage) return { ok: true, token: null };
+    try {
+      return {
+        ok: true,
+        token: this.#purgeStorage.getItem(LOCAL_FIRST_SESSION_TOKEN_KEY),
+      };
+    } catch {
+      return { ok: false };
+    }
+  }
+
+  #ensureSessionToken(): string | undefined {
+    if (!this.#purgeStorage) return undefined;
+    try {
+      const existing = this.#purgeStorage.getItem(
+        LOCAL_FIRST_SESSION_TOKEN_KEY,
+      );
+      if (existing) {
+        if (this.#activeSessionToken !== existing) {
+          // Another tab owns a different session generation; never silently adopt
+          // a foreign token during persistence or overwrite its IDB data.
+          return undefined;
+        }
+        return existing;
+      }
+      if (this.#activeSessionToken !== null) {
+        // This tab belonged to an older session whose token was removed/invalidated;
+        // never mint a fresh token on behalf of an invalidated session.
+        return undefined;
+      }
+      const created = this.#createId();
+      this.#purgeStorage.setItem(LOCAL_FIRST_SESSION_TOKEN_KEY, created);
+      this.#activeSessionToken = created;
+      return created;
+    } catch {
+      return undefined;
+    }
+  }
+
+  #invalidateSessionTokenIfMatches(expectedToken: string | undefined): boolean {
+    if (!this.#purgeStorage) return true;
+    try {
+      const current = this.#purgeStorage.getItem(LOCAL_FIRST_SESSION_TOKEN_KEY);
+      if (
+        expectedToken !== undefined &&
+        current !== null &&
+        current !== expectedToken
+      ) {
+        // Another tab has already re-authenticated with a newer session token;
+        // do NOT invalidate the newer session's shared token or set purge-pending.
+        return false;
+      }
+      this.#purgeStorage.removeItem(LOCAL_FIRST_SESSION_TOKEN_KEY);
+      return true;
+    } catch {
+      // Fall back to rotating token if removeItem fails.
+      try {
+        this.#purgeStorage.setItem(
+          LOCAL_FIRST_SESSION_TOKEN_KEY,
+          this.#createId(),
+        );
+      } catch {
+        // Both removeItem and setItem failed.
+      }
+      return true;
+    }
+  }
+
+  #clearTargetForPendingMarker(marker: string): ClearMode {
+    if (marker === "*" || marker === "1") return { mode: "all" };
+    if (marker === "legacy") return { mode: "legacy-without-token" };
+    return { mode: "token", token: marker };
+  }
+
+  revokeAndClearLocal(): Promise<boolean> {
+    if (this.#isAuthRevoked() && this.#revokePromise) {
+      return this.#revokePromise;
+    }
+    // Never infer the revocation target from shared storage at revocation time:
+    // if this tab never held a session token, a token currently in storage may
+    // belong to a newer re-authenticated session in another tab.
+    const tokenToRevoke = this.#activeSessionToken ?? undefined;
+    this.#authRevoked = true;
+    this.#revokeEpoch += 1;
+    this.#activeSessionToken = null;
+    this.#localStoreUnverified = false;
+    this.#observedForeignGeneration = false;
+    this.#clearTimers();
+    this.#hydratePromise = null;
+    this.#currentState = null;
+    this.#committedServerState = null;
+    this.#localDoc = createEmptyDocument();
+    this.#committedBase = createEmptyDocument();
+    this.#lastPersistedLocalDoc = null;
+    this.#pendingConflicts = null;
+    this.#localEditGen = 0;
+    this.#persistedEditGen = 0;
+    this.#ownConfirmedRevision = 0;
+    this.#fullStateRevision = 0;
+    this.#outbox = new SingleFlightOutbox({
+      initialMeta: createEmptySyncMeta(0),
+      transport: this.#createBoundTransport(),
+      now: this.#now,
+      createId: this.#createId,
+    });
+    let clearTarget: ClearMode;
+    let pendingMarker: string | null = null;
+    let markerWritten = false;
+    if (!this.#purgeStorage) {
+      clearTarget = { mode: "all" };
+    } else if (tokenToRevoke !== undefined) {
+      const ownsCurrentSession =
+        this.#invalidateSessionTokenIfMatches(tokenToRevoke);
+      pendingMarker = tokenToRevoke;
+      markerWritten = ownsCurrentSession
+        ? this.#setPurgePendingToken(pendingMarker)
+        : false;
+      clearTarget = { mode: "token", token: tokenToRevoke };
+    } else {
+      // This tab never held a session token, so it never wrote a tokenized IDB
+      // snapshot. Only clear token-less legacy snapshots and never invalidate
+      // another tab's active session token.
+      const currentShared = this.#readSessionToken();
+      if (currentShared.ok && currentShared.token === null) {
+        pendingMarker = "legacy";
+        markerWritten = this.#setPurgePendingToken(pendingMarker);
+      }
+      clearTarget = { mode: "legacy-without-token" };
+    }
+    const run = this.#enqueueIdbOp(async () => {
+      const clearResult = await this.#store.clear(clearTarget);
+      const ok = clearResult !== "failed";
+      if (ok && markerWritten && pendingMarker) {
+        this.#clearPurgePendingIfMatches(pendingMarker);
+      }
+      return ok;
+    });
+    this.#revokePromise = run;
+    return run;
   }
 
   dispose(): void {
@@ -515,8 +1305,50 @@ export class LocalFirstController {
   }
 
   async #persistAtomic(): Promise<void> {
-    const ok = await this.#store.commitAtomic(this.snapshot());
-    if (ok) this.#tabs.broadcastUpdate();
+    if (this.#isAuthRevoked() || this.#localStoreUnverified) return;
+    const revokeEpochAtStart = this.#revokeEpoch;
+    const genAtStart = this.#localEditGen;
+    const sessionToken = this.#ensureSessionToken();
+    if (this.#purgeStorage && !sessionToken) {
+      this.#onEscalation?.({
+        reason: "idb-write-failure",
+        detail: "セッショントークンを保存できませんでした。",
+        at: this.#now(),
+      });
+      return;
+    }
+    const snap = this.snapshot();
+    if (sessionToken) {
+      snap.syncMeta = { ...snap.syncMeta, sessionToken };
+    }
+    const isGenerationStillActive = (): boolean => {
+      if (this.#isAuthRevoked() || this.#revokeEpoch !== revokeEpochAtStart) {
+        return false;
+      }
+      if (this.#purgeStorage && sessionToken) {
+        const currentToken = this.#readSessionToken();
+        if (!currentToken.ok || currentToken.token !== sessionToken) {
+          return false;
+        }
+      }
+      return true;
+    };
+    const ok = await this.#enqueueIdbOp(async () => {
+      if (!isGenerationStillActive()) {
+        return false;
+      }
+      return this.#store.commitAtomic(snap, isGenerationStillActive);
+    });
+    if (this.#isAuthRevoked() || this.#revokeEpoch !== revokeEpochAtStart) {
+      return;
+    }
+    if (ok) {
+      if (genAtStart > this.#persistedEditGen) {
+        this.#persistedEditGen = genAtStart;
+      }
+      this.#lastPersistedLocalDoc = structuredClone(snap.localState);
+      this.#tabs.broadcastUpdate();
+    }
   }
 
   #scheduleLocalPersist(): void {
@@ -525,7 +1357,12 @@ export class LocalFirstController {
     }
     this.#localTimer = globalThis.setTimeout(() => {
       this.#localTimer = undefined;
-      void this.#persistAtomic();
+      void (async () => {
+        if (this.#localStoreUnverified && this.#currentState) {
+          await this.reloadFromLocalStore();
+        }
+        await this.#persistAtomic();
+      })();
     }, SYNC_DEBOUNCE_MS.localPersist) as unknown as number;
   }
 
@@ -535,17 +1372,101 @@ export class LocalFirstController {
     }
     this.#serverTimer = globalThis.setTimeout(() => {
       this.#serverTimer = undefined;
-      void this.#runOutboxStep();
+      void (async () => {
+        if (this.#localStoreUnverified && this.#currentState) {
+          await this.reloadFromLocalStore();
+        }
+        await this.#runOutboxStep();
+      })();
     }, delayMs) as unknown as number;
   }
 
+  #isAuthRevoked(): boolean {
+    return this.#authRevoked;
+  }
+
+  #handleAuthRevoked(): void {
+    void this.revokeAndClearLocal();
+    this.#onAuthRevoked?.();
+  }
+
+  #createBoundTransport(): OutboxTransport {
+    const boundEpoch = this.#revokeEpoch;
+    const isBound = () =>
+      this.#revokeEpoch === boundEpoch && this.#hasActiveSessionOwnership();
+    const inner =
+      this.#customTransport ??
+      createHttpDiffTransport(this.#fetchImpl, () => {
+        if (isBound()) {
+          this.#handleAuthRevoked();
+        } else if (this.#revokeEpoch === boundEpoch) {
+          // Cross-tab generation already moved on; revoke only this stale tab
+          // locally without firing onAuthRevoked (forget(localStorage)) against the newer tab.
+          void this.revokeAndClearLocal();
+        }
+      });
+    return {
+      send: (op) => {
+        if (!isBound()) {
+          return Promise.resolve({
+            kind: "failed",
+            offline: false,
+            message: "Session generation changed",
+          });
+        }
+        return inner.send(op);
+      },
+      checkOperation: (operationId) => {
+        if (!isBound()) {
+          return Promise.resolve({ found: false });
+        }
+        return inner.checkOperation(operationId);
+      },
+    };
+  }
+
+  #hasActiveSessionOwnership(): boolean {
+    if (this.#isAuthRevoked() || this.#localStoreUnverified) return false;
+    if (!this.#purgeStorage) return true;
+    if (this.#activeSessionToken === null) return false;
+    const current = this.#readSessionToken();
+    return current.ok && current.token === this.#activeSessionToken;
+  }
+
   async #runOutboxStep(): Promise<void> {
+    if (
+      this.#isAuthRevoked() ||
+      this.#pendingConflicts !== null ||
+      !this.#hasActiveSessionOwnership()
+    )
+      return;
+    const stepEpoch = this.#revokeEpoch;
+    const stepOutbox = this.#outbox;
     const lockResult = await this.#tabs.runAsSender(async () => {
-      const result = await this.#outbox.step();
+      if (
+        this.#revokeEpoch !== stepEpoch ||
+        this.#outbox !== stepOutbox ||
+        !this.#hasActiveSessionOwnership()
+      ) {
+        return { state: "idle" as const, retryAfterMs: null };
+      }
+      const baseBeforeStep = stepOutbox.meta().serverRevision;
+      const result = await stepOutbox.step();
+      if (
+        this.#isAuthRevoked() ||
+        this.#revokeEpoch !== stepEpoch ||
+        this.#outbox !== stepOutbox
+      ) {
+        return { state: "idle" as const, retryAfterMs: null };
+      }
       if (result.state === "confirmed") {
         // Advance committedBase to match the confirmed server revision
         // only when no newer local diffs remain queued.
-        const meta = this.#outbox.meta();
+        const meta = stepOutbox.meta();
+        if (baseBeforeStep === this.#fullStateRevision) {
+          this.#fullStateRevision = meta.serverRevision;
+          this.#ownConfirmedRevision = meta.serverRevision;
+        }
         if (meta.queuedDiffs.length === 0 && !meta.inFlight) {
           this.#committedBase = structuredClone(this.#localDoc);
         }
@@ -554,12 +1475,18 @@ export class LocalFirstController {
       return result;
     });
 
-    if (!lockResult.acquired) return;
+    if (
+      !lockResult.acquired ||
+      this.#revokeEpoch !== stepEpoch ||
+      this.#outbox !== stepOutbox
+    )
+      return;
 
     const { state, retryAfterMs } = lockResult.value;
     const meta = this.#outbox.meta();
 
     if (state === "stopped") {
+      if (this.#isAuthRevoked()) return;
       this.#onEscalation?.({
         reason: "permanent-error",
         detail: meta.lastErrorMessage ?? "Permanent sync failure",
@@ -594,8 +1521,11 @@ export class LocalFirstController {
       return;
     }
 
-    if (state === "confirmed" && retryAfterMs === 0) {
-      this.#scheduleServerFlush(0);
+    if (state === "confirmed") {
+      this.#emit();
+      if (retryAfterMs === 0) {
+        this.#scheduleServerFlush(0);
+      }
     }
   }
 

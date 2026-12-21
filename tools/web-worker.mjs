@@ -38,9 +38,11 @@ self.addEventListener("activate", (event) => {
     })(),
   );
 });
-// A refused navigation never starts the app. Persist only an empty marker,
-// not the response. A later launch must clear the local copy before reading it.
+// A refused navigation never starts the app. Persist only its start time, not
+// the response. A later launch must clear the local copy before reading it,
+// unless the session was replaced after that time (settleDenials in sync.ts).
 async function handleNavigation(request, cached) {
+  const startedAt = String(Date.now());
   let response;
   try {
     response = await fetch(request);
@@ -54,14 +56,36 @@ async function handleNavigation(request, cached) {
       response.status === 403 ||
       response.type === "opaqueredirect")
   ) {
-    await caches.open("pfp-private-revoked-v1");
+    const message = await recordDenial(startedAt);
     for (const client of await self.clients.matchAll({ type: "window" }))
-      client.postMessage("pfp-private-revoked-v1");
+      client.postMessage(message);
     // Preserve the Access login redirect and its destination.
     if (cached && response.type !== "opaqueredirect")
-      return renderShell(cached, "data-revoked-shell", response.status);
+      return renderShell(
+        cached,
+        'data-revoked-shell="' + startedAt + '"',
+        response.status,
+      );
   }
   return response;
+}
+// Returns the message for the open tabs. When the time cannot be stored, fall
+// back to the empty marker, and then to a message, that always erase.
+async function recordDenial(startedAt) {
+  try {
+    const denials = await caches.open("pfp-private-revoked-v2");
+    await denials.put(
+      "/" + startedAt + "/" + crypto.randomUUID(),
+      new Response(""),
+    );
+  } catch {
+    try {
+      await caches.open("pfp-private-revoked-v1");
+    } catch {
+      return "pfp-private-revoked-unrecorded";
+    }
+  }
+  return "pfp-private-revoked-v1";
 }
 async function renderShell(cached, flag, status) {
   const shell = await cached.text();

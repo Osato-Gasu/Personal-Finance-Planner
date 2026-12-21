@@ -16,12 +16,6 @@ BEGIN
   INSERT INTO app_state_history VALUES (OLD.revision, OLD.schemaVersion, OLD.payload, OLD.savedAt);
   DELETE FROM app_state_history WHERE revision <= NEW.revision - 31;
 END;
-CREATE TABLE local_first_state (
-  id INTEGER PRIMARY KEY CHECK (id = 1),
-  revision INTEGER NOT NULL CHECK (revision > 0),
-  document TEXT NOT NULL CHECK (length(CAST(document AS BLOB)) <= 1999000),
-  updatedAt TEXT NOT NULL
-);
 CREATE TABLE local_first_ops (
   operationId TEXT PRIMARY KEY,
   revision INTEGER NOT NULL,

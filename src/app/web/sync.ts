@@ -8,6 +8,8 @@ import { showNisaPlans } from "./nisa-plans-view";
 import { editCashflowSource } from "./cashflow-sources-view";
 import { emptyCashflow } from "../../domain/cashflow";
 import { linkedPlan } from "../../domain/cashflow-projection";
+import { refreshApprovedBudget } from "../../domain/cashflow-sources";
+import type { PayrollPlan } from "../../domain/payroll";
 import { selectOverview } from "../../domain/overview";
 import { resolveStart } from "../../domain/savings-import";
 import { savingsFor } from "../../domain/state";
@@ -27,14 +29,18 @@ import {
   type SyncOperation,
 } from "../../sync/state";
 import {
+  establish,
   exchange,
   forget,
+  guardDenial,
   invalidation,
   key,
   onRevoke,
+  predatesSession,
   readLatest,
   remember,
   Revoked,
+  SessionChanged,
   SaveConflict,
   SaveRejected,
   type Copy,
@@ -67,15 +73,19 @@ signOutBtn.hidden = true;
 navFooter.append(syncStatusBox, signOutBtn);
 
 const desktopQuery = window.matchMedia("(min-width: 48rem)");
-function placeSignOutButton() {
+function placeHeaderChrome() {
   if (desktopQuery.matches) {
+    if (syncStatusBox.parentElement !== navFooter)
+      navFooter.prepend(syncStatusBox);
     if (signOutBtn.parentElement !== navFooter) navFooter.append(signOutBtn);
   } else {
+    if (syncStatusBox.parentElement !== headerActions)
+      headerActions.prepend(syncStatusBox);
     if (signOutBtn.parentElement !== headerActions)
       headerActions.append(signOutBtn);
   }
 }
-desktopQuery.addEventListener("change", placeSignOutButton);
+desktopQuery.addEventListener("change", placeHeaderChrome);
 
 function setStatus(message: string, alert = false) {
   const calm =
@@ -91,12 +101,33 @@ function setStatus(message: string, alert = false) {
 
 const localFirst = new LocalFirstController({
   onEscalation: (event) => {
+    if (isAuthRevoked()) return;
     console.error("[local-first escalation]", event);
     setStatus("同期を確認してください。", true);
   },
   onConflicts: (report) => {
+    if (isAuthRevoked()) return;
     console.warn("[local-first conflict]", report.conflicts.length);
     setStatus("別端末と競合しています。", true);
+  },
+  onAuthRevoked: () => {
+    clearSyncMeta();
+    const revokeEpoch = clear("端末内の副本を消去しています。", true);
+    void Promise.all([forget(localStorage), localFirst.revokeAndClearLocal()])
+      .then(([, cleared]) => {
+        if (revokeEpoch !== epoch) return;
+        showRevokedResult(
+          cleared
+            ? "認証を確認できないため副本を消去しました。"
+            : "認証を確認できません。端末内データの消去を完了できなかったため、再読込して確認してください。",
+        );
+      })
+      .catch(() => {
+        if (revokeEpoch !== epoch) return;
+        showRevokedResult(
+          "認証を確認できません。端末内データの消去を完了できなかったため、再読込して確認してください。",
+        );
+      });
   },
 });
 void localFirst.hydrateFromLocal();
@@ -148,7 +179,7 @@ const navLinksContainer = document.createElement("div");
 navLinksContainer.className = "nav-links";
 navLinksContainer.append(...coreLinks, ...trailingLinks);
 nav.replaceChildren(navLinksContainer, navFooter);
-placeSignOutButton();
+placeHeaderChrome();
 const navType = (
   performance.getEntriesByType("navigation")[0] as
     PerformanceNavigationTiming | undefined
@@ -280,7 +311,116 @@ function add<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
   details.append(node);
   return node;
 }
+let authRevoked = false;
+function isAuthRevoked() {
+  return authRevoked;
+}
+function clearNavSummaries() {
+  for (const entry of navEntries.values()) {
+    entry.value.textContent = "";
+    entry.value.hidden = true;
+    entry.link.removeAttribute("aria-describedby");
+  }
+}
+function clearSyncMeta() {
+  authRevoked = true;
+  pendingWrite = undefined;
+  displayedPending = undefined;
+  signOutBtn.hidden = true;
+  window.clearTimeout(retry);
+  activeSyncedAt = "";
+  activeRevision = 0;
+  syncMetaNode.textContent = "";
+  clearNavSummaries();
+}
+function showRevokedResult(message: string) {
+  clear(message, true);
+  button("再読込", load);
+}
+function cashflowBusiness(cf: ReturnType<typeof businessState>["cashflow"]) {
+  if (!cf) return cf;
+  return Object.fromEntries(
+    Object.entries(cf).filter(([fieldKey]) => fieldKey !== "operation"),
+  );
+}
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function collectChangedLeafPaths(
+  baseObj: unknown,
+  nextObj: unknown,
+  prefix: string[] = [],
+): string[][] {
+  if (JSON.stringify(baseObj) === JSON.stringify(nextObj)) return [];
+  if (isPlainObject(baseObj) && isPlainObject(nextObj)) {
+    const keys = new Set([...Object.keys(baseObj), ...Object.keys(nextObj)]);
+    const paths: string[][] = [];
+    for (const k of keys) {
+      paths.push(
+        ...collectChangedLeafPaths(baseObj[k], nextObj[k], [...prefix, k]),
+      );
+    }
+    return paths;
+  }
+  return [prefix];
+}
+function readPath(obj: unknown, path: readonly string[]): unknown {
+  let cur: unknown = obj;
+  for (const seg of path) {
+    if (!isPlainObject(cur)) return undefined;
+    cur = cur[seg];
+  }
+  return cur;
+}
+function writePath(
+  target: Record<string, unknown>,
+  path: readonly string[],
+  value: unknown,
+): void {
+  if (path.length === 0) return;
+  let cur: Record<string, unknown> = target;
+  for (let i = 0; i < path.length - 1; i++) {
+    const seg = path[i];
+    if (!seg) return;
+    const next = cur[seg];
+    if (!isPlainObject(next)) {
+      const created: Record<string, unknown> = {};
+      cur[seg] = created;
+      cur = created;
+    } else {
+      cur = next;
+    }
+  }
+  const leaf = path[path.length - 1];
+  if (!leaf) return;
+  if (value === undefined) {
+    Reflect.deleteProperty(cur, leaf);
+  } else {
+    cur[leaf] = structuredClone(value);
+  }
+}
 function fail(e: unknown) {
+  if (e instanceof Revoked) {
+    clearSyncMeta();
+    const revokeEpoch = clear("端末内の副本を消去しています。", true);
+    void localFirst
+      .revokeAndClearLocal()
+      .then((cleared) => {
+        if (revokeEpoch !== epoch) return;
+        showRevokedResult(
+          cleared
+            ? e.message || "認証を確認できないため副本を消去しました。"
+            : "認証を確認できません。端末内データの消去を完了できなかったため、再読込して確認してください。",
+        );
+      })
+      .catch(() => {
+        if (revokeEpoch !== epoch) return;
+        showRevokedResult(
+          "認証を確認できません。端末内データの消去を完了できなかったため、再読込して確認してください。",
+        );
+      });
+    return;
+  }
   clear(
     e instanceof Error &&
       !(e instanceof TypeError) &&
@@ -334,6 +474,10 @@ async function submitWrite(
   trackLink = false,
 ) {
   if (pendingWrite) throw Error(unconfirmed);
+  if (localFirst.pendingConflicts()) {
+    setStatus("別端末と競合しています。解決してから保存してください。", true);
+    throw Error("別端末との競合を解決してください。");
+  }
   const route = location.hash;
   const upstream =
     trackLink || ["#/payroll", "#/take-home", "#/budget"].includes(route);
@@ -380,6 +524,9 @@ async function submitWrite(
       else if (e instanceof SaveRejected) pendingWrite = undefined;
     }
     if (failure instanceof Revoked) pendingWrite = undefined;
+    // Denied before any write, by a session that no longer exists.
+    if (failure instanceof SessionChanged && pendingWrite === operation)
+      pendingWrite = undefined;
     if (operation && pendingWrite === operation) {
       operation.requestFinished = true;
       if (id === epoch || displayedPending === operation) {
@@ -392,13 +539,18 @@ async function submitWrite(
     throw failure;
   }
   if (operation) operation.requestFinished = true;
-  if (pendingWrite === operation && (operation || id === epoch))
+  if (
+    !isAuthRevoked() &&
+    pendingWrite === operation &&
+    (operation || id === epoch)
+  )
     await load(
       undefined,
       true,
       location.hash === route ? initialMonth : undefined,
     );
-  if (operation && pendingWrite === operation) throw Error(unconfirmed);
+  if (!isAuthRevoked() && operation && pendingWrite === operation)
+    throw Error(unconfirmed);
 }
 
 // Chromium resends a POST on a reused connection that closed before any
@@ -423,7 +575,7 @@ async function settleConflict(
       }
     }
   } catch (e) {
-    if (e instanceof Revoked) return e;
+    if (e instanceof Revoked || e instanceof SessionChanged) return e;
   }
   return conflict;
 }
@@ -498,23 +650,10 @@ function choose() {
     }
   });
 }
-localFirst.subscribe(() => {
-  const current = localFirst.currentState();
-  if (current) updateNavSummaries(current);
-});
+let activeRevision = 0;
+let activeSyncedAt = "";
 
-function display(
-  copy: Copy,
-  online: boolean,
-  initialMonth?: string,
-  initialTakeHomeDetails?: ReadonlySet<string>,
-) {
-  const { current, syncedAt } = copy;
-  const committedState = businessState(current.payload);
-  void localFirst.reconcileServerState(current.revision, committedState);
-  const state = localFirst.currentState() ?? committedState;
-  updateNavSummaries(state);
-  updateNavCurrent();
+function renderSyncMeta(syncedAt: string, revision: number) {
   syncMetaNode.textContent =
     new Date(syncedAt).toLocaleString("ja-JP", {
       month: "numeric",
@@ -523,7 +662,116 @@ function display(
       minute: "2-digit",
     }) +
     " ・ v" +
-    String(current.revision);
+    String(revision);
+}
+
+let refreshingCanonical = false;
+const incompletePayrollInputs = new WeakSet<HTMLInputElement>();
+details.addEventListener("input", (event) => {
+  if (location.hash !== "#/payroll") return;
+  const target = event.target;
+  if (!(target instanceof HTMLInputElement)) return;
+  if (
+    !target.validity.valid ||
+    (target.type !== "checkbox" &&
+      target.type !== "radio" &&
+      target.value.trim() === "")
+  ) {
+    incompletePayrollInputs.add(target);
+  } else {
+    incompletePayrollInputs.delete(target);
+  }
+});
+
+async function refreshCanonicalInBackground() {
+  if (isAuthRevoked() || refreshingCanonical || pendingWrite) return;
+  const startEpoch = epoch;
+  refreshingCanonical = true;
+  try {
+    const latest = await exchange(localStorage);
+    if (!latest || isAuthRevoked() || epoch !== startEpoch) return;
+    const committed = businessState(latest.payload);
+    await localFirst.reconcileServerState(latest.revision, committed);
+    if (
+      isAuthRevoked() ||
+      epoch !== startEpoch ||
+      localFirst.pendingConflicts() ||
+      localFirst.hasPendingEdits()
+    )
+      return;
+    activeRevision = latest.revision;
+    activeSyncedAt = new Date().toISOString();
+    renderSyncMeta(activeSyncedAt, activeRevision);
+    syncStateNode.textContent = "確定済み";
+    syncStatusBox.classList.remove("is-alert");
+    updateNavSummaries(committed);
+    if (location.hash === "#/payroll") {
+      const hasIncompletePayrollInput = Array.from(
+        details.querySelectorAll<HTMLInputElement>("input"),
+      ).some((el) => !el.validity.valid || incompletePayrollInputs.has(el));
+      if (!hasIncompletePayrollInput) {
+        await load();
+      }
+    }
+  } catch (e: unknown) {
+    if (e instanceof Revoked) {
+      fail(e);
+      return;
+    }
+    // Keep existing UI and unsaved form inputs intact on transient refresh failure.
+  } finally {
+    refreshingCanonical = false;
+  }
+}
+
+localFirst.subscribe(() => {
+  if (authRevoked) return;
+  const current = localFirst.currentState();
+  if (current) updateNavSummaries(current);
+  const ownSyncedRev = localFirst.ownConfirmedRevision();
+  if (localFirst.pendingConflicts()) {
+    setStatus("別端末と競合しています。", true);
+    return;
+  }
+  if (localFirst.hasPendingEdits()) {
+    syncStateNode.textContent = "同期中...";
+    return;
+  }
+  if (localFirst.needsFullStateReload()) {
+    void refreshCanonicalInBackground();
+    return;
+  }
+  if (ownSyncedRev > activeRevision) {
+    activeRevision = ownSyncedRev;
+    activeSyncedAt = new Date().toISOString();
+    renderSyncMeta(activeSyncedAt, activeRevision);
+    syncStateNode.textContent = "確定済み";
+    syncStatusBox.classList.remove("is-alert");
+  } else if (syncStateNode.textContent === "同期中...") {
+    syncStateNode.textContent = "確定済み";
+    syncStatusBox.classList.remove("is-alert");
+  }
+});
+
+async function display(
+  copy: Copy,
+  online: boolean,
+  initialMonth?: string,
+  initialTakeHomeDetails?: ReadonlySet<string>,
+) {
+  const { current, syncedAt } = copy;
+  const renderEpoch = epoch;
+  activeRevision = current.revision;
+  activeSyncedAt = syncedAt;
+  const committedState = businessState(current.payload);
+  await localFirst.reconcileServerState(current.revision, committedState);
+  if (renderEpoch !== epoch) return;
+  const state = localFirst.hasPendingEdits()
+    ? (localFirst.currentState() ?? committedState)
+    : committedState;
+  updateNavSummaries(state);
+  updateNavCurrent();
+  renderSyncMeta(activeSyncedAt, activeRevision);
   if (location.hash === "#/device") {
     const enabled = !!localStorage.getItem(key);
     add("p", "オフライン閲覧 " + (enabled ? "オン" : "オフ"));
@@ -542,12 +790,50 @@ function display(
     }
     return;
   }
+  const currentSnapshot = () => localFirst.currentState() ?? state;
+  const conflictReport = localFirst.pendingConflicts();
+  if (conflictReport && online) {
+    const box = add("div");
+    box.className = "sync-conflict-box";
+    const msg = document.createElement("p");
+    msg.textContent =
+      "別端末と同じ項目が競合しています。採用する値を選んでください。";
+    box.append(msg);
+    for (const conflict of conflictReport.conflicts) {
+      const row = document.createElement("div");
+      row.className = "sync-conflict-item";
+      const detail = document.createElement("p");
+      detail.textContent = `${conflict.path}（この端末: ${JSON.stringify(conflict.local)} ／ 別端末: ${JSON.stringify(conflict.remote)}）`;
+      const keepLocal = document.createElement("button");
+      keepLocal.type = "button";
+      keepLocal.textContent = "この端末の値を採用";
+      keepLocal.onclick = () => {
+        void localFirst.resolveConflict(conflict, "local").then(async () => {
+          await localFirst.flushNow();
+          await load();
+        });
+      };
+      const keepRemote = document.createElement("button");
+      keepRemote.type = "button";
+      keepRemote.textContent = "別端末の値を採用";
+      keepRemote.onclick = () => {
+        void localFirst.resolveConflict(conflict, "remote").then(() => load());
+      };
+      row.append(detail, keepLocal, keepRemote);
+      box.append(row);
+    }
+  }
   if (pages.some(([route]) => route === location.hash)) {
     if (!online) {
       add("p", "編集にはオンラインでの再認証が必要です。");
       return;
     }
     const id = epoch;
+    const editorBaseRevision = current.revision;
+    const editorBaseState = state;
+    const lastEmittedPayrollPlans = new Map(
+      state.payrollPlans.map((plan) => [plan.id, structuredClone(plan)]),
+    );
     editor(
       details,
       state,
@@ -558,12 +844,79 @@ function display(
         const selectedMonth = details.querySelector<HTMLInputElement>(
           'input[type="month"]',
         )?.value;
-        await submitWrite("save", current.revision, body, selectedMonth);
+        if (activeRevision > editorBaseRevision) {
+          const latest = currentSnapshot();
+          const edited = businessState(body);
+          if (
+            location.hash === "#/budget" &&
+            JSON.stringify(latest.budget) ===
+              JSON.stringify(editorBaseState.budget) &&
+            JSON.stringify(latest.budgetIncomePolicies) ===
+              JSON.stringify(editorBaseState.budgetIncomePolicies) &&
+            JSON.stringify(latest.incomeTargets) ===
+              JSON.stringify(editorBaseState.incomeTargets) &&
+            JSON.stringify(latest.links) ===
+              JSON.stringify(editorBaseState.links) &&
+            JSON.stringify(cashflowBusiness(latest.cashflow)) ===
+              JSON.stringify(cashflowBusiness(editorBaseState.cashflow))
+          ) {
+            const mergedBeforeRefresh = {
+              ...latest,
+              budget: edited.budget,
+              budgetIncomePolicies: edited.budgetIncomePolicies,
+              incomeTargets: edited.incomeTargets,
+              links: edited.links,
+            };
+            const todayJst = new Intl.DateTimeFormat("sv-SE", {
+              timeZone: "Asia/Tokyo",
+            }).format(new Date());
+            const mergedState = refreshApprovedBudget(
+              latest,
+              mergedBeforeRefresh,
+              todayJst,
+              () => crypto.randomUUID(),
+            );
+            await submitWrite(
+              "save",
+              activeRevision,
+              JSON.stringify(mergedState),
+              selectedMonth,
+            );
+            return;
+          }
+          // Non-mergeable concurrent revision drift: submit against editorBaseRevision
+          // so Worker CAS returns 409 instead of silently rolling back peer changes.
+          await submitWrite("save", editorBaseRevision, body, selectedMonth);
+          return;
+        }
+        await submitWrite("save", editorBaseRevision, body, selectedMonth);
       },
       initialMonth,
       initialTakeHomeDetails,
       (plan) => {
-        if (id === epoch) localFirst.applyPayrollEdit(plan);
+        if (id !== epoch) return;
+        const prevEmitted = lastEmittedPayrollPlans.get(plan.id);
+        lastEmittedPayrollPlans.set(plan.id, structuredClone(plan));
+        const latestPlan = localFirst
+          .currentState()
+          ?.payrollPlans.find((candidate) => candidate.id === plan.id);
+        if (
+          prevEmitted &&
+          latestPlan &&
+          JSON.stringify(latestPlan) !== JSON.stringify(prevEmitted)
+        ) {
+          const newlyChangedPaths = collectChangedLeafPaths(prevEmitted, plan);
+          if (newlyChangedPaths.length === 0) return;
+          const mergedPlan: Record<string, unknown> = structuredClone(
+            latestPlan,
+          ) as unknown as Record<string, unknown>;
+          for (const path of newlyChangedPaths) {
+            writePath(mergedPlan, path, readPath(plan, path));
+          }
+          localFirst.applyPayrollEdit(mergedPlan as unknown as PayrollPlan);
+          return;
+        }
+        localFirst.applyPayrollEdit(plan);
       },
     );
     const source =
@@ -574,28 +927,70 @@ function display(
           : null;
     if (source)
       editCashflowSource(details, state, source, (cashflow) => {
-        if (id === epoch)
+        if (id !== epoch) return;
+        if (activeRevision > editorBaseRevision) {
+          const latest = currentSnapshot();
+          if (
+            JSON.stringify(cashflowBusiness(latest.cashflow)) ===
+            JSON.stringify(cashflowBusiness(editorBaseState.cashflow))
+          ) {
+            void save(
+              "save",
+              activeRevision,
+              JSON.stringify({ ...latest, cashflow }),
+            );
+            return;
+          }
           void save(
             "save",
-            current.revision,
-            JSON.stringify({ ...state, cashflow }),
+            editorBaseRevision,
+            JSON.stringify({ ...editorBaseState, cashflow }),
           );
+          return;
+        }
+        void save(
+          "save",
+          editorBaseRevision,
+          JSON.stringify({ ...currentSnapshot(), cashflow }),
+        );
       });
     return;
   }
   if (location.hash === "#/repayment-plans") {
     const id = epoch;
+    const repaymentBaseRevision = current.revision;
+    const repaymentBaseState = state;
     showRepaymentPlans(
       details,
       state,
       online
         ? (cashflow) => {
-            if (id === epoch)
+            if (id !== epoch) return;
+            if (activeRevision > repaymentBaseRevision) {
+              const latest = currentSnapshot();
+              if (
+                JSON.stringify(cashflowBusiness(latest.cashflow)) ===
+                JSON.stringify(cashflowBusiness(repaymentBaseState.cashflow))
+              ) {
+                void save(
+                  "save",
+                  activeRevision,
+                  JSON.stringify({ ...latest, cashflow }),
+                );
+                return;
+              }
               void save(
                 "save",
-                current.revision,
-                JSON.stringify({ ...state, cashflow }),
+                repaymentBaseRevision,
+                JSON.stringify({ ...repaymentBaseState, cashflow }),
               );
+              return;
+            }
+            void save(
+              "save",
+              repaymentBaseRevision,
+              JSON.stringify({ ...currentSnapshot(), cashflow }),
+            );
           }
         : null,
     );
@@ -603,13 +998,72 @@ function display(
   }
   if (location.hash === "#/nisa-plans") {
     const id = epoch;
+    const nisaBaseRevision = current.revision;
+    const nisaBaseState = state;
     showNisaPlans(
       details,
       state,
       online
         ? (next) => {
-            if (id === epoch)
-              void save("save", current.revision, JSON.stringify(next));
+            if (id !== epoch) return;
+            if (activeRevision > nisaBaseRevision) {
+              const latest = currentSnapshot();
+              const membersChangedLocally =
+                JSON.stringify(next.members) !==
+                JSON.stringify(nisaBaseState.members);
+              let mergedMembers = latest.members;
+              let membersMergeable = true;
+              if (membersChangedLocally) {
+                if (
+                  JSON.stringify(latest.members) ===
+                  JSON.stringify(nisaBaseState.members)
+                ) {
+                  mergedMembers = next.members;
+                } else {
+                  mergedMembers = latest.members.map((latestMember) => {
+                    const baseMember = nisaBaseState.members.find(
+                      (m) => m.id === latestMember.id,
+                    );
+                    const nextMember = next.members.find(
+                      (m) => m.id === latestMember.id,
+                    );
+                    if (!baseMember || !nextMember) return latestMember;
+                    if (nextMember.birthDate !== baseMember.birthDate) {
+                      if (latestMember.birthDate !== baseMember.birthDate) {
+                        membersMergeable = false;
+                        return latestMember;
+                      }
+                      return {
+                        ...latestMember,
+                        birthDate: nextMember.birthDate,
+                      };
+                    }
+                    return latestMember;
+                  });
+                }
+              }
+              const canMergeNisa =
+                JSON.stringify(cashflowBusiness(latest.cashflow)) ===
+                  JSON.stringify(cashflowBusiness(nisaBaseState.cashflow)) &&
+                membersMergeable;
+              if (canMergeNisa) {
+                void save(
+                  "save",
+                  activeRevision,
+                  JSON.stringify({
+                    ...latest,
+                    cashflow: next.cashflow,
+                    ...(membersChangedLocally
+                      ? { members: mergedMembers }
+                      : {}),
+                  }),
+                );
+                return;
+              }
+              void save("save", nisaBaseRevision, JSON.stringify(next));
+              return;
+            }
+            void save("save", nisaBaseRevision, JSON.stringify(next));
           }
         : null,
     );
@@ -617,59 +1071,153 @@ function display(
   }
   if (location.hash === "#/savings") {
     const id = epoch;
+    const savingsBaseRevision = current.revision;
+    const savingsBaseState = state;
     showSavings(
       details,
       state,
       online
         ? (scenario) => {
             if (id !== epoch) return;
+            if (activeRevision > savingsBaseRevision) {
+              const latest = currentSnapshot();
+              if (
+                JSON.stringify(latest.savingsScenarios) ===
+                JSON.stringify(savingsBaseState.savingsScenarios)
+              ) {
+                void save(
+                  "save",
+                  activeRevision,
+                  JSON.stringify({
+                    ...latest,
+                    savingsScenarios: [scenario],
+                  }),
+                );
+                return;
+              }
+              void save(
+                "save",
+                savingsBaseRevision,
+                JSON.stringify({
+                  ...savingsBaseState,
+                  savingsScenarios: [scenario],
+                }),
+              );
+              return;
+            }
             void save(
               "save",
-              current.revision,
-              JSON.stringify({ ...state, savingsScenarios: [scenario] }),
+              savingsBaseRevision,
+              JSON.stringify({
+                ...currentSnapshot(),
+                savingsScenarios: [scenario],
+              }),
             );
           }
         : null,
       online
         ? (cashflow, scenario) => {
-            if (id === epoch)
+            if (id !== epoch) return;
+            const trackLink = !!(
+              cashflow.link?.sources?.length ||
+              state.cashflow?.link?.sources?.length
+            );
+            if (activeRevision > savingsBaseRevision) {
+              const latest = currentSnapshot();
+              const canMergeSavings =
+                JSON.stringify(cashflowBusiness(latest.cashflow)) ===
+                  JSON.stringify(cashflowBusiness(savingsBaseState.cashflow)) &&
+                JSON.stringify(latest.savingsScenarios) ===
+                  JSON.stringify(savingsBaseState.savingsScenarios);
+              if (canMergeSavings) {
+                void save(
+                  "save",
+                  activeRevision,
+                  JSON.stringify({
+                    ...latest,
+                    cashflow,
+                    savingsScenarios: [scenario],
+                  }),
+                  trackLink,
+                );
+                return;
+              }
               void save(
                 "save",
-                current.revision,
+                savingsBaseRevision,
                 JSON.stringify({
-                  ...state,
+                  ...savingsBaseState,
                   cashflow,
                   savingsScenarios: [scenario],
                 }),
-                !!(
-                  cashflow.link?.sources?.length ||
-                  state.cashflow?.link?.sources?.length
-                ),
+                trackLink,
               );
+              return;
+            }
+            void save(
+              "save",
+              savingsBaseRevision,
+              JSON.stringify({
+                ...currentSnapshot(),
+                cashflow,
+                savingsScenarios: [scenario],
+              }),
+              trackLink,
+            );
           }
         : null,
     );
     return;
   }
+  const homeBaseRevision = current.revision;
   for (const member of state.members) {
     add("p", member.displayName);
     if (online) {
       const name = add("input");
       name.value = member.displayName;
       name.setAttribute("aria-label", member.displayName + "の表示名");
-      button("表示名を保存", () =>
-        save(
+      button("表示名を保存", () => {
+        if (activeRevision > homeBaseRevision) {
+          const latest = currentSnapshot();
+          const latestMember = latest.members.find((m) => m.id === member.id);
+          if (latestMember && latestMember.displayName === member.displayName) {
+            return save(
+              "save",
+              activeRevision,
+              JSON.stringify(
+                reduceState(latest, {
+                  type: "rename-member",
+                  memberId: member.id,
+                  displayName: name.value,
+                }),
+              ),
+            );
+          }
+          // Concurrent rename on the same member: submit against homeBaseRevision so Worker CAS returns 409.
+          return save(
+            "save",
+            homeBaseRevision,
+            JSON.stringify(
+              reduceState(state, {
+                type: "rename-member",
+                memberId: member.id,
+                displayName: name.value,
+              }),
+            ),
+          );
+        }
+        return save(
           "save",
-          current.revision,
+          homeBaseRevision,
           JSON.stringify(
-            reduceState(state, {
+            reduceState(currentSnapshot(), {
               type: "rename-member",
               memberId: member.id,
               displayName: name.value,
             }),
           ),
-        ),
-      );
+        );
+      });
     }
   }
   const inventory = migrationInventory(state);
@@ -711,7 +1259,7 @@ function display(
             restoreImpact,
         )
       )
-        return save("restore", current.revision, list.value);
+        return save("restore", homeBaseRevision, list.value);
       return load();
     });
   }
@@ -722,10 +1270,12 @@ let cachedStart = document.documentElement.hasAttribute("data-offline-shell");
 let retry: number | undefined;
 let pendingProbe: Promise<boolean> | undefined;
 onRevoke(() => {
-  pendingWrite = undefined;
-  signOutBtn.hidden = true;
-  window.clearTimeout(retry);
-  clear("端末内の副本を消去しています。", true);
+  const alreadyRevoked = isAuthRevoked();
+  clearSyncMeta();
+  if (!alreadyRevoked) {
+    clear("端末内の副本を消去しています。", true);
+  }
+  void localFirst.revokeAndClearLocal();
 });
 function checkShell() {
   // Concurrent pageshow, online and hash changes share one decision.
@@ -734,6 +1284,7 @@ function checkShell() {
   }));
 }
 async function probeShell() {
+  const denied = guardDenial(localStorage);
   let response: Response;
   try {
     // HEAD bypasses the service worker's static GET cache.
@@ -753,20 +1304,64 @@ async function probeShell() {
     response.status === 403 ||
     response.type === "opaqueredirect" ||
     (response.ok && type?.includes("text/html"))
-  ) {
-    await forget(localStorage);
-    throw new Revoked("認証を確認できないため副本を消去しました。");
-  }
+  )
+    await denied();
   if (!response.ok || !type?.includes("javascript"))
     throw Error("認証を確認できないため表示できません。");
   cachedStart = false;
   return true;
 }
+// The message, and the empty marker of an older worker without a start time.
 const navigationDenial = "pfp-private-revoked-v1";
-async function eraseAfterDenial() {
-  await forget(localStorage);
-  await caches.delete(navigationDenial);
-  throw new Revoked("認証を確認できないため副本を消去しました。");
+// Entries "/<start time>/<id>" written by tools/web-worker.mjs.
+const navigationDenials = "pfp-private-revoked-v2";
+const unrecordedDenial = "pfp-private-revoked-unrecorded";
+// A refused navigation erases the copy unless it predates the session in use.
+// The worker records the denial before it notifies the tabs, so a missing
+// entry means that another tab has already handled it, unless the worker
+// reports that it could not record it.
+async function settleDenials(message?: unknown) {
+  const shell = document.documentElement.getAttribute("data-revoked-shell");
+  document.documentElement.removeAttribute("data-revoked-shell");
+  let denied =
+    message === unrecordedDenial ||
+    // An older worker leaves the attribute empty.
+    (shell !== null &&
+      !predatesSession(localStorage, shell ? Number(shell) : NaN));
+  let legacy = false;
+  let cache: Cache | undefined;
+  let entries: readonly Request[] = [];
+  try {
+    legacy = await caches.has(navigationDenial);
+    denied ||= legacy;
+    if (await caches.has(navigationDenials)) {
+      cache = await caches.open(navigationDenials);
+      entries = await cache.keys();
+    }
+    denied ||= entries.some(
+      ({ url }) =>
+        !predatesSession(
+          localStorage,
+          Number(new URL(url).pathname.split("/")[1]),
+        ),
+    );
+  } catch (e) {
+    // A reported denial whose start time is unreadable erases. Without any
+    // report, stay hidden: the records are still there for the next launch.
+    if (!denied && message === undefined) throw e;
+    denied = true;
+  }
+  const settle = async () => {
+    for (const entry of entries) await cache?.delete(entry);
+    if (legacy) await caches.delete(navigationDenial);
+  };
+  if (denied) {
+    await forget(localStorage);
+    // A record that cannot be removed only erases again.
+    await settle().catch(() => undefined);
+    throw new Revoked("認証を確認できないため副本を消去しました。");
+  }
+  await settle();
 }
 async function load(
   optIn?: { selected: string | null },
@@ -790,14 +1385,8 @@ async function load(
               "ホーム");
   try {
     if ("serviceWorker" in navigator) {
-      const refused =
-        document.documentElement.hasAttribute("data-revoked-shell") ||
-        (await caches.has(navigationDenial));
+      await settleDenials();
       if (id !== epoch) return;
-      if (refused) {
-        document.documentElement.removeAttribute("data-revoked-shell");
-        await eraseAfterDenial();
-      }
     }
     const connected =
       reachable || (!cachedStart && navigator.onLine) || (await checkShell());
@@ -810,7 +1399,7 @@ async function load(
         copy ? "オフライン・閲覧のみ" : "オフライン用の副本はありません。",
         true,
       );
-      if (copy) display(copy, false);
+      if (copy) await display(copy, false);
       // A failed background check must not replace the open read-only details.
       const watchConnection = async () => {
         if (id !== epoch) return;
@@ -832,8 +1421,11 @@ async function load(
     const expected = localStorage.getItem(invalidation);
     if (optIn && expected !== optIn.selected)
       throw Error("端末設定が変更されました。再読込してください。");
+    const startedAt = Date.now();
     const current = await exchange(localStorage);
     if (id !== epoch) return;
+    establish(localStorage, expected, startedAt);
+    authRevoked = false;
     const awaiting = pendingWrite;
     const matched = !awaiting || (!!current && matches(current, awaiting));
     // A newer version rules out a future write against the old base, but
@@ -852,9 +1444,16 @@ async function load(
     signOutBtn.disabled = false;
     signOutBtn.onclick = () => {
       signOutBtn.disabled = true;
+      clearSyncMeta();
       clear("サインアウト中");
-      void forget(localStorage)
-        .then(() => {
+      void Promise.all([forget(localStorage), localFirst.revokeAndClearLocal()])
+        .then(([, cleared]) => {
+          if (!cleared) {
+            showRevokedResult(
+              "サインアウト時に端末内データの消去を完了できませんでした。再読込して確認してください。",
+            );
+            return;
+          }
           location.replace("/cdn-cgi/access/logout");
         })
         .catch((e: unknown) => {
@@ -884,7 +1483,7 @@ async function load(
           : unconfirmed,
       !matched || resumed,
     );
-    display(
+    await display(
       copy,
       true,
       initialMonth ??
@@ -920,7 +1519,20 @@ window.addEventListener("storage", (e) => {
     e.key === null ||
     (e.key === key && !e.newValue)
   ) {
-    fail(Error("端末設定が変更されました。再読込してください。"));
+    if (isAuthRevoked()) return;
+    clearSyncMeta();
+    const revokeEpoch = clear(
+      "端末設定が変更されました。再読込してください。",
+      true,
+    );
+    button("再読込", load);
+    void localFirst.revokeAndClearLocal().then((cleared) => {
+      if (!cleared && revokeEpoch === epoch) {
+        showRevokedResult(
+          "端末設定が変更されましたが、端末内データの消去を完了できませんでした。再読込して確認してください。",
+        );
+      }
+    });
     return;
   }
   // Only an offline view depends on a changed copy. Authenticated tabs
@@ -929,8 +1541,8 @@ window.addEventListener("storage", (e) => {
 });
 if ("serviceWorker" in navigator)
   navigator.serviceWorker.addEventListener("message", (event) => {
-    if (event.data === navigationDenial)
-      void eraseAfterDenial().catch((e: unknown) => fail(e));
+    if (event.data === navigationDenial || event.data === unrecordedDenial)
+      void settleDenials(event.data).catch((e: unknown) => fail(e));
   });
 if ("serviceWorker" in navigator)
   void navigator.serviceWorker.register("/sw.js").catch(() => {
