@@ -8,13 +8,18 @@
     <title>暮らしと資産プランナー</title>
   </head>
   <body>
-    <header>暮らしと資産プランナー</header>
+    <header class="app-header">
+      <div class="header-title-group">
+        <span class="header-brand">暮らしと資産プランナー</span>
+        <h1 id="page-title" class="header-page-title"></h1>
+      </div>
+      <div class="header-actions" id="header-actions"></div>
+    </header>
     <div class="workspace">
       <nav aria-label="画面一覧">
         <a href="#/">ホーム</a><a href="#/device">端末設定</a>
       </nav>
       <main>
-        <h1></h1>
         <p id="status" role="status"></p>
         <section id="details"></section>
       </main>
