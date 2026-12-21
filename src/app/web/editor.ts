@@ -91,7 +91,7 @@ export function editor(
       ? createBudgetRenderer({
           ...common,
           browserWindow: window,
-          saveHint: "保存時は本人専用の同期先で確定を確認します。",
+          saveHint: "同期先で保存確認",
         })
       : route === "#/payroll"
         ? createPayrollRenderer(common)

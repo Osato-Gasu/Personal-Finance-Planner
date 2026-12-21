@@ -795,7 +795,7 @@ export function createTakeHomeRenderer(
           node(
             document,
             "p",
-            "保存するまで、このプレビューは計画・連携として保存されません。雇用条件などの前提は保存前に確認してください。",
+            "未保存プレビュー：保存するまで計画・連携に反映されません。",
           ),
           persist,
         );
