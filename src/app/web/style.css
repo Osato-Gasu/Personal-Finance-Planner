@@ -676,3 +676,213 @@ main:has(.sync-editor) {
     gap: 0 1.5rem;
   }
 }
+
+/* Phase 2: Take-home sticky KPI bar + responsive input grid */
+.sync-editor .take-home-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+.sync-editor .take-home-output,
+.sync-editor .take-home-output > .take-home-result {
+  display: contents;
+}
+.sync-editor .take-home-primary-results {
+  order: 0;
+  position: sticky;
+  top: 0;
+  z-index: 15;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.45rem;
+  margin: 0 -0.25rem 0.25rem;
+  padding: 0.4rem 0.25rem;
+  background: rgba(245, 247, 244, 0.96);
+  backdrop-filter: blur(6px);
+  border-bottom: 1px solid #cddcd7;
+  box-shadow: 0 3px 10px rgba(21, 79, 73, 0.08);
+}
+.sync-editor .take-home-primary-result {
+  min-width: 0;
+  padding: 0.35rem 0.55rem;
+  border-radius: 0.5rem;
+  background: white;
+  border: 1px solid #d5e2de;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.05rem;
+}
+.sync-editor .take-home-primary-result > span {
+  font-size: 0.72rem;
+  color: #4a6660;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sync-editor .take-home-primary-result > strong {
+  font-size: 0.94rem;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sync-editor .take-home-output > :not(.take-home-result),
+.sync-editor .take-home-result > :not(.take-home-primary-results) {
+  order: 2;
+}
+.sync-editor .take-home-card {
+  order: 4;
+  margin-top: 0.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid #d9e4e0;
+}
+.sync-editor .take-home-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+.sync-editor .take-home-form > .button-row,
+.sync-editor .take-home-form > .inline-form,
+.sync-editor .take-home-form > .form-error,
+.sync-editor .take-home-form > .take-home-readonly-context,
+.sync-editor .take-home-form > p,
+.sync-editor .take-home-form > button,
+.sync-editor .take-home-form > fieldset,
+.sync-editor .take-home-form > details {
+  grid-column: 1 / -1;
+}
+
+/* Phase 2: Budget compact summary grid + responsive form grid (list-friendly, no heavy sticky bar) */
+.sync-editor .budget-totals {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin: 0.5rem 0 0.75rem;
+}
+.sync-editor .budget-totals > .summary-card,
+.sync-editor .budget-members > .summary-card {
+  min-width: 0;
+  padding: 0.55rem 0.75rem;
+  border-radius: 0.55rem;
+  background: white;
+  border: 1px solid #dce6e3;
+  box-sizing: border-box;
+}
+.sync-editor .budget-totals > .summary-card > h4,
+.sync-editor .budget-members > .summary-card > h4 {
+  margin: 0 0 0.15rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #4a6660;
+}
+.sync-editor .budget-totals > .summary-card > p,
+.sync-editor .budget-members > .summary-card > p {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.sync-editor .budget-members {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.6rem;
+  margin-bottom: 0.75rem;
+}
+.sync-editor .budget-page .form-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+.sync-editor .budget-page .form-grid > h4,
+.sync-editor .budget-page .form-grid > p,
+.sync-editor .budget-page .form-grid > button,
+.sync-editor .budget-page .form-grid > .button-row,
+.sync-editor .budget-page .form-grid > .inline-form,
+.sync-editor .budget-page .form-grid > fieldset,
+.sync-editor .budget-page .form-grid > details {
+  grid-column: 1 / -1;
+}
+.sync-editor .budget-page .summary-table td:last-child,
+.sync-editor .budget-page .summary-table th:last-child {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Phase 2: NISA / Repayment / Savings responsive form grids */
+.sync-editor .savings table td:not(:first-child),
+.sync-editor .savings table th:not(:first-child) {
+  font-variant-numeric: tabular-nums;
+}
+@media (max-height: 520px) {
+  .sync-editor .take-home-primary-results {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0.25rem;
+  }
+  .sync-editor .take-home-primary-result:not(:first-child) {
+    display: none;
+  }
+}
+@media (min-width: 48rem) {
+  .sync-editor .budget-members {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 64rem) {
+  .sync-editor .take-home-primary-results {
+    gap: 0.75rem;
+    padding: 0.5rem 0.25rem;
+  }
+  .sync-editor .take-home-primary-result {
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.45rem 0.85rem;
+  }
+  .sync-editor .take-home-primary-result > strong {
+    font-size: 1.06rem;
+  }
+  .sync-editor .take-home-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 1.75rem;
+    align-items: start;
+  }
+  .sync-editor .budget-totals {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.65rem;
+  }
+  .sync-editor .budget-page .form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 1.75rem;
+    align-items: start;
+  }
+  .sync-editor .savings .editor {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 1.5rem;
+    align-items: start;
+  }
+  .sync-editor .savings .editor > h2,
+  .sync-editor .savings .editor > p,
+  .sync-editor .savings .editor > div,
+  .sync-editor .savings .editor > .actions {
+    grid-column: 1 / -1;
+  }
+  .sync-editor form > fieldset {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 1.5rem;
+    align-items: start;
+  }
+  .sync-editor form > fieldset > legend,
+  .sync-editor form > fieldset > fieldset,
+  .sync-editor form > fieldset > div,
+  .sync-editor form > fieldset > p,
+  .sync-editor form > fieldset > button {
+    grid-column: 1 / -1;
+  }
+}
