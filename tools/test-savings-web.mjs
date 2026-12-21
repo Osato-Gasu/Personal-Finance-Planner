@@ -702,6 +702,7 @@ export async function checkDelayedCashflowConflict(
   };
   try {
     await page.goto(origin + "/#/");
+    await link("ホーム").click();
     await page.getByText("確定版 1").waitFor();
     const old = await page.evaluateHandle(() => {
       const send = window.fetch;

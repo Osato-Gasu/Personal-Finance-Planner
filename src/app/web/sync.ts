@@ -5,6 +5,11 @@ import { showSavings } from "./savings-view";
 import { showRepaymentPlans } from "./repayment-plans-view";
 import { showNisaPlans } from "./nisa-plans-view";
 import { editCashflowSource } from "./cashflow-sources-view";
+import { emptyCashflow } from "../../domain/cashflow";
+import { linkedPlan } from "../../domain/cashflow-projection";
+import { selectOverview } from "../../domain/overview";
+import { resolveStart } from "../../domain/savings-import";
+import { savingsFor } from "../../domain/state";
 import {
   previewMigration,
   migrationInventory,
@@ -41,23 +46,133 @@ function element(selector: string) {
 }
 const status = element("#status"),
   details = element("#details");
-const savingsLink = document.createElement("a");
-savingsLink.href = "#/savings";
-savingsLink.textContent = "貯金表";
-element("nav").append(savingsLink);
-const repaymentLink = document.createElement("a");
-repaymentLink.href = "#/repayment-plans";
-repaymentLink.textContent = "返済計画";
-element("nav").append(repaymentLink);
-const nisaLink = document.createElement("a");
-nisaLink.href = "#/nisa-plans";
-nisaLink.textContent = "NISA計画";
-element("nav").append(nisaLink);
-for (const [href, label] of pages) {
-  const a = document.createElement("a");
-  a.href = href;
-  a.textContent = label;
-  element("nav").append(a);
+const nav = element("nav");
+const trailingLinks = Array.from(nav.querySelectorAll("a"));
+const navEntries = new Map<
+  string,
+  { link: HTMLAnchorElement; label: string; value: HTMLSpanElement }
+>();
+function registerNavLink(link: HTMLAnchorElement, href: string, label: string) {
+  const labelNode = document.createElement("span");
+  labelNode.className = "nav-label";
+  labelNode.textContent = label;
+  const valueNode = document.createElement("span");
+  valueNode.className = "nav-value";
+  valueNode.id = "nav-value-" + (href.replace(/[^a-z0-9-]/gi, "") || "home");
+  valueNode.hidden = true;
+  link.href = href;
+  link.setAttribute("aria-label", label);
+  link.replaceChildren(labelNode, valueNode);
+  navEntries.set(href, { link, label, value: valueNode });
+  return link;
+}
+const createLink = (href: string, label: string) =>
+  registerNavLink(document.createElement("a"), href, label);
+const editorLinks = new Map<string, HTMLAnchorElement>(
+  pages.map(([href, label]) => [href, createLink(href, label)]),
+);
+const coreLinks = [
+  editorLinks.get("#/payroll"),
+  editorLinks.get("#/take-home"),
+  editorLinks.get("#/budget"),
+  createLink("#/nisa-plans", "NISA計画"),
+  createLink("#/repayment-plans", "返済計画"),
+  createLink("#/savings", "貯金表"),
+  editorLinks.get("#/month-end"),
+].filter((link): link is HTMLAnchorElement => link !== undefined);
+for (const link of trailingLinks) {
+  link.classList.add("nav-secondary");
+  const href = link.getAttribute("href") ?? "#/";
+  registerNavLink(link, href, link.textContent);
+}
+nav.replaceChildren(...coreLinks, ...trailingLinks);
+const navType = (
+  performance.getEntriesByType("navigation")[0] as
+    PerformanceNavigationTiming | undefined
+)?.type;
+if ((!location.hash || location.hash === "#/") && navType !== "reload")
+  history.replaceState(null, "", "#/payroll");
+
+function updateNavCurrent() {
+  const current = location.hash || "#/";
+  for (const [href, entry] of navEntries) {
+    if (href === current) {
+      entry.link.setAttribute("aria-current", "page");
+      try {
+        entry.link.scrollIntoView({ inline: "nearest", block: "nearest" });
+      } catch {
+        // Older environments may not support scrollIntoView options.
+      }
+    } else entry.link.removeAttribute("aria-current");
+  }
+}
+
+function yenSummary(value: number | null | undefined) {
+  return value === null || value === undefined
+    ? undefined
+    : value.toLocaleString("ja-JP") + "円";
+}
+
+function updateNavSummaries(state: ReturnType<typeof businessState>) {
+  const values = new Map<string, string>();
+  try {
+    const today = new Intl.DateTimeFormat("sv-SE", {
+      timeZone: "Asia/Tokyo",
+    }).format(new Date());
+    const overview = selectOverview(state, today);
+    const gross = yenSummary(overview.household.grossMonthlyYen);
+    if (gross) values.set("#/payroll", "総支給 " + gross);
+    const takeHome = yenSummary(overview.household.takeHomeMonthlyYen);
+    if (takeHome) values.set("#/take-home", "手取り " + takeHome);
+    const remain = yenSummary(overview.household.afterLivingExpenseYen);
+    if (remain) values.set("#/budget", "余り " + remain);
+    const nisa = yenSummary(overview.household.nisaContributionYen);
+    if (nisa) values.set("#/nisa-plans", "積立 " + nisa);
+  } catch {
+    // Summary values are optional visual hints; never block navigation.
+  }
+  try {
+    const plan = linkedPlan(state.cashflow ?? emptyCashflow);
+    if (plan) {
+      const total = plan.loans.reduce((sum, loan) => sum + loan.principal, 0);
+      values.set(
+        "#/repayment-plans",
+        "元本 " + total.toLocaleString("ja-JP") + "円",
+      );
+    }
+  } catch {
+    // Ignore optional summary errors.
+  }
+  try {
+    const [scenario] = savingsFor(state);
+    const opening = resolveStart(state, scenario);
+    if (opening.mode === "manual")
+      values.set(
+        "#/savings",
+        "基準 " + opening.yen.toLocaleString("ja-JP") + "円",
+      );
+  } catch {
+    // Ignore optional summary errors.
+  }
+  try {
+    const confirmed = migrationInventory(state).確定月;
+    if (confirmed > 0)
+      values.set("#/month-end", "確定 " + String(confirmed) + "ヶ月");
+  } catch {
+    // Ignore optional summary errors.
+  }
+  for (const [href, entry] of navEntries) {
+    const text = values.get(href);
+    if (text) {
+      entry.value.textContent = text;
+      entry.value.hidden = false;
+      entry.link.setAttribute("aria-describedby", entry.value.id);
+    } else {
+      entry.value.textContent = "";
+      entry.value.hidden = true;
+      entry.link.removeAttribute("aria-describedby");
+    }
+  }
 }
 let epoch = 0;
 let viewingOffline = false;
@@ -327,6 +442,8 @@ function display(
 ) {
   const { current, syncedAt } = copy;
   const state = businessState(current.payload);
+  updateNavSummaries(state);
+  updateNavCurrent();
   add(
     "p",
     "最終同期 " +
@@ -582,6 +699,7 @@ async function load(
 ) {
   window.clearTimeout(retry);
   const id = clear("接続を確認しています。");
+  updateNavCurrent();
   element("h1").textContent =
     location.hash === "#/device"
       ? "端末設定"
