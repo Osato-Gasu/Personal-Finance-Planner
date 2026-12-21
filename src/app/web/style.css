@@ -1,5 +1,13 @@
+html,
 body {
+  height: 100%;
   margin: 0;
+}
+body {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: hidden;
   background: #f5f7f4;
   color: #18362f;
   font:
@@ -7,35 +15,52 @@ body {
     sans-serif;
 }
 header {
+  flex: 0 0 auto;
+  position: relative;
+  z-index: 30;
   background: #154f49;
   color: white;
-  padding: 1.2rem;
+  padding: 0.9rem 1.25rem;
   font-weight: bold;
 }
 .workspace {
-  display: block;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
   max-width: 100%;
-  margin: 0 auto;
-  padding: 0.75rem;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
   box-sizing: border-box;
 }
-main {
-  max-width: 38rem;
-  margin: 0 auto;
-  padding: 0 0.25rem;
-  min-width: 0;
-}
 nav {
+  flex: 0 0 auto;
+  position: relative;
+  z-index: 20;
   display: flex;
   flex-direction: row;
   gap: 0.4rem;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: thin;
-  padding: 0.25rem 0.1rem 0.65rem;
-  margin-bottom: 0.75rem;
+  background: #f5f7f4;
+  padding: 0.5rem 0.75rem;
+  margin: 0;
   border-bottom: 1px solid #d7e2de;
   white-space: nowrap;
+}
+main {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  max-width: none;
+  margin: 0;
+  padding: 0.9rem 0.75rem 2.5rem;
+  box-sizing: border-box;
 }
 nav a {
   flex: 0 0 auto;
@@ -88,23 +113,23 @@ section {
   .workspace {
     display: grid;
     grid-template-columns: 15.5rem minmax(0, 1fr);
-    gap: 1.5rem;
-    max-width: 90rem;
-    padding: 1.25rem;
-    align-items: start;
+    gap: 0;
+    align-items: stretch;
   }
   nav {
-    position: sticky;
-    top: 1rem;
+    height: 100%;
+    box-sizing: border-box;
     flex-direction: column;
-    overflow-x: visible;
+    overflow-x: hidden;
+    overflow-y: auto;
     white-space: normal;
     background: white;
-    border: 1px solid #d7e2de;
-    border-radius: 0.875rem;
-    padding: 0.75rem;
-    margin-bottom: 0;
-    gap: 0.25rem;
+    border: 0;
+    border-right: 1px solid #d7e2de;
+    border-radius: 0;
+    padding: 0.75rem 0.5rem 1.5rem;
+    margin: 0;
+    gap: 0.2rem;
   }
   nav a {
     display: flex;
@@ -142,9 +167,13 @@ section {
     border-radius: 0.45rem;
   }
   main {
-    max-width: none;
-    margin: 0;
-    padding: 0;
+    height: 100%;
+    padding: 1.5rem 2rem 3rem;
+  }
+  main > h1,
+  main > #status,
+  main > #details {
+    max-width: 74rem;
   }
 }
 section {
@@ -195,7 +224,125 @@ select {
   padding: 0.5rem;
 }
 main:has(.sync-editor) {
-  max-width: 74rem;
+  max-width: none;
+}
+.sync-editor .payroll-field-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0.6rem 0 0.2rem;
+  flex-wrap: nowrap;
+}
+.sync-editor .payroll-field-heading label {
+  display: inline;
+  margin: 0;
+  line-height: 1.4;
+}
+.sync-editor .payroll-help {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+.sync-editor .payroll-help-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.2rem;
+  height: 1.2rem;
+  margin: 0;
+  padding: 0;
+  border: 1px solid #8fb2a8;
+  border-radius: 50%;
+  background: #edf5f3;
+  color: #154f49;
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.sync-editor .payroll-help-trigger:hover:not(:disabled),
+.sync-editor .payroll-help-trigger:focus-visible {
+  background: #d6ece6;
+  border-color: #154f49;
+  outline: 2px solid #8fb2a8;
+  outline-offset: 1px;
+}
+.sync-editor .payroll-help-panel {
+  position: fixed;
+  inset: 50% 1rem auto;
+  transform: translateY(-50%);
+  margin-inline: auto;
+  max-width: 24rem;
+  max-height: calc(100dvh - 4rem);
+  overflow: auto;
+  padding: 0.75rem 0.9rem;
+  border-radius: 0.6rem;
+  border: 1px solid #2b6b63;
+  background: #103b36;
+  color: #fff;
+  box-shadow: 0 10px 28px rgba(16, 59, 54, 0.28);
+  font-size: 0.86rem;
+  font-weight: 400;
+  line-height: 1.5;
+  white-space: normal;
+  pointer-events: none;
+  z-index: 50;
+}
+.sync-editor .payroll-result-help {
+  display: inline-flex;
+  align-items: center;
+}
+.sync-editor .payroll-result-label-trigger {
+  width: auto;
+  height: auto;
+  border: 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: #154f49;
+  font-size: inherit;
+  font-weight: 700;
+  line-height: 1.4;
+  padding: 0.1rem 0.2rem;
+  text-decoration: underline dotted;
+  text-underline-offset: 0.2rem;
+}
+.sync-editor .payroll-result-label-trigger:hover:not(:disabled),
+.sync-editor .payroll-result-label-trigger:focus-visible {
+  background: #e6f2ef;
+  border: 0;
+}
+.sync-editor .payroll-result-description {
+  margin: 0;
+}
+.sync-editor .payroll-result-breakdown {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.2rem 0.6rem;
+  font-size: 0.82rem;
+  margin: 0.6rem 0 0;
+}
+.sync-editor .payroll-result-breakdown dt,
+.sync-editor .payroll-result-breakdown dd {
+  margin: 0;
+  padding-top: 0.25rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.3);
+}
+.sync-editor .payroll-result-breakdown dd {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+@media (min-width: 48rem) {
+  .sync-editor .payroll-help-panel {
+    position: absolute;
+    inset: calc(100% + 0.35rem) auto auto 0;
+    transform: none;
+    margin-inline: 0;
+    width: max-content;
+    min-width: 15rem;
+    max-width: 24rem;
+    max-height: 18rem;
+  }
 }
 .sync-editor {
   width: 100%;
