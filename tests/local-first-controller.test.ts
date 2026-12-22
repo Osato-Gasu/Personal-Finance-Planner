@@ -15,6 +15,7 @@ import type {
   OutboxSendOutcome,
   OutboxTransport,
 } from "../src/app/web/local-first/outbox";
+import type { ConflictItem } from "../src/app/web/local-first/types";
 import { syntheticHistory } from "./fixtures/migration";
 import type { PayrollPlan } from "../src/domain/payroll";
 import {
@@ -409,6 +410,121 @@ describe("LocalFirstController (Phase 3)", () => {
         t.controller.currentState()?.payrollPlans[0]
           ?.taxableAllowanceMonthlyYen,
       ).toBe(25000);
+      t.confirms[1]?.({ kind: "confirmed", newRevision: 3 });
+      await vi.waitFor(() => {
+        expect(t.controller.hasPendingEdits()).toBe(false);
+      });
+    });
+
+    // Another tab that still shows version 1 stores its own edit from there.
+    async function storeOutdatedCopy(
+      t: Awaited<ReturnType<typeof openSend>>,
+      change: Partial<PayrollPlan>,
+      conflicts: ConflictItem[] = [],
+    ) {
+      const stored = await t.backend.readAll();
+      if (!stored) throw new Error("nothing stored");
+      const at = (extra: Partial<PayrollPlan>) => {
+        const doc = structuredClone(stored.localState);
+        doc.actuals.payroll.p1 = { ...makeSamplePlan("p1", 300000), ...extra };
+        return doc;
+      };
+      const older = {
+        localState: at(change),
+        committedBase: at({}),
+        syncMeta: {
+          ...stored.syncMeta,
+          serverRevision: 1,
+          inFlight: null,
+          queuedDiffs: [],
+          pendingConflicts: conflicts,
+        },
+      };
+      await t.backend.writeAtomic(older);
+      return older;
+    }
+
+    it.each(["before", "during"] as const)(
+      "keeps the confirmed value when an outdated copy was stored %s the read",
+      async (when) => {
+        const t = await openSend(true);
+        const confirm = async () => {
+          t.confirms[0]?.({ kind: "confirmed", newRevision: 2 });
+          await t.flushing;
+        };
+        if (when === "before") await confirm();
+        const older = await storeOutdatedCopy(t, {
+          taxableAllowanceMonthlyYen: 25000,
+        });
+        if (when === "during") {
+          let release: () => void = () => undefined;
+          const held = new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          const spy = vi
+            .spyOn(t.backend, "readAll")
+            .mockImplementationOnce(async () => {
+              await held;
+              return older;
+            });
+          const reloading = t.controller.reloadFromLocalStore();
+          await vi.waitFor(() => {
+            expect(spy).toHaveBeenCalled();
+          });
+          await confirm();
+          release();
+          await reloading;
+        } else await t.controller.reloadFromLocalStore();
+        expect(t.controller.needsCanonicalRefresh()).toBe(true);
+        expect(t.controller.pendingConflicts()).toBeNull();
+        const stored = await t.backend.readAll();
+        expect(stored?.syncMeta.serverRevision).toBe(2);
+        for (const plan of [
+          stored?.localState.actuals.payroll.p1 as PayrollPlan,
+          t.controller.currentState()?.payrollPlans[0],
+        ])
+          expect(plan).toMatchObject({
+            baseMonthlyYen: 320000,
+            taxableAllowanceMonthlyYen: 25000,
+          });
+        await t.sent(2);
+        const second = JSON.stringify(t.transport.sentOps[1]);
+        expect(second).toContain("320000");
+        expect(second).toContain("25000");
+        expect(second).not.toContain("300000");
+        t.confirms[1]?.({ kind: "confirmed", newRevision: 3 });
+        await vi.waitFor(() => {
+          expect(t.controller.hasPendingEdits()).toBe(false);
+        });
+      },
+    );
+
+    it("keeps an open conflict found in an outdated copy and sends nothing", async () => {
+      const t = await openSend(true);
+      t.confirms[0]?.({ kind: "confirmed", newRevision: 2 });
+      await t.flushing;
+      await storeOutdatedCopy(t, { taxableAllowanceMonthlyYen: 25000 }, [
+        {
+          layer: "actuals",
+          path: "actuals.payroll.p1.taxableAllowanceMonthlyYen",
+          base: 20000,
+          local: 25000,
+          remote: 26000,
+          source: "peer-tab",
+        },
+      ]);
+      await t.controller.reloadFromLocalStore();
+      await t.controller.flushNow();
+      expect(t.controller.pendingConflicts()?.conflicts).toEqual([
+        expect.objectContaining({ local: 25000, remote: 26000 }),
+      ]);
+      expect(t.shown()).toBe(320000);
+      expect(t.transport.sentOps).toHaveLength(1);
+      const [conflict] = t.controller.pendingConflicts()?.conflicts ?? [];
+      if (!conflict) throw new Error("expected conflict");
+      await t.controller.resolveConflict(conflict, "remote");
+      await t.sent(2);
+      expect(JSON.stringify(t.transport.sentOps[1])).toContain("26000");
       t.confirms[1]?.({ kind: "confirmed", newRevision: 3 });
       await vi.waitFor(() => {
         expect(t.controller.hasPendingEdits()).toBe(false);

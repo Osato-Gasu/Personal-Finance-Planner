@@ -38,6 +38,7 @@ import {
   type LocalFirstDocument,
   type LocalFirstSnapshot,
   type DomainDiff,
+  type MergeResult,
   type OutboxOperation,
   type SyncMeta,
 } from "./types";
@@ -657,7 +658,6 @@ export class LocalFirstController {
   async reloadFromLocalStore(): Promise<void> {
     if (this.#isAuthRevoked()) return;
     const revokeEpochAtStart = this.#revokeEpoch;
-    const baseChangesAtStart = this.#baseChanges;
     const persistedAtStart = this.#lastPersistedLocalDoc;
     let verified: LocalFirstSnapshot | null = null;
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -774,25 +774,22 @@ export class LocalFirstController {
       return;
     }
     const saved = verified;
-    // This tab moved to a newer version while the read was under way: take only
-    // the other tab's edits from it, never its older base.
-    const outdated =
-      this.#baseChanges !== baseChangesAtStart &&
-      this.isAheadOf(saved.syncMeta.serverRevision);
+    // Written by a tab that has not seen the version this tab already synced:
+    // take only that tab's edits and conflicts from it, never its older base.
+    const outdated = this.isAheadOf(saved.syncMeta.serverRevision);
     if (!outdated) this.#noteAdoptedRevision(saved.syncMeta.serverRevision);
     if (outdated || this.#localEditGen > this.#persistedEditGen) {
       // Protect unsaved local edits in this tab by 3-way merging against
       // this tab's last persisted local document so own prior writes are never
       // misclassified as conflicts with peer edits.
-      const mergeBase =
-        (outdated ? persistedAtStart : this.#lastPersistedLocalDoc) ??
-        this.#committedBase;
       const meta = outdated ? this.#outbox.meta() : saved.syncMeta;
-      const merged = mergeDocuments3Way(
-        mergeBase,
-        this.#localDoc,
-        saved.localState,
-      );
+      const merged = outdated
+        ? this.#mergeOutdatedCopy(saved, persistedAtStart)
+        : mergeDocuments3Way(
+            this.#lastPersistedLocalDoc ?? this.#committedBase,
+            this.#localDoc,
+            saved.localState,
+          );
       if (!outdated) this.#committedBase = saved.committedBase;
       this.#localDoc = merged.merged;
       const diffs = this.#diffsBehind(meta.inFlight);
@@ -804,7 +801,11 @@ export class LocalFirstController {
         [],
         this.#localDoc,
         this.#committedBase,
-        [...(meta.pendingConflicts ?? []), ...peerConflicts],
+        [
+          ...(outdated ? (meta.pendingConflicts ?? []) : []),
+          ...(saved.syncMeta.pendingConflicts ?? []),
+          ...peerConflicts,
+        ],
       );
       this.#pendingConflicts =
         allConflicts.length > 0
@@ -827,6 +828,8 @@ export class LocalFirstController {
         createId: this.#createId,
       });
       this.#rebuildCurrentStateFromDoc();
+      // The tabs disagree about the version: the server settles it.
+      if (outdated) this.#sendOutlivedOutbox = true;
       await this.#persistAtomic();
       if (this.#isAuthRevoked() || this.#revokeEpoch !== revokeEpochAtStart) {
         return;
@@ -860,6 +863,38 @@ export class LocalFirstController {
         : null;
     this.#rebuildCurrentStateFromDoc();
     this.#emit();
+  }
+
+  /**
+   * Adds what another tab edited in `saved`, a copy based on an older version, to
+   * this tab's document. Values that tab merely had not received yet are no edits.
+   */
+  #mergeOutdatedCopy(
+    saved: LocalFirstSnapshot,
+    persisted: LocalFirstDocument | null,
+  ): Pick<MergeResult, "merged" | "conflicts"> {
+    const carrier = this.#committedServerState ?? this.#currentState;
+    const { inFlight } = saved.syncMeta;
+    const savedBase =
+      inFlight && carrier
+        ? this.#advanceDocument(carrier, saved.committedBase, inFlight.diffs)
+        : saved.committedBase;
+    const own = persisted ?? this.#localDoc;
+    const peer = mergeDocuments3Way(savedBase, own, saved.localState);
+    const { merged, conflicts } = mergeDocuments3Way(
+      own,
+      this.#localDoc,
+      peer.merged,
+    );
+    const open = peer.conflicts
+      .map((conflict) => ({
+        ...conflict,
+        local: readDocValueAtPath(merged, conflict.path),
+      }))
+      .filter(
+        ({ local, remote }) => JSON.stringify(local) !== JSON.stringify(remote),
+      );
+    return { merged, conflicts: [...open, ...conflicts] };
   }
 
   #rebuildCurrentStateFromDoc(): void {
