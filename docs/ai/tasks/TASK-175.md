@@ -3,16 +3,16 @@ schema: 1
 id: TASK-175
 title: "手取り計算の警告文2件を整理し、提出前検査を軽量化する"
 kind: fix
-status: READY
+status: REVIEW
 mode: strict
 risk: medium
-owner:
-branch: design/TASK-175-take-home-warning-preflight
+owner: Claude Code（実装）
+branch: work/TASK-175
 touches_paths: ["src/modules/take-home/**", "tests/task-173-take-home-layout.test.ts", "tests/task-175-take-home-warning-preflight.test.ts", "tests/fixtures/task-175-take-home-help.snapshot.json", "docs/ai/tasks/TASK-175.md", "docs/ai/tasks/evidence/TASK-175-primary-audit.md"]
-verification: PENDING
+verification: PASS（実装担当の自己検証。独立レビュー未了）
 runtime: PENDING
 ci: PENDING
-next_action: "独立設計レビュー後、運航側が本人の実装GOを確認"
+next_action: "上流の独立実装レビュー。合格の連絡後にPR・CI・Main統合・配備"
 shared:
 ---
 
@@ -37,3 +37,16 @@ shared:
 - A1 iDeCoの手入力正額／0／連携正額／未計算対照、A2 報酬月額の設定あり／給与連携と直接月額の両補完／給与由来の値が非nullの未登録給与プレビュー／直接年額で空欄／標準額直接入力／保険料手入力／移行値。同期版の全体ヘルプで対象文の有無と由来、非置換経路・対象外文と同期版内訳の従前挙動が変わらないことを合成ブラウザで確認。
 - A3 全文スナップショットと主要条件対照（文字変更の未承認差分で赤、条件反転で対照が赤）。既存TASK-173関連試験を緩めない。A4 同一入力の年・月手取り、課税額・保険・住民税・控除・家計向け結果が基点と同額、開閉それ自体による保存・同期は0。編集中の欄からヘルプへフォーカスが移る際の既存 change/blur による確定は従来どおり1回。入力済みの編集を失わせない対照を含める。Projectの合格条件を参照。
 - 正確さは既存表示をコードで照合する水準、試験は合成のみ。実装・製品試験・配備・READY化は今回対象外。実装環境は運航がDEV-01/03とProject規定に沿って指定（対象ブラウザの隔離試験環境、本番実データなし）。独立実装レビューは表示と計算の境界、正負対照・スナップショットの妥当性、先行条件不変を同一候補SHAで確認。本人GOの取得・発注・進捗は運航側。
+
+## 実装記録（2026-12-23）
+- 着手解釈：同期版ヘルプの対象2警告を採用入力に合わせて言い直し、控除の説明に連携iDeCoの1行を足す。全文の固定と主要条件の対照試験を足す。計算・保存・同期・警告の生成元・非置換レイアウトは変えない。
+- 適用・読取：ai-dev-workflow b03d4088c86ee4d37663db0b56e1723fe204de07 の AGENTS.md・RULES.md。基点 Main e74672f55984c74c1e250c37050eb9c299100a4d、設計 5df8fcf420615e4a3b22ee6d14b6c2bec64d99aa。
+- 許可：依頼により実装と作業枝への push。PR以降は上流レビュー合格の連絡後。修正は最大1回。
+- 変更：`take-home-help.ts`（表示の言い直しと説明1行）、`take-home-sync-layout.ts`（結果と同じ現在文脈を渡す1行）、試験と全文固定ファイルの追加。root launcher は変更なし。
+- 検証（自宅PCは到達不可のためノートPCの隔離VM、合成データのみ）：typecheck・lint・format:check・test 1197件・test:rules 77件・verify:launcher・test:web・git diff --check 合格。
+- 合成ブラウザ（11状態×2画面幅）：対象2文の有無と由来、内訳に出ないこと、開くだけで保存・送信0を確認。
+- 赤の対照：iDeCo 0円の条件緩和、連携の条件除去、プレビュー判定の除去、由来の反転、本文1語の変更で、それぞれ新しい試験が失敗し、戻すと合格。
+
+## 全文固定ファイルの変更理由
+固定ファイルに差が出たら、ここに理由を追記してから手で更新する（試験は自動更新しない）。
+- 初版：固定の新設。基点の文言からの変更は、控除の説明の1行追加と、対象2警告の言い直しだけ。

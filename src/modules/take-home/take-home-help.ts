@@ -1,3 +1,4 @@
+import type { CurrentTakeHomeContextResolution } from "../../domain/take-home-current-context";
 import type { TakeHomeResult } from "../../domain/take-home-plan";
 
 export type HelpTopic =
@@ -83,6 +84,7 @@ const categories: Record<Exclude<HelpTopic, "all">, HelpText> = {
     lead: "所得税の計算で差し引くiDeCo掛金とその他所得控除です。",
     points: [
       "iDeCoは年額の手入力か、iDeCo計画との連携のどちらか一方を使います。",
+      "iDeCo計画との連携中は、iDeCo計画の計算結果を使います。この画面では制度上限を判定し直しません。",
       "年額の手入力では、掛金の制度上限を検証しません。iDeCoによる住民税の軽減額は個別には計算しません。",
       "その他所得控除は所得税だけに反映し、住民税の概算には反映しません。",
     ],
@@ -112,11 +114,52 @@ const alreadySaid = new Set([
   "概算です。給与明細・年末調整・確定申告・住民税決定通知と差が生じる場合があります",
 ]);
 
+/** The plan or preview that the shown result was calculated from. */
+export type HelpBasis = Pick<
+  CurrentTakeHomeContextResolution,
+  "status" | "plan"
+>;
+
+/**
+ * Says the two calculator warnings in the terms of the input that was really
+ * used. Null drops a warning that does not apply to this result.
+ */
+function preciseWarning(
+  text: string,
+  result: Readonly<TakeHomeResult>,
+  basis: HelpBasis | null,
+): string | null {
+  const plan =
+    basis?.plan?.mode === "calculated" && basis.plan.id === result.planId
+      ? basis.plan
+      : null;
+  if (text === "iDeCo掛金の制度上限は未検証です")
+    return plan?.deductions.idecoContributionMode === "manual" &&
+      plan.deductions.annualIdecoContributionYen > 0
+      ? "年額で入力したiDeCo掛金が制度上限内かは、この手取り試算では確認していません"
+      : null;
+  if (text !== "標準報酬月額は入力した報酬月額からの概算です") return text;
+  if (!plan) return "標準報酬月額は概算です";
+  const social = plan.socialInsurance;
+  if (
+    social.mode !== "kyokai-auto" ||
+    social.standardRemunerationMode !== "estimate-from-remuneration"
+  )
+    return null;
+  // An unsaved preview already holds the salary total as its remuneration,
+  // and a complete result with a blank one has fallen back to the salary.
+  return basis?.status === "transient-preview" ||
+    social.monthlyRemunerationYen === null
+    ? "標準報酬月額は、課税給与月額と非課税通勤手当の合計からの概算です"
+    : "標準報酬月額は、設定済みの報酬月額からの概算です";
+}
+
 export function takeHomeHelp(
   topic: HelpTopic,
   yearLabel: string,
   result: Readonly<TakeHomeResult> | null,
   legacyManual: boolean,
+  basis: HelpBasis | null = null,
 ): HelpText {
   if (topic !== "all") return categories[topic];
   if (legacyManual)
@@ -131,10 +174,11 @@ export function takeHomeHelp(
     };
   const applied =
     result?.status === "complete"
-      ? [...result.assumptions, ...result.warnings].filter(
-          (text) =>
-            !alreadySaid.has(text) && !text.startsWith("事業所都道府県:"),
-        )
+      ? [...result.assumptions, ...result.warnings].flatMap((text) => {
+          if (alreadySaid.has(text) || text.startsWith("事業所都道府県:"))
+            return [];
+          return preciseWarning(text, result, basis) ?? [];
+        })
       : [];
   return {
     title: "計算の前提",
