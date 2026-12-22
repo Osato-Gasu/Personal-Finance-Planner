@@ -3,7 +3,7 @@ schema: 1
 id: TASK-175
 title: "手取り計算の警告文2件を整理し、提出前検査を軽量化する"
 kind: fix
-status: DRAFT
+status: READY
 mode: strict
 risk: medium
 owner:
