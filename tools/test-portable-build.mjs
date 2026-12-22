@@ -6143,6 +6143,10 @@ try {
     page.locator("#payroll-commuting-mode-status"),
     "0円（入力値保持）",
   );
+  assert.equal(
+    await page.locator("#payroll-commuting-mode-status").textContent(),
+    "0円（入力値保持）",
+  );
   const payrollDetails = page.locator("details.payroll-details");
   assert.equal(await payrollDetails.getAttribute("open"), null);
   await payrollDetails.locator(":scope > summary").click();
@@ -6642,6 +6646,10 @@ try {
   await carCommute.uncheck();
   await assertContains(
     page.locator("#payroll-commuting-mode-status"),
+    "0円（入力値保持）",
+  );
+  assert.equal(
+    await page.locator("#payroll-commuting-mode-status").textContent(),
     "0円（入力値保持）",
   );
   assert.equal(
