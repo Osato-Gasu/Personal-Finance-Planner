@@ -16,6 +16,7 @@ import {
 } from "./test-savings-web.mjs";
 import { checkNisaCashflow } from "./test-nisa-web.mjs";
 import { checkUpstreamChain } from "./test-upstream-web.mjs";
+import { checkTakeHomeLayout } from "./test-take-home-layout-web.mjs";
 import { chromium } from "playwright-core";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -65,8 +66,11 @@ function waitNavConfirmed(tab, timeout = 10000) {
   );
 }
 const chainOnly = process.argv.includes("--upstream-chain");
+const layoutOnly = process.argv.includes("--take-home-layout");
 try {
-  for (const kind of chainOnly ? ["sync"] : ["web", "synthetic", "sync"])
+  for (const kind of chainOnly || layoutOnly
+    ? ["sync"]
+    : ["web", "synthetic", "sync"])
     await check(kind);
 } finally {
   await browser.close();
@@ -409,6 +413,16 @@ async function check(kind) {
         return;
       }
       const initial = current;
+      await checkTakeHomeLayout(
+        browser,
+        origin,
+        (state) => {
+          current = { ...initial, payload: JSON.stringify(state) };
+        },
+        () => current,
+      );
+      if (layoutOnly) return;
+      current = initial;
       await checkUpstreamConfirmation(browser, origin, () => current);
       current = initial;
       await checkUpstreamConfirmation(browser, origin, () => current, true);

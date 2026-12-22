@@ -1,0 +1,507 @@
+import { describe, expect, it } from "vitest";
+import { createInitialState, type AppState } from "../src/domain/state";
+import type { PayrollPlan } from "../src/domain/payroll";
+import { resolveCurrentTakeHomeContext } from "../src/domain/take-home-current-context";
+import {
+  createCalculatedTakeHomePlan,
+  type CalculatedTakeHomePlan,
+} from "../src/domain/take-home-plan";
+import { takeHomeGuidance } from "../src/modules/take-home/take-home-guidance";
+import {
+  takeHomeAssumptionLabel,
+  takeHomeFormula,
+  takeHomeSettingCounts,
+} from "../src/modules/take-home/take-home-summary";
+
+const today = "2026-06-15";
+
+function payroll(memberId: string, id = "pay"): PayrollPlan {
+  return {
+    id,
+    memberId,
+    targetYear: 2026,
+    active: true,
+    baseMonthlyYen: 300_000,
+    taxableAllowanceMonthlyYen: 0,
+    averageMonthlyOvertimeMinutes: 0,
+    scheduledMonthlyMinutes: 9_600,
+    overtimeRateBasisPoints: 12_500,
+    monthlyNonTaxableCommutingYen: 10_000,
+    commutingFuelEstimate: {
+      averageWorkdaysPerMonthTenths: null,
+      roundTripDistanceKmTenths: null,
+      fuelEfficiencyKmPerLiterTenths: null,
+      gasolinePriceYenPerLiter: null,
+    },
+    commutingAllowanceMode: "legacy-monthly",
+    nonTaxableCommutingAllowanceYenPerWorkday: 0,
+    bonuses: [],
+  };
+}
+
+function bonus(id: string, paymentDate: string) {
+  return {
+    id,
+    paymentDate,
+    grossYen: 500_000,
+    socialInsuranceEligible: true,
+    employmentInsuranceEligible: true,
+  };
+}
+
+function setup(
+  options: {
+    plan?: false | ((plan: CalculatedTakeHomePlan) => void);
+    state?: (state: AppState) => void;
+  } = {},
+) {
+  const state = createInitialState();
+  const member = state.members.find((item) => item.role === "self");
+  if (!member) throw new Error("self member missing");
+  member.birthDate = "1990-05-10";
+  member.residencePrefecture = "JP-13";
+  state.payrollPlans.push(payroll(member.id));
+  let plan: CalculatedTakeHomePlan | null = null;
+  if (options.plan !== false) {
+    plan = createCalculatedTakeHomePlan({
+      id: "plan",
+      memberId: member.id,
+      targetYear: 2026,
+      birthDate: member.birthDate,
+      residencePrefecture: "JP-13",
+    });
+    plan.inputMode = "monthly";
+    plan.socialInsurance.monthlyRemunerationYen = 310_000;
+    options.plan?.(plan);
+    state.takeHomePlans.push(plan);
+    state.takeHomeCompensationBindings.push({
+      takeHomePlanId: plan.id,
+      payrollPlanId: "pay",
+      active: true,
+    });
+  }
+  options.state?.(state);
+  return { state, member, plan: plan as CalculatedTakeHomePlan };
+}
+
+function guide(state: AppState, date = today) {
+  return takeHomeGuidance(
+    state,
+    date,
+    resolveCurrentTakeHomeContext(state, date),
+  );
+}
+const keys = (state: AppState, date = today) =>
+  guide(state, date)?.targets.map((target) => target.key) ?? null;
+
+describe("TASK-173 詳細の設定件数", () => {
+  const count = (change?: (plan: CalculatedTakeHomePlan) => void) => {
+    const { state, plan } = setup({ plan: (item) => change?.(item) });
+    const counts = takeHomeSettingCounts(state, plan);
+    // 表示・再読込だけでは変わらない。
+    expect(
+      takeHomeSettingCounts(
+        JSON.parse(JSON.stringify(state)) as AppState,
+        structuredClone(plan),
+      ),
+    ).toEqual(counts);
+    return counts;
+  };
+  const resident = (
+    plan: CalculatedTakeHomePlan,
+    assessmentYear: number,
+    annualResidentTaxYen: number | null,
+    zeroYenConfirmed = false,
+  ) => {
+    plan.residentTax = {
+      ...plan.residentTax,
+      mode: "manual-annual",
+      assessmentYear,
+      annualResidentTaxYen,
+      zeroYenConfirmed,
+    };
+  };
+
+  it("設計で固定したモック期待 0・1・1・0・1・3 になる", () => {
+    expect(count().total).toBe(0);
+    expect(
+      count((plan) => {
+        resident(plan, 2026, 0);
+      }).total,
+    ).toBe(1);
+    expect(
+      count((plan) => {
+        resident(plan, 2026, null, true);
+      }).total,
+    ).toBe(1);
+    expect(
+      count((plan) => {
+        resident(plan, 2025, 120_000);
+      }).total,
+    ).toBe(0);
+    expect(
+      count((plan) => {
+        resident(plan, 2025, 120_000);
+        plan.deductions.annualIdecoContributionYen = 276_000;
+      }).total,
+    ).toBe(1);
+    const three = count((plan) => {
+      plan.socialInsurance.employerPrefecture = "JP-14";
+      plan.socialInsurance.monthlyRemunerationYen = 340_000;
+      resident(plan, 2026, 0);
+    });
+    expect(three).toEqual({
+      employment: 0,
+      socialInsurance: 2,
+      residentTax: 1,
+      deductions: 0,
+      total: 3,
+    });
+  });
+
+  it("空欄未確認・非適用の保存値・旧雇保年額は数えない", () => {
+    expect(
+      count((plan) => {
+        resident(plan, 2026, null);
+      }).total,
+    ).toBe(0);
+    // 給与連携中は直接入力側の月別雇保を使わない。
+    expect(
+      count((plan) => {
+        plan.compensation.monthlyEmploymentInsuranceWagesYen = Array.from(
+          { length: 12 },
+          () => 1,
+        );
+        plan.compensation.employmentInsuranceWageOverrideYen = 100;
+      }).total,
+    ).toBe(0);
+    // 手入力方式では県・報酬月額・雇保区分は計算に使わない。
+    expect(
+      count((plan) => {
+        plan.socialInsurance.mode = "manual";
+        plan.socialInsurance.standardRemunerationMode = "manual-total";
+        plan.socialInsurance.employerPrefecture = "JP-14";
+        plan.socialInsurance.monthlyRemunerationYen = 340_000;
+        plan.employment.employmentInsuranceCategory = "construction";
+        plan.socialInsurance.manual.annualHealthInsuranceYen = 0;
+        plan.socialInsurance.manual.annualPensionYen = 5;
+      }),
+    ).toMatchObject({ employment: 0, socialInsurance: 3 });
+  });
+
+  it("雇用・その他法定控除・所得控除・連携iDeCoは実効の時だけ数える", () => {
+    expect(
+      count((plan) => {
+        plan.employment.employmentInsuranceCategory = "construction";
+        plan.socialInsurance.manual.annualOtherStatutoryDeductionYen = 10;
+        plan.deductions.annualOtherIncomeDeductionsYen = 20;
+        plan.deductions.idecoContributionMode = "linked";
+        plan.deductions.linkedIdecoPlanId = "missing";
+      }),
+    ).toEqual({
+      employment: 1,
+      socialInsurance: 1,
+      residentTax: 0,
+      deductions: 1,
+      total: 3,
+    });
+    const { state, plan } = setup({
+      plan: (item) => {
+        item.compensation.monthlyEmploymentInsuranceWagesYen = Array.from(
+          { length: 12 },
+          () => 300_000,
+        );
+      },
+      state: (item) => {
+        item.takeHomeCompensationBindings = [];
+      },
+    });
+    expect(takeHomeSettingCounts(state, plan).employment).toBe(1);
+  });
+});
+
+describe("TASK-173 内訳の式", () => {
+  it("合算後切捨ての所得税等とその他法定控除を使い、年間手取りに一致する", () => {
+    let roundedCase = false;
+    for (const other of [0, 24_000]) {
+      const { state } = setup({
+        plan: (plan) => {
+          plan.socialInsurance.manual.annualOtherStatutoryDeductionYen = other;
+        },
+      });
+      const result = resolveCurrentTakeHomeContext(state, today).result;
+      if (!result) throw new Error("result missing");
+      const formula = takeHomeFormula(result);
+      if (!formula) throw new Error("formula missing");
+      expect(formula.incomeTaxYen).toBe(result.incomeTaxAfterIdecoYen);
+      expect(formula.takeHomeYen).toBe(result.annualTakeHomeYen);
+      expect(
+        formula.grossYen -
+          formula.socialYen -
+          formula.incomeTaxYen -
+          formula.residentTaxYen,
+      ).toBe(formula.takeHomeYen);
+      expect(formula.socialYen).toBeGreaterThan(other);
+      roundedCase ||=
+        (result.nationalIncomeTaxYen ?? 0) +
+          (result.reconstructionIncomeTaxYen ?? 0) !==
+        formula.incomeTaxYen;
+      // 一致しない・未確定の時は式を出さない。
+      expect(takeHomeFormula({ ...result, annualTakeHomeYen: 1 })).toBeNull();
+      expect(takeHomeFormula({ ...result, residentTaxYen: null })).toBeNull();
+    }
+    expect(roundedCase).toBe(true);
+  });
+
+  it("移行済み手入力には式を作らない", () => {
+    const { state, member } = setup({ plan: false });
+    state.takeHomePlans.push({
+      id: "old",
+      memberId: member.id,
+      targetYear: 2026,
+      mode: "legacy-manual",
+      manualAverageMonthlyTakeHomeYen: 250_000,
+      active: true,
+    });
+    const context = resolveCurrentTakeHomeContext(state, today);
+    if (!context.result) throw new Error("result missing");
+    expect(context.result.annualTakeHomeYen).toBe(3_000_000);
+    expect(takeHomeFormula(context.result)).toBeNull();
+    expect(takeHomeAssumptionLabel(state, context, null)).toBe(
+      "2026年・移行済み手入力",
+    );
+    expect(guide(state)).toBeNull();
+  });
+});
+
+describe("TASK-173 前提ボタンの表示", () => {
+  const label = (
+    change?: (plan: CalculatedTakeHomePlan) => void,
+    status: "synced" | "pending" | "stale" | null = "synced",
+  ) => {
+    const { state } = setup({
+      plan: (plan) => {
+        plan.socialInsurance.employerPrefecture = "JP-13";
+        change?.(plan);
+      },
+    });
+    return takeHomeAssumptionLabel(
+      state,
+      resolveCurrentTakeHomeContext(state, today),
+      status,
+    );
+  };
+
+  it("標準・手入力・前年度値未使用・暫定・未確認を取り違えない", () => {
+    expect(label()).toBe("2026年・標準条件");
+    expect(label(undefined, "pending")).toBe("2026年・給与は暫定");
+    expect(label(undefined, "stale")).toBe("2026年・以前の給与");
+    const manual =
+      (year: number, yen: number | null, zero = false) =>
+      (plan: CalculatedTakeHomePlan) => {
+        plan.residentTax = {
+          ...plan.residentTax,
+          mode: "manual-annual",
+          assessmentYear: year,
+          annualResidentTaxYen: yen,
+          zeroYenConfirmed: zero,
+        };
+      };
+    expect(label(manual(2026, 100_000))).toBe("2026年・住民税手入力");
+    expect(label(manual(2026, 0))).toBe("2026年・住民税0円（手入力）");
+    expect(label(manual(2026, null, true))).toBe(
+      "2026年・住民税0円（確認済み）",
+    );
+    expect(label(manual(2025, 100_000))).toBe(
+      "2026年・2025年度の住民税は未使用",
+    );
+    expect(label(manual(2026, null))).toBe(
+      "2026年・住民税は概算（手入力が空欄）",
+    );
+    expect(label(manual(2026, 0), "pending")).toBe(
+      "2026年・給与は暫定 ほか1件",
+    );
+    expect(
+      label((plan) => {
+        plan.socialInsurance.employerPrefecture = null;
+      }),
+    ).toBe("2026年・勤務先の県は仮設定");
+  });
+
+  it("年不明・未計算を標準と表示しない", () => {
+    const { state } = setup();
+    expect(
+      takeHomeAssumptionLabel(
+        state,
+        resolveCurrentTakeHomeContext(state, ""),
+        null,
+      ),
+    ).toBe("計算の前提");
+    expect(
+      takeHomeAssumptionLabel(
+        state,
+        resolveCurrentTakeHomeContext(state, "2027-01-02"),
+        null,
+      ),
+    ).toBe("2027年・ルール未対応");
+    expect(
+      label((plan) => {
+        plan.socialInsurance.mode = "manual";
+        plan.socialInsurance.standardRemunerationMode = "manual-total";
+      }),
+    ).toBe("2026年・未計算");
+  });
+});
+
+describe("TASK-173 未計算の1行と移動先", () => {
+  it("計算が成立していれば出さない", () => {
+    expect(guide(setup().state)).toBeNull();
+    expect(guide(setup({ plan: false }).state)).toBeNull();
+  });
+
+  it("補う欄がない状態には移動先を付けない", () => {
+    const { state } = setup();
+    expect(guide(state, "")).toEqual({
+      reason: "対象年を確認できません",
+      targets: [],
+    });
+    expect(guide(state, "2027-01-02")).toEqual({
+      reason: "2027年の計算ルールに未対応です",
+      targets: [],
+    });
+    const two = setup({ plan: false });
+    two.state.payrollPlans.push(payroll(two.member.id, "pay2"));
+    expect(guide(two.state)?.targets).toEqual([]);
+    expect(guide(two.state)?.reason).toContain("複数");
+  });
+
+  it("本人の不在と重複を区別し、実在する画面へのリンクにする", () => {
+    const none = setup().state;
+    for (const member of none.members)
+      if (member.role === "self") member.active = false;
+    const twice = setup();
+    twice.state.members.push({ ...twice.member, id: "second" });
+    const [a, b] = [guide(none), guide(twice.state)];
+    expect(a?.reason).not.toBe(b?.reason);
+    expect(b?.reason).toContain("重複");
+    expect(a?.targets[0]?.href).toBe("#/");
+    expect(b?.targets[0]?.href).toBe("#/");
+  });
+
+  it("給与なしは給与計算、連携先違いは入力元、複数・無効・要修復は対象のある欄へ", () => {
+    const none = setup({ plan: false });
+    none.state.payrollPlans = [];
+    expect(guide(none.state)?.targets).toMatchObject([
+      { key: "payroll-edit", href: "#/payroll" },
+    ]);
+
+    const elsewhere = setup();
+    elsewhere.state.payrollPlans = [payroll(elsewhere.member.id, "other")];
+    expect(keys(elsewhere.state)).toEqual(["payroll-binding"]);
+
+    const ambiguous = setup();
+    ambiguous.state.payrollPlans.push(payroll(ambiguous.member.id, "pay2"));
+    expect(keys(ambiguous.state)).toEqual([]);
+
+    const twins = setup();
+    twins.state.takeHomePlans.push({ ...twins.plan, id: "plan2" });
+    expect(keys(twins.state)).toEqual(["existing-data"]);
+
+    const off = setup({
+      plan: (plan) => {
+        plan.active = false;
+      },
+    });
+    expect(keys(off.state)).toEqual(["toggle-plan"]);
+
+    const broken = setup({
+      plan: (plan) => {
+        plan.socialInsurance.standardRemunerationMode = "manual-total";
+      },
+    });
+    expect(keys(broken.state)).toEqual(["repair"]);
+  });
+
+  it("本人・主要・詳細の不足は表示順に並ぶ", () => {
+    const { state, member } = setup({ plan: false });
+    delete member.birthDate;
+    delete member.residencePrefecture;
+    const source = state.payrollPlans[0];
+    if (!source) throw new Error("payroll missing");
+    source.bonuses = [bonus("a", "2026-01-20"), bonus("b", "2026-06-20")];
+    expect(keys(state)).toEqual([
+      "birth",
+      "prefecture-correction",
+      "prior-bonus",
+      "bonus-treatment",
+    ]);
+    source.bonuses = [];
+    source.baseMonthlyYen = 0;
+    source.monthlyNonTaxableCommutingYen = 0;
+    member.birthDate = "1990-05-10";
+    member.residencePrefecture = "JP-13";
+    expect(guide(state)?.targets).toMatchObject([
+      { key: "payroll-edit", href: "#/payroll" },
+    ]);
+  });
+
+  it("手入力社会保険は先頭の空欄へ進み、明示0円は飛ばす", () => {
+    const { state, plan } = setup({
+      plan: (item) => {
+        item.socialInsurance.mode = "manual";
+        item.socialInsurance.standardRemunerationMode = "manual-total";
+        item.socialInsurance.manual.annualHealthInsuranceYen = 0;
+      },
+    });
+    expect(keys(state)?.[0]).toBe("manual-annualCareInsuranceYen");
+    plan.socialInsurance.mode = "unsupported-uncomputed";
+    plan.socialInsurance.standardRemunerationMode = "unsupported-uncomputed";
+    expect(keys(state)).toEqual(["insurance-mode"]);
+  });
+
+  it("前提外は対象外と明記し、入力で救済できるとは書かない", () => {
+    const { state } = setup({
+      plan: (plan) => {
+        plan.employment.salaryIncomeOnlyConfirmed = false;
+      },
+    });
+    const result = guide(state);
+    expect(result?.targets[0]?.key).toBe("employment-salary-only");
+    expect(result?.targets[0]?.reason).toContain("対象外");
+  });
+
+  it("直接入力の不足（雇保12か月・標準報酬・実支給の賞与）を区別する", () => {
+    const { state, plan } = setup({
+      state: (item) => {
+        item.takeHomeCompensationBindings = [];
+      },
+    });
+    plan.compensation.monthlyTaxableSalaryYen = 300_000;
+    plan.compensation.monthlyEmploymentInsuranceWagesYen = Array.from(
+      { length: 12 },
+      (_, index) => (index === 2 ? null : 300_000),
+    );
+    expect(keys(state)).toEqual(["wage-3"]);
+    plan.compensation.monthlyEmploymentInsuranceWagesYen = null;
+    plan.socialInsurance.standardRemunerationMode =
+      "exact-standard-remuneration";
+    plan.socialInsurance.standardMonthlyRemunerationYen = 301_234;
+    expect(keys(state)).toEqual(["remuneration"]);
+    plan.socialInsurance.standardRemunerationMode =
+      "estimate-from-remuneration";
+    plan.compensation.bonuses = [bonus("only", "2026-06-30")];
+    expect(keys(state)).toEqual(["bonus-details", "bonus-treatment"]);
+  });
+
+  it("年齢の対象外と連携iDeCo未選択", () => {
+    const old = setup();
+    old.member.birthDate = "1955-05-10";
+    expect(guide(old.state)?.reason).toContain("年齢");
+    const linked = setup({
+      plan: (plan) => {
+        plan.deductions.idecoContributionMode = "linked";
+      },
+    });
+    expect(keys(linked.state)).toEqual(["ideco-mode"]);
+  });
+});
