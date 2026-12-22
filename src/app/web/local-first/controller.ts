@@ -13,6 +13,7 @@ import {
 } from "./idb-store";
 import {
   computeDomainDiffs,
+  mergeBaseForSentEdit,
   mergeDocuments3Way,
   resolveConflictChoice,
 } from "./merge-3way";
@@ -396,6 +397,22 @@ export class LocalFirstController {
    */
   needsCanonicalRefresh(): boolean {
     return this.#sendOutlivedOutbox;
+  }
+
+  /** This device has already synced a newer version than `revision`. */
+  isAheadOf(revision: number): boolean {
+    return this.#outbox.meta().serverRevision > revision;
+  }
+
+  /** Payroll plans with an edit that is being sent or still queued. */
+  pendingPayrollPlanIds(): Set<string> {
+    const meta = this.#outbox.meta();
+    const prefix = "actuals.payroll.";
+    return new Set(
+      [...(meta.inFlight?.diffs ?? []), ...meta.queuedDiffs]
+        .filter(({ path }) => path.startsWith(prefix))
+        .map(({ path }) => path.slice(prefix.length)),
+    );
   }
 
   hasPendingEdits(): boolean {
@@ -847,6 +864,7 @@ export class LocalFirstController {
     serverRevision: number,
     serverState: AppState,
     readMark?: number,
+    offlineCopy = false,
   ): Promise<ConflictReport | null> {
     this.#authRevoked = false;
     this.#revokePromise = null;
@@ -867,6 +885,16 @@ export class LocalFirstController {
       serverRevision < this.#ownConfirmedRevision
     )
       return null;
+    // A saved offline copy can be older than what this device already synced. It
+    // is only something to look at: leave the sync base and the queue alone.
+    if (offlineCopy && serverRevision < this.#outbox.meta().serverRevision) {
+      if (!this.#currentState) {
+        this.#currentState = serverState;
+        this.#rebuildCurrentStateFromDoc();
+      }
+      this.#emit();
+      return null;
+    }
     this.#committedServerState = structuredClone(serverState);
     this.#fullStateRevision = serverRevision;
     this.#sendOutlivedOutbox = false;
@@ -943,26 +971,20 @@ export class LocalFirstController {
       return null;
     }
 
-    // Local edits exist: perform 3-way merge against committedBase. When the
-    // server copy already contains the open operation, that operation is part of
-    // the base; otherwise undoing it locally would look like "no local change".
-    let mergeBase = this.#committedBase;
-    if (meta.inFlight) {
-      const replayed = applyDomainDiffsToAppState(
-        serverState,
-        meta.inFlight.diffs,
-        [],
-      );
-      if (
-        replayed.ok &&
-        computeDomainDiffs(remoteDoc, replayed.nextDocument).length === 0
-      )
-        mergeBase = this.#advanceDocument(
-          serverState,
+    // Local edits exist: perform 3-way merge against committedBase, taking an
+    // operation without a known result into account.
+    const mergeBase = meta.inFlight
+      ? mergeBaseForSentEdit(
           this.#committedBase,
-          meta.inFlight.diffs,
-        );
-    }
+          this.#advanceDocument(
+            serverState,
+            this.#committedBase,
+            meta.inFlight.diffs,
+          ),
+          this.#localDoc,
+          remoteDoc,
+        )
+      : this.#committedBase;
     const merge = mergeDocuments3Way(mergeBase, this.#localDoc, remoteDoc);
     this.#committedBase = remoteDoc;
     this.#localDoc = merge.merged;

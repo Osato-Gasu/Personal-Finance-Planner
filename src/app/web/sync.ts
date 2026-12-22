@@ -847,6 +847,7 @@ async function display(
     current.revision,
     committedState,
     readMark,
+    !online,
   );
   if (renderEpoch !== epoch) return;
   if (
@@ -864,9 +865,11 @@ async function display(
     );
     return;
   }
-  const state = localFirst.hasPendingEdits()
-    ? (localFirst.currentState() ?? committedState)
-    : committedState;
+  const state =
+    localFirst.hasPendingEdits() ||
+    (!online && localFirst.isAheadOf(current.revision))
+      ? (localFirst.currentState() ?? committedState)
+      : committedState;
   updateNavSummaries(state);
   updateNavCurrent();
   renderSyncMeta(activeSyncedAt, activeRevision);
@@ -938,7 +941,9 @@ async function display(
         JSON.stringify(plan),
       ]),
     );
-    const pendingPayrollPlanIds = new Set<string>();
+    // An amount returned to the confirmed value is still unconfirmed while an
+    // earlier or later edit of the same plan is on its way.
+    const pendingPayrollPlanIds = localFirst.pendingPayrollPlanIds();
     for (const plan of state.payrollPlans) {
       if (committedPayrollById.get(plan.id) !== JSON.stringify(plan)) {
         pendingPayrollPlanIds.add(plan.id);

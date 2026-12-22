@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { applyDomainDiffsToAppState } from "../src/sync/diff-api";
 import {
   appStateToLocalFirstDocument,
@@ -117,6 +117,11 @@ describe("LocalFirstController (Phase 3)", () => {
   });
 
   describe("server copies read while a send is open", () => {
+    // Undisposed controllers share the runtime's tab channel and web lock.
+    let opened: LocalFirstController | undefined;
+    afterEach(() => {
+      opened?.dispose();
+    });
     async function openSend() {
       const confirms: ((outcome: OutboxSendOutcome) => void)[] = [];
       const transport = makeFakeTransport({
@@ -126,6 +131,7 @@ describe("LocalFirstController (Phase 3)", () => {
         backend: new MemoryLocalFirstBackend(),
         transport,
       });
+      opened = controller;
       const at = (yen: number) => ({
         ...syntheticHistory(),
         payrollPlans: [makeSamplePlan("p1", yen)],
@@ -187,6 +193,34 @@ describe("LocalFirstController (Phase 3)", () => {
       await t.controller.reconcileServerState(2, t.at(320000));
       expect(t.controller.needsCanonicalRefresh()).toBe(false);
       expect(t.shown()).toBe(300000);
+      await t.sent(2);
+      expect(t.transport.sentOps[1]).toMatchObject({ baseRevision: 2 });
+      t.confirms[1]?.({ kind: "confirmed", newRevision: 3 });
+      await vi.waitFor(() => {
+        expect(t.controller.hasPendingEdits()).toBe(false);
+      });
+    });
+
+    it("asks which value to keep when another device moved on after the sent edit", async () => {
+      const t = await openSend();
+      t.edit(300000);
+      const report = await t.controller.reconcileServerState(3, t.at(330000));
+      expect(report?.conflicts).toEqual([
+        expect.objectContaining({ local: 300000, remote: 330000 }),
+      ]);
+      t.confirms[0]?.({ kind: "confirmed", newRevision: 2 });
+      await t.flushing;
+    });
+
+    it("leaves the queue alone for an older offline copy", async () => {
+      const t = await openSend();
+      t.edit(300000);
+      expect([...t.controller.pendingPayrollPlanIds()]).toEqual(["p1"]);
+      t.confirms[0]?.({ kind: "confirmed", newRevision: 2 });
+      await t.flushing;
+      await t.controller.reconcileServerState(1, t.at(300000), undefined, true);
+      expect(t.shown()).toBe(300000);
+      expect(t.controller.snapshot().syncMeta.serverRevision).toBe(2);
       await t.sent(2);
       expect(t.transport.sentOps[1]).toMatchObject({ baseRevision: 2 });
       t.confirms[1]?.({ kind: "confirmed", newRevision: 3 });

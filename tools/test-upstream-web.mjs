@@ -729,7 +729,7 @@ async function checkTakeHomePayrollSync({
   await page.locator("#payroll-base").fill("325000");
   await page.locator("#payroll-base").blur();
   await page.getByRole("link", { name: "手取り計算", exact: true }).click();
-  await source.waitFor();
+  await badge.waitFor();
   release();
   await page
     .locator("#nav-sync-status .nav-sync-meta")
@@ -741,6 +741,50 @@ async function checkTakeHomePayrollSync({
     325000,
   );
   assert.equal(await badge.count(), 0);
+
+  // The screen changes after the commit but before its response, and the first
+  // re-read fails: the re-read is repeated without any user action.
+  let answer;
+  const answered = new Promise((done) => {
+    answer = done;
+  });
+  await page.getByRole("link", { name: "給与計算", exact: true }).click();
+  await waitConfirmed();
+  const beforeLost = readState().revision;
+  await page.route(
+    origin + "/api/diff",
+    async (route) => {
+      const response = await route.fetch();
+      await answered;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  const committed = page.waitForRequest(origin + "/api/diff");
+  await page.locator("#payroll-base").fill("326000");
+  await page.locator("#payroll-base").blur();
+  await committed;
+  while (readState().revision === beforeLost) await page.waitForTimeout(20);
+  await page.getByRole("link", { name: "手取り計算", exact: true }).click();
+  await source.waitFor();
+  let failed = 0;
+  await page.route(
+    origin + "/api/state",
+    (route) => {
+      failed += 1;
+      return route.abort();
+    },
+    { times: 1 },
+  );
+  const reread = page.waitForResponse(
+    (response) => response.url() === origin + "/api/state" && response.ok(),
+  );
+  answer();
+  await reread;
+  assert.equal(failed, 1);
+  await waitConfirmed();
+  assert.equal(await badge.count(), 0);
+  assert.equal(readState().revision, beforeLost + 1);
 
   // Opening and closing the details never saves.
   const beforeToggle = readState().revision;
@@ -904,6 +948,13 @@ async function checkPriorHealthBonusPreview(browser, origin, saved) {
     await mode.selectOption("kyokai-auto");
     assert.match(asked, /累計は 0円 として自動計算/);
     assert.equal(await mode.inputValue(), "manual");
+    assert.equal(writes.length, 0);
+    const total = page.locator(
+      '[data-numeric-key="take-home-prior-health-bonus"] input',
+    );
+    await total.fill("");
+    await total.press("Tab");
+    await page.getByText(/未確認のままでは保存できません/).waitFor();
     assert.equal(writes.length, 0);
     page.once("dialog", (dialog) => void dialog.accept());
     const request = page.waitForRequest((item) => item.method() === "POST");

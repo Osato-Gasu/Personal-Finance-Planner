@@ -1190,6 +1190,7 @@ export function createTakeHomeRenderer(
         rowId = "",
         inherited = false,
         emptyAsNull = false,
+        emptyError: string | null = null,
       ): HTMLElement {
         const definition = numericFields[key];
         const field = node(document, "div");
@@ -1225,6 +1226,11 @@ export function createTakeHomeRenderer(
             (input.value !== "" && next === null)
           ) {
             error.textContent = `${labelText}は保存できる範囲の整数で入力してください。`;
+            field.append(error);
+            return;
+          }
+          if (input.value === "" && emptyError !== null) {
+            error.textContent = emptyError;
             field.append(error);
             return;
           }
@@ -1523,6 +1529,12 @@ export function createTakeHomeRenderer(
                 },
                 immediate,
               ),
+            "",
+            false,
+            false,
+            hasJanToMarBonus
+              ? "未確認のままでは保存できません。累計がない場合は0を入力してください。"
+              : null,
           ),
           priorBonusNote,
         );
