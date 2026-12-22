@@ -68,15 +68,17 @@ function waitNavConfirmed(tab, timeout = 10000) {
 const chainOnly = process.argv.includes("--upstream-chain");
 const layoutOnly = process.argv.includes("--take-home-layout");
 try {
-  for (const kind of chainOnly || layoutOnly
-    ? ["sync"]
-    : ["web", "synthetic", "sync"])
-    await check(kind);
+  if (!layoutOnly)
+    for (const kind of chainOnly ? ["sync"] : ["web", "synthetic", "sync"])
+      await check(kind);
+  // Last and with its own server: it takes long, and the timing of the checks
+  // above must not depend on it.
+  if (!chainOnly) await check("sync", true);
 } finally {
   await browser.close();
 }
 
-async function check(kind) {
+async function check(kind, takeHomeLayout = false) {
   const root = "dist/" + kind;
   const files = new Map();
   for (const file of await readdir(root, { recursive: true })) {
@@ -413,16 +415,17 @@ async function check(kind) {
         return;
       }
       const initial = current;
-      await checkTakeHomeLayout(
-        browser,
-        origin,
-        (state) => {
-          current = { ...initial, payload: JSON.stringify(state) };
-        },
-        () => current,
-      );
-      if (layoutOnly) return;
-      current = initial;
+      if (takeHomeLayout) {
+        await checkTakeHomeLayout(
+          browser,
+          origin,
+          (state) => {
+            current = { ...initial, payload: JSON.stringify(state) };
+          },
+          () => current,
+        );
+        return;
+      }
       await checkUpstreamConfirmation(browser, origin, () => current);
       current = initial;
       await checkUpstreamConfirmation(browser, origin, () => current, true);
