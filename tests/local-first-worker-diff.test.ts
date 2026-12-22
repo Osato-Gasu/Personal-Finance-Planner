@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
+import { constants, DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import worker, { type Env } from "../src/sync/worker";
@@ -968,6 +968,20 @@ it("migration aborts on non-empty local_first_state, preserves multiple canonica
         )
         .run(opId, rev, "2026-12-21T00:00:00.000Z");
     }
+
+    // D1 does not authorize TEMP objects.
+    const temporary = new Set<number>([
+      constants.SQLITE_CREATE_TEMP_INDEX,
+      constants.SQLITE_CREATE_TEMP_TABLE,
+      constants.SQLITE_CREATE_TEMP_TRIGGER,
+      constants.SQLITE_CREATE_TEMP_VIEW,
+    ]);
+    migDb.setAuthorizer((action) =>
+      temporary.has(action) ? constants.SQLITE_DENY : constants.SQLITE_OK,
+    );
+    expect(() => migDb.exec("CREATE TEMP TABLE t (id INTEGER)")).toThrow(
+      /not authorized/,
+    );
 
     // First run
     migDb.exec(migrationSql);
