@@ -184,3 +184,18 @@ export function takeHomeAssumptionLabel(
   if (notes.length === 0) return `${year}・標準条件`;
   return `${year}・${notes[0] ?? ""}${notes.length > 1 ? ` ほか${String(notes.length - 1)}件` : ""}`;
 }
+
+/** Which birth date is used, when the saved plan and the profile differ. */
+export function takeHomeBirthDateNote(
+  context: CurrentTakeHomeContextResolution,
+): string | null {
+  const { plan, member } = context;
+  if (plan?.mode !== "calculated" || !member || !plan.birthDate) return null;
+  if (member.birthDate)
+    return member.birthDate === plan.birthDate
+      ? null
+      : `生年月日：プロフィールの${member.birthDate}を使用（計算プランに保存した${plan.birthDate}は未使用）`;
+  return plan.socialInsurance.mode === "kyokai-auto"
+    ? `生年月日：計算プランに保存した${plan.birthDate}を使用（プロフィールは未登録）`
+    : null;
+}

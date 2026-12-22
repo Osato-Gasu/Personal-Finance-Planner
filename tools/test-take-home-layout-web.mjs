@@ -474,6 +474,23 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
       await context.close();
     }
   }
+  {
+    // The profile wins over the plan, and the screen says so without help.
+    const { context, page } = await open(
+      build(
+        (_, self) => {
+          self.birthDate = "1980-07-01";
+        },
+        (plan) => {
+          plan.birthDate = "1995-07-01";
+        },
+      ),
+    );
+    await page
+      .getByText(/プロフィールの1980-07-01を使用.*1995-07-01は未使用/)
+      .waitFor();
+    await context.close();
+  }
   // An explicit zero is what the calculation uses, not an empty field.
   {
     const { context } = await target(

@@ -3,6 +3,7 @@ import { createInitialState, type AppState } from "../src/domain/state";
 import type { PayrollPlan } from "../src/domain/payroll";
 import { resolveCurrentTakeHomeContext } from "../src/domain/take-home-current-context";
 import { bonusInsuranceInputFromState } from "../src/domain/take-home-bonus-insurance";
+import { createIdecoPlan, type IdecoPlan } from "../src/domain/ideco";
 import {
   createCalculatedTakeHomePlan,
   type CalculatedTakeHomePlan,
@@ -10,6 +11,7 @@ import {
 import { takeHomeGuidance } from "../src/modules/take-home/take-home-guidance";
 import {
   takeHomeAssumptionLabel,
+  takeHomeBirthDateNote,
   takeHomeFormula,
   takeHomeSettingCounts,
 } from "../src/modules/take-home/take-home-summary";
@@ -86,7 +88,52 @@ function setup(
 }
 
 function guide(state: AppState, date = today) {
-  return takeHomeGuidance(state, resolveCurrentTakeHomeContext(state, date));
+  return takeHomeGuidance(
+    state,
+    resolveCurrentTakeHomeContext(state, date),
+    date,
+  );
+}
+/** A usable plan unless changed; its owner is the self member. */
+function linkIdeco(
+  state: AppState,
+  plan: CalculatedTakeHomePlan,
+  change: Partial<IdecoPlan> = {},
+) {
+  state.investmentScenarios = [
+    {
+      id: "scenario",
+      memberId: plan.memberId,
+      kind: "standard",
+      annualReturnBasisPoints: 0,
+      annualFeeBasisPoints: 0,
+      annualInflationBasisPoints: 0,
+    },
+  ];
+  state.idecoPlans = [
+    {
+      ...createIdecoPlan({
+        id: "ideco",
+        memberId: plan.memberId,
+        activeScenarioId: "scenario",
+      }),
+      participantCategory: "category2",
+      participantCategoryConfirmed: true,
+      employerPensionType: "none",
+      matchingContributionActive: false,
+      idecoPlusActive: false,
+      annualUnitContributionActive: false,
+      startMonth: "2026-08",
+      monthlyContributionYen: 10_000,
+      currentBalanceYen: 0,
+      currentContributionTotalYen: 0,
+      monthlyFeeYen: 0,
+      projectionTarget: { type: "month", month: "2026-12" },
+      ...change,
+    },
+  ];
+  plan.deductions.idecoContributionMode = "linked";
+  plan.deductions.linkedIdecoPlanId = "ideco";
 }
 function confirmBonus(
   state: AppState,
@@ -567,6 +614,57 @@ describe("TASK-173 未計算の1行と移動先", () => {
     expect(keys(state)).toEqual(["salary"]);
   });
 
+  it("連携iDeCoが計算できない理由と、補える欄を示す", () => {
+    const { state, member, plan } = setup({
+      plan: (item) => {
+        item.socialInsurance.mode = "manual";
+        item.socialInsurance.standardRemunerationMode = "manual-total";
+        for (const field of [
+          "annualHealthInsuranceYen",
+          "annualCareInsuranceYen",
+          "annualAdditionalInsuranceYen",
+          "annualPensionYen",
+          "annualEmploymentInsuranceYen",
+        ] as const)
+          item.socialInsurance.manual[field] = 0;
+      },
+    });
+    linkIdeco(state, plan);
+    expect(guide(state)).toBeNull();
+    linkIdeco(state, plan, {
+      projectionTarget: { type: "receipt-age", age: 65 },
+    });
+    expect(guide(state)).toBeNull();
+    delete member.birthDate;
+    expect(keys(state)).toEqual(["birth"]);
+    // 自動計算は保存済みプランの生年月日で足りるが、iDeCoはプロフィールだけを使う。
+    plan.socialInsurance.mode = "kyokai-auto";
+    plan.socialInsurance.standardRemunerationMode =
+      "estimate-from-remuneration";
+    expect(plan.birthDate).not.toBeNull();
+    expect(keys(state)).toEqual(["birth"]);
+    linkIdeco(state, plan, { monthlyContributionYen: null });
+    expect(keys(state)).toEqual(["ideco-mode"]);
+    expect(guide(state)?.reason).toContain("月額掛金");
+  });
+
+  it("保存済みプランとプロフィールの生年月日が違えば、採用元を示す", () => {
+    const { state, member, plan } = setup();
+    const note = () =>
+      takeHomeBirthDateNote(resolveCurrentTakeHomeContext(state, today));
+    expect(note()).toBeNull();
+    plan.birthDate = "1980-05-10";
+    expect(note()).toBe(
+      "生年月日：プロフィールの1990-05-10を使用（計算プランに保存した1980-05-10は未使用）",
+    );
+    delete member.birthDate;
+    expect(note()).toBe(
+      "生年月日：計算プランに保存した1980-05-10を使用（プロフィールは未登録）",
+    );
+    plan.birthDate = null;
+    expect(note()).toBeNull();
+  });
+
   // 案内どおりに補うと計算に届き、途中で無駄な入力を求めない。
   it("不足の組合せでも、案内された操作はどれも計算に必要なものだけ", () => {
     const rows = [
@@ -584,7 +682,7 @@ describe("TASK-173 未計算の1行と移動先", () => {
       ],
     ] as const;
     const axes = {
-      birth: [null, "1990-05-10", "1955-05-10"],
+      birth: [null, "1990-05-10", "1955-05-10", "plan-only"],
       prefecture: ["JP-13", null],
       inputMode: ["monthly", "annual"],
       salary: [300_000, 0],
@@ -594,7 +692,8 @@ describe("TASK-173 未計算の1行と移動先", () => {
       bonuses: [0, 1, 2, 3, 4],
       treatment: [null, "ordinary", "included-in-monthly", "unknown-or-mixed"],
       other: [0, 5],
-      ideco: ["manual", "linked"],
+      linked: [false, true],
+      ideco: ["manual", "no-plan", "usable", "age", "blocked"],
     } as const;
     const names = Object.keys(axes) as (keyof typeof axes)[];
     const total = names.reduce((size, name) => size * axes[name].length, 1);
@@ -606,15 +705,15 @@ describe("TASK-173 未計算の1行と移動先", () => {
         rest = Math.floor(rest / values.length);
         return value as (typeof axes)[K][number];
       };
-      const { state, member, plan } = setup({
-        state: (item) => {
-          item.takeHomeCompensationBindings = [];
-        },
-      });
+      const { state, member, plan } = setup();
+      const source = state.payrollPlans[0];
+      if (!source) throw new Error("payroll missing");
+      const linked = at("linked");
+      if (!linked) state.takeHomeCompensationBindings = [];
       const birth = at("birth");
-      if (birth) member.birthDate = birth;
+      if (birth && birth !== "plan-only") member.birthDate = birth;
       else delete member.birthDate;
-      plan.birthDate = birth;
+      plan.birthDate = birth === "plan-only" ? "1990-05-10" : birth;
       const prefecture = at("prefecture");
       if (!prefecture) delete member.residencePrefecture;
       plan.socialInsurance.employerPrefecture = prefecture;
@@ -638,20 +737,32 @@ describe("TASK-173 未計算の1行と移動先", () => {
           socialInsuranceEligible,
         }),
       );
+      source.baseMonthlyYen = salary;
+      source.monthlyNonTaxableCommutingYen = 0;
+      source.bonuses = structuredClone(plan.compensation.bonuses);
       const treatment = at("treatment");
       if (treatment) confirmBonus(state, plan, treatment);
       plan.compensation.annualOtherTaxableSalaryYen = at("other");
-      plan.deductions.idecoContributionMode = at("ideco");
-      return { state, member, plan };
+      const ideco = at("ideco");
+      if (ideco === "no-plan") plan.deductions.idecoContributionMode = "linked";
+      else if (ideco !== "manual")
+        linkIdeco(state, plan, {
+          ...(ideco === "age"
+            ? { projectionTarget: { type: "receipt-age", age: 60 } }
+            : {}),
+          ...(ideco === "blocked" ? { monthlyContributionYen: null } : {}),
+        });
+      return { state, member, plan, source };
     };
     type Case = ReturnType<typeof build>;
-    const fill = ({ state, member, plan }: Case, key: string) => {
+    const fill = ({ state, member, plan, source }: Case, key: string) => {
       const social = plan.socialInsurance;
       if (key === "birth") member.birthDate = "1990-05-10";
       else if (key === "prefecture-correction")
         social.employerPrefecture = "JP-13";
       else if (key === "salary")
         plan.compensation.monthlyTaxableSalaryYen = 300_000;
+      else if (key === "payroll-edit") source.baseMonthlyYen = 300_000;
       else if (key === "remuneration") {
         social.monthlyRemunerationYen = 300_000;
         social.standardMonthlyRemunerationYen = 300_000;
@@ -682,7 +793,7 @@ describe("TASK-173 未計算の1行と移動先", () => {
       else throw new Error(`no such control: ${key}`);
     };
     let reached = 0;
-    for (let index = 0; index < total; index += 97) {
+    for (let index = 0; index < total; index += 197) {
       const item = build(index);
       const path: string[] = [];
       for (
@@ -717,5 +828,5 @@ describe("TASK-173 未計算の1行と移動先", () => {
       }
     }
     expect(reached).toBeGreaterThan(100);
-  });
+  }, 30_000);
 });

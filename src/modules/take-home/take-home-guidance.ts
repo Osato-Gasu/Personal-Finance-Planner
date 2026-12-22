@@ -7,6 +7,7 @@ import {
   needsActualBonusPayment,
   type BonusInsuranceInput,
 } from "../../domain/take-home-bonus-insurance";
+import { calculateIdecoPlan } from "../../domain/ideco";
 import { ageBoundaryDate } from "../../domain/take-home-calculator";
 import { resolveEffectiveTakeHomePlan } from "../../domain/take-home-linked-calculator";
 import {
@@ -60,6 +61,7 @@ const openPayroll = {
 export function takeHomeGuidance(
   state: Readonly<AppState>,
   context: CurrentTakeHomeContextResolution,
+  referenceDate: string,
 ): TakeHomeGuidance | null {
   if (context.result?.status === "complete") return null;
   const year = context.currentYear;
@@ -79,12 +81,12 @@ export function takeHomeGuidance(
   if (context.status === "transient-preview")
     return planGuidance(context.plan, context.plan, context.bonusInput, {
       warnings: context.result.warnings,
-      status: context.result.status,
       hasPrefecture: context.provenance.employerPrefecture !== "none",
       priorUnconfirmed: context.priorHealthBonusUnconfirmed,
       persisted: false,
       payrollLinked: true,
       state,
+      referenceDate,
     });
 
   const memberId = selves[0]?.id;
@@ -153,7 +155,6 @@ export function takeHomeGuidance(
     bonusInsuranceInputFromState(state, plan, selves[0]),
     {
       warnings: context.result?.warnings ?? [],
-      status: context.result?.status ?? null,
       hasPrefecture:
         plan.socialInsurance.employerPrefecture !== null ||
         ("provenance" in context &&
@@ -162,6 +163,7 @@ export function takeHomeGuidance(
       persisted: true,
       payrollLinked: linked,
       state,
+      referenceDate,
     },
   );
 }
@@ -172,12 +174,12 @@ function planGuidance(
   bonusInput: BonusInsuranceInput | null,
   about: {
     warnings: readonly string[];
-    status: string | null;
     hasPrefecture: boolean;
     priorUnconfirmed: boolean;
     persisted: boolean;
     payrollLinked: boolean;
     state: Readonly<AppState>;
+    referenceDate: string;
   },
 ): TakeHomeGuidance {
   const targets: GuidanceTarget[] = [];
@@ -335,27 +337,66 @@ function planGuidance(
       "計算方法へ移動",
     );
 
+  const addIdecoShortage = (ideco: AppState["idecoPlans"][number]) => {
+    const member = about.state.members.find(
+      (item) => item.id === effective.memberId,
+    );
+    if (!member) return;
+    const outcome = calculateIdecoPlan(
+      ideco,
+      about.state.investmentScenarios.find(
+        (item) => item.id === ideco.activeScenarioId,
+      ),
+      member,
+      { taxYear: effective.targetYear, referenceDate: about.referenceDate },
+    );
+    if (
+      outcome.status === "complete" &&
+      outcome.annualPaidContributionYen !== null
+    )
+      return;
+    if (
+      !member.birthDate &&
+      ideco.projectionTarget.type === "receipt-age" &&
+      ideco.annualUnitContributionActive === false
+    ) {
+      if (targets.some((item) => item.key === "birth")) return;
+      // Unlike insurance, iDeCo reads the profile only. The field comes right
+      // after the salary on the screen.
+      const reason = "iDeCo計画の受取年齢に必要な生年月日が未登録です";
+      targets.splice(
+        targets.filter((item) => ["salary", "payroll-edit"].includes(item.key))
+          .length,
+        0,
+        { key: "birth", reason, action: "生年月日へ移動" },
+      );
+    } else
+      add(
+        "ideco-mode",
+        `連携中のiDeCo計画を計算できません（${outcome.messages.join(" ")}）`,
+        "iDeCoの入力方法へ移動",
+      );
+  };
   if (effective.deductions.idecoContributionMode === "linked") {
     const choices = about.state.idecoPlans.filter(
       (item) => item.memberId === effective.memberId && item.active,
     );
-    if (
-      !choices.some(
-        (item) => item.id === effective.deductions.linkedIdecoPlanId,
-      )
-    )
-      if (choices.length > 0)
-        add(
-          "linked-ideco",
-          "連携するiDeCo計画が未選択です",
-          "iDeCo計画の選択へ移動",
-        );
-      else
-        add(
-          "ideco-mode",
-          "連携できるiDeCo計画がありません",
-          "iDeCoの入力方法へ移動",
-        );
+    const chosen = choices.find(
+      (item) => item.id === effective.deductions.linkedIdecoPlanId,
+    );
+    if (chosen) addIdecoShortage(chosen);
+    else if (choices.length > 0)
+      add(
+        "linked-ideco",
+        "連携するiDeCo計画が未選択です",
+        "iDeCo計画の選択へ移動",
+      );
+    else
+      add(
+        "ideco-mode",
+        "連携できるiDeCo計画がありません",
+        "iDeCoの入力方法へ移動",
+      );
   }
   if (targets.length > 0) return { reason: targets[0]?.reason ?? "", targets };
   return only(about.warnings[0] ?? "計算できる条件を確認できません");

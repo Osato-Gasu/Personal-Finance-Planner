@@ -7,6 +7,7 @@ import {
 import { takeHomeHelp, type HelpTopic } from "./take-home-help";
 import {
   takeHomeAssumptionLabel,
+  takeHomeBirthDateNote,
   takeHomeFormula,
   takeHomeSettingCounts,
 } from "./take-home-summary";
@@ -340,6 +341,8 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
       const primary = node("section", "take-home-layer");
       primary.dataset.takeHomeLayer = "primary";
       primary.append(heading("h4", "主要項目", "primary"), ...take("birth"));
+      const birthNote = takeHomeBirthDateNote(context);
+      if (birthNote) primary.append(node("p", "take-home-origin", birthNote));
       const auto = calculated?.socialInsurance.mode === "kyokai-auto";
       if (auto) {
         const source = context.provenance.employerPrefecture;
@@ -403,10 +406,7 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
         const elements = keys.flatMap(take);
         return applies || elements.length === 0
           ? elements
-          : [
-              ...elements,
-              note("上の値は現在の計算方法では使いません（保持中）。"),
-            ];
+          : [...elements, note("上の値は現在の計算には使いません（保持中）。")];
       };
       const group = (
         title: string,
@@ -444,8 +444,9 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
           counts.employment,
           ...take("employment-one-employer"),
           ...take("employment-salary-only"),
-          ...unused(auto, [
-            "employment-category",
+          ...unused(auto, ["employment-category"]),
+          // The linked payroll replaces the monthly wages entered here.
+          ...unused(auto && !linked, [
             "wage-note",
             ...months.map((month) => `wage-${month}`),
           ]),
@@ -524,7 +525,7 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
 
     // One line for what is missing, placed right below the summary.
     layout.append(summary);
-    const guidance = takeHomeGuidance(state, context);
+    const guidance = takeHomeGuidance(state, context, parts.referenceDate);
     let goToMissing: ((key?: string) => void) | null = null;
     if (guidance) {
       const line = node("p", "take-home-guide");
