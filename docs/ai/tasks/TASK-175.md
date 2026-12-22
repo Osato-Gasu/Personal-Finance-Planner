@@ -5,13 +5,13 @@ title: "手取り計算の警告文2件を整理し、提出前検査を軽量�
 kind: fix
 status: REVIEW
 mode: strict
-risk: medium
+risk: normal
 owner: Claude Code（実装）
 branch: work/TASK-175
 touches_paths: ["src/modules/take-home/**", "tests/task-173-take-home-layout.test.ts", "tests/task-175-take-home-warning-preflight.test.ts", "tests/fixtures/task-175-take-home-help.snapshot.json", "docs/ai/tasks/TASK-175.md", "docs/ai/tasks/evidence/TASK-175-primary-audit.md"]
-verification: PASS（実装担当の自己検証。独立レビュー未了）
+verification: SELF_ONLY
 runtime: PENDING
-ci: PENDING
+ci: PENDING_REMOTE_CI
 next_action: "上流の独立実装レビュー。合格の連絡後にPR・CI・Main統合・配備"
 shared:
 ---
