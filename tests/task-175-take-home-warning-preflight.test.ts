@@ -3,6 +3,7 @@ import { createInitialState, type AppState } from "../src/domain/state";
 import type { PayrollPlan } from "../src/domain/payroll";
 import { resolveCurrentTakeHomeContext } from "../src/domain/take-home-current-context";
 import { createIdecoPlan } from "../src/domain/ideco";
+import { TAKE_HOME_WARNING } from "../src/domain/take-home-warnings";
 import {
   createCalculatedTakeHomePlan,
   type CalculatedTakeHomePlan,
@@ -384,6 +385,40 @@ describe("TASK-175 標準報酬月額の由来", () => {
     expect(
       ofRemuneration(takeHomeHelp("all", yearLabel, other, false, context)),
     ).toEqual([UNKNOWN]);
+  });
+});
+
+describe("TASK-175 生成元の文言に依存しない", () => {
+  it("警告の言い回しを変えても、出し分けは変わらない", () => {
+    const cases = [
+      () =>
+        setup({
+          plan: (plan) => {
+            plan.deductions.annualIdecoContributionYen = 120_000;
+          },
+        }),
+      () => setup(),
+      () => setup({ preview: true }),
+      () => {
+        const state = setup();
+        linkIdeco(state, 10_000);
+        return state;
+      },
+    ];
+    const points = () => cases.map((build) => show(build()).help.points);
+    const before = points();
+    const original = { ...TAKE_HOME_WARNING };
+    try {
+      TAKE_HOME_WARNING.idecoLimitNotVerified = "言い換えた上限の警告";
+      TAKE_HOME_WARNING.standardRemunerationEstimated = "言い換えた概算の警告";
+      // The calculator really emits the new wording.
+      expect(show(setup()).result.warnings).toEqual(
+        expect.arrayContaining(Object.values(TAKE_HOME_WARNING)),
+      );
+      expect(points()).toEqual(before);
+    } finally {
+      Object.assign(TAKE_HOME_WARNING, original);
+    }
   });
 });
 

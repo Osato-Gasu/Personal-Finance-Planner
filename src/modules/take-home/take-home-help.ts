@@ -1,5 +1,6 @@
 import type { CurrentTakeHomeContextResolution } from "../../domain/take-home-current-context";
 import type { TakeHomeResult } from "../../domain/take-home-plan";
+import { TAKE_HOME_WARNING } from "../../domain/take-home-warnings";
 
 export type HelpTopic =
   | "all"
@@ -133,12 +134,12 @@ function preciseWarning(
     basis?.plan?.mode === "calculated" && basis.plan.id === result.planId
       ? basis.plan
       : null;
-  if (text === "iDeCo掛金の制度上限は未検証です")
+  if (text === TAKE_HOME_WARNING.idecoLimitNotVerified)
     return plan?.deductions.idecoContributionMode === "manual" &&
       plan.deductions.annualIdecoContributionYen > 0
       ? "年額で入力したiDeCo掛金が制度上限内かは、この手取り試算では確認していません"
       : null;
-  if (text !== "標準報酬月額は入力した報酬月額からの概算です") return text;
+  if (text !== TAKE_HOME_WARNING.standardRemunerationEstimated) return text;
   if (!plan) return "標準報酬月額は概算です";
   const social = plan.socialInsurance;
   if (

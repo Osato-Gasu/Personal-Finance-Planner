@@ -8,6 +8,7 @@ import {
   bonusInsuranceInput,
   type BonusInsuranceInput,
 } from "./take-home-bonus-insurance";
+import { TAKE_HOME_WARNING } from "./take-home-warnings";
 import type {
   AppliedBonusBasis,
   AppliedRule,
@@ -973,11 +974,11 @@ export function calculateTakeHome(
       socialInsuranceBasis: social.basis,
       warnings: [
         "概算です。給与明細・年末調整・確定申告・住民税決定通知と差が生じる場合があります",
-        "iDeCo掛金の制度上限は未検証です",
+        TAKE_HOME_WARNING.idecoLimitNotVerified,
         "iDeCoによる住民税軽減額は未計算です",
         ...(plan.socialInsurance.standardRemunerationMode ===
         "estimate-from-remuneration"
-          ? ["標準報酬月額は入力した報酬月額からの概算です"]
+          ? [TAKE_HOME_WARNING.standardRemunerationEstimated]
           : []),
       ],
       unsupportedConditions: [],

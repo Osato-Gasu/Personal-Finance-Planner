@@ -8,7 +8,7 @@ mode: strict
 risk: normal
 owner: Claude Code（実装）
 branch: work/TASK-175
-touches_paths: ["src/modules/take-home/**", "tests/task-173-take-home-layout.test.ts", "tests/task-175-take-home-warning-preflight.test.ts", "tests/fixtures/task-175-take-home-help.snapshot.json", "docs/ai/tasks/TASK-175.md", "docs/ai/tasks/evidence/TASK-175-primary-audit.md"]
+touches_paths: ["src/modules/take-home/**", "src/domain/take-home-warnings.ts", "src/domain/take-home-calculator.ts", "Personal-Finance-Planner.html", "tests/task-173-take-home-layout.test.ts", "tests/task-175-take-home-warning-preflight.test.ts", "tests/fixtures/task-175-take-home-help.snapshot.json", "docs/ai/tasks/TASK-175.md", "docs/ai/tasks/evidence/TASK-175-primary-audit.md"]
 verification: SELF_ONLY
 runtime: PENDING
 ci: PENDING_REMOTE_CI
@@ -46,6 +46,12 @@ shared:
 - 検証（自宅PCは到達不可のためノートPCの隔離VM、合成データのみ）：typecheck・lint・format:check・test 1197件・test:rules 77件・verify:launcher・test:web・git diff --check 合格。
 - 合成ブラウザ（11状態×2画面幅）：対象2文の有無と由来、内訳に出ないこと、開くだけで保存・送信0を確認。
 - 赤の対照：iDeCo 0円の条件緩和、連携の条件除去、プレビュー判定の除去、由来の反転、本文1語の変更で、それぞれ新しい試験が失敗し、戻すと合格。
+
+## 修正（2026-12-23、1回限りの修正枠）
+- 指摘（上流レビュー、解釈系実害1件）：表示の補正が生成元の日本語の完全一致に依存し、警告の言い回しを変えるだけで振る舞いが切り替わった。
+- 修正：警告の種別を `src/domain/take-home-warnings.ts` に1か所で定義し、生成元と表示が同じ項目を参照する。出す・出さないは従来どおり入力の状態で決める。出力される文字列・順序・計算は不変。言い回しを差し替えても出し分けが変わらない対照試験を追加。
+- 範囲の追加：表示側だけでは種別を識別できないため、`take-home-calculator.ts` の2文字列を定義の参照に置き換えた。このため root launcher を再生成した。
+- 再検証（ノートPCの隔離VM、合成データ）：typecheck・lint・format:check・test 1198件・test:rules 77件・verify:launcher・test:web・合成ブラウザ22件・git diff --check・統治検査と契約441件が合格。単体HTMLの手取り画面は基点と12状態で同一。表示側を文言一致に戻すと新しい対照試験が失敗する。`test-portable-build.mjs`（Windows の Edge／Chrome 専用）はVMで実行できず未実施（CIで確認）。
 
 ## 全文固定ファイルの変更理由
 固定ファイルに差が出たら、ここに理由を追記してから手で更新する（試験は自動更新しない）。
