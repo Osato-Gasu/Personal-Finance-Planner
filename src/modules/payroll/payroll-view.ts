@@ -33,6 +33,8 @@ interface Options {
   onPayrollDraft?: ((plan: PayrollPlan) => void) | undefined;
   /** Hides the manual save button in Local-First auto-saving web mode. */
   hideSaveButton?: boolean | undefined;
+  /** The synced web screen also explains the car-commute choice. */
+  carCommuteHelp?: boolean | undefined;
 }
 
 function node<K extends keyof HTMLElementTagNameMap>(
@@ -430,6 +432,15 @@ export function createPayrollRenderer(
     const commutingToggleLabel = node(document, "label", "車で通勤");
     commutingToggleLabel.htmlFor = carCommute.id;
     commutingToggleHeading.append(carCommute, commutingToggleLabel);
+    if (options.carCommuteHelp)
+      commutingToggleHeading.append(
+        help(
+          document,
+          "payroll-car-commute-help",
+          "車通勤",
+          "車で通勤し、出勤日数×日額の通勤手当で計算するならオンにします。オフは通勤手当0円で、電車・バスなどの手当もこの画面では計算しません（入力値は残ります）。\n「旧月額を使用中」の表示がある場合、旧の月額を使い続けるならチェックを操作しないでください。",
+        ),
+      );
     const commutingModeStatus = node(document, "small");
     commutingModeStatus.id = "payroll-commuting-mode-status";
     commutingModeStatus.className = "payroll-commuting-mode-status";
@@ -451,7 +462,7 @@ export function createPayrollRenderer(
         document,
         "payroll-base",
         "基本給（月）",
-        "1か月の基本給。残業単価の基礎です。",
+        "1か月の基本給（税引前）。給与明細の「基本給」の額です。残業単価の基礎です。",
         base,
         decorate,
       ),
@@ -459,7 +470,7 @@ export function createPayrollRenderer(
         document,
         "payroll-allowance",
         "手当（月）",
-        "毎月の課税固定手当。残業単価の基礎には含めません。",
+        "毎月決まって出る課税の手当の合計（役職手当・住宅手当など）。給与明細で確かめます。通勤手当と残業代は入れません。残業単価の基礎には含めません。",
         allowance,
         decorate,
       ),
@@ -467,7 +478,7 @@ export function createPayrollRenderer(
         document,
         "payroll-overtime",
         "残業（月平均）",
-        "1か月あたりの平均残業時間。",
+        "1か月あたりの平均残業時間。給与明細や勤怠記録の数か月分をならします。固定残業代を「手当（月）」に入れる場合は、その分の時間を二重に数えないよう勤務先の規定を確認します。",
         overtime,
         decorate,
       ),
@@ -475,7 +486,7 @@ export function createPayrollRenderer(
         document,
         "payroll-annual-bonus",
         "賞与（年）",
-        "既存賞与明細の合計。新規1件は現在日付支給として概算し、既存明細の支給日・対象区分は無断変更しません。",
+        "賞与明細の税引前の額の1年分。新しく入れると現在日の概算1行になります。既存の1行は金額を変えても支給日が残ります。\n複数の明細の合計を変えると、確認のうえ現在日の1件に置き換わります。\n区分は回数だけで決めず勤務先に確認します。毎月の保険料の基準に入らないと確認でき支給月・金額が分かれば「通常の賞与のみ（確認済み）」、同種が年4回以上で基準に入れば「標準報酬月額に入る賞与等がある」です。性質の違う2回＋2回は同種4回と数えません。\n給与連携の賞与が1行だけだと、確認済みでも手取りの社会保険料は自動計算できません。年額の手入力を使います。",
         annualBonus,
         decorate,
       ),
@@ -484,7 +495,7 @@ export function createPayrollRenderer(
         document,
         "payroll-workdays",
         "出勤日数（月平均）",
-        "月間通勤距離を見積もるための平均出勤日数。",
+        "車で出勤する日数の月平均（在宅の日は除きます）。勤務予定や勤怠の実績で確かめます。通勤手当（日額×日数）と推定ガソリン代に使います。",
         workdays,
         decorate,
       ),
@@ -530,7 +541,7 @@ export function createPayrollRenderer(
         document,
         "payroll-scheduled",
         "所定労働時間（月）",
-        "残業単価の算定に使う月平均所定労働時間。",
+        "残業単価の算定に使う月平均の所定労働時間。雇用契約書や就業規則で確かめます。初期値は仮の値です。",
         scheduled,
         decorate,
       ),
@@ -538,7 +549,7 @@ export function createPayrollRenderer(
         document,
         "payroll-rate",
         "時間外倍率",
-        "残業代へ掛ける倍率。",
+        "残業代へ掛ける倍率（25%増なら1.25）。就業規則や給与規程で確かめます。初期値は仮の値で、深夜・休日などの区分は自動で分けません。",
         rate,
         decorate,
       ),
@@ -546,7 +557,7 @@ export function createPayrollRenderer(
         document,
         "payroll-daily-commuting-allowance",
         "通勤手当（日）",
-        "入力した日額を現行モデルでは非課税通勤手当として計算します。法定の距離別非課税限度額や課税超過分は自動判定しません。",
+        "1出勤日あたりの通勤手当。給与明細や通勤手当の規定で確かめます（初期値は勤務先の金額ではありません）。入力した日額を現行モデルでは非課税通勤手当として計算します。法定の距離別非課税限度額や課税超過分は自動判定しません。",
         dailyCommutingAllowance,
         decorate,
       ),
@@ -554,7 +565,7 @@ export function createPayrollRenderer(
         document,
         "payroll-gasoline-price",
         "ガソリン単価（1L）",
-        "1リットルあたりの想定価格。",
+        "1リットルあたりの想定価格。\n最近のレシートなどで確かめます。\n推定ガソリン代（実質月収）だけに使います。\n税・社会保険の計算には使いません。",
         price,
         decorate,
       ),
@@ -562,7 +573,7 @@ export function createPayrollRenderer(
         document,
         "payroll-distance",
         "往復距離（日）",
-        "1出勤日の往復通勤距離。",
+        "1出勤日の自宅と勤務先の往復距離。地図や車の距離計で確かめます。推定ガソリン代だけに使います。",
         distance,
         decorate,
       ),
@@ -570,7 +581,7 @@ export function createPayrollRenderer(
         document,
         "payroll-efficiency",
         "燃費",
-        "1リットルで走行できる距離。",
+        "1リットルで走れる距離。給油記録や車の表示の実燃費、分からなければカタログ値が目安です。推定ガソリン代だけに使います。",
         efficiency,
         decorate,
       ),

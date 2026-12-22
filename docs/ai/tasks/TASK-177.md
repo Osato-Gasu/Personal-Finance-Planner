@@ -1,3 +1,21 @@
+---
+schema: 1
+id: TASK-177
+title: "手取り・給与の入力判断をヘルプに置く"
+kind: fix
+status: REVIEW
+mode: strict
+risk: normal
+owner: Claude Code（実装）
+branch: work/TASK-177
+touches_paths: ["src/modules/take-home/**", "src/modules/payroll/payroll-view.ts", "src/app/web/editor.ts", "src/app/web/style.css", "src/styles.css", "Personal-Finance-Planner.html", "tests/task-177-decision-help.test.ts", "tests/fixtures/task-175-take-home-help.snapshot.json", "tests/fixtures/task-177-payroll-help.json", "docs/ai/tasks/TASK-177.md", "docs/ai/tasks/evidence/TASK-177-primary-audit.md", "docs/ai/tasks/evidence/TASK-177-placement.md"]
+verification: SELF_ONLY
+runtime: PENDING
+ci: PENDING_REMOTE_CI
+next_action: "上流の独立実装レビュー。合格の連絡後にTASK-175の統合を確認し、PR・CI・Main統合・配備"
+shared:
+---
+
 # TASK-177｜手取り・給与の入力判断をヘルプに置く
 
 状態：READY。資産管理／表示・文言のみ。基点 Main `e74672f55984c74c1e250c37050eb9c299100a4d`。ProjectのAGENTS・PROJECT・BACKLOG、TASK-071・173/175/176を照合。共通規定は ai-dev-workflow `b03d4088c86ee4d37663db0b56e1723fe204de07` のAGENTS・RULESを適用。TASK-177の既存文書／枝／同番号TASKのPRは見当たらない。本人指示2026-12-22を反映。
@@ -46,3 +64,9 @@ TASK-176 `ca0452f49706b659a9a5482a41c9d54027e4204d` は手取りタブの既定�
 - 共通規定：ai-dev-workflow `b03d4088c86ee4d37663db0b56e1723fe204de07` の AGENTS.md・RULES.md。担当セッション方式、実装担当は Claude Code（claude-sonnet-5-6）。独立レビューは上流が手配する（実装担当は手配しない）。修正は最大1回。
 - 着手解釈：変えるのは手取り・給与のヘルプ文言と、同期版の給与「車で通勤」へのヘルプ追加、ヘルプの改行表示だけ。守るのは入力値・判定・既定値・計算・保存・連携・常時表示・既存の確認操作。合格は、下の配置表と先行固定した文言（175の固定ファイルと task-177 の固定ファイル）への一致、閉じた状態で非表示、隔離試験環境の全ゲート合格。
 - 依存の順：TASK-175 の候補 `4f597f974cf0bdc1b011a64eec4e097d81dfed57`（上流レビュー待ち）を先に取り込んで基点にする。175 の固定ファイルへ意図差分を足すため、統合は 175 の後。TASK-176 は未実装（DRAFT）で、本 TASK は配置・見せ方を変えないため待たない。配置表と文言は [evidence/TASK-177-placement.md](evidence/TASK-177-placement.md)。
+
+### 自己検証（ノートPCの隔離VM、合成値のみ。独立レビューとCIは未実施）
+
+- typecheck、lint、format:check、test（1214件）、test:rules（77件）、test:nisa、test:ideco、test:overview、build、verify:launcher、test:web：合格。実装前のソースに戻すと task-175・task-177 の試験が14件失敗し、戻すと34件合格。
+- 一時的な画面確認（1920×1080、1280×800、390×844、390×420、640×400）：手取りの7カテゴリと給与の13項目。閉じた状態で非表示、開閉・Escape・フォーカス復帰、横スクロールと欠けなし、開閉の前後で入力値と保存状態が同じ、送信0件。
+- 未実施：test:portable（Windows の Edge／Chrome が必要。CI で確認する）、独立レビュー、実機での読み上げ。
