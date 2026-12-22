@@ -850,11 +850,23 @@ async function display(
     !online,
   );
   if (renderEpoch !== epoch) return;
-  if (
-    readMark !== undefined &&
-    readMark !== localFirst.readMark() &&
-    localFirst.ownConfirmedRevision() > current.revision
-  ) {
+  if (online && localFirst.needsCanonicalRefresh()) {
+    // The fate of a sent edit is unknown: this copy and the local state do not
+    // belong together yet, so offer nothing to edit or save.
+    setStatus("送信した内容の結果を確認しています。", true);
+    retry = window.setTimeout(() => {
+      if (renderEpoch === epoch)
+        void load(
+          undefined,
+          false,
+          initialMonth,
+          undefined,
+          initialTakeHomeDetails,
+        );
+    }, 1500);
+    return;
+  }
+  if (online && localFirst.ownConfirmedRevision() > current.revision) {
     // Confirmed while this copy was on its way: show the newer one instead.
     await load(
       undefined,

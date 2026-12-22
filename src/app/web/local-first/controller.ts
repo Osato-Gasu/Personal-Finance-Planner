@@ -302,6 +302,7 @@ export class LocalFirstController {
   #ownConfirmedRevision = 0;
   #fullStateRevision = 0;
   #sendOutlivedOutbox = false;
+  #resendAfterRefresh = false;
   #ownConfirmations = 0;
 
   constructor(options: LocalFirstControllerOptions = {}) {
@@ -868,6 +869,7 @@ export class LocalFirstController {
     this.#authRevoked = false;
     this.#revokePromise = null;
     const revokeEpochAtStart = this.#revokeEpoch;
+    const appliedAtStart = this.#fullStateRevision;
     if (this.#localStoreUnverified && this.#currentState) {
       await this.reloadFromLocalStore();
     } else {
@@ -905,12 +907,13 @@ export class LocalFirstController {
         return null;
       settled.set(inFlight.operationId, found);
     }
-    // An own edit was confirmed after this copy was read: never step back.
-    // ownConfirmedRevision() stays ahead, which tells the caller to read again.
+    // An own edit was confirmed after this copy was read, or a newer copy was
+    // applied while this call waited: never step back. ownConfirmedRevision()
+    // stays ahead, which tells the caller to read again.
     if (
-      readMark !== undefined &&
-      readMark !== this.#ownConfirmations &&
-      serverRevision < this.#ownConfirmedRevision
+      serverRevision < this.#ownConfirmedRevision &&
+      ((readMark !== undefined && readMark !== this.#ownConfirmations) ||
+        appliedAtStart !== this.#fullStateRevision)
     )
       return null;
     // A saved offline copy can be older than what this device already synced. It
@@ -925,8 +928,9 @@ export class LocalFirstController {
     }
     this.#committedServerState = structuredClone(serverState);
     this.#fullStateRevision = serverRevision;
-    const sendOutlivedOutbox = this.#sendOutlivedOutbox;
+    const resendAfterRefresh = this.#resendAfterRefresh;
     this.#sendOutlivedOutbox = false;
+    this.#resendAfterRefresh = false;
     this.#ownConfirmedRevision = serverRevision;
     const remoteDoc = appStateToLocalFirstDocument(serverState);
     const meta = this.#outbox.meta();
@@ -1077,7 +1081,7 @@ export class LocalFirstController {
     this.#emit();
     // Only edits that waited behind a finished send go out by themselves. After
     // a rejected one, the next edit or screen change sends them as before.
-    if (updatedDiffs.length > 0 && (sentCommitted || sendOutlivedOutbox))
+    if (updatedDiffs.length > 0 && (sentCommitted || resendAfterRefresh))
       this.#scheduleServerFlush(SYNC_DEBOUNCE_MS.blurOrLeaveServer);
     return null;
   }
@@ -1577,6 +1581,21 @@ export class LocalFirstController {
       ) {
         return { state: "idle" as const, retryAfterMs: null };
       }
+      // Store the operation id before the request leaves: after a crash it is the
+      // only way to learn whether the server committed it.
+      if (stepOutbox.prepare()) {
+        await this.#persistAtomic();
+        if (
+          this.#revokeEpoch !== stepEpoch ||
+          !this.#hasActiveSessionOwnership()
+        )
+          return { state: "idle" as const, retryAfterMs: null };
+        if (this.#outbox !== stepOutbox) {
+          // Nothing was sent; the rebuilt queue carries these edits.
+          this.#scheduleServerFlush(0);
+          return { state: "idle" as const, retryAfterMs: null };
+        }
+      }
       const before = stepOutbox.meta();
       const baseBeforeStep = before.serverRevision;
       const sentDiffs = before.inFlight?.diffs ?? before.queuedDiffs;
@@ -1586,6 +1605,7 @@ export class LocalFirstController {
       }
       if (this.#outbox !== stepOutbox) {
         this.#sendOutlivedOutbox = result.state !== "idle";
+        this.#resendAfterRefresh = result.state === "confirmed";
         return { state: "idle" as const, retryAfterMs: null };
       }
       if (result.state === "confirmed") {

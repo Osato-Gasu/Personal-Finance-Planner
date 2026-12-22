@@ -124,19 +124,22 @@ describe("LocalFirstController (Phase 3)", () => {
     });
     async function openSend(committed: boolean | "unknown" = false) {
       const confirms: ((outcome: OutboxSendOutcome) => void)[] = [];
+      let checking: Promise<void> | undefined;
+      let checks = 0;
       const transport = makeFakeTransport({
         send: () => new Promise((resolve) => confirms.push(resolve)),
-        checkOperation: () =>
-          committed === "unknown"
+        checkOperation: async () => {
+          checks += 1;
+          await checking;
+          return committed === "unknown"
             ? Promise.reject(new Error("offline"))
-            : Promise.resolve(
-                committed ? { found: true, newRevision: 2 } : { found: false },
-              ),
+            : committed
+              ? { found: true, newRevision: 2 }
+              : { found: false };
+        },
       });
-      const controller = new LocalFirstController({
-        backend: new MemoryLocalFirstBackend(),
-        transport,
-      });
+      const backend = new MemoryLocalFirstBackend();
+      const controller = new LocalFirstController({ backend, transport });
       opened = controller;
       const at = (yen: number) => ({
         ...syntheticHistory(),
@@ -156,6 +159,11 @@ describe("LocalFirstController (Phase 3)", () => {
       const flushing = controller.flushNow();
       await sent(1);
       return {
+        backend,
+        holdChecks: (until: Promise<void> | undefined) => {
+          checking = until;
+        },
+        checks: () => checks,
         confirms,
         transport,
         controller,
@@ -214,6 +222,49 @@ describe("LocalFirstController (Phase 3)", () => {
       ).toBeNull();
       expect(t.shown()).toBe(300000);
       expect(t.controller.hasPendingEdits()).toBe(false);
+      t.confirms[0]?.({ kind: "confirmed", newRevision: 2 });
+      await t.flushing;
+    });
+
+    it("stores the operation before sending, so a crash still learns its fate", async () => {
+      const t = await openSend(true);
+      const stored = await t.backend.readAll();
+      expect(stored?.syncMeta.inFlight?.operationId).toBe(
+        (t.transport.sentOps[0] as { operationId: string }).operationId,
+      );
+      const restarted = new LocalFirstController({
+        backend: t.backend,
+        transport: t.transport,
+      });
+      opened = restarted;
+      expect(await restarted.reconcileServerState(3, t.at(300000))).toBeNull();
+      expect(restarted.currentState()?.payrollPlans[0]?.baseMonthlyYen).toBe(
+        300000,
+      );
+      expect(restarted.hasPendingEdits()).toBe(false);
+      t.confirms[0]?.({ kind: "confirmed", newRevision: 2 });
+      await t.flushing;
+      t.controller.dispose();
+    });
+
+    it("discards an older copy whose check finishes after a newer one", async () => {
+      const t = await openSend(true);
+      let release: () => void = () => undefined;
+      t.holdChecks(
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+      );
+      const older = t.controller.reconcileServerState(2, t.at(320000));
+      await vi.waitFor(() => {
+        expect(t.checks()).toBe(1);
+      });
+      t.holdChecks(undefined);
+      await t.controller.reconcileServerState(3, t.at(310000));
+      release();
+      await older;
+      expect(t.shown()).toBe(310000);
+      expect(t.controller.ownConfirmedRevision()).toBe(3);
       t.confirms[0]?.({ kind: "confirmed", newRevision: 2 });
       await t.flushing;
     });
