@@ -3,16 +3,16 @@ schema: 1
 id: TASK-173
 title: "手取り計算の結果・入力・ヘルプの配置を整理する"
 kind: feature
-status: REVIEW
+status: DONE
 mode: strict
 risk: high
 owner:
 branch: work/TASK-173
 touches_paths: ["src/modules/take-home/**","src/app/web/editor.ts","src/app/web/style.css","tests/task-173-take-home-layout.test.ts","tools/test-take-home-layout-web.mjs","tools/test-web.mjs","docs/ai/tasks/TASK-173.md","docs/ai/tasks/evidence/TASK-173-primary-audit.md","Personal-Finance-Planner.html"]
-verification: NOT_RUN
-runtime: NOT_RUN
-ci: NOT_REQUESTED
-next_action: "独立レビュー（Astra 6.3 Medium）。必須指摘0件の後にPR・CI・統合・配備。"
+verification: PASS
+runtime: PENDING_USER_TRIAL_LATER
+ci: PASS
+next_action: "Main統合と統合後確認まで完了。本番配備は未実施で、別途判断する。"
 shared:
 ---
 
@@ -113,3 +113,12 @@ TASK-164の区分を起点に、必須性・金額インパクト・既定の妥
 - 第4回、候補4 `6d7c2ee62ff5f767d313a779b1d68a62988a77ef`：不合格、第3回の2件は解消、新たに必須2件。どちらも新設したヘルプの文が適用条件を落としたもので、候補5で修正。(1) 月別の雇用保険対象賃金は、給与連携中は使わず、連携していない直接入力でだけ優先すると書いた。(2) 報酬月額を空欄にできるのは給与連携中と月額入力だけで、年額の直接入力では入力が必要と書いた。あわせてヘルプの全文を計算の条件と照合し、自動計算だけの説明・居住地による仮計算・iDeCoの上限・移行済み手入力の説明にも条件を付けた。
 - 第5回、候補5 `efd66139f35ec9f8c73536f2adb0131a25dd86ed`：不合格、第4回の2件は解消、必須1件（報酬月額の説明が、社会保険の年額手入力にも当てはまるように読める）。当初の候補上限5件に達したため停止し、GPT-6.3 Astra／High の最終診断で、適用条件が抜けたヘルプ文を7箇所に確定した。
 - 後継（2026-12-22 発注、候補上限2件、担当交代）：候補5を引き継ぎ、確定した7箇所（給与連携、生年月日、勤務先都道府県、雇用保険、報酬月額、住民税、住民税0円確認）の文言だけを計算コードと照合して直した。ほかのヘルプ文・配置・計算・入力・データは変えていない。計算結果に出る既存の警告2件と、ヘルプ全文の検査の仕組みは別タスク。独立レビューは差分限定（計算コードとの整合、候補5からのデグレ）。
+- 第6回（差分限定）、後継の候補1 `c9812106b8a46079a63ffa6722e457c98f03a820`：合格、必須・任意とも指摘なし。7箇所とも計算コードと整合し、候補5からのデグレなし。後継の候補2は使っていない。
+
+## 統合・統合後確認（2026-12-22）
+
+- 候補 `c9812106b8a46079a63ffa6722e457c98f03a820` で、型・lint・整形・単体1180件・制度ルール・生成物・統治検査、隔離VMの `test:web`、全画面幅でのヘルプ表示、7箇所の条件と実際の計算との一致を確認し、すべて合格。候補5との差は、ヘルプ文7行・既存試験1件の期待文言・この記録だけ。
+- [Governance CI](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/51052329466)：1回目は、単体HTML試験の Edge のデバッグ接続が3秒以内に整わず失敗（製品HTMLを開く前の段階で、試験側のコードは Main と同一）。同じ SHA の再実行で全項目合格。
+- PR #253 を Main `55f13e39aa58115a7133b42b23397cc130028f77` に統合。統合コミットと候補のツリーは一致。
+- 統合後の Main で、ビルド・起動・全9画面の HTTP 200 と表示を確かめる自動スモーク、および `test:web` が合格（隔離VM、合成データ）。ログイン画面は Cloudflare Access が担うため、このスモークの対象外。
+- 本番配備はこのTASKの後継の範囲に含めず、未実施。
