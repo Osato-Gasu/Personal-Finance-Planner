@@ -26,10 +26,11 @@ import {
 } from "../../domain/take-home-plan";
 import { calculatePayroll, type PayrollPlan } from "../../domain/payroll";
 import { isTakeHomeSupportedYear } from "../../domain/take-home-support";
+import type { PrefectureCode } from "../../rules/jp/take-home/social-insurance/rules-2026";
 import {
-  prefectures,
-  type PrefectureCode,
-} from "../../rules/jp/take-home/social-insurance/rules-2026";
+  getTakeHomeYearPreset,
+  JAPAN_PREFECTURES,
+} from "../../rules/jp/take-home/year-presets";
 
 interface Options {
   browserWindow: Window;
@@ -40,6 +41,15 @@ interface Options {
   announceNumeric: (message: string) => void;
   getReferenceDate: () => string;
   requiresLegacyTakeHomeRepair?: () => boolean;
+  payrollSync?: PayrollSyncSource;
+}
+
+/** "stale": a different payroll was confirmed after this screen was drawn. */
+export type PayrollSyncStatus = "synced" | "pending" | "stale";
+
+export interface PayrollSyncSource {
+  status: (payrollPlanId: string) => PayrollSyncStatus;
+  subscribe: (listener: () => void) => void;
 }
 
 function node<K extends keyof HTMLElementTagNameMap>(
@@ -84,26 +94,118 @@ function taxAndInsuranceTotal(result: TakeHomeResult): number | null {
   return result.statutoryDeductionsYen;
 }
 
+function prefecturesForYear(targetYear: number | null) {
+  const preset = targetYear !== null ? getTakeHomeYearPreset(targetYear) : null;
+  return preset?.socialInsurance.prefectures ?? JAPAN_PREFECTURES;
+}
+
 function payrollSourceSummary(
   document: Document,
   payrollPlan: Readonly<PayrollPlan>,
 ): HTMLElement {
   const payroll = calculatePayroll(payrollPlan);
+  const positiveBonuses = payrollPlan.bonuses.filter((b) => b.grossYen > 0);
+  const bonusTotal = positiveBonuses.reduce((sum, b) => sum + b.grossYen, 0);
+  const bonusStatus =
+    positiveBonuses.length === 0
+      ? "なし"
+      : positiveBonuses.some((b) => b.paymentDetails === "unverified") ||
+          positiveBonuses.length === 1
+        ? `${yen(bonusTotal)}（明細確認が必要）`
+        : `${yen(bonusTotal)}（${String(positiveBonuses.length)}回）`;
   const summary = node(document, "dl");
   summary.className = "take-home-payroll-summary";
-  for (const [label, value] of [
-    ["月収（給与計算から）", payroll.monthlyGrossYen],
-    ["年間総支給（賞与込）", payroll.annualGrossYen],
-    ["通勤手当（月）", payroll.monthlyNonTaxableCommutingYen],
+  for (const [label, text] of [
+    ["課税月額（給与から）", yen(payroll.monthlyTaxableSalaryYen)],
+    ["通勤手当（月）", yen(payroll.monthlyNonTaxableCommutingYen)],
+    ["賞与（給与から）", bonusStatus],
+    ["月収（給与計算から）", yen(payroll.monthlyGrossYen)],
+    ["年間総支給（賞与込）", yen(payroll.annualGrossYen)],
   ] as const)
-    summary.append(
-      node(document, "dt", label),
-      node(document, "dd", yen(value)),
-    );
+    summary.append(node(document, "dt", label), node(document, "dd", text));
   return summary;
 }
 
-function resultTable(document: Document, result: TakeHomeResult): HTMLElement {
+function residentTaxSettingLabel(
+  plan: CalculatedTakeHomePlan | null,
+  year: number | null,
+): string {
+  if (!plan || year === null || plan.residentTax.mode !== "manual-annual") {
+    return `${String(year ?? "")}年支払額の概算設定`;
+  }
+  if (plan.residentTax.assessmentYear !== year) {
+    return `${String(plan.residentTax.assessmentYear)}年度の手入力（${String(year)}年には未使用・保持中）`;
+  }
+  if (
+    plan.residentTax.annualResidentTaxYen === null &&
+    !plan.residentTax.zeroYenConfirmed
+  ) {
+    return `${String(year)}年度・空欄（0円未確認のため概算候補）`;
+  }
+  if (
+    plan.residentTax.annualResidentTaxYen === null &&
+    plan.residentTax.zeroYenConfirmed
+  ) {
+    return `${String(year)}年度・0円確認済み`;
+  }
+  if (plan.residentTax.annualResidentTaxYen === 0) {
+    return `${String(year)}年度・明示0円（手入力）`;
+  }
+  return `${String(year)}年度・手入力（${yen(plan.residentTax.annualResidentTaxYen)}）`;
+}
+
+function residentTaxStatusLabel(
+  plan: CalculatedTakeHomePlan | null,
+  year: number | null,
+  residentTaxProvenance: string,
+  result: TakeHomeResult | null,
+  bonusBlock: string | null,
+): string {
+  const setting = residentTaxSettingLabel(plan, year);
+  if (bonusBlock) return `住民税: 未計算（賞与区分確認待ち／設定: ${setting}）`;
+  if (
+    !result ||
+    result.status !== "complete" ||
+    result.residentTaxYen === null
+  ) {
+    return `住民税: 未計算（基礎計算未完了／設定: ${setting}）`;
+  }
+  if (plan && year !== null && plan.residentTax.mode === "manual-annual") {
+    if (plan.residentTax.assessmentYear !== year) {
+      return `住民税: ${String(year)}年概算（${String(plan.residentTax.assessmentYear)}年度の手入力は未使用・保持中）`;
+    }
+    if (
+      plan.residentTax.annualResidentTaxYen === null &&
+      !plan.residentTax.zeroYenConfirmed
+    ) {
+      return `住民税: ${String(year)}年概算（手入力欄が空欄・0円未確認のため概算を使用）`;
+    }
+    if (
+      plan.residentTax.annualResidentTaxYen === null &&
+      plan.residentTax.zeroYenConfirmed
+    ) {
+      return `住民税: ${String(year)}年度 0円（0円確認済み）`;
+    }
+    if (plan.residentTax.annualResidentTaxYen === 0) {
+      return `住民税: ${String(year)}年度 0円（明示手入力）`;
+    }
+    return `住民税: ${String(year)}年度 手入力（${yen(plan.residentTax.annualResidentTaxYen)}）`;
+  }
+  if (residentTaxProvenance === "current-year-manual")
+    return `住民税: 手入力（${String(year)}年度）`;
+  if (
+    residentTaxProvenance === "current-year-estimate" ||
+    residentTaxProvenance === "stale-manual-estimate"
+  )
+    return `住民税: ${String(year)}年支払額を概算（前年相当）`;
+  return "住民税: 未解決";
+}
+
+function resultTable(
+  document: Document,
+  result: TakeHomeResult,
+  residentTaxBadge?: string,
+): HTMLElement {
   const section = node(document, "section");
   section.className = `take-home-result status-${result.status}`;
   section.dataset.area = "result";
@@ -129,6 +231,12 @@ function resultTable(document: Document, result: TakeHomeResult): HTMLElement {
     primary.append(item);
   }
   section.append(primary);
+  if (residentTaxBadge) {
+    const badge = node(document, "p", residentTaxBadge);
+    badge.className = "take-home-resident-tax-badge";
+    badge.dataset.testid = "take-home-resident-tax-badge";
+    section.append(badge);
+  }
   section.append(
     node(
       document,
@@ -200,7 +308,7 @@ function resultTable(document: Document, result: TakeHomeResult): HTMLElement {
   breakdown.append(dl);
   const basis = result.socialInsuranceBasis;
   if (basis.employerPrefecture !== null) {
-    const prefectureName = prefectures.find(
+    const prefectureName = prefecturesForYear(result.targetYear).find(
       ([code]) => code === basis.employerPrefecture,
     )?.[1];
     const evidence = node(document, "section");
@@ -295,6 +403,43 @@ export function createTakeHomeRenderer(
     BonusInsuranceConfirmation | undefined;
   let transientEmployerPrefecture: PrefectureCode | null = null;
   let transientPrefectureContextKey: string | null = null;
+  let transientPriorHealthBonusConfirmed = false;
+  let transientPriorHealthBonusYen: number | null = null;
+
+  let refreshPayrollSync: (() => void) | null = null;
+  options.payrollSync?.subscribe(() => refreshPayrollSync?.());
+
+  /** Keeps the badge and source text live without redrawing any input. */
+  function bindPayrollSync(
+    payrollPlanId: string,
+    layer: HTMLElement,
+    sourceSummary: HTMLElement,
+    text: Record<PayrollSyncStatus, string>,
+  ): void {
+    const slot = node(document, "div");
+    slot.setAttribute("role", "status");
+    layer.append(slot);
+    refreshPayrollSync = () => {
+      const status = options.payrollSync?.status(payrollPlanId) ?? "synced";
+      sourceSummary.textContent = text[status];
+      slot.hidden = status === "synced";
+      if (status === "synced") {
+        slot.replaceChildren();
+        return;
+      }
+      const badge = node(
+        document,
+        "p",
+        status === "pending"
+          ? "給与を編集中（未同期・暫定表示）：反映待ちの給与で暫定計算しています。確定済み収支表には未反映です。"
+          : "給与が別の内容で確定しました（暫定表示）：表示中の金額は以前の給与によるものです。入力を終えてから再読込してください。",
+      );
+      badge.className = "take-home-pending-badge";
+      badge.dataset.testid = "take-home-payroll-pending-badge";
+      slot.replaceChildren(badge);
+    };
+    refreshPayrollSync();
+  }
 
   function resolvePreviewContext(
     state: Readonly<AppState>,
@@ -310,9 +455,14 @@ export function createTakeHomeRenderer(
       transientPrefectureContextKey = contextKey;
       transientEmployerPrefecture = null;
       transientBonusInsuranceConfirmation = undefined;
+      transientPriorHealthBonusConfirmed = false;
+      transientPriorHealthBonusYen = null;
     }
     const context = resolveCurrentTakeHomeContext(state, referenceDate, {
       transientEmployerPrefecture,
+      transientPriorHealthBonusYen:
+        transientPriorHealthBonusYen ??
+        (transientPriorHealthBonusConfirmed ? 0 : null),
       ...(transientBonusInsuranceConfirmation
         ? { transientBonusInsuranceConfirmation }
         : {}),
@@ -394,6 +544,7 @@ export function createTakeHomeRenderer(
   }
 
   return (main, openAdvancedPlanIds): void => {
+    refreshPayrollSync = null;
     const state = store.getState();
     if (lastError) {
       const error = node(document, "p", `保存できませんでした: ${lastError}`);
@@ -475,6 +626,19 @@ export function createTakeHomeRenderer(
     output.dataset.area = "result";
     card.append(node(document, "h3", "計算条件"));
     output.append(node(document, "h3", "概算結果"));
+    const prefectures = prefecturesForYear(year);
+    const inheritedLayer = node(document, "section");
+    inheritedLayer.className = "take-home-layer take-home-layer-inherited";
+    inheritedLayer.dataset.takeHomeLayer = "inherited";
+    inheritedLayer.append(node(document, "h4", "1. 給与計算からの引き継ぎ"));
+
+    const primaryLayer = node(document, "section");
+    primaryLayer.className = "take-home-layer take-home-layer-primary";
+    primaryLayer.dataset.takeHomeLayer = "primary";
+    primaryLayer.append(
+      node(document, "h4", "2. 主要項目（必要なときだけ設定）"),
+    );
+
     const heading = node(document, "div");
     heading.className = "take-home-heading";
     heading.append(
@@ -485,7 +649,7 @@ export function createTakeHomeRenderer(
         year === null ? "対象年未確定" : `本人 / ${String(year)}年（自動）`,
       ),
     );
-    card.append(heading);
+    inheritedLayer.append(heading);
     const profile = node(document, "div");
     profile.className = "take-home-profile-summary";
     profile.dataset.area = "input";
@@ -511,12 +675,12 @@ export function createTakeHomeRenderer(
           : "居住地未登録",
       ),
     );
-    card.append(profile);
+    inheritedLayer.append(profile);
     if (!member.birthDate) {
       const correction = node(
         document,
         "label",
-        "生年月日を登録（計算に必要）",
+        "生年月日を登録（計算に必要・プロフィールに一度だけ保存）",
       );
       correction.className = "take-home-identity-correction";
       const correctionInput = node(document, "input");
@@ -530,7 +694,7 @@ export function createTakeHomeRenderer(
         }),
       );
       correction.append(correctionInput);
-      card.append(correction);
+      primaryLayer.append(correction);
     }
     const context = resolvePreviewContext(state, referenceDate);
     const plans =
@@ -555,15 +719,19 @@ export function createTakeHomeRenderer(
       calculatedContextPlan && bonusInput
         ? bonusInsuranceBlockReason(calculatedContextPlan, bonusInput)
         : null;
+    const positiveContextBonuses =
+      bonusInput?.bonuses.filter((item) => item.grossYen > 0) ?? [];
+    let bonusInsuranceLabel: HTMLElement | null = null;
     if (
       calculatedContextPlan?.socialInsurance.mode === "kyokai-auto" &&
-      bonusInput
+      bonusInput !== null
     ) {
       const bonusLabel = node(
         document,
         "label",
         "賞与の社会保険区分（勤務先に確認）",
       );
+      bonusInsuranceLabel = bonusLabel;
       const bonusSelect = node(document, "select");
       bonusSelect.className = "take-home-bonus-insurance";
       const placeholder = new Option("選択してください（未確認）", "");
@@ -601,7 +769,21 @@ export function createTakeHomeRenderer(
         }
       });
       bonusLabel.append(bonusSelect);
-      card.append(
+      // Without a bonus row only an exception needs declaring: keep it folded.
+      let bonusLayer: HTMLElement = primaryLayer;
+      if (positiveContextBonuses.length === 0 && bonusBlock === null) {
+        bonusLayer = node(document, "details");
+        bonusLayer.className = "take-home-bonus-exception";
+        bonusLayer.append(
+          node(
+            document,
+            "summary",
+            "賞与の扱いに例外があるとき（賞与の入力なし）",
+          ),
+        );
+        primaryLayer.append(bonusLayer);
+      }
+      bonusLayer.append(
         bonusLabel,
         node(
           document,
@@ -609,15 +791,12 @@ export function createTakeHomeRenderer(
           "支給行数では判定しません。「通常の賞与のみ」は、実際の支給月・金額を確認でき、標準報酬月額への組入れもない場合に選んでください。通常の月例通勤手当や慶弔金などの対象外支給は賞与入力に混ぜないでください。",
         ),
       );
-      const positiveBonuses = bonusInput.bonuses.filter(
-        (item) => item.grossYen > 0,
-      );
-      if (positiveBonuses.length > 0) {
+      if (positiveContextBonuses.length > 0) {
         const statedRows = node(document, "ul");
-        for (const row of positiveBonuses) {
+        for (const row of positiveContextBonuses) {
           const missingDetails = bonusInput.payrollLinked
-            ? positiveBonuses.length === 1
-            : needsActualBonusPayment(row, positiveBonuses);
+            ? positiveContextBonuses.length === 1
+            : needsActualBonusPayment(row, positiveContextBonuses);
           statedRows.append(
             node(
               document,
@@ -626,9 +805,16 @@ export function createTakeHomeRenderer(
             ),
           );
         }
-        card.append(statedRows);
+        primaryLayer.append(statedRows);
       }
     }
+    const residentBadge = residentTaxStatusLabel(
+      calculatedContextPlan,
+      year,
+      context.provenance.residentTax,
+      context.result,
+      bonusBlock,
+    );
     const provenance = node(document, "ul");
     provenance.className = "take-home-provenance";
     provenance.append(
@@ -662,20 +848,9 @@ export function createTakeHomeRenderer(
             ? "社会保険: 未計算"
             : "社会保険: 自動概算",
       ),
-      node(
-        document,
-        "li",
-        bonusBlock
-          ? "住民税: 未計算"
-          : context.provenance.residentTax === "current-year-manual"
-            ? `住民税: 手入力（${String(year)}年度）`
-            : context.provenance.residentTax === "current-year-estimate" ||
-                context.provenance.residentTax === "stale-manual-estimate"
-              ? `住民税: ${String(year)}年支払額を自動概算`
-              : "住民税: 未解決",
-      ),
+      node(document, "li", residentBadge),
     );
-    card.append(provenance);
+    inheritedLayer.append(provenance);
     if (context.provenance.employerPrefecture === "member-residence-estimate") {
       const prefectureName = prefectures.find(
         ([code]) => code === member.residencePrefecture,
@@ -683,10 +858,10 @@ export function createTakeHomeRenderer(
       const estimate = node(
         document,
         "p",
-        `勤務先都道府県（健康保険用）: ${prefectureName ?? member.residencePrefecture ?? "未設定"}（居住地から仮設定・保存されません）`,
+        `勤務先都道府県（健康保険用）: ${prefectureName ?? member.residencePrefecture ?? "未設定"}（居住地から仮設定・勤務先と異なる場合は詳細で変更／保存されません）`,
       );
       estimate.className = "take-home-prefecture-estimate";
-      card.append(estimate);
+      primaryLayer.append(estimate);
     } else if (
       context.provenance.employerPrefecture === "transient-explicit" &&
       calculatedContextPlan?.socialInsurance.employerPrefecture
@@ -695,7 +870,7 @@ export function createTakeHomeRenderer(
         ([code]) =>
           code === calculatedContextPlan.socialInsurance.employerPrefecture,
       )?.[1];
-      card.append(
+      primaryLayer.append(
         node(
           document,
           "p",
@@ -710,7 +885,7 @@ export function createTakeHomeRenderer(
         ([code]) =>
           code === calculatedContextPlan.socialInsurance.employerPrefecture,
       )?.[1];
-      card.append(
+      primaryLayer.append(
         node(
           document,
           "p",
@@ -751,7 +926,7 @@ export function createTakeHomeRenderer(
           });
       });
       prefectureCorrection.append(prefectureSelect);
-      card.append(prefectureCorrection);
+      primaryLayer.append(prefectureCorrection);
     }
     if (context.status === "transient-preview") {
       const sourceSummary = node(document, "p");
@@ -759,12 +934,80 @@ export function createTakeHomeRenderer(
       const payroll = state.payrollPlans.find(
         (candidate) => candidate.id === context.payrollPlanId,
       );
-      sourceSummary.textContent = `給与計算 ${String(context.currentYear)}年（正式給与）を一時的なプレビュー入力元として表示中。ガソリン差引後の実質月収は税・社会保険計算に使用しません。`;
+      bindPayrollSync(context.payrollPlanId, inheritedLayer, sourceSummary, {
+        synced: `給与計算 ${String(context.currentYear)}年（正式給与）を一時的なプレビュー入力元として表示中。ガソリン差引後の実質月収は税・社会保険計算に使用しません。`,
+        stale: `給与計算 ${String(context.currentYear)}年（確定前に表示した給与・再読込待ち）を一時的なプレビュー入力元として表示中。`,
+        pending: `給与計算 ${String(context.currentYear)}年（反映待ちの給与・暫定）を一時的なプレビュー入力元として表示中。ガソリン差引後の実質月収は税・社会保険計算に使用しません。`,
+      });
       output.append(sourceSummary);
-      if (payroll) output.append(payrollSourceSummary(document, payroll));
-      output.append(resultTable(document, context.result));
-      if (context.result.status === "complete" || bonusBlock) {
-        const saveForManualInsurance = context.result.status !== "complete";
+      if (payroll) {
+        const payrollSummary = payrollSourceSummary(document, payroll);
+        inheritedLayer.append(payrollSummary);
+        const editPayroll = node(document, "a", "給与計算で変更");
+        editPayroll.href = "#/payroll";
+        editPayroll.className = "take-home-link-action";
+        inheritedLayer.append(editPayroll);
+      }
+      const needsPriorBonusConfirmation = context.priorHealthBonusUnconfirmed;
+      if (context.priorHealthBonusRequired) {
+        const priorSection = node(document, "div");
+        priorSection.className = "take-home-prior-bonus-confirm";
+        const priorLabel = node(
+          document,
+          "label",
+          "前年4〜12月の健康保険標準賞与累計（1〜3月の賞与計算に確認が必要）",
+        );
+        const priorInput = node(document, "input");
+        priorInput.type = "number";
+        priorInput.min = "0";
+        priorInput.step = "1";
+        priorInput.value =
+          transientPriorHealthBonusYen === null
+            ? ""
+            : String(transientPriorHealthBonusYen);
+        priorInput.addEventListener("change", () => {
+          const parsed = exactStorageInteger(priorInput.value, 1);
+          transientPriorHealthBonusYen =
+            priorInput.value === "" || parsed === null || parsed < 0
+              ? null
+              : parsed;
+          transientPriorHealthBonusConfirmed = false;
+          options.requestRender();
+        });
+        priorLabel.append(priorInput);
+        priorSection.append(
+          priorLabel,
+          checkInput(
+            document,
+            "前年4〜12月の標準賞与累計なし（0円）を確認済み",
+            transientPriorHealthBonusConfirmed,
+            (checked) => {
+              transientPriorHealthBonusConfirmed = checked;
+              if (checked) transientPriorHealthBonusYen = null;
+              options.requestRender();
+            },
+          ),
+        );
+        if (needsPriorBonusConfirmation) {
+          const warn = node(
+            document,
+            "p",
+            "1〜3月の社保対象賞与があるため、前年4〜12月の累計額を入力するか「累計なし（0円）を確認済み」を選んでから自動社保を確定保存してください。",
+          );
+          warn.setAttribute("role", "alert");
+          warn.className = "form-error";
+          priorSection.append(warn);
+        }
+        // The total is part of what the bonus confirmation covers: ask it first.
+        primaryLayer.insertBefore(priorSection, bonusInsuranceLabel);
+      }
+      output.append(resultTable(document, context.result, residentBadge));
+      if (
+        context.result.status === "complete" ||
+        bonusBlock ||
+        needsPriorBonusConfirmation
+      ) {
+        const saveForManualInsurance = bonusBlock !== null;
         const persist = node(
           document,
           "button",
@@ -774,7 +1017,11 @@ export function createTakeHomeRenderer(
         );
         persist.type = "button";
         persist.className = "take-home-primary-action";
+        if (!saveForManualInsurance && needsPriorBonusConfirmation) {
+          persist.disabled = true;
+        }
         persist.addEventListener("click", () => {
+          if (!saveForManualInsurance && needsPriorBonusConfirmation) return;
           const confirmed = options.browserWindow.confirm(
             `${String(context.currentYear)}年は1社勤務・通年在籍・給与所得のみで、雇用保険事業区分は「一般」です。この前提と給与連携を保存しますか？`,
           );
@@ -795,17 +1042,27 @@ export function createTakeHomeRenderer(
           node(
             document,
             "p",
-            "未保存プレビュー：保存するまで計画・連携に反映されません。",
+            "未保存プレビュー：保存するまで家計の正式な入力元・確定済み収支表に反映されません。",
           ),
           persist,
         );
-        card.append(persistence);
+        primaryLayer.append(persistence);
       }
     } else if (context.status !== "persisted" && plans.length === 0) {
       const message = node(document, "p", context.message);
       message.setAttribute("role", "alert");
       output.append(message);
+      if (
+        context.status === "blocked" &&
+        context.message.includes("給与計算タブで作成")
+      ) {
+        const createPayroll = node(document, "a", "給与計算で作成");
+        createPayroll.href = "#/payroll";
+        createPayroll.className = "take-home-link-action";
+        inheritedLayer.append(createPayroll);
+      }
     }
+    card.append(inheritedLayer, primaryLayer);
     for (const plan of plans) {
       if (plan.mode === "legacy-manual") {
         const legacy = node(
@@ -868,6 +1125,7 @@ export function createTakeHomeRenderer(
       }
       const advanced = node(document, "details");
       advanced.className = "take-home-details";
+      advanced.dataset.takeHomeLayer = "details";
       advanced.dataset.takeHomeAdvancedPlanId = plan.id;
       advanced.open = openAdvancedPlanIds?.has(plan.id) ?? false;
       advanced.append(
@@ -931,6 +1189,8 @@ export function createTakeHomeRenderer(
         commit: ((value: T, immediate?: boolean) => Promise<boolean>) | null,
         rowId = "",
         inherited = false,
+        emptyAsNull = false,
+        emptyError: string | null = null,
       ): HTMLElement {
         const definition = numericFields[key];
         const field = node(document, "div");
@@ -969,8 +1229,16 @@ export function createTakeHomeRenderer(
             field.append(error);
             return;
           }
+          if (input.value === "" && emptyError !== null) {
+            error.textContent = emptyError;
+            field.append(error);
+            return;
+          }
           error.remove();
-          void commit((next ?? (definition.empty === "null" ? null : 0)) as T);
+          void commit(
+            (next ??
+              (emptyAsNull || definition.empty === "null" ? null : 0)) as T,
+          );
         });
         field.append(label, stepper.group);
         return field;
@@ -1016,9 +1284,16 @@ export function createTakeHomeRenderer(
             draft.inputMode = checked ? "annual" : "monthly";
           }),
       );
-      form.append(annualMode);
+      // A direct-input plan edits its salary in the normal layer. A linked plan
+      // does not use these saved values, so they stay under the details.
+      const salaryForm = activePayrollBinding ? form : node(document, "div");
+      if (!activePayrollBinding) {
+        salaryForm.className = "form-grid take-home-form take-home-direct-form";
+        salaryForm.dataset.area = "input";
+      }
+      salaryForm.append(annualMode);
       if (plan.inputMode === "annual") {
-        form.append(
+        salaryForm.append(
           quantity(
             "take-home-annual-salary",
             "年間課税給与（賞与を含む）",
@@ -1033,7 +1308,7 @@ export function createTakeHomeRenderer(
               ),
           ),
         );
-        form.append(
+        salaryForm.append(
           quantity(
             "take-home-annual-commute",
             "年間非課税通勤手当",
@@ -1049,7 +1324,7 @@ export function createTakeHomeRenderer(
           ),
         );
       } else {
-        form.append(
+        salaryForm.append(
           quantity(
             "take-home-monthly-salary",
             "月額課税給与",
@@ -1064,7 +1339,7 @@ export function createTakeHomeRenderer(
               ),
           ),
         );
-        form.append(
+        salaryForm.append(
           quantity(
             "take-home-monthly-commute",
             "月額非課税通勤手当",
@@ -1117,10 +1392,27 @@ export function createTakeHomeRenderer(
       );
       employmentCategory.append(employmentCategorySelect);
       form.append(employmentCategory);
+      const hasSavedMonthlyEmploymentWages =
+        !activePayrollBinding &&
+        plan.compensation.monthlyEmploymentInsuranceWagesYen !== null;
       if (
         plan.inputMode === "annual" ||
-        plan.compensation.annualOtherTaxableSalaryYen > 0
+        plan.compensation.annualOtherTaxableSalaryYen > 0 ||
+        hasSavedMonthlyEmploymentWages
       ) {
+        if (
+          hasSavedMonthlyEmploymentWages &&
+          plan.inputMode === "monthly" &&
+          plan.compensation.annualOtherTaxableSalaryYen === 0
+        ) {
+          form.append(
+            node(
+              document,
+              "p",
+              "保存済みの月別雇用保険対象賃金（12か月）が計算に優先適用されています。",
+            ),
+          );
+        }
         for (let month = 1; month <= 12; month += 1) {
           form.append(
             quantity(
@@ -1155,7 +1447,31 @@ export function createTakeHomeRenderer(
         new Option("未計算", "unsupported-uncomputed"),
       );
       insuranceModeSelect.value = plan.socialInsurance.mode;
-      insuranceModeSelect.addEventListener("change", () =>
+      const hasJanToMarBonus = (
+        activePayrollBinding
+          ? (state.payrollPlans.find(
+              (item) => item.id === activePayrollBinding.payrollPlanId,
+            )?.bonuses ?? [])
+          : plan.compensation.bonuses
+      ).some(
+        (bonus) =>
+          bonus.socialInsuranceEligible &&
+          bonus.grossYen > 0 &&
+          Number(bonus.paymentDate.slice(5, 7)) <= 3,
+      );
+      insuranceModeSelect.addEventListener("change", () => {
+        // The saved total may never have been confirmed (saved for manual
+        // insurance), so automatic calculation starts only after confirming it.
+        if (
+          insuranceModeSelect.value === "kyokai-auto" &&
+          hasJanToMarBonus &&
+          !options.browserWindow.confirm(
+            `1〜3月に社保対象の賞与があります。前年4〜12月の健康保険標準賞与累計は ${yen(plan.socialInsurance.healthBonusPriorFiscalYearCumulativeYen)} として自動計算します。この累計額で正しいことを確認済みですか？異なる場合は取り消して、先に累計額を修正してください。`,
+          )
+        ) {
+          insuranceModeSelect.value = plan.socialInsurance.mode;
+          return;
+        }
         update(plan, (draft) => {
           draft.socialInsurance.mode =
             insuranceModeSelect.value as typeof draft.socialInsurance.mode;
@@ -1165,8 +1481,8 @@ export function createTakeHomeRenderer(
               : insuranceModeSelect.value === "kyokai-auto"
                 ? "estimate-from-remuneration"
                 : "unsupported-uncomputed";
-        }),
-      );
+        });
+      });
       insuranceMode.append(insuranceModeSelect);
       form.append(insuranceMode);
       if (plan.socialInsurance.mode === "kyokai-auto") {
@@ -1185,8 +1501,21 @@ export function createTakeHomeRenderer(
           }),
         );
         standardMode.append(standardModeSelect);
+        form.append(standardMode);
+      }
+      if (
+        plan.socialInsurance.mode === "kyokai-auto" ||
+        (plan.socialInsurance.mode === "manual" && hasJanToMarBonus)
+      ) {
+        const priorBonusNote = node(
+          document,
+          "p",
+          hasJanToMarBonus
+            ? "1〜3月の賞与があるため、前年4〜12月の累計なし（0円）か実際の累計額かを確認してください。"
+            : "1〜3月の社保対象賞与がないため、現在の計算には影響しません（既定0円）。",
+        );
+        priorBonusNote.className = "take-home-field-note";
         form.append(
-          standardMode,
           quantity(
             "take-home-prior-health-bonus",
             "前年4〜12月の健康保険標準賞与累計",
@@ -1200,7 +1529,14 @@ export function createTakeHomeRenderer(
                 },
                 immediate,
               ),
+            "",
+            false,
+            false,
+            hasJanToMarBonus
+              ? "未確認のままでは保存できません。累計がない場合は0を入力してください。"
+              : null,
           ),
+          priorBonusNote,
         );
       }
       const prefecture = node(document, "label", "事業所都道府県");
@@ -1218,20 +1554,19 @@ export function createTakeHomeRenderer(
       );
       prefecture.append(select);
       form.append(prefecture);
+      const isExactStandard =
+        plan.socialInsurance.standardRemunerationMode ===
+        "exact-standard-remuneration";
+      const remunerationValue = isExactStandard
+        ? plan.socialInsurance.standardMonthlyRemunerationYen
+        : plan.socialInsurance.monthlyRemunerationYen;
       form.append(
-        quantity(
-          plan.socialInsurance.standardRemunerationMode ===
-            "exact-standard-remuneration"
+        quantity<number | null>(
+          isExactStandard
             ? "take-home-standard-remuneration"
             : "take-home-monthly-remuneration",
-          plan.socialInsurance.standardRemunerationMode ===
-            "exact-standard-remuneration"
-            ? "標準報酬月額"
-            : "月額報酬（標準報酬推定用）",
-          plan.socialInsurance.standardRemunerationMode ===
-            "exact-standard-remuneration"
-            ? (plan.socialInsurance.standardMonthlyRemunerationYen ?? 0)
-            : (plan.socialInsurance.monthlyRemunerationYen ?? 0),
+          isExactStandard ? "標準報酬月額" : "月額報酬（標準報酬推定用）",
+          remunerationValue,
           (value, immediate) =>
             updateQuantity(
               plan,
@@ -1246,12 +1581,28 @@ export function createTakeHomeRenderer(
               immediate,
             ),
           "",
-          (plan.socialInsurance.standardRemunerationMode ===
-          "exact-standard-remuneration"
-            ? plan.socialInsurance.standardMonthlyRemunerationYen
-            : plan.socialInsurance.monthlyRemunerationYen) === null,
+          remunerationValue === null,
+          true,
         ),
       );
+      if (
+        remunerationValue !== null &&
+        plan.socialInsurance.mode === "kyokai-auto"
+      ) {
+        const canFallbackToMonthlySalary =
+          Boolean(activePayrollBinding) || plan.inputMode === "monthly";
+        const remunerationOriginNote = node(
+          document,
+          "p",
+          isExactStandard
+            ? `保存済みの標準報酬月額（${yen(remunerationValue)}）を使用しています。`
+            : canFallbackToMonthlySalary
+              ? `保存済みの月額報酬（${yen(remunerationValue)}）を使用しています（空欄にすると月額給与から概算）。`
+              : `保存済みの月額報酬（${yen(remunerationValue)}）を使用しています（年額入力では空欄にできません）。`,
+        );
+        remunerationOriginNote.className = "take-home-field-note";
+        form.append(remunerationOriginNote);
+      }
       if (plan.socialInsurance.mode === "manual") {
         for (const [label, field] of [
           ["健康保険年額", "annualHealthInsuranceYen"],
@@ -1261,10 +1612,10 @@ export function createTakeHomeRenderer(
           ["雇用保険年額", "annualEmploymentInsuranceYen"],
         ] as const) {
           form.append(
-            quantity(
+            quantity<number | null>(
               ("take-home-" + field) as NumericKey,
               label,
-              plan.socialInsurance.manual[field] ?? 0,
+              plan.socialInsurance.manual[field],
               (value, immediate) =>
                 updateQuantity(
                   plan,
@@ -1275,6 +1626,7 @@ export function createTakeHomeRenderer(
                 ),
               "",
               plan.socialInsurance.manual[field] === null,
+              true,
             ),
           );
         }
@@ -1295,6 +1647,18 @@ export function createTakeHomeRenderer(
             ),
         ),
       );
+      if (
+        plan.socialInsurance.mode === "kyokai-auto" &&
+        plan.socialInsurance.manual.annualOtherStatutoryDeductionYen > 0
+      ) {
+        const otherStatNote = node(
+          document,
+          "p",
+          `その他法定控除年額（${yen(plan.socialInsurance.manual.annualOtherStatutoryDeductionYen)}）は自動計算方式でも控除に含まれます。`,
+        );
+        otherStatNote.className = "take-home-field-note";
+        form.append(otherStatNote);
+      }
       const residentMode = checkInput(
         document,
         "住民税年額を入力する",
@@ -1308,7 +1672,22 @@ export function createTakeHomeRenderer(
       );
       form.append(residentMode);
       if (plan.residentTax.mode === "manual-annual") {
+        const residentDetailNote = node(
+          document,
+          "p",
+          residentTaxStatusLabel(
+            plan,
+            year,
+            context.provenance.residentTax,
+            context.result,
+            bonusBlock,
+          ),
+        );
+        residentDetailNote.className = "take-home-field-note";
+        residentDetailNote.dataset.testid =
+          "take-home-resident-tax-detail-status";
         form.append(
+          residentDetailNote,
           quantity(
             "take-home-assessment-year",
             "住民税の年度",
@@ -1324,10 +1703,10 @@ export function createTakeHomeRenderer(
           ),
         );
         form.append(
-          quantity(
+          quantity<number | null>(
             "take-home-resident-tax",
             "住民税年額",
-            plan.residentTax.annualResidentTaxYen ?? 0,
+            plan.residentTax.annualResidentTaxYen,
             (value, immediate) =>
               updateQuantity(
                 plan,
@@ -1338,6 +1717,7 @@ export function createTakeHomeRenderer(
               ),
             "",
             plan.residentTax.annualResidentTaxYen === null,
+            true,
           ),
         );
         form.append(
@@ -1559,28 +1939,43 @@ export function createTakeHomeRenderer(
         row.append(remove);
         bonuses.append(row);
       }
+      const bonusPresetForPlan = getTakeHomeYearPreset(plan.targetYear)
+        ?.defaults.bonusDraft;
       const addBonus = node(document, "button", "賞与を追加");
       addBonus.type = "button";
-      addBonus.addEventListener("click", () =>
+      if (!bonusPresetForPlan) {
+        addBonus.disabled = true;
+        addBonus.title = `${String(plan.targetYear)}年の適用年度プリセットが未登録のため追加できません`;
+      }
+      addBonus.addEventListener("click", () => {
+        if (!bonusPresetForPlan) return;
         dispatch({
           type: "add-bonus",
           planId: plan.id,
           bonus: {
             id: options.createId(),
-            paymentDate: "2026-06-30",
-            grossYen: 0,
-            paymentDetails: "unverified",
-            socialInsuranceEligible: true,
-            employmentInsuranceEligible: true,
+            paymentDate: bonusPresetForPlan.defaultPaymentDate,
+            grossYen: bonusPresetForPlan.grossYen,
+            paymentDetails: bonusPresetForPlan.paymentDetails,
+            socialInsuranceEligible: bonusPresetForPlan.socialInsuranceEligible,
+            employmentInsuranceEligible:
+              bonusPresetForPlan.employmentInsuranceEligible,
           },
-        }),
-      );
+        });
+      });
       bonuses.append(addBonus);
       advanced.append(bonuses);
       const result =
         context.plan?.id === plan.id && context.result
           ? context.result
           : calculateTakeHomeFromState(state, plan, member, referenceDate);
+      const planResidentBadge = residentTaxStatusLabel(
+        plan,
+        year,
+        context.provenance.residentTax,
+        result,
+        bonusBlock,
+      );
       const sourceSummary = node(document, "p");
       sourceSummary.className = "take-home-source-summary";
       const sourcePayroll = activePayrollBinding
@@ -1592,15 +1987,62 @@ export function createTakeHomeRenderer(
         sourcePayroll?.active === true &&
         sourcePayroll.memberId === plan.memberId &&
         sourcePayroll.targetYear === plan.targetYear;
-      sourceSummary.textContent = sourceIsValid
-        ? `給与計算 ${String(sourcePayroll.targetYear)}年（保存済み連携）を入力元として使用しています。税計算は正式給与のみを参照し、実質月収は使用しません。`
-        : activePayrollBinding
+      if (sourceIsValid)
+        bindPayrollSync(sourcePayroll.id, inheritedLayer, sourceSummary, {
+          synced: `給与計算 ${String(sourcePayroll.targetYear)}年（保存済み連携）を入力元として使用しています。税計算は正式給与のみを参照し、実質月収は使用しません。`,
+          stale: `給与計算 ${String(sourcePayroll.targetYear)}年（確定前に表示した給与・再読込待ち）を入力元として表示しています。`,
+          pending: `給与計算 ${String(sourcePayroll.targetYear)}年（反映待ちの給与・暫定）を入力元として使用しています。確定済み収支表には未反映です。`,
+        });
+      else
+        sourceSummary.textContent = activePayrollBinding
           ? "保存済みの給与連携元を解決できません。既存の連携状態を変更せず、詳細で確認してください。"
           : "手取り画面で直接入力（保存済み）を入力元として使用しています。表示だけでは給与連携へ変更しません。";
       output.append(sourceSummary);
-      if (sourceIsValid)
-        output.append(payrollSourceSummary(document, sourcePayroll));
-      output.append(resultTable(document, result));
+      if (sourceIsValid) {
+        inheritedLayer.append(payrollSourceSummary(document, sourcePayroll));
+        const editPayroll = node(document, "a", "給与計算で変更");
+        editPayroll.href = "#/payroll";
+        editPayroll.className = "take-home-link-action";
+        inheritedLayer.append(editPayroll);
+      } else if (!activePayrollBinding) {
+        const directSummary = node(document, "dl");
+        directSummary.className = "take-home-payroll-summary";
+        const directRows: readonly [string, string][] = [
+          [
+            "入力方式",
+            plan.inputMode === "annual" ? "年額入力（賞与込）" : "月額入力",
+          ],
+          [
+            "その他課税給与（年額・保存値を加算）",
+            yen(plan.compensation.annualOtherTaxableSalaryYen),
+          ],
+        ];
+        for (const [label, text] of directRows)
+          directSummary.append(
+            node(document, "dt", label),
+            node(document, "dd", text),
+          );
+        inheritedLayer.append(directSummary, salaryForm);
+      }
+      const primaryResidentRow = node(document, "div");
+      primaryResidentRow.className = "take-home-primary-resident";
+      primaryResidentRow.append(node(document, "p", planResidentBadge));
+      const openResidentAction = node(
+        document,
+        "button",
+        plan.residentTax.mode === "manual-annual"
+          ? "住民税の手入力設定を開く"
+          : "通知書等の金額で住民税を上書き",
+      );
+      openResidentAction.type = "button";
+      openResidentAction.className = "take-home-secondary-action";
+      openResidentAction.addEventListener("click", () => {
+        advanced.setAttribute("open", "");
+        residentMode.querySelector("input")?.focus();
+      });
+      primaryResidentRow.append(openResidentAction);
+      primaryLayer.append(primaryResidentRow);
+      output.append(resultTable(document, result, planResidentBadge));
       card.append(advanced);
       const target = state.incomeTargets.find(
         (item) => item.memberId === member.id,

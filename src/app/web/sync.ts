@@ -683,16 +683,110 @@ details.addEventListener("input", (event) => {
   }
 });
 
+interface TakeHomePayrollWatch {
+  epoch: number;
+  displayed: PayrollPlan[];
+  pendingIds: Set<string>;
+  touched: boolean;
+  listener: (() => void) | null;
+}
+let takeHomePayroll: TakeHomePayrollWatch | null = null;
+for (const event of ["input", "change"])
+  details.addEventListener(event, () => {
+    if (takeHomePayroll?.epoch === epoch) takeHomePayroll.touched = true;
+  });
+
+function isPayrollOutdated(watch: TakeHomePayrollWatch, planId?: string) {
+  if (localFirst.hasPendingEdits()) return false;
+  const latest = localFirst.currentState()?.payrollPlans;
+  if (!latest) return false;
+  const pick = (plans: PayrollPlan[]) =>
+    JSON.stringify(
+      planId === undefined ? plans : plans.filter(({ id }) => id === planId),
+    );
+  return pick(latest) !== pick(watch.displayed);
+}
+
+/** Follows a finished payroll sync without discarding input on this screen. */
+function followConfirmedPayroll() {
+  const watch = takeHomePayroll;
+  if (
+    !watch ||
+    watch.epoch !== epoch ||
+    location.hash !== "#/take-home" ||
+    localFirst.hasPendingEdits()
+  )
+    return;
+  const changed = watch.pendingIds.size > 0 || isPayrollOutdated(watch);
+  if (!changed) return;
+  watch.pendingIds.clear();
+  if (
+    !watch.touched &&
+    !pendingWrite &&
+    !details.contains(document.activeElement)
+  )
+    void load(
+      undefined,
+      false,
+      undefined,
+      undefined,
+      openTakeHomeDetails(details),
+    );
+  else watch.listener?.();
+}
+
+let canonicalRetry: number | undefined;
+let canonicalRetryMs = 1500;
+let showAfterRefresh: (() => void) | undefined;
+/** The canonical state still has to be read again. */
+function canonicalOutdated() {
+  return (
+    localFirst.needsCanonicalRefresh() ||
+    (localFirst.needsFullStateReload() && !localFirst.hasPendingEdits())
+  );
+}
+/** Until a lost send result is re-read, keep trying at a widening interval. */
+function retryCanonicalRefresh() {
+  if (!canonicalOutdated() || isAuthRevoked()) {
+    canonicalRetryMs = 1500;
+    const show = showAfterRefresh;
+    showAfterRefresh = undefined;
+    if (!isAuthRevoked()) show?.();
+    return;
+  }
+  if (canonicalRetry !== undefined) return;
+  canonicalRetry = window.setTimeout(() => {
+    canonicalRetry = undefined;
+    if (canonicalOutdated()) void refreshCanonicalInBackground();
+    else retryCanonicalRefresh();
+  }, canonicalRetryMs);
+  canonicalRetryMs = Math.min(canonicalRetryMs * 2, 30000);
+}
+
+/** Settled by a normal screen load: the next lost result starts afresh. */
+function finishCanonicalRetry() {
+  window.clearTimeout(canonicalRetry);
+  canonicalRetry = undefined;
+  canonicalRetryMs = 1500;
+  showAfterRefresh = undefined;
+}
+
 async function refreshCanonicalInBackground() {
-  if (isAuthRevoked() || refreshingCanonical || pendingWrite) return;
+  if (isAuthRevoked() || refreshingCanonical) return;
+  if (pendingWrite) {
+    retryCanonicalRefresh();
+    return;
+  }
   const startEpoch = epoch;
   refreshingCanonical = true;
   try {
+    const readMark = localFirst.readMark();
     const latest = await exchange(localStorage);
     if (!latest || isAuthRevoked() || epoch !== startEpoch) return;
     const committed = businessState(latest.payload);
-    await localFirst.reconcileServerState(latest.revision, committed);
+    await localFirst.reconcileServerState(latest.revision, committed, readMark);
     if (
+      localFirst.isAheadOf(latest.revision) ||
       isAuthRevoked() ||
       epoch !== startEpoch ||
       localFirst.pendingConflicts() ||
@@ -713,6 +807,7 @@ async function refreshCanonicalInBackground() {
         await load();
       }
     }
+    followConfirmedPayroll();
   } catch (e: unknown) {
     if (e instanceof Revoked) {
       fail(e);
@@ -721,6 +816,7 @@ async function refreshCanonicalInBackground() {
     // Keep existing UI and unsaved form inputs intact on transient refresh failure.
   } finally {
     refreshingCanonical = false;
+    retryCanonicalRefresh();
   }
 }
 
@@ -733,6 +829,7 @@ localFirst.subscribe(() => {
     setStatus("別端末と競合しています。", true);
     return;
   }
+  if (localFirst.needsCanonicalRefresh()) void refreshCanonicalInBackground();
   if (localFirst.hasPendingEdits()) {
     syncStateNode.textContent = "同期中...";
     return;
@@ -751,6 +848,7 @@ localFirst.subscribe(() => {
     syncStateNode.textContent = "確定済み";
     syncStatusBox.classList.remove("is-alert");
   }
+  followConfirmedPayroll();
 });
 
 async function display(
@@ -758,17 +856,54 @@ async function display(
   online: boolean,
   initialMonth?: string,
   initialTakeHomeDetails?: ReadonlySet<string>,
+  readMark?: number,
 ) {
   const { current, syncedAt } = copy;
   const renderEpoch = epoch;
   activeRevision = current.revision;
   activeSyncedAt = syncedAt;
   const committedState = businessState(current.payload);
-  await localFirst.reconcileServerState(current.revision, committedState);
+  await localFirst.reconcileServerState(
+    current.revision,
+    committedState,
+    readMark,
+    !online,
+  );
   if (renderEpoch !== epoch) return;
-  const state = localFirst.hasPendingEdits()
-    ? (localFirst.currentState() ?? committedState)
-    : committedState;
+  if (online && localFirst.needsCanonicalRefresh()) {
+    // The fate of a sent edit is unknown: this copy and the local state do not
+    // belong together yet, so offer nothing to edit or save.
+    setStatus("送信した内容の結果を確認しています。", true);
+    showAfterRefresh = () => {
+      if (renderEpoch === epoch)
+        void load(
+          undefined,
+          false,
+          initialMonth,
+          undefined,
+          initialTakeHomeDetails,
+        );
+    };
+    retryCanonicalRefresh();
+    return;
+  }
+  if (online) finishCanonicalRetry();
+  if (online && localFirst.isAheadOf(current.revision)) {
+    // Confirmed, here or in another tab, while this copy was on its way: show the newer one instead.
+    await load(
+      undefined,
+      false,
+      initialMonth,
+      undefined,
+      initialTakeHomeDetails,
+    );
+    return;
+  }
+  const state =
+    localFirst.hasPendingEdits() ||
+    (!online && localFirst.isAheadOf(current.revision))
+      ? (localFirst.currentState() ?? committedState)
+      : committedState;
   updateNavSummaries(state);
   updateNavCurrent();
   renderSyncMeta(activeSyncedAt, activeRevision);
@@ -834,6 +969,28 @@ async function display(
     const lastEmittedPayrollPlans = new Map(
       state.payrollPlans.map((plan) => [plan.id, structuredClone(plan)]),
     );
+    const committedPayrollById = new Map(
+      committedState.payrollPlans.map((plan) => [
+        plan.id,
+        JSON.stringify(plan),
+      ]),
+    );
+    // An amount returned to the confirmed value is still unconfirmed while an
+    // earlier or later edit of the same plan is on its way.
+    const pendingPayrollPlanIds = localFirst.pendingPayrollPlanIds();
+    for (const plan of state.payrollPlans) {
+      if (committedPayrollById.get(plan.id) !== JSON.stringify(plan)) {
+        pendingPayrollPlanIds.add(plan.id);
+      }
+    }
+    const payrollWatch: TakeHomePayrollWatch = {
+      epoch: id,
+      displayed: state.payrollPlans,
+      pendingIds: pendingPayrollPlanIds,
+      touched: false,
+      listener: null,
+    };
+    takeHomePayroll = location.hash === "#/take-home" ? payrollWatch : null;
     editor(
       details,
       state,
@@ -884,6 +1041,14 @@ async function display(
             );
             return;
           }
+          if (
+            location.hash === "#/take-home" &&
+            JSON.stringify(latest) === JSON.stringify(editorBaseState)
+          ) {
+            // Only the payroll already shown here was confirmed meanwhile.
+            await submitWrite("save", activeRevision, body, selectedMonth);
+            return;
+          }
           // Non-mergeable concurrent revision drift: submit against editorBaseRevision
           // so Worker CAS returns 409 instead of silently rolling back peer changes.
           await submitWrite("save", editorBaseRevision, body, selectedMonth);
@@ -917,6 +1082,17 @@ async function display(
           return;
         }
         localFirst.applyPayrollEdit(plan);
+      },
+      {
+        status: (planId) =>
+          payrollWatch.pendingIds.has(planId)
+            ? "pending"
+            : isPayrollOutdated(payrollWatch, planId)
+              ? "stale"
+              : "synced",
+        subscribe: (listener) => {
+          payrollWatch.listener = listener;
+        },
       },
     );
     const source =
@@ -1368,6 +1544,7 @@ async function load(
   reachable = false,
   initialMonth?: string,
   resume?: PendingWrite,
+  openTakeHomePlans?: ReadonlySet<string>,
 ) {
   window.clearTimeout(retry);
   const id = clear("接続を確認しています。");
@@ -1422,6 +1599,7 @@ async function load(
     if (optIn && expected !== optIn.selected)
       throw Error("端末設定が変更されました。再読込してください。");
     const startedAt = Date.now();
+    const readMark = localFirst.readMark();
     const current = await exchange(localStorage);
     if (id !== epoch) return;
     establish(localStorage, expected, startedAt);
@@ -1474,6 +1652,7 @@ async function load(
       void localFirst.reconcileServerState(
         current.revision,
         businessState(current.payload),
+        readMark,
       );
     setStatus(
       resumed
@@ -1490,7 +1669,8 @@ async function load(
         (awaiting?.route === location.hash ? awaiting.initialMonth : undefined),
       awaiting?.route === location.hash
         ? awaiting.openTakeHomePlans
-        : undefined,
+        : openTakeHomePlans,
+      readMark,
     );
   } catch (e) {
     if (id === epoch && pendingWrite && !(e instanceof Revoked))

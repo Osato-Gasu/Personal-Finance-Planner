@@ -37,6 +37,8 @@ import {
   type EditKind,
   type LocalFirstDocument,
   type LocalFirstSnapshot,
+  type DomainDiff,
+  type MergeResult,
   type OutboxOperation,
   type SyncMeta,
 } from "./types";
@@ -195,6 +197,7 @@ function createPassthroughLocks(): LockAdapter {
   };
 }
 
+const UNSTORED_RETRY_MS = 5000;
 const STALLED_UNSYNCED_MS = 3 * 60 * 1000;
 
 function readDocValueAtPath(doc: LocalFirstDocument, path: string): unknown {
@@ -301,6 +304,11 @@ export class LocalFirstController {
   #persistedEditGen = 0;
   #ownConfirmedRevision = 0;
   #fullStateRevision = 0;
+  #sendOutlivedOutbox = false;
+  #resendAfterRefresh = false;
+  #baseChanges = 0;
+  /** Set while a stored operation of an outdated copy waits for its fate. */
+  #heldCopy: symbol | null = null;
 
   constructor(options: LocalFirstControllerOptions = {}) {
     this.#now = options.now ?? (() => new Date().toISOString());
@@ -380,6 +388,36 @@ export class LocalFirstController {
 
   needsFullStateReload(): boolean {
     return this.#outbox.meta().serverRevision > this.#fullStateRevision;
+  }
+
+  /** Take before reading the server; pass to reconcileServerState(). */
+  readMark(): number {
+    return this.#baseChanges;
+  }
+
+  /**
+   * A send finished after reconcileServerState() had already replaced its
+   * outbox (screen change while sending). The rebuilt queue cannot tell whether
+   * its edits were committed, so the caller must re-read the canonical state.
+   */
+  needsCanonicalRefresh(): boolean {
+    return this.#sendOutlivedOutbox;
+  }
+
+  /** This device has already synced a newer version than `revision`. */
+  isAheadOf(revision: number): boolean {
+    return this.#outbox.meta().serverRevision > revision;
+  }
+
+  /** Payroll plans with an edit that is being sent or still queued. */
+  pendingPayrollPlanIds(): Set<string> {
+    const meta = this.#outbox.meta();
+    const prefix = "actuals.payroll.";
+    return new Set(
+      [...(meta.inFlight?.diffs ?? []), ...meta.queuedDiffs]
+        .filter(({ path }) => path.startsWith(prefix))
+        .map(({ path }) => path.slice(prefix.length)),
+    );
   }
 
   hasPendingEdits(): boolean {
@@ -550,6 +588,7 @@ export class LocalFirstController {
         this.#localDoc = saved.localState;
         this.#committedBase = saved.committedBase;
         this.#lastPersistedLocalDoc = structuredClone(saved.localState);
+        this.#noteAdoptedRevision(saved.syncMeta.serverRevision);
         this.#outbox = new SingleFlightOutbox({
           initialMeta: saved.syncMeta,
           transport: this.#createBoundTransport(),
@@ -570,6 +609,12 @@ export class LocalFirstController {
     runRef = run;
     if (!force && !runState.unverified) this.#hydratePromise = run;
     return run;
+  }
+
+  /** A stored version from another tab also outdates reads already under way. */
+  #noteAdoptedRevision(serverRevision: number): void {
+    if (serverRevision !== this.#outbox.meta().serverRevision)
+      this.#baseChanges += 1;
   }
 
   #reevaluateConflicts(
@@ -615,6 +660,7 @@ export class LocalFirstController {
   async reloadFromLocalStore(): Promise<void> {
     if (this.#isAuthRevoked()) return;
     const revokeEpochAtStart = this.#revokeEpoch;
+    const persistedAtStart = this.#lastPersistedLocalDoc;
     let verified: LocalFirstSnapshot | null = null;
     for (let attempt = 0; attempt < 2; attempt++) {
       const purgeState = this.#readPurgePending();
@@ -730,19 +776,54 @@ export class LocalFirstController {
       return;
     }
     const saved = verified;
-    if (this.#localEditGen > this.#persistedEditGen) {
+    // Written by a tab that has not seen the version this tab already synced:
+    // take only that tab's edits and conflicts from it, never its older base.
+    const outdated = this.isAheadOf(saved.syncMeta.serverRevision);
+    this.#heldCopy = null;
+    let openCommitted = false;
+    if (outdated && saved.syncMeta.inFlight) {
+      // Only its record on the server tells whether that operation still has to
+      // be sent. Until then its copy stays stored and nothing replaces it.
+      const held = Symbol();
+      this.#heldCopy = held;
+      let found: boolean | null = null;
+      try {
+        ({ found } = await this.#createBoundTransport().checkOperation(
+          saved.syncMeta.inFlight.operationId,
+        ));
+      } catch {
+        // Unknown for now.
+      }
+      if (
+        this.#isAuthRevoked() ||
+        this.#revokeEpoch !== revokeEpochAtStart ||
+        this.#heldCopy !== held
+      )
+        return;
+      if (found === null || !this.#hasActiveSessionOwnership()) {
+        this.#sendOutlivedOutbox = true;
+        this.#emit();
+        return;
+      }
+      openCommitted = found;
+      this.#heldCopy = null;
+    }
+    if (!outdated) this.#noteAdoptedRevision(saved.syncMeta.serverRevision);
+    if (outdated || this.#localEditGen > this.#persistedEditGen) {
       // Protect unsaved local edits in this tab by 3-way merging against
       // this tab's last persisted local document so own prior writes are never
       // misclassified as conflicts with peer edits.
-      const mergeBase = this.#lastPersistedLocalDoc ?? this.#committedBase;
-      const merged = mergeDocuments3Way(
-        mergeBase,
-        this.#localDoc,
-        saved.localState,
-      );
-      this.#committedBase = saved.committedBase;
+      const meta = outdated ? this.#outbox.meta() : saved.syncMeta;
+      const merged = outdated
+        ? this.#mergeOutdatedCopy(saved, persistedAtStart, openCommitted)
+        : mergeDocuments3Way(
+            this.#lastPersistedLocalDoc ?? this.#committedBase,
+            this.#localDoc,
+            saved.localState,
+          );
+      if (!outdated) this.#committedBase = saved.committedBase;
       this.#localDoc = merged.merged;
-      const diffs = computeDomainDiffs(this.#committedBase, this.#localDoc);
+      const diffs = this.#diffsBehind(meta.inFlight);
       const peerConflicts = merged.conflicts.map((conflict) => ({
         ...conflict,
         source: "peer-tab" as const,
@@ -751,20 +832,26 @@ export class LocalFirstController {
         [],
         this.#localDoc,
         this.#committedBase,
-        [...(saved.syncMeta.pendingConflicts ?? []), ...peerConflicts],
+        [
+          ...(outdated ? (meta.pendingConflicts ?? []) : []),
+          ...(saved.syncMeta.pendingConflicts ?? []),
+          ...peerConflicts,
+        ],
       );
       this.#pendingConflicts =
         allConflicts.length > 0
           ? {
               conflicts: structuredClone(allConflicts),
-              serverRevision: saved.syncMeta.serverRevision,
-              remoteDocument: structuredClone(saved.committedBase),
+              serverRevision: meta.serverRevision,
+              remoteDocument: structuredClone(this.#committedBase),
             }
           : null;
       this.#outbox = new SingleFlightOutbox({
         initialMeta: {
-          ...saved.syncMeta,
+          ...meta,
           queuedDiffs: diffs,
+          unsyncedSince:
+            meta.unsyncedSince ?? (diffs.length > 0 ? this.#now() : null),
           pendingConflicts: structuredClone(allConflicts),
         },
         transport: this.#createBoundTransport(),
@@ -772,11 +859,14 @@ export class LocalFirstController {
         createId: this.#createId,
       });
       this.#rebuildCurrentStateFromDoc();
+      // The tabs disagree about the version: the server settles it.
+      if (outdated) this.#sendOutlivedOutbox = true;
       await this.#persistAtomic();
       if (this.#isAuthRevoked() || this.#revokeEpoch !== revokeEpochAtStart) {
         return;
       }
       this.#emit();
+      if (outdated && diffs.length > 0) this.#scheduleServerFlush(0);
       return;
     }
 
@@ -806,6 +896,39 @@ export class LocalFirstController {
     this.#emit();
   }
 
+  /**
+   * Adds what another tab edited in `saved`, a copy based on an older version, to
+   * this tab's document. Values that tab merely had not received yet are no edits.
+   */
+  #mergeOutdatedCopy(
+    saved: LocalFirstSnapshot,
+    persisted: LocalFirstDocument | null,
+    openCommitted: boolean,
+  ): Pick<MergeResult, "merged" | "conflicts"> {
+    const carrier = this.#committedServerState ?? this.#currentState;
+    const { inFlight } = saved.syncMeta;
+    const savedBase =
+      inFlight && openCommitted && carrier
+        ? this.#advanceDocument(carrier, saved.committedBase, inFlight.diffs)
+        : saved.committedBase;
+    const own = persisted ?? this.#localDoc;
+    const peer = mergeDocuments3Way(savedBase, own, saved.localState);
+    const { merged, conflicts } = mergeDocuments3Way(
+      own,
+      this.#localDoc,
+      peer.merged,
+    );
+    const open = peer.conflicts
+      .map((conflict) => ({
+        ...conflict,
+        local: readDocValueAtPath(merged, conflict.path),
+      }))
+      .filter(
+        ({ local, remote }) => JSON.stringify(local) !== JSON.stringify(remote),
+      );
+    return { merged, conflicts: [...open, ...conflicts] };
+  }
+
   #rebuildCurrentStateFromDoc(): void {
     const baseState = this.#committedServerState ?? this.#currentState;
     if (!baseState) return;
@@ -830,20 +953,81 @@ export class LocalFirstController {
   async reconcileServerState(
     serverRevision: number,
     serverState: AppState,
+    readMark?: number,
+    offlineCopy = false,
   ): Promise<ConflictReport | null> {
     this.#authRevoked = false;
     this.#revokePromise = null;
     const revokeEpochAtStart = this.#revokeEpoch;
-    if (this.#localStoreUnverified && this.#currentState) {
+    const appliedAtStart = this.#fullStateRevision;
+    if (
+      (this.#localStoreUnverified || this.#heldCopy !== null) &&
+      this.#currentState
+    ) {
       await this.reloadFromLocalStore();
+      // Still unknown: needsCanonicalRefresh() stays set, so the caller retries.
+      if (this.#heldCopy !== null) return null;
     } else {
       await this.hydrateFromLocal();
     }
     if (this.#isAuthRevoked() || this.#revokeEpoch !== revokeEpochAtStart) {
       return null;
     }
+    // The server moved past an open operation: its record there, not a guess from
+    // the values, tells whether that operation was committed.
+    const settled = new Map<string, boolean>();
+    for (;;) {
+      const { inFlight, serverRevision: known } = this.#outbox.meta();
+      if (
+        !inFlight ||
+        serverRevision <= known ||
+        settled.has(inFlight.operationId)
+      )
+        break;
+      let found: boolean;
+      try {
+        ({ found } = await this.#createBoundTransport().checkOperation(
+          inFlight.operationId,
+        ));
+      } catch {
+        if (this.#isAuthRevoked() || this.#revokeEpoch !== revokeEpochAtStart)
+          return null;
+        // Unknown for now: change nothing and let the caller read again.
+        this.#currentState ??= serverState;
+        this.#sendOutlivedOutbox = true;
+        this.#emit();
+        return null;
+      }
+      if (this.#isAuthRevoked() || this.#revokeEpoch !== revokeEpochAtStart)
+        return null;
+      settled.set(inFlight.operationId, found);
+    }
+    // An own edit was confirmed after this copy was read, or a newer copy was
+    // applied (here or by another tab) while this call waited: never step back.
+    // isAheadOf() stays true, which tells the caller to read again.
+    if (
+      !offlineCopy &&
+      this.isAheadOf(serverRevision) &&
+      ((readMark !== undefined && readMark !== this.#baseChanges) ||
+        appliedAtStart !== this.#fullStateRevision)
+    )
+      return null;
+    // A saved offline copy can be older than what this device already synced. It
+    // is only something to look at: leave the sync base and the queue alone.
+    if (offlineCopy && serverRevision < this.#outbox.meta().serverRevision) {
+      if (!this.#currentState) {
+        this.#currentState = serverState;
+        this.#rebuildCurrentStateFromDoc();
+      }
+      this.#emit();
+      return null;
+    }
+    if (serverRevision !== this.#fullStateRevision) this.#baseChanges += 1;
     this.#committedServerState = structuredClone(serverState);
     this.#fullStateRevision = serverRevision;
+    const resendAfterRefresh = this.#resendAfterRefresh;
+    this.#sendOutlivedOutbox = false;
+    this.#resendAfterRefresh = false;
     this.#ownConfirmedRevision = serverRevision;
     const remoteDoc = appStateToLocalFirstDocument(serverState);
     const meta = this.#outbox.meta();
@@ -901,12 +1085,36 @@ export class LocalFirstController {
       return null;
     }
 
-    // Local edits exist: perform 3-way merge against committedBase.
-    const merge = mergeDocuments3Way(
-      this.#committedBase,
-      this.#localDoc,
-      remoteDoc,
-    );
+    // The server has not moved, so an open operation is not committed yet. Keep
+    // it with the edits queued behind it; both are still needed in this order.
+    if (
+      meta.inFlight &&
+      serverRevision === meta.serverRevision &&
+      meta.lastErrorKind !== "permanent"
+    ) {
+      this.#currentState ??= serverState;
+      this.#rebuildCurrentStateFromDoc();
+      const open = this.#pendingConflicts;
+      if (open) this.#onConflicts?.(open);
+      else if (this.#retryTimer === undefined) this.#scheduleServerFlush(0);
+      this.#emit();
+      return open;
+    }
+
+    // Local edits exist: perform 3-way merge against committedBase. An open
+    // operation the server committed is part of that base; one it did not commit
+    // never will be, because the version it was based on is gone.
+    const sentCommitted =
+      meta.inFlight !== null && settled.get(meta.inFlight.operationId) === true;
+    const mergeBase =
+      meta.inFlight && sentCommitted
+        ? this.#advanceDocument(
+            serverState,
+            this.#committedBase,
+            meta.inFlight.diffs,
+          )
+        : this.#committedBase;
+    const merge = mergeDocuments3Way(mergeBase, this.#localDoc, remoteDoc);
     this.#committedBase = remoteDoc;
     this.#localDoc = merge.merged;
     const updatedDiffs = computeDomainDiffs(
@@ -949,26 +1157,59 @@ export class LocalFirstController {
       now: this.#now,
       createId: this.#createId,
     });
+    // Before waiting for storage: a timer may try to send meanwhile.
+    const report: ConflictReport | null = hasConflicts
+      ? {
+          conflicts: structuredClone(persistedConflicts),
+          serverRevision,
+          remoteDocument: remoteDoc,
+        }
+      : null;
+    this.#pendingConflicts = report;
     await this.#persistAtomic();
     if (this.#isAuthRevoked() || this.#revokeEpoch !== revokeEpochAtStart) {
       return null;
     }
 
-    if (hasConflicts) {
-      const report: ConflictReport = {
-        conflicts: structuredClone(persistedConflicts),
-        serverRevision,
-        remoteDocument: remoteDoc,
-      };
-      this.#pendingConflicts = report;
+    if (report) {
       this.#onConflicts?.(report);
       this.#emit();
       return report;
     }
 
-    this.#pendingConflicts = null;
     this.#emit();
+    // Only edits that waited behind a finished send go out by themselves. After
+    // a rejected one, the next edit or screen change sends them as before.
+    if (updatedDiffs.length > 0 && (sentCommitted || resendAfterRefresh))
+      this.#scheduleServerFlush(SYNC_DEBOUNCE_MS.blurOrLeaveServer);
     return null;
+  }
+
+  /** What still has to be sent once `inFlight` is committed. */
+  #diffsBehind(inFlight: OutboxOperation | null): DomainDiff[] {
+    const carrier = this.#committedServerState ?? this.#currentState;
+    return computeDomainDiffs(
+      inFlight && carrier
+        ? this.#advanceDocument(carrier, this.#committedBase, inFlight.diffs)
+        : this.#committedBase,
+      this.#localDoc,
+    );
+  }
+
+  /** `base` after `diffs`; `carrier` only supplies a valid AppState. */
+  #advanceDocument(
+    carrier: AppState,
+    base: LocalFirstDocument,
+    diffs: OutboxOperation["diffs"],
+  ): LocalFirstDocument {
+    const atBase = applyDomainDiffsToAppState(
+      carrier,
+      computeDomainDiffs(appStateToLocalFirstDocument(carrier), base),
+      [],
+    );
+    if (!atBase.ok) return base;
+    const advanced = applyDomainDiffsToAppState(atBase.nextState, diffs, []);
+    return advanced.ok ? advanced.nextDocument : base;
   }
 
   /**
@@ -1031,14 +1272,18 @@ export class LocalFirstController {
       }
     }
     const meta = this.#outbox.meta();
+    // An operation that may already have been sent goes first, unchanged.
+    const inFlight = meta.lastErrorKind === "permanent" ? null : meta.inFlight;
+    const queuedDiffs = this.#diffsBehind(inFlight);
+    const unsent = inFlight !== null || queuedDiffs.length > 0;
     this.#outbox = new SingleFlightOutbox({
       initialMeta: {
         ...meta,
-        inFlight: null,
-        queuedDiffs: diffs,
+        inFlight,
+        queuedDiffs,
         pendingConflicts: structuredClone(remaining),
         unsyncedSince:
-          diffs.length > 0 || remaining.length > 0
+          unsent || remaining.length > 0
             ? (meta.unsyncedSince ?? this.#now())
             : null,
       },
@@ -1049,7 +1294,7 @@ export class LocalFirstController {
     await this.#persistAtomic();
     this.#tabs.broadcastUpdate();
     this.#emit();
-    if (remaining.length === 0 && diffs.length > 0) {
+    if (remaining.length === 0 && unsent) {
       this.#scheduleServerFlush(SYNC_DEBOUNCE_MS.blurOrLeaveServer);
     }
   }
@@ -1256,6 +1501,7 @@ export class LocalFirstController {
     this.#persistedEditGen = 0;
     this.#ownConfirmedRevision = 0;
     this.#fullStateRevision = 0;
+    this.#heldCopy = null;
     this.#outbox = new SingleFlightOutbox({
       initialMeta: createEmptySyncMeta(0),
       transport: this.#createBoundTransport(),
@@ -1304,8 +1550,14 @@ export class LocalFirstController {
     this.#listeners.clear();
   }
 
-  async #persistAtomic(): Promise<void> {
-    if (this.#isAuthRevoked() || this.#localStoreUnverified) return;
+  /** Returns whether the current snapshot is stored on this device. */
+  async #persistAtomic(): Promise<boolean> {
+    if (
+      this.#isAuthRevoked() ||
+      this.#localStoreUnverified ||
+      this.#heldCopy !== null
+    )
+      return false;
     const revokeEpochAtStart = this.#revokeEpoch;
     const genAtStart = this.#localEditGen;
     const sessionToken = this.#ensureSessionToken();
@@ -1315,14 +1567,18 @@ export class LocalFirstController {
         detail: "セッショントークンを保存できませんでした。",
         at: this.#now(),
       });
-      return;
+      return false;
     }
     const snap = this.snapshot();
     if (sessionToken) {
       snap.syncMeta = { ...snap.syncMeta, sessionToken };
     }
     const isGenerationStillActive = (): boolean => {
-      if (this.#isAuthRevoked() || this.#revokeEpoch !== revokeEpochAtStart) {
+      if (
+        this.#isAuthRevoked() ||
+        this.#revokeEpoch !== revokeEpochAtStart ||
+        this.#heldCopy !== null
+      ) {
         return false;
       }
       if (this.#purgeStorage && sessionToken) {
@@ -1340,7 +1596,7 @@ export class LocalFirstController {
       return this.#store.commitAtomic(snap, isGenerationStillActive);
     });
     if (this.#isAuthRevoked() || this.#revokeEpoch !== revokeEpochAtStart) {
-      return;
+      return false;
     }
     if (ok) {
       if (genAtStart > this.#persistedEditGen) {
@@ -1349,6 +1605,7 @@ export class LocalFirstController {
       this.#lastPersistedLocalDoc = structuredClone(snap.localState);
       this.#tabs.broadcastUpdate();
     }
+    return ok;
   }
 
   #scheduleLocalPersist(): void {
@@ -1414,6 +1671,18 @@ export class LocalFirstController {
             message: "Session generation changed",
           });
         }
+        // The queue may have been rebuilt, or a conflict found, while the fate
+        // of this operation was being checked.
+        if (
+          this.#pendingConflicts !== null ||
+          this.#outbox.meta().inFlight?.operationId !== op.operationId
+        ) {
+          return Promise.resolve({
+            kind: "failed",
+            offline: true,
+            message: "Operation superseded",
+          });
+        }
         return inner.send(op);
       },
       checkOperation: (operationId) => {
@@ -1446,41 +1715,72 @@ export class LocalFirstController {
       if (
         this.#revokeEpoch !== stepEpoch ||
         this.#outbox !== stepOutbox ||
+        this.pendingConflicts() !== null ||
         !this.#hasActiveSessionOwnership()
       ) {
         return { state: "idle" as const, retryAfterMs: null };
       }
-      const baseBeforeStep = stepOutbox.meta().serverRevision;
+      // Store the operation id before the request leaves: after a crash it is the
+      // only way to learn whether the server committed it.
+      if (stepOutbox.prepare()) {
+        const stored = await this.#persistAtomic();
+        if (
+          this.#revokeEpoch !== stepEpoch ||
+          this.pendingConflicts() !== null ||
+          !this.#hasActiveSessionOwnership()
+        )
+          return { state: "idle" as const, retryAfterMs: null };
+        if (this.#outbox !== stepOutbox) {
+          // Nothing was sent; the rebuilt queue carries these edits.
+          this.#scheduleServerFlush(0);
+          return { state: "idle" as const, retryAfterMs: null };
+        }
+        if (!stored) {
+          // onWriteFailure already asked the user to check; keep it queued.
+          this.#scheduleServerFlush(UNSTORED_RETRY_MS);
+          return { state: "idle" as const, retryAfterMs: null };
+        }
+      }
+      const before = stepOutbox.meta();
+      const baseBeforeStep = before.serverRevision;
+      const sentDiffs = before.inFlight?.diffs ?? before.queuedDiffs;
       const result = await stepOutbox.step();
-      if (
-        this.#isAuthRevoked() ||
-        this.#revokeEpoch !== stepEpoch ||
-        this.#outbox !== stepOutbox
-      ) {
+      if (this.#isAuthRevoked() || this.#revokeEpoch !== stepEpoch) {
+        return { state: "idle" as const, retryAfterMs: null };
+      }
+      if (this.#outbox !== stepOutbox) {
+        this.#sendOutlivedOutbox = result.state !== "idle";
+        this.#resendAfterRefresh = result.state === "confirmed";
         return { state: "idle" as const, retryAfterMs: null };
       }
       if (result.state === "confirmed") {
         // Advance committedBase to match the confirmed server revision
         // only when no newer local diffs remain queued.
         const meta = stepOutbox.meta();
+        this.#baseChanges += 1;
         if (baseBeforeStep === this.#fullStateRevision) {
           this.#fullStateRevision = meta.serverRevision;
           this.#ownConfirmedRevision = meta.serverRevision;
         }
         if (meta.queuedDiffs.length === 0 && !meta.inFlight) {
           this.#committedBase = structuredClone(this.#localDoc);
+        } else if (this.#currentState) {
+          this.#committedBase = this.#advanceDocument(
+            this.#currentState,
+            this.#committedBase,
+            sentDiffs,
+          );
         }
       }
       await this.#persistAtomic();
       return result;
     });
 
-    if (
-      !lockResult.acquired ||
-      this.#revokeEpoch !== stepEpoch ||
-      this.#outbox !== stepOutbox
-    )
+    if (!lockResult.acquired || this.#revokeEpoch !== stepEpoch) return;
+    if (this.#outbox !== stepOutbox) {
+      if (this.#sendOutlivedOutbox) this.#emit();
       return;
+    }
 
     const { state, retryAfterMs } = lockResult.value;
     const meta = this.#outbox.meta();

@@ -74,6 +74,25 @@ export class SingleFlightOutbox {
   }
 
   /**
+   * Fixes the queued diffs as the next operation without sending it, so that its
+   * id can be stored first. Returns whether there is an operation to send.
+   */
+  prepare(): boolean {
+    if (this.#sending || this.#meta.lastErrorKind === "permanent") return false;
+    if (this.#meta.inFlight) return true;
+    if (this.#meta.queuedDiffs.length === 0) return false;
+    this.#meta.inFlight = {
+      operationId: this.#createId(),
+      baseRevision: this.#meta.serverRevision,
+      diffs: [...this.#meta.queuedDiffs],
+      createdAt: this.#now(),
+      status: "in-flight",
+    };
+    this.#meta.queuedDiffs = [];
+    return true;
+  }
+
+  /**
    * Executes at most one Single-Flight send step.
    * Returns next recommended retry delay in ms (null when idle or permanent stop).
    */
@@ -114,21 +133,9 @@ export class SingleFlightOutbox {
     }
 
     // Promote queued diffs to a new immutable in-flight operation if none exists.
-    if (!this.#meta.inFlight) {
-      if (this.#meta.queuedDiffs.length === 0) {
-        return { state: "idle", retryAfterMs: null };
-      }
-      this.#meta.inFlight = {
-        operationId: this.#createId(),
-        baseRevision: this.#meta.serverRevision,
-        diffs: [...this.#meta.queuedDiffs],
-        createdAt: this.#now(),
-        status: "in-flight",
-      };
-      this.#meta.queuedDiffs = [];
-    } else {
-      this.#meta.inFlight = { ...this.#meta.inFlight, status: "in-flight" };
-    }
+    this.prepare();
+    if (!this.#meta.inFlight) return { state: "idle", retryAfterMs: null };
+    this.#meta.inFlight = { ...this.#meta.inFlight, status: "in-flight" };
 
     const activeOp = this.#meta.inFlight;
     this.#sending = true;

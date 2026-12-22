@@ -7683,6 +7683,7 @@ try {
   };
   for (const treatment of ["included-in-monthly", "unknown-or-mixed"]) {
     await seedPreviewBonuses([]);
+    await page.locator("details.take-home-bonus-exception > summary").click();
     await bonusTreatment.selectOption(treatment);
     await employerPrefecture.selectOption("JP-13");
     await assertContains(
@@ -7818,7 +7819,10 @@ try {
   await page.getByRole("heading", { name: "概算結果: incomplete" }).waitFor();
   await bonusTreatment.selectOption("ordinary");
   await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
-  await assertContains(page.locator("main"), "住民税: 2026年支払額を自動概算");
+  await assertContains(
+    page.locator("main"),
+    "住民税: 2026年支払額を概算（前年相当）",
+  );
   await assertContains(
     page.locator("main"),
     "勤務先都道府県（健康保険用）: 東京都（今回の入力・保存前）",
@@ -8164,7 +8168,11 @@ try {
   await healthInput.fill("100");
   await healthInput.press("Tab");
   assert.equal(await storedHealth(), 100);
+  // TASK-164: a cleared amount is unconfirmed, not 0 yen; 0 yen is typed.
   await healthInput.fill("");
+  await healthInput.press("Tab");
+  assert.equal(await storedHealth(), null);
+  await healthInput.fill("0");
   await healthInput.press("Tab");
   assert.equal(await storedHealth(), 0);
   await healthPlus.press("Enter");
@@ -8327,7 +8335,10 @@ try {
   await page.getByLabel("住民税年額を入力する").uncheck();
   await waitForWrites(page);
   await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
-  await assertContains(page.locator("main"), "住民税: 2026年支払額を自動概算");
+  await assertContains(
+    page.locator("main"),
+    "住民税: 2026年支払額を概算（前年相当）",
+  );
   assert.equal(await advanced.getAttribute("open"), "");
   await page.getByRole("button", { name: "家計連携を解除" }).click();
   await waitForWrites(page);

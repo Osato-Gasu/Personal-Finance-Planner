@@ -21,8 +21,11 @@ import { calculateTakeHomeFromState } from "./take-home-linked-calculator";
 import { createUnavailableTakeHomeResult } from "./take-home-calculator";
 import { calculateIdecoPlan, type IdecoPlan } from "./ideco";
 import { calculatePayroll } from "./payroll";
-import { isTakeHomeSupportedYear } from "./take-home-support";
-import { salaryIncomeYen2025ForResidentTax } from "../rules/jp/take-home/resident-tax-salary-income-2025";
+import {
+  DEFAULT_TAKE_HOME_SUPPORTED_YEAR,
+  isTakeHomeSupportedYear,
+} from "./take-home-support";
+import { getTakeHomeYearPreset } from "../rules/jp/take-home/year-presets";
 
 /**
  * Provenance for the values used by the current Take-home context.  The
@@ -50,6 +53,8 @@ export type CurrentTakeHomeContextResolution =
       member: Readonly<HouseholdMember>;
       payrollPlanId: string;
       bonusInput: BonusInsuranceInput;
+      priorHealthBonusRequired: boolean;
+      priorHealthBonusUnconfirmed: boolean;
       plan: CalculatedTakeHomePlan;
       result: TakeHomeResult;
       provenance: TakeHomeEstimateProvenance;
@@ -127,7 +132,15 @@ export function estimateCurrentYearResidentTaxYen(options: {
   annualSocialInsuranceYen: number;
   annualOtherStatutoryDeductionYen?: number;
   annualIdecoContributionYen: number;
+  targetYear?: number;
 }): number {
+  const targetYear = options.targetYear ?? DEFAULT_TAKE_HOME_SUPPORTED_YEAR;
+  const preset = getTakeHomeYearPreset(targetYear);
+  if (!preset) {
+    throw new Error(
+      `take-home year preset is not registered for ${String(targetYear)}`,
+    );
+  }
   const annualOtherStatutoryDeductionYen =
     options.annualOtherStatutoryDeductionYen ?? 0;
   for (const [field, value] of Object.entries({
@@ -139,23 +152,26 @@ export function estimateCurrentYearResidentTaxYen(options: {
     if (!Number.isSafeInteger(value) || value < 0)
       throw new Error(`${field} must be a non-negative safe integer`);
   }
-  const salaryIncome = salaryIncomeForResidentTax(
+  const residentTaxRule = preset.residentTaxEstimate;
+  const salaryIncome = residentTaxRule.salaryIncomeForPriorYear(
     options.annualTaxableSalaryYen,
   );
   const totalDeductions =
     BigInt(options.annualSocialInsuranceYen) +
     BigInt(annualOtherStatutoryDeductionYen) +
     BigInt(options.annualIdecoContributionYen) +
-    430_000n;
+    BigInt(residentTaxRule.basicDeductionYen);
   const taxableBase =
     BigInt(salaryIncome) > totalDeductions
-      ? Number(BigInt(salaryIncome) - totalDeductions)
-      : 0;
-  return Math.floor(taxableBase / 1_000) * 100;
-}
-
-function salaryIncomeForResidentTax(annualTaxableSalaryYen: number): number {
-  return salaryIncomeYen2025ForResidentTax(annualTaxableSalaryYen);
+      ? BigInt(salaryIncome) - totalDeductions
+      : 0n;
+  const roundedTaxable =
+    (taxableBase / BigInt(residentTaxRule.taxableRoundingUnitYen)) *
+    BigInt(residentTaxRule.taxableRoundingUnitYen);
+  return Number(
+    (roundedTaxable * BigInt(residentTaxRule.rateNumerator)) /
+      BigInt(residentTaxRule.rateDenominator),
+  );
 }
 
 function linkedIdecoContribution(
@@ -324,6 +340,7 @@ function calculatePlanWithResidentTaxEstimate(
     annualSocialInsuranceYen,
     annualOtherStatutoryDeductionYen,
     annualIdecoContributionYen,
+    targetYear: currentYear,
   });
   const estimatedPlan = structuredClone(workingPlan);
   estimatedPlan.residentTax = {
@@ -389,7 +406,15 @@ function transientPlanFromPayroll(
   payrollPlan: Readonly<AppState["payrollPlans"][number]>,
   currentYear: number,
   explicitEmployerPrefecture: PrefectureCode | null,
+  priorHealthBonusYen: number | null,
 ): CalculatedTakeHomePlan {
+  const preset = getTakeHomeYearPreset(currentYear);
+  if (!preset) {
+    throw new Error(
+      `take-home year preset is not registered for ${String(currentYear)}`,
+    );
+  }
+  const previewDefaults = preset.defaults.payrollPreview;
   const payroll = calculatePayroll(payrollPlan);
   const plan = createCalculatedTakeHomePlan({
     id: `transient-take-home:${member.id}:${String(currentYear)}`,
@@ -398,7 +423,7 @@ function transientPlanFromPayroll(
     birthDate: member.birthDate ?? null,
     residencePrefecture: prefectureCode(member.residencePrefecture),
   });
-  plan.inputMode = "monthly";
+  plan.inputMode = previewDefaults.inputMode;
   const bonuses = structuredClone(payrollPlan.bonuses);
   const positive = bonuses.filter((bonus) => bonus.grossYen > 0);
   if (positive.length === 1 && positive[0]) {
@@ -414,16 +439,23 @@ function transientPlanFromPayroll(
     monthlyEmploymentInsuranceWagesYen: null,
     ...legacyEmploymentInsuranceWageField(null),
   };
-  plan.employment.oneEmployerFullYearConfirmed = true;
-  plan.employment.salaryIncomeOnlyConfirmed = true;
-  plan.employment.employmentInsuranceCategory = "general";
+  plan.employment.oneEmployerFullYearConfirmed =
+    previewDefaults.employment.oneEmployerFullYearConfirmed;
+  plan.employment.salaryIncomeOnlyConfirmed =
+    previewDefaults.employment.salaryIncomeOnlyConfirmed;
+  plan.employment.employmentInsuranceCategory =
+    previewDefaults.employment.employmentInsuranceCategory;
   // A residence-derived fallback is applied only to a calculation clone in
   // calculatePlanWithResidentTaxEstimate.  Only a value explicitly selected
   // in the normal UI may enter the plan that can later be persisted.
   plan.socialInsurance.employerPrefecture = explicitEmployerPrefecture;
+  if (priorHealthBonusYen !== null)
+    plan.socialInsurance.healthBonusPriorFiscalYearCumulativeYen =
+      priorHealthBonusYen;
   plan.socialInsurance.monthlyRemunerationYen =
     payroll.monthlyTaxableSalaryYen + payroll.monthlyNonTaxableCommutingYen;
-  plan.residentTax.assessmentYear = currentYear;
+  plan.residentTax.assessmentYear =
+    currentYear + previewDefaults.residentTaxAssessmentYearOffset;
   return plan;
 }
 
@@ -455,6 +487,8 @@ export function resolveCurrentTakeHomeContext(
   options: {
     transientEmployerPrefecture?: PrefectureCode | null;
     transientBonusInsuranceConfirmation?: BonusInsuranceConfirmation;
+    /** Confirmed Apr-Dec total of the prior year; null means unconfirmed. */
+    transientPriorHealthBonusYen?: number | null;
   } = {},
 ): CurrentTakeHomeContextResolution {
   const currentYear = currentYearFromReferenceDate(referenceDate);
@@ -652,6 +686,7 @@ export function resolveCurrentTakeHomeContext(
       payrollPlan,
       currentYear,
       options.transientEmployerPrefecture ?? null,
+      options.transientPriorHealthBonusYen ?? null,
     );
   } catch (error) {
     return blockedResolution(
@@ -679,14 +714,33 @@ export function resolveCurrentTakeHomeContext(
     true,
     bonusInput,
   );
+  // Jan-Mar bonuses share the health-insurance cap with the prior Apr-Dec
+  // total, so an unconfirmed total must never look like a confirmed 0 yen.
+  const priorHealthBonusRequired = bonusInput.bonuses.some(
+    (bonus) =>
+      bonus.socialInsuranceEligible &&
+      bonus.grossYen > 0 &&
+      Number(bonus.paymentDate.slice(5, 7)) <= 3,
+  );
+  const priorHealthBonusUnconfirmed =
+    priorHealthBonusRequired &&
+    (options.transientPriorHealthBonusYen ?? null) === null;
   return {
     status: "transient-preview",
     currentYear,
     member,
     payrollPlanId: payrollPlan.id,
     bonusInput,
+    priorHealthBonusRequired,
+    priorHealthBonusUnconfirmed,
     plan: previewPlan,
-    result: resolved.result,
+    result:
+      priorHealthBonusUnconfirmed && resolved.result.status === "complete"
+        ? createUnavailableTakeHomeResult(
+            previewPlan,
+            "前年4〜12月の健康保険標準賞与累計が未確認のため、手取りは未計算です。累計額を入力するか、累計なし（0円）を確認してください。",
+          )
+        : resolved.result,
     provenance: {
       ...resolved.provenance,
       salary: "payroll-statutory",
@@ -886,12 +940,14 @@ export function calculateIdecoTaxBenefitComparison(
     annualSocialInsuranceYen,
     annualOtherStatutoryDeductionYen,
     annualIdecoContributionYen: 0,
+    targetYear: taxYear,
   });
   const residentTaxAfterIdecoYen = estimateCurrentYearResidentTaxYen({
     annualTaxableSalaryYen: takeHomeResult.annualTaxableSalaryYen,
     annualSocialInsuranceYen,
     annualOtherStatutoryDeductionYen,
     annualIdecoContributionYen: idecoResult.annualPaidContributionYen,
+    targetYear: taxYear,
   });
   const residentTaxBenefitYen = Math.max(
     0,

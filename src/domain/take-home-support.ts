@@ -1,7 +1,12 @@
-export const TAKE_HOME_SUPPORTED_YEARS = [2026] as const;
+import {
+  getTakeHomeYearPreset,
+  SUPPORTED_TAKE_HOME_YEARS,
+} from "../rules/jp/take-home/year-presets";
+
+export const TAKE_HOME_SUPPORTED_YEARS = SUPPORTED_TAKE_HOME_YEARS;
 
 export const DEFAULT_TAKE_HOME_SUPPORTED_YEAR = TAKE_HOME_SUPPORTED_YEARS[0];
 
 export function isTakeHomeSupportedYear(year: number): boolean {
-  return (TAKE_HOME_SUPPORTED_YEARS as readonly number[]).includes(year);
+  return getTakeHomeYearPreset(year) !== null;
 }

@@ -4,7 +4,10 @@ import type { PayrollPlan } from "../../domain/payroll";
 import { createBudgetRenderer } from "../../modules/budget/budget-view";
 import { createPayrollRenderer } from "../../modules/payroll/payroll-view";
 import { createMonthEndRenderer } from "../../modules/month-end/month-end-view";
-import { createTakeHomeRenderer } from "../../modules/take-home/take-home-view";
+import {
+  createTakeHomeRenderer,
+  type PayrollSyncSource,
+} from "../../modules/take-home/take-home-view";
 import "../numeric-fields.css";
 import { refreshApprovedBudget } from "../../domain/cashflow-sources";
 
@@ -35,6 +38,7 @@ export function editor(
   initialMonth?: string,
   initialTakeHomeDetails?: ReadonlySet<string>,
   onPayrollDraft?: (plan: PayrollPlan) => void,
+  payrollSync?: PayrollSyncSource,
 ) {
   const now = () => new Date().toISOString();
   const getReferenceDate = () =>
@@ -105,6 +109,7 @@ export function editor(
           ? createTakeHomeRenderer({
               ...common,
               browserWindow: window,
+              ...(payrollSync ? { payrollSync } : {}),
               announceNumeric: (message) => {
                 numericStatus.textContent = message;
               },

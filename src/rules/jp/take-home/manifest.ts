@@ -1,35 +1,39 @@
-import { incomeTaxRules2026 } from "./income-tax/rules-2026";
 import {
-  additionalInsuranceRules2026,
-  careInsuranceRules2026,
-  employmentInsuranceRules2026,
-  healthInsuranceRules2026,
-  healthStandardRemunerationTable,
-  pensionRule2026,
-  pensionStandardRemunerationTable,
-  prefectures,
-  socialInsuranceRules2026,
-  standardBonusRule2026,
-} from "./social-insurance/rules-2026";
-import type { RuleRecord } from "./metadata";
+  getTakeHomeYearPreset,
+  SUPPORTED_TAKE_HOME_YEARS,
+  TAKE_HOME_YEAR_PRESETS,
+  takeHomeYearPreset2026,
+  type TakeHomeYearPreset,
+  type TakeHomeYearPresetDefaults,
+} from "./year-presets";
+
+export {
+  getTakeHomeYearPreset,
+  SUPPORTED_TAKE_HOME_YEARS,
+  TAKE_HOME_YEAR_PRESETS,
+  takeHomeYearPreset2026,
+  type TakeHomeYearPreset,
+  type TakeHomeYearPresetDefaults,
+};
 
 export const takeHomeRulePackage2026 = {
-  id: "jp-take-home-2026-v1",
+  id: takeHomeYearPreset2026.id,
   targetYear: 2026 as const,
-  incomeTaxRules: incomeTaxRules2026,
-  healthInsuranceRules: healthInsuranceRules2026,
-  careInsuranceRules: careInsuranceRules2026,
-  additionalInsuranceRules: additionalInsuranceRules2026,
-  pensionRule: pensionRule2026,
-  employmentInsuranceRules: employmentInsuranceRules2026,
-  healthStandardRemunerationTable,
-  pensionStandardRemunerationTable,
-  standardBonusRule: standardBonusRule2026,
-  prefectures,
-  allRules: [
-    ...incomeTaxRules2026,
-    ...socialInsuranceRules2026,
-  ] as readonly RuleRecord<unknown>[],
+  incomeTaxRules: takeHomeYearPreset2026.incomeTax.rules,
+  healthInsuranceRules: takeHomeYearPreset2026.socialInsurance.healthRules,
+  careInsuranceRules: takeHomeYearPreset2026.socialInsurance.careRules,
+  additionalInsuranceRules:
+    takeHomeYearPreset2026.socialInsurance.additionalRules,
+  pensionRule: takeHomeYearPreset2026.socialInsurance.pensionRule,
+  employmentInsuranceRules:
+    takeHomeYearPreset2026.socialInsurance.employmentRules,
+  healthStandardRemunerationTable:
+    takeHomeYearPreset2026.socialInsurance.healthStandardRemunerationTable,
+  pensionStandardRemunerationTable:
+    takeHomeYearPreset2026.socialInsurance.pensionStandardRemunerationTable,
+  standardBonusRule: takeHomeYearPreset2026.socialInsurance.standardBonusRule,
+  prefectures: takeHomeYearPreset2026.socialInsurance.prefectures,
+  allRules: takeHomeYearPreset2026.allRules,
 } as const;
 
 export type TakeHomeRulePackage = typeof takeHomeRulePackage2026;
