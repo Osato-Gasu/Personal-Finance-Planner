@@ -3,16 +3,16 @@ schema: 1
 id: TASK-175
 title: "手取り計算の警告文2件を整理し、提出前検査を軽量化する"
 kind: fix
-status: REVIEW
+status: DONE
 mode: strict
 risk: normal
 owner: Claude Code（実装）
 branch: work/TASK-175
 touches_paths: ["src/modules/take-home/**", "src/domain/take-home-warnings.ts", "src/domain/take-home-calculator.ts", "src/domain/take-home-current-context.ts", "src/domain/take-home-plan.ts", "Personal-Finance-Planner.html", "tests/task-173-take-home-layout.test.ts", "tests/task-175-take-home-warning-preflight.test.ts", "tests/fixtures/task-175-take-home-help.snapshot.json", "docs/ai/tasks/TASK-175.md", "docs/ai/tasks/evidence/TASK-175-primary-audit.md"]
-verification: SELF_ONLY
-runtime: PENDING
-ci: PENDING_REMOTE_CI
-next_action: "上流の独立実装レビュー。合格の連絡後にPR・CI・Main統合・配備"
+verification: PASS
+runtime: PASS
+ci: PASS
+next_action: "Main統合・本番配備・配備後確認まで完了。"
 shared:
 ---
 
@@ -62,3 +62,14 @@ shared:
 - 決定：統合を止め、判定の分離を先に行う。前の修正枠は使用済みのため後継として実施。修正は最大1回。レビューは上流が担当し、合格の連絡までPRを作らない。
 - 変更：計算結果に警告と同じ並びの種別 `warningKinds` を足し、ヘルプは種別だけで判定する。全体の注意文を省く判定も同じ種別にした。住民税概算の経路にあった、警告から「住民税は手入力」を除く処理（該当なし）は、並びをずらすため外した。警告の文言・順序・計算・保存は不変。
 - 検証（ノートPCの隔離VM、合成データ）：typecheck・lint・format:check・test 1203件・test:rules 77件・verify:launcher・test:web。全体ヘルプの本文と年手取りは 2d7523c0 と11状態×2画面幅で同一、単体HTMLの手取り画面は Main と12状態で同一。判定を文言一致や旧除去処理へ戻すと対照試験が失敗する。`test-portable-build.mjs` はVMで実行できず未実施（CIで確認）。
+
+## 統合・本番配備・配備後確認（2026-12-23 JST、ノートPC）
+
+- レビュー：上流の実装レビューは候補 `4e6b8ac3703f31ad7b37da9c042d6fd8fdb9f253` で実害あり0件。前回の解釈系実害の解消も確認された（依頼元からの連絡による記録）。
+- CI：[Governance CI](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/51122392856) が同じSHAで全項目合格（Windows の単体HTML試験を含む）。
+- 統合：PR #255 を Main `4066adab1bab770e85ca7d9b34cb3d9397018f36` に統合。統合コミットと候補のツリーは一致。
+- 配備前ゲート（統合後の Main）：typecheck・lint・format:check・test 1203件・test:rules・build:sync が合格。
+- 本番配備：Worker 版 `3d91610d-aecc-43cc-80fb-6d6f42093fae`（100%）。戻し先は `ce3604d0-e481-4d31-ae9e-1fe92978391f`。バインディングは前後一致、未認証アクセスは前後とも 302。
+- 旧版からの切り替わり：本人の認証済み Chrome で、配備前は `index-BFZnNUak.js`、再読み込み後は `index-Cs9mqGfl.js` を読み込むことを確認。Chrome を閉じて開き直しても新しい画面が表示された。
+- 保存・復元の往復（本番の実データ）：給与計算の「手当（月）」を 0→1→0。各段階で再読み込み後も同じ値（v10→v11→v12）。終了時の保存内容は開始時とハッシュ一致。版番号・履歴・操作記録は +2。
+- 未確認：本番は手取りが未計算の状態のため、対象の警告2件は本番画面に出ない（合成データの試験で確認）。本番の「計算の前提」ヘルプは開けていない。オフライン起動は未確認。
