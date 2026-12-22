@@ -783,6 +783,15 @@ async function checkTakeHomePayrollSync({
   await reread;
   assert.equal(failed, 1);
   await waitConfirmed();
+  // Once it succeeded, nothing keeps polling.
+  let extraReads = 0;
+  const countReads = (request) => {
+    if (request.url() === origin + "/api/state") extraReads += 1;
+  };
+  page.on("request", countReads);
+  await page.waitForTimeout(3500);
+  page.off("request", countReads);
+  assert.equal(extraReads, 0);
   assert.equal(await badge.count(), 0);
   assert.equal(readState().revision, beforeLost + 1);
 

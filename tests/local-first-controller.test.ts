@@ -122,10 +122,16 @@ describe("LocalFirstController (Phase 3)", () => {
     afterEach(() => {
       opened?.dispose();
     });
-    async function openSend() {
+    async function openSend(committed: boolean | "unknown" = false) {
       const confirms: ((outcome: OutboxSendOutcome) => void)[] = [];
       const transport = makeFakeTransport({
         send: () => new Promise((resolve) => confirms.push(resolve)),
+        checkOperation: () =>
+          committed === "unknown"
+            ? Promise.reject(new Error("offline"))
+            : Promise.resolve(
+                committed ? { found: true, newRevision: 2 } : { found: false },
+              ),
       });
       const controller = new LocalFirstController({
         backend: new MemoryLocalFirstBackend(),
@@ -180,7 +186,7 @@ describe("LocalFirstController (Phase 3)", () => {
     });
 
     it("keeps the returned value when the server copy already has the open one, then asks for a re-read", async () => {
-      const t = await openSend();
+      const t = await openSend(true);
       t.edit(300000);
       expect(
         await t.controller.reconcileServerState(2, t.at(320000)),
@@ -201,8 +207,29 @@ describe("LocalFirstController (Phase 3)", () => {
       });
     });
 
+    it("takes another device's return to the old value after the sent edit was committed", async () => {
+      const t = await openSend(true);
+      expect(
+        await t.controller.reconcileServerState(3, t.at(300000)),
+      ).toBeNull();
+      expect(t.shown()).toBe(300000);
+      expect(t.controller.hasPendingEdits()).toBe(false);
+      t.confirms[0]?.({ kind: "confirmed", newRevision: 2 });
+      await t.flushing;
+    });
+
+    it("changes nothing while the fate of the sent edit cannot be read", async () => {
+      const t = await openSend("unknown");
+      await t.controller.reconcileServerState(3, t.at(300000));
+      expect(t.shown()).toBe(320000);
+      expect(t.controller.hasPendingEdits()).toBe(true);
+      expect(t.controller.needsCanonicalRefresh()).toBe(true);
+      t.confirms[0]?.({ kind: "confirmed", newRevision: 2 });
+      await t.flushing;
+    });
+
     it("asks which value to keep when another device moved on after the sent edit", async () => {
-      const t = await openSend();
+      const t = await openSend(true);
       t.edit(300000);
       const report = await t.controller.reconcileServerState(3, t.at(330000));
       expect(report?.conflicts).toEqual([

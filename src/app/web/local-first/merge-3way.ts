@@ -318,38 +318,6 @@ export function mergeDocuments3Way(
 }
 
 /**
- * Merge base while a sent operation has no result yet. A field the server holds
- * at the sent value, or that was sent and then returned locally to the base
- * value while the server moved on, is compared with the sent value. Otherwise
- * the return would look like "not edited" and the server value would win.
- */
-export function mergeBaseForSentEdit(
-  base: LocalFirstDocument,
-  sent: LocalFirstDocument,
-  local: LocalFirstDocument,
-  remote: LocalFirstDocument,
-): LocalFirstDocument {
-  const pick = (b: unknown, s: unknown, l: unknown, r: unknown): unknown => {
-    if (isPlainEqual(s, b) || isPlainEqual(r, b)) return b;
-    if (
-      isPlainRecord(b) &&
-      isPlainRecord(s) &&
-      isPlainRecord(l) &&
-      isPlainRecord(r)
-    ) {
-      const out: Record<string, unknown> = {};
-      for (const key of new Set([...Object.keys(b), ...Object.keys(s)])) {
-        const value = pick(b[key], s[key], l[key], r[key]);
-        if (value !== undefined) out[key] = value;
-      }
-      return out;
-    }
-    return isPlainEqual(r, s) || isPlainEqual(l, b) ? s : b;
-  };
-  return pick(base, sent, local, remote) as LocalFirstDocument;
-}
-
-/**
  * Applies explicit user choice ("local" | "remote") to resolve a single conflict.
  */
 export function resolveConflictChoice(

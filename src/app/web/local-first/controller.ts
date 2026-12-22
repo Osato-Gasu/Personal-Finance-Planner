@@ -13,7 +13,6 @@ import {
 } from "./idb-store";
 import {
   computeDomainDiffs,
-  mergeBaseForSentEdit,
   mergeDocuments3Way,
   resolveConflictChoice,
 } from "./merge-3way";
@@ -877,6 +876,35 @@ export class LocalFirstController {
     if (this.#isAuthRevoked() || this.#revokeEpoch !== revokeEpochAtStart) {
       return null;
     }
+    // The server moved past an open operation: its record there, not a guess from
+    // the values, tells whether that operation was committed.
+    const settled = new Map<string, boolean>();
+    for (;;) {
+      const { inFlight, serverRevision: known } = this.#outbox.meta();
+      if (
+        !inFlight ||
+        serverRevision <= known ||
+        settled.has(inFlight.operationId)
+      )
+        break;
+      let found: boolean;
+      try {
+        ({ found } = await this.#createBoundTransport().checkOperation(
+          inFlight.operationId,
+        ));
+      } catch {
+        if (this.#isAuthRevoked() || this.#revokeEpoch !== revokeEpochAtStart)
+          return null;
+        // Unknown for now: change nothing and let the caller read again.
+        this.#currentState ??= serverState;
+        this.#sendOutlivedOutbox = true;
+        this.#emit();
+        return null;
+      }
+      if (this.#isAuthRevoked() || this.#revokeEpoch !== revokeEpochAtStart)
+        return null;
+      settled.set(inFlight.operationId, found);
+    }
     // An own edit was confirmed after this copy was read: never step back.
     // ownConfirmedRevision() stays ahead, which tells the caller to read again.
     if (
@@ -897,6 +925,7 @@ export class LocalFirstController {
     }
     this.#committedServerState = structuredClone(serverState);
     this.#fullStateRevision = serverRevision;
+    const sendOutlivedOutbox = this.#sendOutlivedOutbox;
     this.#sendOutlivedOutbox = false;
     this.#ownConfirmedRevision = serverRevision;
     const remoteDoc = appStateToLocalFirstDocument(serverState);
@@ -971,20 +1000,19 @@ export class LocalFirstController {
       return null;
     }
 
-    // Local edits exist: perform 3-way merge against committedBase, taking an
-    // operation without a known result into account.
-    const mergeBase = meta.inFlight
-      ? mergeBaseForSentEdit(
-          this.#committedBase,
-          this.#advanceDocument(
+    // Local edits exist: perform 3-way merge against committedBase. An open
+    // operation the server committed is part of that base; one it did not commit
+    // never will be, because the version it was based on is gone.
+    const sentCommitted =
+      meta.inFlight !== null && settled.get(meta.inFlight.operationId) === true;
+    const mergeBase =
+      meta.inFlight && sentCommitted
+        ? this.#advanceDocument(
             serverState,
             this.#committedBase,
             meta.inFlight.diffs,
-          ),
-          this.#localDoc,
-          remoteDoc,
-        )
-      : this.#committedBase;
+          )
+        : this.#committedBase;
     const merge = mergeDocuments3Way(mergeBase, this.#localDoc, remoteDoc);
     this.#committedBase = remoteDoc;
     this.#localDoc = merge.merged;
@@ -1047,7 +1075,9 @@ export class LocalFirstController {
 
     this.#pendingConflicts = null;
     this.#emit();
-    if (updatedDiffs.length > 0)
+    // Only edits that waited behind a finished send go out by themselves. After
+    // a rejected one, the next edit or screen change sends them as before.
+    if (updatedDiffs.length > 0 && (sentCommitted || sendOutlivedOutbox))
       this.#scheduleServerFlush(SYNC_DEBOUNCE_MS.blurOrLeaveServer);
     return null;
   }
