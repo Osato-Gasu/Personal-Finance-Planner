@@ -8,6 +8,7 @@ import {
   createCalculatedTakeHomePlan,
   type CalculatedTakeHomePlan,
 } from "../src/domain/take-home-plan";
+import { takeHomeHelp } from "../src/modules/take-home/take-home-help";
 import { takeHomeGuidance } from "../src/modules/take-home/take-home-guidance";
 import {
   takeHomeAssumptionLabel,
@@ -405,6 +406,50 @@ describe("TASK-173 前提ボタンの表示", () => {
         plan.socialInsurance.standardRemunerationMode = "manual-total";
       }),
     ).toBe("2026年・未計算");
+  });
+});
+
+describe("TASK-173 ヘルプ", () => {
+  const points = (topic: Parameters<typeof takeHomeHelp>[0], legacy = false) =>
+    takeHomeHelp(topic, "2026年の概算です", null, legacy).points;
+  const about = (topic: Parameters<typeof takeHomeHelp>[0], word: string) =>
+    points(topic).filter((point) => point.includes(word));
+
+  it("条件つきの扱いは、当てはまる条件と一緒に書く", () => {
+    // 給与連携は月別の対象賃金を使わない（計算側は連携時に外す）。
+    const { state, plan } = setup();
+    const annual = () =>
+      resolveCurrentTakeHomeContext(state, today).result
+        ?.employmentInsuranceYen;
+    const before = annual();
+    plan.compensation.monthlyEmploymentInsuranceWagesYen = Array.from(
+      { length: 12 },
+      () => 1,
+    );
+    expect(annual()).toBe(before);
+    const wages = about("employment", "対象賃金");
+    expect(wages[0]).toMatch(/給与連携中.*使いません/);
+    expect(wages[1]).toMatch(/給与連携していない直接入力.*優先/);
+
+    // 年額の直接入力では、報酬月額を空欄にすると計算できない。
+    plan.compensation.monthlyEmploymentInsuranceWagesYen = Array.from(
+      { length: 12 },
+      () => 300_000,
+    );
+    plan.socialInsurance.monthlyRemunerationYen = null;
+    expect(guide(state)).toBeNull();
+    state.takeHomeCompensationBindings = [];
+    plan.inputMode = "annual";
+    plan.compensation.annualTaxableSalaryYen = 3_600_000;
+    expect(keys(state)).toEqual(["remuneration"]);
+    const blank = about("socialInsurance", "空欄");
+    expect(blank).toHaveLength(1);
+    expect(blank[0]).toMatch(/給与連携中と月額入力.*年額入力では.*必要/);
+  });
+
+  it("移行済み手入力では、税の概算の前提を出さない", () => {
+    expect(points("all", true).join()).toMatch(/12倍/);
+    expect(points("all", true).join()).not.toMatch(/扶養|12で割った/);
   });
 });
 

@@ -159,7 +159,12 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
       leaveHelp();
     });
     const openHelp = (topic: HelpTopic) => {
-      const text = takeHomeHelp(topic, `${yearLabel}の概算です`, result);
+      const text = takeHomeHelp(
+        topic,
+        `${yearLabel}の概算です`,
+        result,
+        plan?.mode === "legacy-manual",
+      );
       topicShown = topic;
       intent = { kind: "help", topic };
       helpTitle.textContent = text.title;
