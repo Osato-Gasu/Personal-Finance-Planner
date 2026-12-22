@@ -269,6 +269,75 @@ describe("LocalFirstController (Phase 3)", () => {
       expect(t.controller.ownConfirmedRevision()).toBe(4);
     });
 
+    it("sends nothing while a new conflict is still being stored", async () => {
+      const t = await openSend(true);
+      t.confirms[0]?.({ kind: "confirmed", newRevision: 2 });
+      await t.flushing;
+      t.edit(330000);
+      const write = t.backend.writeAtomic.bind(t.backend);
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const spy = vi
+        .spyOn(t.backend, "writeAtomic")
+        .mockImplementation(async (...args) => {
+          await held;
+          return write(...args);
+        });
+      const reconciling = t.controller.reconcileServerState(3, t.at(340000));
+      await vi.waitFor(() => {
+        expect(spy).toHaveBeenCalled();
+      });
+      const flushing = t.controller.flushNow();
+      release();
+      expect((await reconciling)?.conflicts).toHaveLength(1);
+      await flushing;
+      expect(t.transport.sentOps).toHaveLength(1);
+    });
+
+    it("never steps back behind a version another tab has stored", async () => {
+      const t = await openSend(true);
+      t.confirms[0]?.({ kind: "confirmed", newRevision: 2 });
+      await t.flushing;
+      const readMark = t.controller.readMark();
+      const peer = new LocalFirstController({
+        backend: t.backend,
+        transport: t.transport,
+      });
+      await peer.reconcileServerState(3, t.at(350000));
+      peer.dispose();
+      await t.controller.reloadFromLocalStore();
+      await t.controller.reconcileServerState(2, t.at(320000), readMark);
+      expect(t.shown()).toBe(350000);
+      expect(t.controller.isAheadOf(2)).toBe(true);
+      expect((await t.backend.readAll())?.syncMeta.serverRevision).toBe(3);
+      // A later read is accepted even when it is older (restored server).
+      const again = t.controller.readMark();
+      await t.controller.reconcileServerState(2, t.at(320000), again);
+      expect(t.shown()).toBe(320000);
+    });
+
+    it("keeps the returned value when another tab's notice arrives during the send", async () => {
+      const t = await openSend(true);
+      t.edit(300000);
+      await t.controller.reloadFromLocalStore();
+      expect(t.shown()).toBe(300000);
+      const { inFlight, queuedDiffs } = t.controller.snapshot().syncMeta;
+      expect(JSON.stringify(inFlight?.diffs)).toContain("320000");
+      expect(JSON.stringify(queuedDiffs)).toContain("300000");
+      t.confirms[0]?.({ kind: "confirmed", newRevision: 2 });
+      await t.flushing;
+      await t.controller.reconcileServerState(2, t.at(320000));
+      await t.sent(2);
+      expect(t.transport.sentOps[1]).toMatchObject({ baseRevision: 2 });
+      expect(JSON.stringify(t.transport.sentOps[1])).toContain("300000");
+      t.confirms[1]?.({ kind: "confirmed", newRevision: 3 });
+      await vi.waitFor(() => {
+        expect(t.controller.hasPendingEdits()).toBe(false);
+      });
+    });
+
     it("discards an older copy whose check finishes after a newer one", async () => {
       const t = await openSend(true);
       let release: () => void = () => undefined;

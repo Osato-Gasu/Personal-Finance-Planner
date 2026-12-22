@@ -37,6 +37,7 @@ import {
   type EditKind,
   type LocalFirstDocument,
   type LocalFirstSnapshot,
+  type DomainDiff,
   type OutboxOperation,
   type SyncMeta,
 } from "./types";
@@ -584,6 +585,7 @@ export class LocalFirstController {
         this.#localDoc = saved.localState;
         this.#committedBase = saved.committedBase;
         this.#lastPersistedLocalDoc = structuredClone(saved.localState);
+        this.#noteAdoptedRevision(saved.syncMeta.serverRevision);
         this.#outbox = new SingleFlightOutbox({
           initialMeta: saved.syncMeta,
           transport: this.#createBoundTransport(),
@@ -604,6 +606,12 @@ export class LocalFirstController {
     runRef = run;
     if (!force && !runState.unverified) this.#hydratePromise = run;
     return run;
+  }
+
+  /** A stored version from another tab also outdates reads already under way. */
+  #noteAdoptedRevision(serverRevision: number): void {
+    if (serverRevision !== this.#outbox.meta().serverRevision)
+      this.#baseChanges += 1;
   }
 
   #reevaluateConflicts(
@@ -764,6 +772,7 @@ export class LocalFirstController {
       return;
     }
     const saved = verified;
+    this.#noteAdoptedRevision(saved.syncMeta.serverRevision);
     if (this.#localEditGen > this.#persistedEditGen) {
       // Protect unsaved local edits in this tab by 3-way merging against
       // this tab's last persisted local document so own prior writes are never
@@ -776,7 +785,7 @@ export class LocalFirstController {
       );
       this.#committedBase = saved.committedBase;
       this.#localDoc = merged.merged;
-      const diffs = computeDomainDiffs(this.#committedBase, this.#localDoc);
+      const diffs = this.#diffsBehind(saved.syncMeta.inFlight);
       const peerConflicts = merged.conflicts.map((conflict) => ({
         ...conflict,
         source: "peer-tab" as const,
@@ -909,10 +918,11 @@ export class LocalFirstController {
       settled.set(inFlight.operationId, found);
     }
     // An own edit was confirmed after this copy was read, or a newer copy was
-    // applied while this call waited: never step back. ownConfirmedRevision()
-    // stays ahead, which tells the caller to read again.
+    // applied (here or by another tab) while this call waited: never step back.
+    // isAheadOf() stays true, which tells the caller to read again.
     if (
-      serverRevision < this.#ownConfirmedRevision &&
+      !offlineCopy &&
+      this.isAheadOf(serverRevision) &&
       ((readMark !== undefined && readMark !== this.#baseChanges) ||
         appliedAtStart !== this.#fullStateRevision)
     )
@@ -1062,30 +1072,43 @@ export class LocalFirstController {
       now: this.#now,
       createId: this.#createId,
     });
+    // Before waiting for storage: a timer may try to send meanwhile.
+    const report: ConflictReport | null = hasConflicts
+      ? {
+          conflicts: structuredClone(persistedConflicts),
+          serverRevision,
+          remoteDocument: remoteDoc,
+        }
+      : null;
+    this.#pendingConflicts = report;
     await this.#persistAtomic();
     if (this.#isAuthRevoked() || this.#revokeEpoch !== revokeEpochAtStart) {
       return null;
     }
 
-    if (hasConflicts) {
-      const report: ConflictReport = {
-        conflicts: structuredClone(persistedConflicts),
-        serverRevision,
-        remoteDocument: remoteDoc,
-      };
-      this.#pendingConflicts = report;
+    if (report) {
       this.#onConflicts?.(report);
       this.#emit();
       return report;
     }
 
-    this.#pendingConflicts = null;
     this.#emit();
     // Only edits that waited behind a finished send go out by themselves. After
     // a rejected one, the next edit or screen change sends them as before.
     if (updatedDiffs.length > 0 && (sentCommitted || resendAfterRefresh))
       this.#scheduleServerFlush(SYNC_DEBOUNCE_MS.blurOrLeaveServer);
     return null;
+  }
+
+  /** What still has to be sent once `inFlight` is committed. */
+  #diffsBehind(inFlight: OutboxOperation | null): DomainDiff[] {
+    const carrier = this.#committedServerState ?? this.#currentState;
+    return computeDomainDiffs(
+      inFlight && carrier
+        ? this.#advanceDocument(carrier, this.#committedBase, inFlight.diffs)
+        : this.#committedBase,
+      this.#localDoc,
+    );
   }
 
   /** `base` after `diffs`; `carrier` only supplies a valid AppState. */
@@ -1164,14 +1187,18 @@ export class LocalFirstController {
       }
     }
     const meta = this.#outbox.meta();
+    // An operation that may already have been sent goes first, unchanged.
+    const inFlight = meta.lastErrorKind === "permanent" ? null : meta.inFlight;
+    const queuedDiffs = this.#diffsBehind(inFlight);
+    const unsent = inFlight !== null || queuedDiffs.length > 0;
     this.#outbox = new SingleFlightOutbox({
       initialMeta: {
         ...meta,
-        inFlight: null,
-        queuedDiffs: diffs,
+        inFlight,
+        queuedDiffs,
         pendingConflicts: structuredClone(remaining),
         unsyncedSince:
-          diffs.length > 0 || remaining.length > 0
+          unsent || remaining.length > 0
             ? (meta.unsyncedSince ?? this.#now())
             : null,
       },
@@ -1182,7 +1209,7 @@ export class LocalFirstController {
     await this.#persistAtomic();
     this.#tabs.broadcastUpdate();
     this.#emit();
-    if (remaining.length === 0 && diffs.length > 0) {
+    if (remaining.length === 0 && unsent) {
       this.#scheduleServerFlush(SYNC_DEBOUNCE_MS.blurOrLeaveServer);
     }
   }
@@ -1581,6 +1608,7 @@ export class LocalFirstController {
       if (
         this.#revokeEpoch !== stepEpoch ||
         this.#outbox !== stepOutbox ||
+        this.pendingConflicts() !== null ||
         !this.#hasActiveSessionOwnership()
       ) {
         return { state: "idle" as const, retryAfterMs: null };
@@ -1591,6 +1619,7 @@ export class LocalFirstController {
         const stored = await this.#persistAtomic();
         if (
           this.#revokeEpoch !== stepEpoch ||
+          this.pendingConflicts() !== null ||
           !this.#hasActiveSessionOwnership()
         )
           return { state: "idle" as const, retryAfterMs: null };

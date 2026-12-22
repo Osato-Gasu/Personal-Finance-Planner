@@ -738,9 +738,16 @@ function followConfirmedPayroll() {
 let canonicalRetry: number | undefined;
 let canonicalRetryMs = 1500;
 let showAfterRefresh: (() => void) | undefined;
+/** The canonical state still has to be read again. */
+function canonicalOutdated() {
+  return (
+    localFirst.needsCanonicalRefresh() ||
+    (localFirst.needsFullStateReload() && !localFirst.hasPendingEdits())
+  );
+}
 /** Until a lost send result is re-read, keep trying at a widening interval. */
 function retryCanonicalRefresh() {
-  if (!localFirst.needsCanonicalRefresh() || isAuthRevoked()) {
+  if (!canonicalOutdated() || isAuthRevoked()) {
     canonicalRetryMs = 1500;
     const show = showAfterRefresh;
     showAfterRefresh = undefined;
@@ -750,7 +757,7 @@ function retryCanonicalRefresh() {
   if (canonicalRetry !== undefined) return;
   canonicalRetry = window.setTimeout(() => {
     canonicalRetry = undefined;
-    if (localFirst.needsCanonicalRefresh()) void refreshCanonicalInBackground();
+    if (canonicalOutdated()) void refreshCanonicalInBackground();
     else retryCanonicalRefresh();
   }, canonicalRetryMs);
   canonicalRetryMs = Math.min(canonicalRetryMs * 2, 30000);
@@ -779,7 +786,7 @@ async function refreshCanonicalInBackground() {
     const committed = businessState(latest.payload);
     await localFirst.reconcileServerState(latest.revision, committed, readMark);
     if (
-      localFirst.ownConfirmedRevision() > latest.revision ||
+      localFirst.isAheadOf(latest.revision) ||
       isAuthRevoked() ||
       epoch !== startEpoch ||
       localFirst.pendingConflicts() ||
@@ -881,8 +888,8 @@ async function display(
     return;
   }
   if (online) finishCanonicalRetry();
-  if (online && localFirst.ownConfirmedRevision() > current.revision) {
-    // Confirmed while this copy was on its way: show the newer one instead.
+  if (online && localFirst.isAheadOf(current.revision)) {
+    // Confirmed, here or in another tab, while this copy was on its way: show the newer one instead.
     await load(
       undefined,
       false,
