@@ -3,16 +3,16 @@ schema: 1
 id: TASK-164
 title: "同期版の手取り計算：入力棚卸しと通常／詳細の設計"
 kind: feature
-status: REVIEW
+status: DONE
 mode: strict
 risk: high
 owner:
 branch: work/TASK-164
 touches_paths: ["src/app/web/**","src/modules/take-home/**","src/domain/take-home-*.ts","src/rules/jp/take-home/**","tests/**","tools/test-upstream-web.mjs","docs/ai/tasks/TASK-164.md","docs/ai/tasks/evidence/TASK-164-*.md","Personal-Finance-Planner.html","tools/test-portable-build.mjs"]
-verification: NOT_RUN
-runtime: PENDING
-ci: NOT_REQUESTED
-next_action: "第2段の候補をCIで確認し、Main統合・本番配備・確認を行う。"
+verification: PASS
+runtime: PASS
+ci: PASS
+next_action: "第2段完了。M1は独立TASKで設計を先行する。"
 shared:
 ---
 
@@ -89,3 +89,10 @@ shared:
 
 - 実装の基点は候補11 `0d738647a64afd08a208e37a666c04292c6e7da1`。共通規定の適用版・読取版は `b03d4088c86ee4d37663db0b56e1723fe204de07` の `AGENTS.md` と `RULES.md`。
 - 裁定により、操作状態を照会できない間の自タブ編集が閉じた後の復元で失われる残件 M1 は第2段から分離し、既知の残件として独立TASKへ移管済み。編集時点の系統と値を保持する保留ストアと取り込み規則を先に設計し、第2段統合後の Main を基点に扱う。M2・M3は別TASKの範囲。
+
+## 第2段の統合・配備確認（2026-12-22）
+
+- PR #251 を Main `ea38a6074983db6c92ecb85229568a529ff069a9` に統合。候補 `1e6b244ae4bf541da424776e26c0c604751c7a0b` の [Governance CI](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/50991367191) は合格。統合コミットと候補のツリーは一致。
+- 本番Worker版 `5464462c-36b5-4142-96e4-3cae4a71f69b` を100%配備。既存D1・認証のバインディングを照合。配備前後にトップ・状態・差分状態が未認証アクセスを Cloudflare Access へリダイレクトすることを確認。
+- 配備後、同一資産ハッシュのビルドを使い、VM内で実Workerコードと合成SQLiteに対する読込・差分保存・再読込を含む8件が合格。VM内の `test:web` とPC幅・スマートフォン幅の合成画面確認も合格。本番D1への書き込みなし。
+- M1は既知の残件として独立TASKへ移管済み。第2段の完了範囲から除外。
