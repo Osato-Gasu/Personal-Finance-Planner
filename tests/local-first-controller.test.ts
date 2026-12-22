@@ -116,6 +116,48 @@ describe("LocalFirstController (Phase 3)", () => {
     reloaded.dispose();
   });
 
+  it("asks for a canonical re-read when a send outlives the outbox replaced during it", async () => {
+    let confirm: (outcome: OutboxSendOutcome) => void = () => undefined;
+    const transport = makeFakeTransport({
+      send: () =>
+        new Promise((resolve) => {
+          confirm = resolve;
+        }),
+    });
+    const controller = new LocalFirstController({
+      backend: new MemoryLocalFirstBackend(),
+      transport,
+    });
+    const initial = syntheticHistory();
+    initial.payrollPlans = [makeSamplePlan("p1", 300000)];
+    await controller.reconcileServerState(1, initial);
+    controller.applyPayrollEdit(makeSamplePlan("p1", 326000), "blur-or-leave");
+    const flushing = controller.flushNow();
+    await vi.waitFor(() => {
+      expect(transport.sentOps).toHaveLength(1);
+    });
+
+    // Another screen loads the still-old server state while the send is open.
+    await controller.reconcileServerState(1, initial);
+    expect(controller.currentState()?.payrollPlans[0]?.baseMonthlyYen).toBe(
+      326000,
+    );
+    expect(controller.needsCanonicalRefresh()).toBe(false);
+    const listener = vi.fn();
+    controller.subscribe(listener);
+    confirm({ kind: "confirmed", newRevision: 2 });
+    await flushing;
+    expect(listener).toHaveBeenCalled();
+    expect(controller.needsCanonicalRefresh()).toBe(true);
+
+    const committed = structuredClone(initial);
+    committed.payrollPlans = [makeSamplePlan("p1", 326000)];
+    await controller.reconcileServerState(2, committed);
+    expect(controller.needsCanonicalRefresh()).toBe(false);
+    expect(controller.hasPendingEdits()).toBe(false);
+    expect(transport.sentOps).toHaveLength(1);
+  });
+
   it("retries after transient failure and catches up on reconnect", async () => {
     const backend = new MemoryLocalFirstBackend();
     let attempt = 0;

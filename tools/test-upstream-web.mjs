@@ -1,4 +1,4 @@
-/* global document, localStorage, window */
+/* global document, localStorage, structuredClone, URL, window */
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
@@ -561,6 +561,8 @@ export async function checkUpstreamChain(browser, origin, readState) {
       await page.locator("#payroll-base").inputValue(),
       String(sameScreenSalary),
     );
+    await checkTakeHomePayrollSync({ page, origin, readState, waitConfirmed });
+    await checkPriorHealthBonusPreview(browser, origin, getState());
     // Concurrent #/budget save + peer #/payroll /api/diff must refresh approved budget schedule & reference
     // while preserving peer's payroll update in canonical state.
     const beforeConcurrent = getState();
@@ -629,4 +631,216 @@ export async function checkUpstreamChain(browser, origin, readState) {
   } finally {
     await context.close();
   }
+}
+
+/**
+ * TASK-164: the take-home screen follows a payroll sync that finishes while it
+ * is open. Input in progress stays and can still be saved.
+ */
+async function checkTakeHomePayrollSync({
+  page,
+  origin,
+  readState,
+  waitConfirmed,
+}) {
+  const badge = page.getByTestId("take-home-payroll-pending-badge");
+  const advanced = page.locator("details.take-home-details").first();
+  const source = page.locator(".take-home-source-summary");
+  const openWhilePending = async (baseMonthlyYen) => {
+    let release;
+    const held = new Promise((done) => {
+      release = done;
+    });
+    await page.getByRole("link", { name: "給与計算", exact: true }).click();
+    await waitConfirmed();
+    await page.route(origin + "/api/diff", async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.locator("#payroll-base").fill(String(baseMonthlyYen));
+    await page.locator("#payroll-base").blur();
+    await page.getByRole("link", { name: "手取り計算", exact: true }).click();
+    await badge.waitFor();
+    assert.match(await badge.textContent(), /未同期・暫定表示/);
+    assert.match(await source.textContent(), /反映待ちの給与・暫定/);
+    return async () => {
+      const base = readState().revision;
+      release();
+      await badge.waitFor({ state: "detached" });
+      await page.unroute(origin + "/api/diff");
+      assert.equal(readState().revision, base + 1);
+      assert.match(await source.textContent(), /保存済み連携/);
+    };
+  };
+
+  // Input in progress: same input element, same text, still saveable.
+  const finishTyping = await openWhilePending(326000);
+  await advanced.locator(":scope > summary").click();
+  const ideco = advanced.locator(
+    '[data-numeric-key="take-home-ideco"] input[type="number"]',
+  );
+  const typed = String(Number(await ideco.inputValue()) + 1200);
+  await ideco.fill(typed);
+  await ideco.evaluate((input) => {
+    input.dataset.kept = "yes";
+  });
+  await finishTyping();
+  assert.equal(await ideco.inputValue(), typed);
+  assert.equal(await ideco.getAttribute("data-kept"), "yes");
+  const beforeSave = readState().revision;
+  await ideco.press("Tab");
+  await page
+    .locator("#nav-sync-status .nav-sync-meta")
+    .filter({ hasText: `v${beforeSave + 1}` })
+    .waitFor();
+  const stored = JSON.parse(readState().payload);
+  assert.equal(
+    stored.takeHomePlans[0].deductions.annualIdecoContributionYen,
+    Number(typed),
+  );
+  assert.equal(stored.payrollPlans[0].baseMonthlyYen, 326000);
+
+  // Nothing typed: the screen is refreshed by itself.
+  const finishIdle = await openWhilePending(325000);
+  await finishIdle();
+  await waitConfirmed();
+
+  // Opening and closing the details never saves.
+  const beforeToggle = readState().revision;
+  for (let index = 0; index < 4; index += 1)
+    await advanced.locator(":scope > summary").click();
+  await page.reload();
+  await waitConfirmed();
+  assert.equal(readState().revision, beforeToggle);
+  console.log("take-home: payroll sync follow-up and input protection OK");
+}
+
+/**
+ * TASK-164: against a read-only copy of the state, the prior Apr-Dec bonus total
+ * is one value for the preview, its confirmation and the save. A direct-input
+ * plan shows its salary field without opening the details.
+ */
+async function checkPriorHealthBonusPreview(browser, origin, saved) {
+  const { upstreamHistory } = await import("../dist/test-only/migration.mjs");
+  const base = upstreamHistory();
+  const self = base.members.find(({ role }) => role === "self");
+  self.birthDate = "1990-05-10";
+  self.residencePrefecture = "JP-13";
+  const bonus = (id, paymentDate) => ({
+    id,
+    paymentDate,
+    grossYen: 1000000,
+    socialInsuranceEligible: true,
+    employmentInsuranceEligible: true,
+  });
+  const open = async (state) => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    await page.clock.setFixedTime(fixed);
+    const writes = [];
+    await page.route(origin + "/api/**", (route) => {
+      const request = route.request();
+      if (request.method() === "POST") {
+        writes.push(request.postDataJSON());
+        return route.abort();
+      }
+      return new URL(request.url()).pathname === "/api/state"
+        ? route.fulfill({
+            json: {
+              revision: 1,
+              savedAt: fixed.toISOString(),
+              history: [],
+              payload: JSON.stringify(state),
+            },
+          })
+        : route.continue();
+    });
+    await page.goto(origin + "/#/take-home");
+    await page.locator(".take-home-card").waitFor();
+    return { context, page, writes };
+  };
+
+  const preview = structuredClone(base);
+  preview.payrollPlans = [
+    {
+      ...structuredClone(saved.payrollPlans[0]),
+      bonuses: [bonus("jan", "2026-01-20"), bonus("jun", "2026-06-20")],
+    },
+  ];
+  const first = await open(preview);
+  try {
+    const { page, writes } = first;
+    const annual = page.getByTestId("take-home-result-annual");
+    const persist = page.getByRole("button", {
+      name: "この給与連携を保存",
+      exact: true,
+    });
+    const treatment = page.locator(".take-home-bonus-insurance");
+    const prior = page.getByLabel(/前年4〜12月の健康保険標準賞与累計（/);
+    await treatment.selectOption("ordinary");
+    await page
+      .getByText(/手取りは未計算です/)
+      .first()
+      .waitFor();
+    assert.doesNotMatch((await annual.textContent()) ?? "", /\d円/);
+    assert.equal(await persist.isDisabled(), true);
+    const confirmed = async () => {
+      await treatment.selectOption("ordinary");
+      await annual.getByText(/\d円/).waitFor();
+      assert.equal(await persist.isDisabled(), false);
+      return annual.textContent();
+    };
+    await page
+      .getByLabel("前年4〜12月の標準賞与累計なし（0円）を確認済み")
+      .check();
+    const withNone = await confirmed();
+    await prior.fill("5730000");
+    await prior.press("Tab");
+    const withReached = await confirmed();
+    assert.notEqual(withReached, withNone);
+    assert.equal(writes.length, 0);
+    page.once("dialog", (dialog) => void dialog.accept());
+    const request = page.waitForRequest((item) => item.method() === "POST");
+    await persist.click();
+    const plan = (await request).postDataJSON().takeHomePlans[0];
+    assert.equal(
+      plan.socialInsurance.healthBonusPriorFiscalYearCumulativeYen,
+      5730000,
+    );
+    assert.equal(plan.bonusInsuranceConfirmation.treatment, "ordinary");
+    assert.notEqual(plan.bonusInsuranceConfirmation.scope, "invalidated");
+  } finally {
+    await first.context.close();
+  }
+
+  const direct = structuredClone(base);
+  direct.takeHomePlans = [structuredClone(saved.takeHomePlans[0])];
+  direct.takeHomePlans[0].inputMode = "monthly";
+  direct.takeHomePlans[0].compensation.annualOtherTaxableSalaryYen = 54321;
+  const second = await open(direct);
+  try {
+    const { page, writes } = second;
+    const layer = page.locator('[data-take-home-layer="inherited"]');
+    assert.equal(
+      await page
+        .locator("details.take-home-details")
+        .first()
+        .getAttribute("open"),
+      null,
+    );
+    assert.equal(
+      await layer.getByLabel("月額課税給与", { exact: true }).isVisible(),
+      true,
+    );
+    assert.equal(
+      await layer.getByLabel("月額非課税通勤手当", { exact: true }).isVisible(),
+      true,
+    );
+    await layer.getByText("54,321円", { exact: true }).waitFor();
+    assert.equal(writes.length, 0);
+  } finally {
+    await second.context.close();
+  }
+  console.log("take-home: prior bonus total and direct-input salary OK");
 }

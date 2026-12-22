@@ -13,11 +13,12 @@ import {
 } from "../src/domain/take-home-support";
 import { calculateTakeHome } from "../src/domain/take-home-calculator";
 import {
+  createTakeHomePreviewPersistenceAction,
   estimateCurrentYearResidentTaxYen,
   resolveCurrentTakeHomeContext,
 } from "../src/domain/take-home-current-context";
 import { createCalculatedTakeHomePlan } from "../src/domain/take-home-plan";
-import { createInitialState } from "../src/domain/state";
+import { createInitialState, reduceState } from "../src/domain/state";
 import type { PayrollPlan } from "../src/domain/payroll";
 import { resolveIncomeTarget } from "../src/domain/linked-value";
 
@@ -280,6 +281,96 @@ describe("TASK-164: A2/A3 計算・住民税4区分・M1・M3境界の保全", (
     );
     // 永続化済み手取りプランがないため、プレビュー額を正式採用しない
     expect(resolvedBudgetIncome.status).not.toBe("selected");
+  });
+
+  it("前年4〜12月の賞与累計は、未確認なら未計算、確認額は計算・賞与確認・保存で同じ値になる", () => {
+    const { state, member } = setupSelfState();
+    const bonus = (id: string, paymentDate: string) => ({
+      id,
+      paymentDate,
+      grossYen: 1_000_000,
+      socialInsuranceEligible: true,
+      employmentInsuranceEligible: true,
+    });
+    state.payrollPlans.push({
+      id: "payroll-jan-bonus",
+      memberId: member.id,
+      targetYear: 2026,
+      active: true,
+      baseMonthlyYen: 300_000,
+      taxableAllowanceMonthlyYen: 0,
+      averageMonthlyOvertimeMinutes: 0,
+      scheduledMonthlyMinutes: 9_600,
+      overtimeRateBasisPoints: 12_500,
+      monthlyNonTaxableCommutingYen: 0,
+      commutingFuelEstimate: {
+        averageWorkdaysPerMonthTenths: null,
+        roundTripDistanceKmTenths: null,
+        fuelEfficiencyKmPerLiterTenths: null,
+        gasolinePriceYenPerLiter: null,
+      },
+      commutingAllowanceMode: "none",
+      nonTaxableCommutingAllowanceYenPerWorkday: 0,
+      bonuses: [bonus("jan", "2026-01-20"), bonus("jun", "2026-06-20")],
+    });
+    const resolve = (prior?: number | null) => {
+      const options = {
+        transientEmployerPrefecture: "JP-13" as const,
+        ...(prior === undefined ? {} : { transientPriorHealthBonusYen: prior }),
+      };
+      const asked = resolveCurrentTakeHomeContext(state, "2026-06-15", options);
+      if (asked.status !== "transient-preview") throw new Error(asked.status);
+      const confirmed = resolveCurrentTakeHomeContext(state, "2026-06-15", {
+        ...options,
+        transientBonusInsuranceConfirmation: {
+          treatment: "ordinary",
+          scope: asked.bonusInput.scope,
+        },
+      });
+      if (confirmed.status !== "transient-preview")
+        throw new Error(confirmed.status);
+      return confirmed;
+    };
+
+    for (const unconfirmed of [resolve(), resolve(null)]) {
+      expect(unconfirmed.priorHealthBonusUnconfirmed).toBe(true);
+      expect(unconfirmed.result.status).toBe("incomplete");
+      expect(unconfirmed.result.annualTakeHomeYen).toBeNull();
+      expect(unconfirmed.result.healthInsuranceYen).toBeNull();
+    }
+
+    const none = resolve(0);
+    const partial = resolve(5_330_000);
+    const reached = resolve(5_730_000);
+    for (const context of [none, partial, reached])
+      expect(context.result.status).toBe("complete");
+    // 健康保険の年度上限573万円、東京都の2026年1月料率9.91%を労使折半。
+    // 1月分の対象額は、累計0円=100万円、533万円=残り40万円、573万円=0円。
+    const health = (context: typeof none) =>
+      context.result.healthInsuranceYen ?? Number.NaN;
+    expect(health(none) - health(reached)).toBe(49_550);
+    expect(health(partial) - health(reached)).toBe(19_820);
+
+    const saved = reduceState(
+      state,
+      createTakeHomePreviewPersistenceAction({
+        ...reached,
+        plan: { ...reached.plan, id: "saved-plan" },
+      }),
+    );
+    const plan = saved.takeHomePlans[0];
+    if (plan?.mode !== "calculated") throw new Error("plan missing");
+    expect(plan.socialInsurance.healthBonusPriorFiscalYearCumulativeYen).toBe(
+      5_730_000,
+    );
+    expect(plan.bonusInsuranceConfirmation).toEqual(
+      reached.plan.bonusInsuranceConfirmation,
+    );
+    const persisted = resolveCurrentTakeHomeContext(saved, "2026-06-15");
+    expect(persisted.status).toBe("persisted");
+    expect(persisted.result?.annualTakeHomeYen).toBe(
+      reached.result.annualTakeHomeYen,
+    );
   });
 
   it("UIソースが3層構造・プリセット供給・未確認空欄・未同期バッジを備えている", () => {

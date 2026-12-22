@@ -53,6 +53,8 @@ export type CurrentTakeHomeContextResolution =
       member: Readonly<HouseholdMember>;
       payrollPlanId: string;
       bonusInput: BonusInsuranceInput;
+      priorHealthBonusRequired: boolean;
+      priorHealthBonusUnconfirmed: boolean;
       plan: CalculatedTakeHomePlan;
       result: TakeHomeResult;
       provenance: TakeHomeEstimateProvenance;
@@ -404,6 +406,7 @@ function transientPlanFromPayroll(
   payrollPlan: Readonly<AppState["payrollPlans"][number]>,
   currentYear: number,
   explicitEmployerPrefecture: PrefectureCode | null,
+  priorHealthBonusYen: number | null,
 ): CalculatedTakeHomePlan {
   const preset = getTakeHomeYearPreset(currentYear);
   if (!preset) {
@@ -446,6 +449,9 @@ function transientPlanFromPayroll(
   // calculatePlanWithResidentTaxEstimate.  Only a value explicitly selected
   // in the normal UI may enter the plan that can later be persisted.
   plan.socialInsurance.employerPrefecture = explicitEmployerPrefecture;
+  if (priorHealthBonusYen !== null)
+    plan.socialInsurance.healthBonusPriorFiscalYearCumulativeYen =
+      priorHealthBonusYen;
   plan.socialInsurance.monthlyRemunerationYen =
     payroll.monthlyTaxableSalaryYen + payroll.monthlyNonTaxableCommutingYen;
   plan.residentTax.assessmentYear =
@@ -481,6 +487,8 @@ export function resolveCurrentTakeHomeContext(
   options: {
     transientEmployerPrefecture?: PrefectureCode | null;
     transientBonusInsuranceConfirmation?: BonusInsuranceConfirmation;
+    /** Confirmed Apr-Dec total of the prior year; null means unconfirmed. */
+    transientPriorHealthBonusYen?: number | null;
   } = {},
 ): CurrentTakeHomeContextResolution {
   const currentYear = currentYearFromReferenceDate(referenceDate);
@@ -678,6 +686,7 @@ export function resolveCurrentTakeHomeContext(
       payrollPlan,
       currentYear,
       options.transientEmployerPrefecture ?? null,
+      options.transientPriorHealthBonusYen ?? null,
     );
   } catch (error) {
     return blockedResolution(
@@ -705,14 +714,33 @@ export function resolveCurrentTakeHomeContext(
     true,
     bonusInput,
   );
+  // Jan-Mar bonuses share the health-insurance cap with the prior Apr-Dec
+  // total, so an unconfirmed total must never look like a confirmed 0 yen.
+  const priorHealthBonusRequired = bonusInput.bonuses.some(
+    (bonus) =>
+      bonus.socialInsuranceEligible &&
+      bonus.grossYen > 0 &&
+      Number(bonus.paymentDate.slice(5, 7)) <= 3,
+  );
+  const priorHealthBonusUnconfirmed =
+    priorHealthBonusRequired &&
+    (options.transientPriorHealthBonusYen ?? null) === null;
   return {
     status: "transient-preview",
     currentYear,
     member,
     payrollPlanId: payrollPlan.id,
     bonusInput,
+    priorHealthBonusRequired,
+    priorHealthBonusUnconfirmed,
     plan: previewPlan,
-    result: resolved.result,
+    result:
+      priorHealthBonusUnconfirmed && resolved.result.status === "complete"
+        ? createUnavailableTakeHomeResult(
+            previewPlan,
+            "前年4〜12月の健康保険標準賞与累計が未確認のため、手取りは未計算です。累計額を入力するか、累計なし（0円）を確認してください。",
+          )
+        : resolved.result,
     provenance: {
       ...resolved.provenance,
       salary: "payroll-statutory",

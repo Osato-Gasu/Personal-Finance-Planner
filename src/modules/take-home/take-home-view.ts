@@ -41,7 +41,15 @@ interface Options {
   announceNumeric: (message: string) => void;
   getReferenceDate: () => string;
   requiresLegacyTakeHomeRepair?: () => boolean;
-  pendingPayrollPlanIds?: ReadonlySet<string>;
+  payrollSync?: PayrollSyncSource;
+}
+
+/** "stale": a different payroll was confirmed after this screen was drawn. */
+export type PayrollSyncStatus = "synced" | "pending" | "stale";
+
+export interface PayrollSyncSource {
+  status: (payrollPlanId: string) => PayrollSyncStatus;
+  subscribe: (listener: () => void) => void;
 }
 
 function node<K extends keyof HTMLElementTagNameMap>(
@@ -398,6 +406,42 @@ export function createTakeHomeRenderer(
   let transientPriorHealthBonusConfirmed = false;
   let transientPriorHealthBonusYen: number | null = null;
 
+  let refreshPayrollSync: (() => void) | null = null;
+  options.payrollSync?.subscribe(() => refreshPayrollSync?.());
+
+  /** Keeps the badge and source text live without redrawing any input. */
+  function bindPayrollSync(
+    payrollPlanId: string,
+    layer: HTMLElement,
+    sourceSummary: HTMLElement,
+    text: { synced: string; pending: string },
+  ): void {
+    const slot = node(document, "div");
+    slot.setAttribute("role", "status");
+    layer.append(slot);
+    refreshPayrollSync = () => {
+      const status = options.payrollSync?.status(payrollPlanId) ?? "synced";
+      sourceSummary.textContent =
+        status === "synced" ? text.synced : text.pending;
+      slot.hidden = status === "synced";
+      if (status === "synced") {
+        slot.replaceChildren();
+        return;
+      }
+      const badge = node(
+        document,
+        "p",
+        status === "pending"
+          ? "給与を編集中（未同期・暫定表示）：反映待ちの給与で暫定計算しています。確定済み収支表には未反映です。"
+          : "給与が別の内容で確定しました（暫定表示）：表示中の金額は以前の給与によるものです。入力を終えてから再読込してください。",
+      );
+      badge.className = "take-home-pending-badge";
+      badge.dataset.testid = "take-home-payroll-pending-badge";
+      slot.replaceChildren(badge);
+    };
+    refreshPayrollSync();
+  }
+
   function resolvePreviewContext(
     state: Readonly<AppState>,
     referenceDate: string,
@@ -417,6 +461,9 @@ export function createTakeHomeRenderer(
     }
     const context = resolveCurrentTakeHomeContext(state, referenceDate, {
       transientEmployerPrefecture,
+      transientPriorHealthBonusYen:
+        transientPriorHealthBonusYen ??
+        (transientPriorHealthBonusConfirmed ? 0 : null),
       ...(transientBonusInsuranceConfirmation
         ? { transientBonusInsuranceConfirmation }
         : {}),
@@ -498,6 +545,7 @@ export function createTakeHomeRenderer(
   }
 
   return (main, openAdvancedPlanIds): void => {
+    refreshPayrollSync = null;
     const state = store.getState();
     if (lastError) {
       const error = node(document, "p", `保存できませんでした: ${lastError}`);
@@ -674,6 +722,7 @@ export function createTakeHomeRenderer(
         : null;
     const positiveContextBonuses =
       bonusInput?.bonuses.filter((item) => item.grossYen > 0) ?? [];
+    let bonusInsuranceLabel: HTMLElement | null = null;
     if (
       calculatedContextPlan?.socialInsurance.mode === "kyokai-auto" &&
       bonusInput !== null &&
@@ -684,6 +733,7 @@ export function createTakeHomeRenderer(
         "label",
         "賞与の社会保険区分（勤務先に確認）",
       );
+      bonusInsuranceLabel = bonusLabel;
       const bonusSelect = node(document, "select");
       bonusSelect.className = "take-home-bonus-insurance";
       const placeholder = new Option("選択してください（未確認）", "");
@@ -872,22 +922,10 @@ export function createTakeHomeRenderer(
       const payroll = state.payrollPlans.find(
         (candidate) => candidate.id === context.payrollPlanId,
       );
-      const isReferencedPayrollPending =
-        options.pendingPayrollPlanIds?.has(context.payrollPlanId) ?? false;
-      if (isReferencedPayrollPending) {
-        const pendingBadge = node(
-          document,
-          "p",
-          "給与を編集中（未同期・暫定表示）：反映待ちの給与で暫定計算しています。確定済み収支表には未反映です。",
-        );
-        pendingBadge.className = "take-home-pending-badge";
-        pendingBadge.dataset.testid = "take-home-payroll-pending-badge";
-        pendingBadge.setAttribute("role", "status");
-        inheritedLayer.append(pendingBadge);
-      }
-      sourceSummary.textContent = isReferencedPayrollPending
-        ? `給与計算 ${String(context.currentYear)}年（反映待ちの給与・暫定）を一時的なプレビュー入力元として表示中。ガソリン差引後の実質月収は税・社会保険計算に使用しません。`
-        : `給与計算 ${String(context.currentYear)}年（正式給与）を一時的なプレビュー入力元として表示中。ガソリン差引後の実質月収は税・社会保険計算に使用しません。`;
+      bindPayrollSync(context.payrollPlanId, inheritedLayer, sourceSummary, {
+        synced: `給与計算 ${String(context.currentYear)}年（正式給与）を一時的なプレビュー入力元として表示中。ガソリン差引後の実質月収は税・社会保険計算に使用しません。`,
+        pending: `給与計算 ${String(context.currentYear)}年（反映待ちの給与・暫定）を一時的なプレビュー入力元として表示中。ガソリン差引後の実質月収は税・社会保険計算に使用しません。`,
+      });
       output.append(sourceSummary);
       if (payroll) {
         const payrollSummary = payrollSourceSummary(document, payroll);
@@ -897,17 +935,8 @@ export function createTakeHomeRenderer(
         editPayroll.className = "take-home-link-action";
         inheritedLayer.append(editPayroll);
       }
-      const hasTransientJanToMarBonus = context.bonusInput.bonuses.some(
-        (bonus) =>
-          bonus.socialInsuranceEligible &&
-          bonus.grossYen > 0 &&
-          Number(bonus.paymentDate.slice(5, 7)) <= 3,
-      );
-      const needsPriorBonusConfirmation =
-        hasTransientJanToMarBonus &&
-        transientPriorHealthBonusYen === null &&
-        !transientPriorHealthBonusConfirmed;
-      if (hasTransientJanToMarBonus) {
+      const needsPriorBonusConfirmation = context.priorHealthBonusUnconfirmed;
+      if (context.priorHealthBonusRequired) {
         const priorSection = node(document, "div");
         priorSection.className = "take-home-prior-bonus-confirm";
         const priorLabel = node(
@@ -929,6 +958,7 @@ export function createTakeHomeRenderer(
             priorInput.value === "" || parsed === null || parsed < 0
               ? null
               : parsed;
+          transientPriorHealthBonusConfirmed = false;
           options.requestRender();
         });
         priorLabel.append(priorInput);
@@ -940,6 +970,7 @@ export function createTakeHomeRenderer(
             transientPriorHealthBonusConfirmed,
             (checked) => {
               transientPriorHealthBonusConfirmed = checked;
+              if (checked) transientPriorHealthBonusYen = null;
               options.requestRender();
             },
           ),
@@ -954,11 +985,16 @@ export function createTakeHomeRenderer(
           warn.className = "form-error";
           priorSection.append(warn);
         }
-        primaryLayer.append(priorSection);
+        // The total is part of what the bonus confirmation covers: ask it first.
+        primaryLayer.insertBefore(priorSection, bonusInsuranceLabel);
       }
       output.append(resultTable(document, context.result, residentBadge));
-      if (context.result.status === "complete" || bonusBlock) {
-        const saveForManualInsurance = context.result.status !== "complete";
+      if (
+        context.result.status === "complete" ||
+        bonusBlock ||
+        needsPriorBonusConfirmation
+      ) {
+        const saveForManualInsurance = bonusBlock !== null;
         const persist = node(
           document,
           "button",
@@ -979,10 +1015,6 @@ export function createTakeHomeRenderer(
           if (!confirmed) return;
           const plan = structuredClone(context.plan);
           plan.id = options.createId();
-          if (hasTransientJanToMarBonus) {
-            plan.socialInsurance.healthBonusPriorFiscalYearCumulativeYen =
-              transientPriorHealthBonusYen ?? 0;
-          }
           if (saveForManualInsurance) {
             plan.socialInsurance.mode = "manual";
             plan.socialInsurance.standardRemunerationMode = "manual-total";
@@ -1233,9 +1265,16 @@ export function createTakeHomeRenderer(
             draft.inputMode = checked ? "annual" : "monthly";
           }),
       );
-      form.append(annualMode);
+      // A direct-input plan edits its salary in the normal layer. A linked plan
+      // does not use these saved values, so they stay under the details.
+      const salaryForm = activePayrollBinding ? form : node(document, "div");
+      if (!activePayrollBinding) {
+        salaryForm.className = "form-grid take-home-form take-home-direct-form";
+        salaryForm.dataset.area = "input";
+      }
+      salaryForm.append(annualMode);
       if (plan.inputMode === "annual") {
-        form.append(
+        salaryForm.append(
           quantity(
             "take-home-annual-salary",
             "年間課税給与（賞与を含む）",
@@ -1250,7 +1289,7 @@ export function createTakeHomeRenderer(
               ),
           ),
         );
-        form.append(
+        salaryForm.append(
           quantity(
             "take-home-annual-commute",
             "年間非課税通勤手当",
@@ -1266,7 +1305,7 @@ export function createTakeHomeRenderer(
           ),
         );
       } else {
-        form.append(
+        salaryForm.append(
           quantity(
             "take-home-monthly-salary",
             "月額課税給与",
@@ -1281,7 +1320,7 @@ export function createTakeHomeRenderer(
               ),
           ),
         );
-        form.append(
+        salaryForm.append(
           quantity(
             "take-home-monthly-commute",
             "月額非課税通勤手当",
@@ -1902,25 +1941,13 @@ export function createTakeHomeRenderer(
         sourcePayroll?.active === true &&
         sourcePayroll.memberId === plan.memberId &&
         sourcePayroll.targetYear === plan.targetYear;
-      const isSourcePayrollPending =
-        sourceIsValid &&
-        (options.pendingPayrollPlanIds?.has(sourcePayroll.id) ?? false);
-      if (isSourcePayrollPending) {
-        const pendingBadge = node(
-          document,
-          "p",
-          "給与を編集中（未同期・暫定表示）：反映待ちの給与で暫定計算しています。確定済み収支表には未反映です。",
-        );
-        pendingBadge.className = "take-home-pending-badge";
-        pendingBadge.dataset.testid = "take-home-payroll-pending-badge";
-        pendingBadge.setAttribute("role", "status");
-        inheritedLayer.append(pendingBadge);
-      }
-      sourceSummary.textContent = sourceIsValid
-        ? isSourcePayrollPending
-          ? `給与計算 ${String(sourcePayroll.targetYear)}年（反映待ちの給与・暫定）を入力元として使用しています。確定済み収支表には未反映です。`
-          : `給与計算 ${String(sourcePayroll.targetYear)}年（保存済み連携）を入力元として使用しています。税計算は正式給与のみを参照し、実質月収は使用しません。`
-        : activePayrollBinding
+      if (sourceIsValid)
+        bindPayrollSync(sourcePayroll.id, inheritedLayer, sourceSummary, {
+          synced: `給与計算 ${String(sourcePayroll.targetYear)}年（保存済み連携）を入力元として使用しています。税計算は正式給与のみを参照し、実質月収は使用しません。`,
+          pending: `給与計算 ${String(sourcePayroll.targetYear)}年（反映待ちの給与・暫定）を入力元として使用しています。確定済み収支表には未反映です。`,
+        });
+      else
+        sourceSummary.textContent = activePayrollBinding
           ? "保存済みの給与連携元を解決できません。既存の連携状態を変更せず、詳細で確認してください。"
           : "手取り画面で直接入力（保存済み）を入力元として使用しています。表示だけでは給与連携へ変更しません。";
       output.append(sourceSummary);
@@ -1933,33 +1960,22 @@ export function createTakeHomeRenderer(
       } else if (!activePayrollBinding) {
         const directSummary = node(document, "dl");
         directSummary.className = "take-home-payroll-summary";
-        const directRows: readonly [string, string][] =
-          plan.inputMode === "annual"
-            ? [
-                ["入力方式", "年額入力（賞与込）"],
-                ["年間課税給与", yen(plan.compensation.annualTaxableSalaryYen)],
-                [
-                  "年間非課税通勤",
-                  yen(plan.compensation.annualNonTaxableCommutingYen),
-                ],
-              ]
-            : [
-                ["入力方式", "月額入力"],
-                [
-                  "月額課税給与",
-                  yen(plan.compensation.monthlyTaxableSalaryYen),
-                ],
-                [
-                  "月額非課税通勤",
-                  yen(plan.compensation.monthlyNonTaxableCommutingYen),
-                ],
-              ];
+        const directRows: readonly [string, string][] = [
+          [
+            "入力方式",
+            plan.inputMode === "annual" ? "年額入力（賞与込）" : "月額入力",
+          ],
+          [
+            "その他課税給与（年額・保存値を加算）",
+            yen(plan.compensation.annualOtherTaxableSalaryYen),
+          ],
+        ];
         for (const [label, text] of directRows)
           directSummary.append(
             node(document, "dt", label),
             node(document, "dd", text),
           );
-        inheritedLayer.append(directSummary);
+        inheritedLayer.append(directSummary, salaryForm);
       }
       const primaryResidentRow = node(document, "div");
       primaryResidentRow.className = "take-home-primary-resident";

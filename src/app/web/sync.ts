@@ -683,6 +683,58 @@ details.addEventListener("input", (event) => {
   }
 });
 
+interface TakeHomePayrollWatch {
+  epoch: number;
+  displayed: PayrollPlan[];
+  pendingIds: Set<string>;
+  touched: boolean;
+  listener: (() => void) | null;
+}
+let takeHomePayroll: TakeHomePayrollWatch | null = null;
+for (const event of ["input", "change"])
+  details.addEventListener(event, () => {
+    if (takeHomePayroll?.epoch === epoch) takeHomePayroll.touched = true;
+  });
+
+function isPayrollOutdated(watch: TakeHomePayrollWatch, planId?: string) {
+  if (localFirst.hasPendingEdits()) return false;
+  const latest = localFirst.currentState()?.payrollPlans;
+  if (!latest) return false;
+  const pick = (plans: PayrollPlan[]) =>
+    JSON.stringify(
+      planId === undefined ? plans : plans.filter(({ id }) => id === planId),
+    );
+  return pick(latest) !== pick(watch.displayed);
+}
+
+/** Follows a finished payroll sync without discarding input on this screen. */
+function followConfirmedPayroll() {
+  const watch = takeHomePayroll;
+  if (
+    !watch ||
+    watch.epoch !== epoch ||
+    location.hash !== "#/take-home" ||
+    localFirst.hasPendingEdits()
+  )
+    return;
+  const changed = watch.pendingIds.size > 0 || isPayrollOutdated(watch);
+  if (!changed) return;
+  watch.pendingIds.clear();
+  if (
+    !watch.touched &&
+    !pendingWrite &&
+    !details.contains(document.activeElement)
+  )
+    void load(
+      undefined,
+      false,
+      undefined,
+      undefined,
+      openTakeHomeDetails(details),
+    );
+  else watch.listener?.();
+}
+
 async function refreshCanonicalInBackground() {
   if (isAuthRevoked() || refreshingCanonical || pendingWrite) return;
   const startEpoch = epoch;
@@ -692,6 +744,8 @@ async function refreshCanonicalInBackground() {
     if (!latest || isAuthRevoked() || epoch !== startEpoch) return;
     const committed = businessState(latest.payload);
     await localFirst.reconcileServerState(latest.revision, committed);
+    if (localFirst.hasPendingEdits() && !localFirst.pendingConflicts())
+      void localFirst.flushNow();
     if (
       isAuthRevoked() ||
       epoch !== startEpoch ||
@@ -713,6 +767,7 @@ async function refreshCanonicalInBackground() {
         await load();
       }
     }
+    followConfirmedPayroll();
   } catch (e: unknown) {
     if (e instanceof Revoked) {
       fail(e);
@@ -735,6 +790,7 @@ localFirst.subscribe(() => {
   }
   if (localFirst.hasPendingEdits()) {
     syncStateNode.textContent = "同期中...";
+    if (localFirst.needsCanonicalRefresh()) void refreshCanonicalInBackground();
     return;
   }
   if (localFirst.needsFullStateReload()) {
@@ -751,6 +807,7 @@ localFirst.subscribe(() => {
     syncStateNode.textContent = "確定済み";
     syncStatusBox.classList.remove("is-alert");
   }
+  followConfirmedPayroll();
 });
 
 async function display(
@@ -846,6 +903,14 @@ async function display(
         pendingPayrollPlanIds.add(plan.id);
       }
     }
+    const payrollWatch: TakeHomePayrollWatch = {
+      epoch: id,
+      displayed: state.payrollPlans,
+      pendingIds: pendingPayrollPlanIds,
+      touched: false,
+      listener: null,
+    };
+    takeHomePayroll = location.hash === "#/take-home" ? payrollWatch : null;
     editor(
       details,
       state,
@@ -896,6 +961,14 @@ async function display(
             );
             return;
           }
+          if (
+            location.hash === "#/take-home" &&
+            JSON.stringify(latest) === JSON.stringify(editorBaseState)
+          ) {
+            // Only the payroll already shown here was confirmed meanwhile.
+            await submitWrite("save", activeRevision, body, selectedMonth);
+            return;
+          }
           // Non-mergeable concurrent revision drift: submit against editorBaseRevision
           // so Worker CAS returns 409 instead of silently rolling back peer changes.
           await submitWrite("save", editorBaseRevision, body, selectedMonth);
@@ -930,7 +1003,17 @@ async function display(
         }
         localFirst.applyPayrollEdit(plan);
       },
-      pendingPayrollPlanIds,
+      {
+        status: (planId) =>
+          payrollWatch.pendingIds.has(planId)
+            ? "pending"
+            : isPayrollOutdated(payrollWatch, planId)
+              ? "stale"
+              : "synced",
+        subscribe: (listener) => {
+          payrollWatch.listener = listener;
+        },
+      },
     );
     const source =
       location.hash === "#/budget"
@@ -1381,6 +1464,7 @@ async function load(
   reachable = false,
   initialMonth?: string,
   resume?: PendingWrite,
+  openTakeHomePlans?: ReadonlySet<string>,
 ) {
   window.clearTimeout(retry);
   const id = clear("接続を確認しています。");
@@ -1435,7 +1519,10 @@ async function load(
     if (optIn && expected !== optIn.selected)
       throw Error("端末設定が変更されました。再読込してください。");
     const startedAt = Date.now();
-    const current = await exchange(localStorage);
+    let current = await exchange(localStorage);
+    // An edit confirmed while this read was in flight: read again.
+    if (current && current.revision < localFirst.ownConfirmedRevision())
+      current = await exchange(localStorage);
     if (id !== epoch) return;
     establish(localStorage, expected, startedAt);
     authRevoked = false;
@@ -1503,7 +1590,7 @@ async function load(
         (awaiting?.route === location.hash ? awaiting.initialMonth : undefined),
       awaiting?.route === location.hash
         ? awaiting.openTakeHomePlans
-        : undefined,
+        : openTakeHomePlans,
     );
   } catch (e) {
     if (id === epoch && pendingWrite && !(e instanceof Revoked))

@@ -301,6 +301,7 @@ export class LocalFirstController {
   #persistedEditGen = 0;
   #ownConfirmedRevision = 0;
   #fullStateRevision = 0;
+  #sendOutlivedOutbox = false;
 
   constructor(options: LocalFirstControllerOptions = {}) {
     this.#now = options.now ?? (() => new Date().toISOString());
@@ -380,6 +381,15 @@ export class LocalFirstController {
 
   needsFullStateReload(): boolean {
     return this.#outbox.meta().serverRevision > this.#fullStateRevision;
+  }
+
+  /**
+   * A send finished after reconcileServerState() had already replaced its
+   * outbox (screen change while sending). The rebuilt queue cannot tell whether
+   * its edits were committed, so the caller must re-read the canonical state.
+   */
+  needsCanonicalRefresh(): boolean {
+    return this.#sendOutlivedOutbox;
   }
 
   hasPendingEdits(): boolean {
@@ -844,6 +854,7 @@ export class LocalFirstController {
     }
     this.#committedServerState = structuredClone(serverState);
     this.#fullStateRevision = serverRevision;
+    this.#sendOutlivedOutbox = false;
     this.#ownConfirmedRevision = serverRevision;
     const remoteDoc = appStateToLocalFirstDocument(serverState);
     const meta = this.#outbox.meta();
@@ -1452,11 +1463,11 @@ export class LocalFirstController {
       }
       const baseBeforeStep = stepOutbox.meta().serverRevision;
       const result = await stepOutbox.step();
-      if (
-        this.#isAuthRevoked() ||
-        this.#revokeEpoch !== stepEpoch ||
-        this.#outbox !== stepOutbox
-      ) {
+      if (this.#isAuthRevoked() || this.#revokeEpoch !== stepEpoch) {
+        return { state: "idle" as const, retryAfterMs: null };
+      }
+      if (this.#outbox !== stepOutbox) {
+        this.#sendOutlivedOutbox = result.state !== "idle";
         return { state: "idle" as const, retryAfterMs: null };
       }
       if (result.state === "confirmed") {
@@ -1475,12 +1486,11 @@ export class LocalFirstController {
       return result;
     });
 
-    if (
-      !lockResult.acquired ||
-      this.#revokeEpoch !== stepEpoch ||
-      this.#outbox !== stepOutbox
-    )
+    if (!lockResult.acquired || this.#revokeEpoch !== stepEpoch) return;
+    if (this.#outbox !== stepOutbox) {
+      if (this.#sendOutlivedOutbox) this.#emit();
       return;
+    }
 
     const { state, retryAfterMs } = lockResult.value;
     const meta = this.#outbox.meta();
