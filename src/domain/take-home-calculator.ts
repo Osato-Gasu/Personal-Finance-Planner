@@ -215,7 +215,7 @@ function standardFrom(
   );
 }
 
-function ageBoundaryDate(
+export function ageBoundaryDate(
   birthDate: string,
   age: number,
   reachedOn: "birthday" | "day-before-birthday",

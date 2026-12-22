@@ -1,0 +1,782 @@
+/* global document, innerHeight, innerWidth, localStorage */
+/**
+ * TASK-173: layout of the synced take-home screen. Synthetic values only.
+ * Every case runs the real screen and checks amounts against the portable
+ * screen, which this layout must not change.
+ */
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+
+const fixed = new Date("2026-12-21T03:00:00.000Z");
+const views = [
+  ["fhd", 1920, 1080],
+  ["narrow", 1280, 800],
+  ["phone", 390, 844],
+  ["phone-keyboard", 390, 420],
+  // 200% zoom of a 1280×800 window.
+  ["zoom", 640, 400],
+];
+const oldProse = [
+  "正式給与から概算します",
+  "年間手取りを12分割した平均です",
+  "配偶者・扶養控除はモデル化していません",
+  "この概算の前提",
+];
+
+function payrollPlan(memberId, change = {}) {
+  return {
+    id: "pay",
+    memberId,
+    targetYear: 2026,
+    active: true,
+    baseMonthlyYen: 312_345,
+    taxableAllowanceMonthlyYen: 0,
+    averageMonthlyOvertimeMinutes: 0,
+    scheduledMonthlyMinutes: 9_600,
+    overtimeRateBasisPoints: 12_500,
+    monthlyNonTaxableCommutingYen: 10_000,
+    commutingFuelEstimate: {
+      averageWorkdaysPerMonthTenths: null,
+      roundTripDistanceKmTenths: null,
+      fuelEfficiencyKmPerLiterTenths: null,
+      gasolinePriceYenPerLiter: null,
+    },
+    commutingAllowanceMode: "legacy-monthly",
+    nonTaxableCommutingAllowanceYenPerWorkday: 0,
+    bonuses: [],
+    ...change,
+  };
+}
+
+function takeHomePlan(memberId, change = () => {}) {
+  const plan = {
+    id: "plan",
+    memberId,
+    targetYear: 2026,
+    mode: "calculated",
+    birthDate: "1990-07-01",
+    residencePrefecture: "JP-13",
+    inputMode: "monthly",
+    compensation: {
+      annualTaxableSalaryYen: 0,
+      annualNonTaxableCommutingYen: 0,
+      monthlyTaxableSalaryYen: 0,
+      monthlyNonTaxableCommutingYen: 0,
+      annualOtherTaxableSalaryYen: 0,
+      bonuses: [],
+      monthlyEmploymentInsuranceWagesYen: null,
+      employmentInsuranceWageOverrideYen: null,
+    },
+    employment: {
+      employmentType: "employee",
+      oneEmployerFullYearConfirmed: true,
+      salaryIncomeOnlyConfirmed: true,
+      employmentInsuranceCategory: "general",
+      note: "",
+    },
+    socialInsurance: {
+      mode: "kyokai-auto",
+      standardRemunerationMode: "estimate-from-remuneration",
+      employerPrefecture: "JP-13",
+      standardMonthlyRemunerationYen: null,
+      monthlyRemunerationYen: 322_345,
+      healthBonusPriorFiscalYearCumulativeYen: 0,
+      manual: {
+        annualHealthInsuranceYen: null,
+        annualCareInsuranceYen: null,
+        annualAdditionalInsuranceYen: null,
+        annualPensionYen: null,
+        annualEmploymentInsuranceYen: null,
+        annualOtherStatutoryDeductionYen: 0,
+      },
+    },
+    residentTax: {
+      mode: "unsupported-uncomputed",
+      assessmentYear: 2026,
+      annualResidentTaxYen: null,
+      zeroYenConfirmed: false,
+      municipalityNote: "",
+    },
+    deductions: {
+      annualIdecoContributionYen: 0,
+      idecoContributionMode: "manual",
+      linkedIdecoPlanId: null,
+      annualOtherIncomeDeductionsYen: 0,
+      otherIncomeDeductionsNote: "",
+    },
+    active: true,
+  };
+  change(plan);
+  return plan;
+}
+
+export async function checkTakeHomeLayout(browser, origin, writeState, read) {
+  const { upstreamHistory } = await import("../dist/test-only/migration.mjs");
+  const shots = process.env.TAKE_HOME_SCREENS;
+  const legacyHtml = await readFile(
+    process.env.PFP_LEGACY_BASELINE_HTML ?? "Personal-Finance-Planner.html",
+  );
+  const build = (change = () => {}, plan) => {
+    const state = upstreamHistory();
+    const self = state.members.find(({ role }) => role === "self");
+    state.payrollPlans = [payrollPlan(self.id)];
+    if (plan) {
+      state.takeHomePlans = [takeHomePlan(self.id, plan)];
+      state.takeHomeCompensationBindings = [
+        { takeHomePlanId: "plan", payrollPlanId: "pay", active: true },
+      ];
+    }
+    change(state, self);
+    return state;
+  };
+  const open = async (state, size = [1280, 800]) => {
+    writeState(state);
+    const context = await browser.newContext({
+      viewport: { width: size[0], height: size[1] },
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    await page.clock.setFixedTime(fixed);
+    const posts = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST") posts.push(request.url());
+    });
+    await page.goto(origin + "/#/take-home");
+    await page
+      .locator(".take-home-summary")
+      .waitFor()
+      .catch(async (cause) => {
+        throw Error(await page.locator("body").innerText(), { cause });
+      });
+    return { context, page, posts };
+  };
+  const guide = (page) => page.getByTestId("take-home-guide");
+  const annual = (page) =>
+    page.getByTestId("take-home-result-annual").locator("strong");
+  const focusedKey = (page) =>
+    page.evaluate(
+      () =>
+        document.activeElement?.closest("[data-take-home-control]")?.dataset
+          .takeHomeControl ?? null,
+    );
+  /** The focused element is on screen and not under the fixed summary. */
+  const focusVisible = (page) =>
+    page.evaluate(() => {
+      const target = document.activeElement.getBoundingClientRect();
+      const bar = document
+        .querySelector(".take-home-summary")
+        .getBoundingClientRect();
+      const hit = document.elementFromPoint(
+        target.left + target.width / 2,
+        target.top + Math.min(target.height / 2, 20),
+      );
+      return (
+        target.top >= bar.bottom - 1 &&
+        target.top < innerHeight &&
+        Boolean(
+          hit &&
+          (document.activeElement.contains(hit) ||
+            hit.contains(document.activeElement)),
+        )
+      );
+    });
+  const noSideScroll = async (page) =>
+    assert.ok(
+      await page.evaluate(() =>
+        [document.documentElement, document.querySelector("main")].every(
+          (element) => element.scrollWidth <= element.clientWidth,
+        ),
+      ),
+      "horizontal scroll",
+    );
+
+  // A1: every size, with the preview, a plan with open details and help.
+  const rich = () =>
+    build(undefined, (plan) => {
+      plan.socialInsurance.employerPrefecture = "JP-14";
+      plan.socialInsurance.monthlyRemunerationYen = 340_000;
+      plan.residentTax = {
+        ...plan.residentTax,
+        mode: "manual-annual",
+        annualResidentTaxYen: 0,
+      };
+    });
+  for (const [name, width, height] of views)
+    for (const [kind, state] of [
+      ["preview", build()],
+      ["plan", rich()],
+    ]) {
+      const { context, page, posts } = await open(state, [width, height]);
+      try {
+        const shot = (suffix) =>
+          shots
+            ? page.screenshot({
+                path: path.join(shots, `${name}-${kind}-${suffix}.png`),
+              })
+            : undefined;
+        await annual(page)
+          .getByText(/^[\d,]+円$/)
+          .waitFor();
+        assert.equal(await guide(page).count(), 0);
+        const visible = await page.locator("main").innerText();
+        for (const prose of oldProse)
+          assert.ok(!visible.includes(prose), prose);
+        await noSideScroll(page);
+        await shot("top");
+        if (kind === "plan") {
+          const advanced = page.locator("details.take-home-details").first();
+          assert.equal(await advanced.getAttribute("open"), null);
+          await advanced.locator(":scope > summary").click();
+          await noSideScroll(page);
+        }
+        const more = page.getByRole("button", { name: "結果を見る" });
+        const low = height <= 520;
+        assert.equal(await more.isVisible(), low);
+        assert.equal(
+          await page
+            .getByTestId("take-home-result-average-monthly")
+            .isVisible(),
+          !low,
+        );
+        const breakdown = page.locator("details.take-home-breakdown");
+        assert.equal(await breakdown.getAttribute("open"), null);
+        if (low) await more.click();
+        else await breakdown.locator(":scope > summary").click();
+        assert.equal(await breakdown.getAttribute("open"), "");
+        await breakdown.getByText("年間手取り（概算）").first().waitFor();
+        await breakdown.getByText("月平均（賞与込み）").first().waitFor();
+        await noSideScroll(page);
+        await shot("breakdown");
+
+        // The summary stays at the top of the only scroll area.
+        await page.locator("main").evaluate((main) => {
+          main.dataset.barStart = String(
+            document.querySelector(".take-home-summary").offsetTop -
+              main.offsetTop,
+          );
+          main.scrollTop = main.scrollHeight;
+        });
+        const bar = await page.evaluate(() => {
+          const rect = document
+            .querySelector(".take-home-summary")
+            .getBoundingClientRect();
+          return {
+            top: rect.top,
+            height: rect.height,
+            main: document.querySelector("main").getBoundingClientRect().top,
+            left: Math.max(
+              0,
+              Number(document.querySelector("main").dataset.barStart) -
+                document.querySelector("main").scrollTop,
+            ),
+          };
+        });
+        assert.ok(
+          Math.abs(bar.top - bar.main - bar.left) <= 1,
+          JSON.stringify(bar),
+        );
+        assert.ok(bar.height <= height * 0.3, JSON.stringify(bar));
+        await shot("bottom");
+
+        // Tab order equals the visual order, and nothing focused is covered.
+        await page.locator("main").evaluate((main) => {
+          main.scrollTop = 0;
+        });
+        await page.locator(".take-home-summary button:visible").first().focus();
+        let previous = -1;
+        for (let step = 0; step < 60; step += 1) {
+          await page.keyboard.press("Tab");
+          const at = await page.evaluate(() => {
+            const active = document.activeElement;
+            const main = document.querySelector("main");
+            if (!active || !main.contains(active)) return null;
+            const inBar = Boolean(active.closest(".take-home-summary"));
+            return {
+              inBar,
+              // Fields side by side form one row: compare the fields.
+              top:
+                (
+                  active.closest("[data-take-home-control]") ?? active
+                ).getBoundingClientRect().top + main.scrollTop,
+              text: active.outerHTML.slice(0, 120),
+            };
+          });
+          if (!at) break;
+          if (at.inBar) continue;
+          assert.ok(await focusVisible(page), "covered focus: " + at.text);
+          assert.ok(at.top >= previous - 24, "tab order: " + at.text);
+          previous = Math.max(previous, at.top);
+        }
+
+        // One modal help, from the summary and from each heading.
+        const entries = page.locator("[data-help-topic]:visible");
+        const labels = await entries.evaluateAll((items) =>
+          items.map((item) => item.dataset.helpTopic),
+        );
+        assert.equal(new Set(labels).size, labels.length);
+        assert.deepEqual(
+          [...labels].sort(),
+          (kind === "plan"
+            ? [
+                "all",
+                "deductions",
+                "employment",
+                "payroll",
+                "primary",
+                "residentTax",
+                "socialInsurance",
+                "source",
+              ]
+            : ["all", "payroll", "primary"]
+          ).sort(),
+        );
+        for (const topic of labels) {
+          const entry = page.locator(`[data-help-topic="${topic}"]:visible`);
+          await entry.focus();
+          await page.keyboard.press("Enter");
+          const dialog = page.getByRole("dialog");
+          await dialog.waitFor();
+          assert.equal(await page.locator("dialog[open]").count(), 1);
+          assert.ok(
+            await dialog.evaluate((item) => item.matches(":modal")),
+            "modal",
+          );
+          assert.ok(
+            await dialog.evaluate((item) => {
+              const rect = item.getBoundingClientRect();
+              return (
+                rect.left >= 0 &&
+                rect.right <= innerWidth &&
+                rect.top >= 0 &&
+                rect.bottom <= innerHeight
+              );
+            }),
+          );
+          assert.doesNotMatch(await dialog.innerText(), /[\d,]{4,}円/);
+          for (let index = 0; index < 5; index += 1) {
+            await page.keyboard.press(index % 2 ? "Shift+Tab" : "Tab");
+            assert.ok(
+              await dialog.evaluate((item) =>
+                item.contains(document.activeElement),
+              ),
+            );
+          }
+          if (topic === "all") await shot("help");
+          if (topic === "payroll")
+            await dialog.getByRole("button", { name: "閉じる" }).click();
+          else await page.keyboard.press("Escape");
+          await dialog.waitFor({ state: "hidden" });
+          assert.equal(
+            await page.evaluate(
+              () => document.activeElement?.dataset.helpTopic,
+            ),
+            topic,
+          );
+        }
+        assert.deepEqual(posts, []);
+      } finally {
+        await context.close();
+      }
+    }
+
+  // Counts and near-field states.
+  {
+    const { context, page } = await open(rich());
+    try {
+      const summary = page.locator("details.take-home-details > summary");
+      assert.match(await summary.first().innerText(), /3件設定中/);
+      await page.reload();
+      await page.locator(".take-home-summary").waitFor();
+      assert.match(await summary.first().innerText(), /3件設定中/);
+      await page
+        .getByRole("button", { name: "住民税の手入力設定を開く" })
+        .click();
+      assert.equal(
+        await page.evaluate(() =>
+          document.activeElement.closest("label")?.textContent.trim(),
+        ),
+        "住民税年額を入力する",
+      );
+      assert.ok(await focusVisible(page));
+    } finally {
+      await context.close();
+    }
+  }
+
+  // A2: one line, one way forward, and it goes away once calculated.
+  const target = async (state, key, size) => {
+    const view = await open(state, size);
+    const { page, posts } = view;
+    assert.equal(await guide(page).count(), 1);
+    assert.match(await guide(page).innerText(), /手取りは未計算です/);
+    assert.equal(await annual(page).innerText(), "未計算");
+    assert.ok(
+      !(await page.locator(".take-home-summary").innerText()).includes("0円"),
+    );
+    if (key === null)
+      assert.equal(await guide(page).locator("button, a").count(), 0);
+    else {
+      assert.equal(await guide(page).locator("button, a").count(), 1);
+      await guide(page).getByRole("button").click();
+      assert.equal(await focusedKey(page), key);
+      assert.ok(await focusVisible(page), key + " is covered");
+    }
+    assert.deepEqual(posts, []);
+    return view;
+  };
+  const manual = (plan) => {
+    plan.socialInsurance.mode = "manual";
+    plan.socialInsurance.standardRemunerationMode = "manual-total";
+    plan.socialInsurance.manual.annualHealthInsuranceYen = 0;
+  };
+  for (const size of [
+    [1280, 800],
+    [390, 844],
+    [390, 420],
+  ]) {
+    const cases = [
+      [
+        build((state, self) => {
+          delete self.birthDate;
+        }),
+        "birth",
+      ],
+      [build(undefined, manual), "manual-annualCareInsuranceYen"],
+      [
+        build(undefined, (plan) => {
+          plan.active = false;
+        }),
+        "toggle-plan",
+      ],
+      [
+        build((state) => {
+          state.payrollPlans[0].bonuses = [
+            {
+              id: "one",
+              paymentDate: "2026-06-30",
+              grossYen: 500_000,
+              socialInsuranceEligible: true,
+              employmentInsuranceEligible: true,
+            },
+          ];
+        }),
+        "bonus-treatment",
+      ],
+    ];
+    for (const [state, key] of cases) {
+      const { context, page } = await target(state, key, size);
+      await noSideScroll(page);
+      if (shots)
+        await page.screenshot({
+          path: path.join(shots, `guide-${key}-${size.join("x")}.png`),
+        });
+      await context.close();
+    }
+  }
+  {
+    // The profile wins over the plan, and the screen says so without help.
+    const { context, page } = await open(
+      build(
+        (_, self) => {
+          self.birthDate = "1980-07-01";
+        },
+        (plan) => {
+          plan.birthDate = "1995-07-01";
+        },
+      ),
+    );
+    await page
+      .getByText(/プロフィールの1980-07-01を使用.*1995-07-01は未使用/)
+      .waitFor();
+    await context.close();
+  }
+  // An explicit zero is what the calculation uses, not an empty field.
+  {
+    const { context } = await target(
+      build(
+        (state) => {
+          state.takeHomeCompensationBindings = [];
+        },
+        (plan) => {
+          plan.socialInsurance.monthlyRemunerationYen = 0;
+        },
+      ),
+      "remuneration",
+    );
+    await context.close();
+  }
+  // Age is named first, and a move is offered only where one exists.
+  for (const [state, key] of [
+    [
+      build((_, self) => {
+        self.birthDate = "1955-05-10";
+      }),
+      null,
+    ],
+    [
+      build(
+        (state, self) => {
+          self.birthDate = "1955-05-10";
+          state.takeHomeCompensationBindings = [];
+        },
+        (plan) => {
+          plan.inputMode = "annual";
+          plan.compensation.annualTaxableSalaryYen = 3_600_000;
+        },
+      ),
+      "insurance-mode",
+    ],
+  ]) {
+    const { context, page } = await target(state, key);
+    assert.match(await guide(page).innerText(), /年齢/);
+    await context.close();
+  }
+  {
+    // Two direct bonuses: go to the unconfirmed one, not to the first.
+    const row = (id, paymentDetails) => ({
+      id,
+      paymentDate: "2026-06-30",
+      grossYen: 400_000,
+      paymentDetails,
+      socialInsuranceEligible: true,
+      employmentInsuranceEligible: true,
+    });
+    const { context, page } = await target(
+      build(
+        (state) => {
+          state.takeHomeCompensationBindings = [];
+        },
+        (plan) => {
+          plan.compensation.monthlyTaxableSalaryYen = 300_000;
+          plan.compensation.bonuses = [
+            row("first", "entered"),
+            row("second", "unverified"),
+          ];
+        },
+      ),
+      "bonus-details",
+    );
+    assert.equal(
+      await page.evaluate(() =>
+        document.activeElement.closest("label")?.textContent.trim(),
+      ),
+      "実際の賞与支給日",
+    );
+    assert.equal(await page.getByLabel("賞与支給日").count(), 2);
+    await context.close();
+  }
+  {
+    const { context, page, posts } = await open(
+      build((state) => {
+        state.payrollPlans = [];
+      }),
+    );
+    const link = guide(page).getByRole("link");
+    assert.equal(await link.count(), 1);
+    await link.click();
+    await page.locator("#payroll-base").waitFor();
+    assert.deepEqual(posts, []);
+    await context.close();
+  }
+  {
+    // Calculated, then uncalculated again through real saves.
+    const state = build(undefined, (plan) => {
+      manual(plan);
+      plan.socialInsurance.manual.annualCareInsuranceYen = 0;
+      plan.socialInsurance.manual.annualAdditionalInsuranceYen = 0;
+      plan.socialInsurance.manual.annualPensionYen = 0;
+    });
+    const { context, page, posts } = await target(
+      state,
+      "manual-annualEmploymentInsuranceYen",
+    );
+    const before = read().revision;
+    await page.keyboard.type("0");
+    await page.keyboard.press("Tab");
+    await annual(page)
+      .getByText(/^[\d,]+円$/)
+      .waitFor();
+    assert.equal(await guide(page).count(), 0);
+    assert.equal(read().revision, before + 1);
+    await page.getByLabel("雇用保険年額", { exact: true }).fill("");
+    await page.keyboard.press("Tab");
+    await guide(page).waitFor();
+    assert.equal(await annual(page).innerText(), "未計算");
+    assert.equal(read().revision, before + 2);
+    assert.equal(posts.length, 2);
+    await context.close();
+  }
+
+  // A4: leaving an edited field for help or guidance saves once, no more, and
+  // the opened help is still there after the redraw.
+  for (const size of [
+    [1280, 800],
+    [390, 844],
+  ]) {
+    const { context, page, posts } = await open(rich(), size);
+    const before = read().revision;
+    const advanced = page.locator("details.take-home-details").first();
+    await advanced.locator(":scope > summary").click();
+    await page.getByLabel("その他所得控除年額", { exact: true }).fill("12345");
+    await page.locator('[data-help-topic="deductions"]').click();
+    await page.waitForFunction(
+      () => document.querySelector("#nav-sync-status")?.textContent,
+    );
+    await page.getByRole("dialog").waitFor();
+    await page.waitForTimeout(500);
+    assert.equal(await page.getByRole("dialog").count(), 1);
+    assert.equal(posts.length, 1);
+    assert.equal(read().revision, before + 1);
+    assert.equal(
+      JSON.parse(read().payload).takeHomePlans[0].deductions
+        .annualOtherIncomeDeductionsYen,
+      12345,
+    );
+    await page.keyboard.press("Escape");
+    assert.equal(
+      await page.evaluate(() => document.activeElement?.dataset.helpTopic),
+      "deductions",
+    );
+    for (let index = 0; index < 4; index += 1) {
+      await advanced.locator(":scope > summary").click();
+      await page
+        .locator("details.take-home-breakdown > summary")
+        .click({ position: { x: 5, y: 5 } });
+    }
+    await page.waitForTimeout(200);
+    assert.equal(posts.length, 1);
+    await context.close();
+  }
+  // A press that opens nothing must not open help at a later save.
+  for (const press of ["right", "drag"]) {
+    const { context, page, posts } = await open(rich());
+    await page
+      .locator("details.take-home-details")
+      .first()
+      .locator(":scope > summary")
+      .click();
+    const help = page.locator('[data-help-topic="deductions"]');
+    if (press === "right") {
+      await help.click({ button: "right" });
+      await page.keyboard.press("Escape");
+    } else {
+      await help.hover();
+      await page.mouse.down();
+      await page.mouse.move(5, 5);
+      await page.mouse.up();
+    }
+    // No further pointer use: only the keyboard.
+    const other = page.getByLabel("その他所得控除年額", { exact: true });
+    await other.focus();
+    await other.fill("23456");
+    await page.keyboard.press("Tab");
+    await page.waitForTimeout(700);
+    assert.equal(posts.length, 1);
+    assert.equal(await page.locator("dialog[open]").count(), 0, press);
+    await context.close();
+  }
+  {
+    const { context, page, posts } = await open(build(undefined, manual));
+    const advanced = page.locator("details.take-home-details").first();
+    await advanced.locator(":scope > summary").click();
+    await page.getByLabel("厚生年金年額", { exact: true }).fill("5");
+    await guide(page).getByRole("button").click();
+    await page.waitForFunction(
+      () =>
+        document.activeElement?.closest("[data-take-home-control]")?.dataset
+          .takeHomeControl === "manual-annualCareInsuranceYen",
+    );
+    await page.waitForTimeout(500);
+    assert.equal(await focusedKey(page), "manual-annualCareInsuranceYen");
+    assert.equal(posts.length, 1);
+    await context.close();
+  }
+
+  // A3: yen for yen the same as the portable screen, for each origin.
+  const cases = {
+    preview: build(),
+    linked: build(undefined, () => {}),
+    zero: rich(),
+    otherYear: build(undefined, (plan) => {
+      plan.residentTax = {
+        ...plan.residentTax,
+        mode: "manual-annual",
+        assessmentYear: 2025,
+        annualResidentTaxYen: 123_456,
+      };
+    }),
+    statutory: build(undefined, (plan) => {
+      plan.socialInsurance.manual.annualOtherStatutoryDeductionYen = 24_001;
+      plan.deductions.annualIdecoContributionYen = 276_000;
+    }),
+    legacy: build((state, self) => {
+      state.takeHomePlans = [
+        {
+          id: "old",
+          memberId: self.id,
+          targetYear: 2026,
+          mode: "legacy-manual",
+          manualAverageMonthlyTakeHomeYen: 250_000,
+          active: true,
+        },
+      ];
+    }),
+  };
+  for (const [name, state] of Object.entries(cases)) {
+    const { context, page, posts } = await open(state);
+    const old = await browser.newPage();
+    try {
+      await old.route(origin + "/legacy.html", (route) =>
+        route.fulfill({
+          contentType: "text/html; charset=utf-8",
+          body: legacyHtml,
+        }),
+      );
+      await old.clock.setFixedTime(fixed);
+      await old.addInitScript(
+        (saved) =>
+          localStorage.setItem("personal-finance-planner:state:v10", saved),
+        JSON.stringify(state),
+      );
+      await old.goto(origin + "/legacy.html#/take-home");
+      const amounts = async (tab) => {
+        const values = [];
+        for (const key of ["annual", "average-monthly", "tax-insurance-total"])
+          values.push(
+            await tab
+              .getByTestId("take-home-result-" + key)
+              .locator("strong")
+              .textContent(),
+          );
+        return values;
+      };
+      assert.deepEqual(await amounts(page), await amounts(old), name);
+      const formula = page.getByTestId("take-home-formula");
+      await page.locator("details.take-home-breakdown > summary").click();
+      if (name === "legacy") {
+        assert.equal(await formula.count(), 0);
+        await page.getByText(/内訳なし/).waitFor();
+      } else {
+        const [gross, social, tax, resident, net] = (
+          await formula.locator("strong").allTextContents()
+        ).map((text) => Number(text.replace(/[^\d]/g, "")));
+        assert.equal(gross - social - tax - resident, net, name);
+        assert.equal(
+          (await annual(page).textContent()).replace(/[^\d]/g, ""),
+          String(net),
+        );
+      }
+      if (shots)
+        await page.screenshot({ path: path.join(shots, `amount-${name}.png`) });
+      assert.deepEqual(posts, []);
+      // The portable screen keeps its own layout.
+      assert.equal(await old.locator(".take-home-summary").count(), 0);
+      await old.getByText(/年間手取りを12分割した平均です/).waitFor();
+    } finally {
+      await old.close();
+      await context.close();
+    }
+  }
+  console.log("take-home: layout, guidance, help and amounts OK");
+}

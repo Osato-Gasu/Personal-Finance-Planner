@@ -8,6 +8,7 @@ import {
   createTakeHomeRenderer,
   type PayrollSyncSource,
 } from "../../modules/take-home/take-home-view";
+import { createTakeHomeSyncLayout } from "../../modules/take-home/take-home-sync-layout";
 import "../numeric-fields.css";
 import { refreshApprovedBudget } from "../../domain/cashflow-sources";
 
@@ -110,6 +111,7 @@ export function editor(
               ...common,
               browserWindow: window,
               ...(payrollSync ? { payrollSync } : {}),
+              layout: createTakeHomeSyncLayout(document),
               announceNumeric: (message) => {
                 numericStatus.textContent = message;
               },

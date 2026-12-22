@@ -10,6 +10,7 @@ import type { AppState } from "../../domain/state";
 import {
   createTakeHomePreviewPersistenceAction,
   resolveCurrentTakeHomeContext,
+  type CurrentTakeHomeContextResolution,
 } from "../../domain/take-home-current-context";
 import {
   bonusInsuranceBlockReason,
@@ -32,6 +33,28 @@ import {
   JAPAN_PREFECTURES,
 } from "../../rules/jp/take-home/year-presets";
 
+/** What a replacement layout receives: existing controls, not copies. */
+export interface TakeHomeLayoutParts {
+  main: HTMLElement;
+  state: Readonly<AppState>;
+  referenceDate: string;
+  member: Readonly<AppState["members"][number]> | null;
+  context: CurrentTakeHomeContextResolution;
+  result: TakeHomeResult | null;
+  /** Details and basis of the result, as shown by the standard layout. */
+  resultDetails: HTMLElement | null;
+  controls: ReadonlyMap<string, HTMLElement>;
+  payrollLinked: boolean;
+  openDetails: ReadonlySet<string> | undefined;
+}
+
+export interface TakeHomeLayout {
+  render: (parts: TakeHomeLayoutParts) => void;
+  /** Called on every payroll sync change without redrawing any input. Null
+   * starts a redraw: no payroll is known yet. */
+  payrollStatus: (status: PayrollSyncStatus | null) => void;
+}
+
 interface Options {
   browserWindow: Window;
   document: Document;
@@ -42,6 +65,7 @@ interface Options {
   getReferenceDate: () => string;
   requiresLegacyTakeHomeRepair?: () => boolean;
   payrollSync?: PayrollSyncSource;
+  layout?: TakeHomeLayout;
 }
 
 /** "stale": a different payroll was confirmed after this screen was drawn. */
@@ -102,6 +126,7 @@ function prefecturesForYear(targetYear: number | null) {
 function payrollSourceSummary(
   document: Document,
   payrollPlan: Readonly<PayrollPlan>,
+  inheritedOnly = false,
 ): HTMLElement {
   const payroll = calculatePayroll(payrollPlan);
   const positiveBonuses = payrollPlan.bonuses.filter((b) => b.grossYen > 0);
@@ -119,11 +144,32 @@ function payrollSourceSummary(
     ["課税月額（給与から）", yen(payroll.monthlyTaxableSalaryYen)],
     ["通勤手当（月）", yen(payroll.monthlyNonTaxableCommutingYen)],
     ["賞与（給与から）", bonusStatus],
-    ["月収（給与計算から）", yen(payroll.monthlyGrossYen)],
-    ["年間総支給（賞与込）", yen(payroll.annualGrossYen)],
+    ...(inheritedOnly
+      ? []
+      : ([
+          ["月収（給与計算から）", yen(payroll.monthlyGrossYen)],
+          ["年間総支給（賞与込）", yen(payroll.annualGrossYen)],
+        ] as const)),
   ] as const)
     summary.append(node(document, "dt", label), node(document, "dd", text));
   return summary;
+}
+
+const compactPayrollNotice = {
+  pending: "給与を編集中（未同期・暫定表示）：確定済み収支表には未反映です。",
+  stale: "以前の給与で表示中（暫定表示）：入力を終えてから再読込してください。",
+} as const;
+
+function compactPayrollSource(
+  year: number,
+  synced: string,
+): Record<PayrollSyncStatus, string> {
+  const name = `給与計算 ${String(year)}年`;
+  return {
+    synced: `${name}（${synced}）`,
+    stale: `${name}（以前の給与・再読込待ち）`,
+    pending: `${name}（反映待ちの給与・暫定）`,
+  };
 }
 
 function residentTaxSettingLabel(
@@ -398,6 +444,7 @@ export function createTakeHomeRenderer(
   options: Options,
 ): (main: HTMLElement, openAdvancedPlanIds?: ReadonlySet<string>) => void {
   const { document, store } = options;
+  const { layout: replacement } = options;
   let lastError: string | null = null;
   let transientBonusInsuranceConfirmation:
     BonusInsuranceConfirmation | undefined;
@@ -415,7 +462,7 @@ export function createTakeHomeRenderer(
     layer: HTMLElement,
     sourceSummary: HTMLElement,
     text: Record<PayrollSyncStatus, string>,
-  ): void {
+  ): HTMLElement {
     const slot = node(document, "div");
     slot.setAttribute("role", "status");
     layer.append(slot);
@@ -423,6 +470,7 @@ export function createTakeHomeRenderer(
       const status = options.payrollSync?.status(payrollPlanId) ?? "synced";
       sourceSummary.textContent = text[status];
       slot.hidden = status === "synced";
+      replacement?.payrollStatus(status);
       if (status === "synced") {
         slot.replaceChildren();
         return;
@@ -430,15 +478,18 @@ export function createTakeHomeRenderer(
       const badge = node(
         document,
         "p",
-        status === "pending"
-          ? "給与を編集中（未同期・暫定表示）：反映待ちの給与で暫定計算しています。確定済み収支表には未反映です。"
-          : "給与が別の内容で確定しました（暫定表示）：表示中の金額は以前の給与によるものです。入力を終えてから再読込してください。",
+        replacement
+          ? compactPayrollNotice[status]
+          : status === "pending"
+            ? "給与を編集中（未同期・暫定表示）：反映待ちの給与で暫定計算しています。確定済み収支表には未反映です。"
+            : "給与が別の内容で確定しました（暫定表示）：表示中の金額は以前の給与によるものです。入力を終えてから再読込してください。",
       );
       badge.className = "take-home-pending-badge";
       badge.dataset.testid = "take-home-payroll-pending-badge";
       slot.replaceChildren(badge);
     };
     refreshPayrollSync();
+    return slot;
   }
 
   function resolvePreviewContext(
@@ -545,6 +596,7 @@ export function createTakeHomeRenderer(
 
   return (main, openAdvancedPlanIds): void => {
     refreshPayrollSync = null;
+    replacement?.payrollStatus(null);
     const state = store.getState();
     if (lastError) {
       const error = node(document, "p", `保存できませんでした: ${lastError}`);
@@ -562,7 +614,13 @@ export function createTakeHomeRenderer(
         : `${String(year)}年の手取りを、給与計算の正式給与から概算します。表示・再表示だけでは保存データを変更しません。`,
     );
     intro.className = "take-home-intro";
-    main.append(intro);
+    if (!replacement) main.append(intro);
+    const controls = new Map<string, HTMLElement>();
+    /** Names an existing control so that a replacement layout can place it. */
+    const mark = <T extends HTMLElement>(key: string, element: T): T => {
+      controls.set(key, element);
+      return element;
+    };
     const repairPlans = state.takeHomePlans.filter(needsSocialInsuranceRepair);
     const legacyRepair = options.requiresLegacyTakeHomeRepair?.() ?? false;
     if (repairPlans.length) {
@@ -601,12 +659,28 @@ export function createTakeHomeRenderer(
         });
         section.append(form);
       }
-      main.append(section);
+      mark("repair", section);
+      if (!replacement) main.append(section);
     }
     const member = state.members.find(
       (item) => item.active && item.role === "self",
     );
     if (!member) {
+      if (replacement) {
+        replacement.render({
+          main,
+          state,
+          referenceDate,
+          member: null,
+          context: resolvePreviewContext(state, referenceDate),
+          result: null,
+          resultDetails: null,
+          controls,
+          payrollLinked: false,
+          openDetails: openAdvancedPlanIds,
+        });
+        return;
+      }
       main.append(
         node(
           document,
@@ -694,9 +768,10 @@ export function createTakeHomeRenderer(
         }),
       );
       correction.append(correctionInput);
-      primaryLayer.append(correction);
+      primaryLayer.append(mark("birth", correction));
     }
     const context = resolvePreviewContext(state, referenceDate);
+    let shownResult = context.result;
     const plans =
       context.status !== "transient-preview" && context.plan
         ? [context.plan]
@@ -731,7 +806,7 @@ export function createTakeHomeRenderer(
         "label",
         "賞与の社会保険区分（勤務先に確認）",
       );
-      bonusInsuranceLabel = bonusLabel;
+      bonusInsuranceLabel = mark("bonus-treatment", bonusLabel);
       const bonusSelect = node(document, "select");
       bonusSelect.className = "take-home-bonus-insurance";
       const placeholder = new Option("選択してください（未確認）", "");
@@ -805,7 +880,7 @@ export function createTakeHomeRenderer(
             ),
           );
         }
-        primaryLayer.append(statedRows);
+        primaryLayer.append(mark("bonus-rows", statedRows));
       }
     }
     const residentBadge = residentTaxStatusLabel(
@@ -926,7 +1001,7 @@ export function createTakeHomeRenderer(
           });
       });
       prefectureCorrection.append(prefectureSelect);
-      primaryLayer.append(prefectureCorrection);
+      primaryLayer.append(mark("prefecture-correction", prefectureCorrection));
     }
     if (context.status === "transient-preview") {
       const sourceSummary = node(document, "p");
@@ -934,19 +1009,32 @@ export function createTakeHomeRenderer(
       const payroll = state.payrollPlans.find(
         (candidate) => candidate.id === context.payrollPlanId,
       );
-      bindPayrollSync(context.payrollPlanId, inheritedLayer, sourceSummary, {
-        synced: `給与計算 ${String(context.currentYear)}年（正式給与）を一時的なプレビュー入力元として表示中。ガソリン差引後の実質月収は税・社会保険計算に使用しません。`,
-        stale: `給与計算 ${String(context.currentYear)}年（確定前に表示した給与・再読込待ち）を一時的なプレビュー入力元として表示中。`,
-        pending: `給与計算 ${String(context.currentYear)}年（反映待ちの給与・暫定）を一時的なプレビュー入力元として表示中。ガソリン差引後の実質月収は税・社会保険計算に使用しません。`,
-      });
+      mark("source-summary", sourceSummary);
+      const compactSource =
+        replacement && compactPayrollSource(context.currentYear, "正式給与");
+      const slot = bindPayrollSync(
+        context.payrollPlanId,
+        inheritedLayer,
+        sourceSummary,
+        compactSource ?? {
+          synced: `給与計算 ${String(context.currentYear)}年（正式給与）を一時的なプレビュー入力元として表示中。ガソリン差引後の実質月収は税・社会保険計算に使用しません。`,
+          stale: `給与計算 ${String(context.currentYear)}年（確定前に表示した給与・再読込待ち）を一時的なプレビュー入力元として表示中。`,
+          pending: `給与計算 ${String(context.currentYear)}年（反映待ちの給与・暫定）を一時的なプレビュー入力元として表示中。ガソリン差引後の実質月収は税・社会保険計算に使用しません。`,
+        },
+      );
+      mark("payroll-status", slot);
       output.append(sourceSummary);
       if (payroll) {
-        const payrollSummary = payrollSourceSummary(document, payroll);
-        inheritedLayer.append(payrollSummary);
+        const payrollSummary = payrollSourceSummary(
+          document,
+          payroll,
+          Boolean(replacement),
+        );
+        inheritedLayer.append(mark("payroll-summary", payrollSummary));
         const editPayroll = node(document, "a", "給与計算で変更");
         editPayroll.href = "#/payroll";
         editPayroll.className = "take-home-link-action";
-        inheritedLayer.append(editPayroll);
+        inheritedLayer.append(mark("payroll-edit", editPayroll));
       }
       const needsPriorBonusConfirmation = context.priorHealthBonusUnconfirmed;
       if (context.priorHealthBonusRequired) {
@@ -988,7 +1076,8 @@ export function createTakeHomeRenderer(
             },
           ),
         );
-        if (needsPriorBonusConfirmation) {
+        mark("prior-bonus", priorSection);
+        if (needsPriorBonusConfirmation && !replacement) {
           const warn = node(
             document,
             "p",
@@ -1001,6 +1090,7 @@ export function createTakeHomeRenderer(
         // The total is part of what the bonus confirmation covers: ask it first.
         primaryLayer.insertBefore(priorSection, bonusInsuranceLabel);
       }
+      mark("resident-status", node(document, "p", residentBadge));
       output.append(resultTable(document, context.result, residentBadge));
       if (
         context.result.status === "complete" ||
@@ -1042,10 +1132,13 @@ export function createTakeHomeRenderer(
           node(
             document,
             "p",
-            "未保存プレビュー：保存するまで家計の正式な入力元・確定済み収支表に反映されません。",
+            replacement
+              ? "家計に未反映"
+              : "未保存プレビュー：保存するまで家計の正式な入力元・確定済み収支表に反映されません。",
           ),
           persist,
         );
+        mark("persist", persistence);
         primaryLayer.append(persistence);
       }
     } else if (context.status !== "persisted" && plans.length === 0) {
@@ -1106,7 +1199,7 @@ export function createTakeHomeRenderer(
           }),
         );
         legacyDetails.append(disableLegacy);
-        card.append(legacyDetails);
+        card.append(mark("legacy-data", legacyDetails));
         continue;
       }
       if (needsSocialInsuranceRepair(plan)) {
@@ -1151,7 +1244,8 @@ export function createTakeHomeRenderer(
       deletePlan.addEventListener("click", () =>
         dispatch({ type: "delete-take-home-plan", planId: plan.id }),
       );
-      planActions.append(togglePlan, deletePlan);
+      planActions.append(mark("toggle-plan", togglePlan), deletePlan);
+      mark("plan-actions", planActions);
       advanced.append(planActions);
       const payrollBinding = node(document, "label", "給与情報の入力元");
       const payrollBindingSelect = node(document, "select");
@@ -1178,7 +1272,7 @@ export function createTakeHomeRenderer(
         }),
       );
       payrollBinding.append(payrollBindingSelect);
-      advanced.append(payrollBinding);
+      advanced.append(mark("payroll-binding", payrollBinding));
       const form = node(document, "div");
       form.className = "form-grid take-home-form";
       form.dataset.area = "input";
@@ -1267,14 +1361,17 @@ export function createTakeHomeRenderer(
         }),
       );
       planResidence.append(planResidenceSelect);
-      form.append(planBirth, planResidence);
+      form.append(
+        mark("plan-birth", planBirth),
+        mark("plan-residence", planResidence),
+      );
       const targetYear = node(
         document,
         "p",
         `対象年: ${String(plan.targetYear)}年（保存済み。基準日から自動変更しません）`,
       );
       targetYear.className = "take-home-readonly-context";
-      form.append(targetYear);
+      form.append(mark("plan-year", targetYear));
       const annualMode = checkInput(
         document,
         "年収入力を使用",
@@ -1291,88 +1388,108 @@ export function createTakeHomeRenderer(
         salaryForm.className = "form-grid take-home-form take-home-direct-form";
         salaryForm.dataset.area = "input";
       }
-      salaryForm.append(annualMode);
+      salaryForm.append(mark("annual-mode", annualMode));
+      const markSalary = (key: string, field: HTMLElement) =>
+        mark(activePayrollBinding ? `saved-${key}` : key, field);
       if (plan.inputMode === "annual") {
         salaryForm.append(
-          quantity(
-            "take-home-annual-salary",
-            "年間課税給与（賞与を含む）",
-            plan.compensation.annualTaxableSalaryYen,
-            (value, immediate) =>
-              updateQuantity(
-                plan,
-                (draft) => {
-                  draft.compensation.annualTaxableSalaryYen = value;
-                },
-                immediate,
-              ),
+          markSalary(
+            "salary",
+            quantity(
+              "take-home-annual-salary",
+              "年間課税給与（賞与を含む）",
+              plan.compensation.annualTaxableSalaryYen,
+              (value, immediate) =>
+                updateQuantity(
+                  plan,
+                  (draft) => {
+                    draft.compensation.annualTaxableSalaryYen = value;
+                  },
+                  immediate,
+                ),
+            ),
           ),
         );
         salaryForm.append(
-          quantity(
-            "take-home-annual-commute",
-            "年間非課税通勤手当",
-            plan.compensation.annualNonTaxableCommutingYen,
-            (value, immediate) =>
-              updateQuantity(
-                plan,
-                (draft) => {
-                  draft.compensation.annualNonTaxableCommutingYen = value;
-                },
-                immediate,
-              ),
+          markSalary(
+            "commute",
+            quantity(
+              "take-home-annual-commute",
+              "年間非課税通勤手当",
+              plan.compensation.annualNonTaxableCommutingYen,
+              (value, immediate) =>
+                updateQuantity(
+                  plan,
+                  (draft) => {
+                    draft.compensation.annualNonTaxableCommutingYen = value;
+                  },
+                  immediate,
+                ),
+            ),
           ),
         );
       } else {
         salaryForm.append(
-          quantity(
-            "take-home-monthly-salary",
-            "月額課税給与",
-            plan.compensation.monthlyTaxableSalaryYen,
-            (value, immediate) =>
-              updateQuantity(
-                plan,
-                (draft) => {
-                  draft.compensation.monthlyTaxableSalaryYen = value;
-                },
-                immediate,
-              ),
+          markSalary(
+            "salary",
+            quantity(
+              "take-home-monthly-salary",
+              "月額課税給与",
+              plan.compensation.monthlyTaxableSalaryYen,
+              (value, immediate) =>
+                updateQuantity(
+                  plan,
+                  (draft) => {
+                    draft.compensation.monthlyTaxableSalaryYen = value;
+                  },
+                  immediate,
+                ),
+            ),
           ),
         );
         salaryForm.append(
-          quantity(
-            "take-home-monthly-commute",
-            "月額非課税通勤手当",
-            plan.compensation.monthlyNonTaxableCommutingYen,
-            (value, immediate) =>
-              updateQuantity(
-                plan,
-                (draft) => {
-                  draft.compensation.monthlyNonTaxableCommutingYen = value;
-                },
-                immediate,
-              ),
+          markSalary(
+            "commute",
+            quantity(
+              "take-home-monthly-commute",
+              "月額非課税通勤手当",
+              plan.compensation.monthlyNonTaxableCommutingYen,
+              (value, immediate) =>
+                updateQuantity(
+                  plan,
+                  (draft) => {
+                    draft.compensation.monthlyNonTaxableCommutingYen = value;
+                  },
+                  immediate,
+                ),
+            ),
           ),
         );
       }
       form.append(
-        checkInput(
-          document,
-          "単一勤務先・通年在籍を確認",
-          plan.employment.oneEmployerFullYearConfirmed,
-          (value) =>
-            update(plan, (draft) => {
-              draft.employment.oneEmployerFullYearConfirmed = value;
-            }),
+        mark(
+          "employment-one-employer",
+          checkInput(
+            document,
+            "単一勤務先・通年在籍を確認",
+            plan.employment.oneEmployerFullYearConfirmed,
+            (value) =>
+              update(plan, (draft) => {
+                draft.employment.oneEmployerFullYearConfirmed = value;
+              }),
+          ),
         ),
-        checkInput(
-          document,
-          "給与所得のみを確認",
-          plan.employment.salaryIncomeOnlyConfirmed,
-          (value) =>
-            update(plan, (draft) => {
-              draft.employment.salaryIncomeOnlyConfirmed = value;
-            }),
+        mark(
+          "employment-salary-only",
+          checkInput(
+            document,
+            "給与所得のみを確認",
+            plan.employment.salaryIncomeOnlyConfirmed,
+            (value) =>
+              update(plan, (draft) => {
+                draft.employment.salaryIncomeOnlyConfirmed = value;
+              }),
+          ),
         ),
       );
       const employmentCategory = node(document, "label", "雇用保険事業区分");
@@ -1391,7 +1508,7 @@ export function createTakeHomeRenderer(
         }),
       );
       employmentCategory.append(employmentCategorySelect);
-      form.append(employmentCategory);
+      form.append(mark("employment-category", employmentCategory));
       const hasSavedMonthlyEmploymentWages =
         !activePayrollBinding &&
         plan.compensation.monthlyEmploymentInsuranceWagesYen !== null;
@@ -1406,35 +1523,41 @@ export function createTakeHomeRenderer(
           plan.compensation.annualOtherTaxableSalaryYen === 0
         ) {
           form.append(
-            node(
-              document,
-              "p",
-              "保存済みの月別雇用保険対象賃金（12か月）が計算に優先適用されています。",
+            mark(
+              "wage-note",
+              node(
+                document,
+                "p",
+                "保存済みの月別雇用保険対象賃金（12か月）が計算に優先適用されています。",
+              ),
             ),
           );
         }
         for (let month = 1; month <= 12; month += 1) {
           form.append(
-            quantity(
-              "take-home-employment-wage",
-              `${String(month)}月の雇用保険対象賃金（賞与除く）`,
-              plan.compensation.monthlyEmploymentInsuranceWagesYen?.[
-                month - 1
-              ] ?? null,
-              (value, immediate) =>
-                updateQuantity(
-                  plan,
-                  (draft) => {
-                    const wages =
-                      draft.compensation.monthlyEmploymentInsuranceWagesYen ??
-                      Array.from({ length: 12 }, () => null as number | null);
-                    wages[month - 1] = value;
-                    draft.compensation.monthlyEmploymentInsuranceWagesYen =
-                      wages;
-                  },
-                  immediate,
-                ),
-              String(month),
+            mark(
+              `wage-${String(month)}`,
+              quantity(
+                "take-home-employment-wage",
+                `${String(month)}月の雇用保険対象賃金（賞与除く）`,
+                plan.compensation.monthlyEmploymentInsuranceWagesYen?.[
+                  month - 1
+                ] ?? null,
+                (value, immediate) =>
+                  updateQuantity(
+                    plan,
+                    (draft) => {
+                      const wages =
+                        draft.compensation.monthlyEmploymentInsuranceWagesYen ??
+                        Array.from({ length: 12 }, () => null as number | null);
+                      wages[month - 1] = value;
+                      draft.compensation.monthlyEmploymentInsuranceWagesYen =
+                        wages;
+                    },
+                    immediate,
+                  ),
+                String(month),
+              ),
             ),
           );
         }
@@ -1484,7 +1607,7 @@ export function createTakeHomeRenderer(
         });
       });
       insuranceMode.append(insuranceModeSelect);
-      form.append(insuranceMode);
+      form.append(mark("insurance-mode", insuranceMode));
       if (plan.socialInsurance.mode === "kyokai-auto") {
         const standardMode = node(document, "label", "標準報酬の入力方法");
         const standardModeSelect = node(document, "select");
@@ -1501,7 +1624,7 @@ export function createTakeHomeRenderer(
           }),
         );
         standardMode.append(standardModeSelect);
-        form.append(standardMode);
+        form.append(mark("standard-mode", standardMode));
       }
       if (
         plan.socialInsurance.mode === "kyokai-auto" ||
@@ -1516,27 +1639,30 @@ export function createTakeHomeRenderer(
         );
         priorBonusNote.className = "take-home-field-note";
         form.append(
-          quantity(
-            "take-home-prior-health-bonus",
-            "前年4〜12月の健康保険標準賞与累計",
-            plan.socialInsurance.healthBonusPriorFiscalYearCumulativeYen,
-            (value, immediate) =>
-              updateQuantity(
-                plan,
-                (draft) => {
-                  draft.socialInsurance.healthBonusPriorFiscalYearCumulativeYen =
-                    value;
-                },
-                immediate,
-              ),
-            "",
-            false,
-            false,
-            hasJanToMarBonus
-              ? "未確認のままでは保存できません。累計がない場合は0を入力してください。"
-              : null,
+          mark(
+            "prior-health",
+            quantity(
+              "take-home-prior-health-bonus",
+              "前年4〜12月の健康保険標準賞与累計",
+              plan.socialInsurance.healthBonusPriorFiscalYearCumulativeYen,
+              (value, immediate) =>
+                updateQuantity(
+                  plan,
+                  (draft) => {
+                    draft.socialInsurance.healthBonusPriorFiscalYearCumulativeYen =
+                      value;
+                  },
+                  immediate,
+                ),
+              "",
+              false,
+              false,
+              hasJanToMarBonus
+                ? "未確認のままでは保存できません。累計がない場合は0を入力してください。"
+                : null,
+            ),
           ),
-          priorBonusNote,
+          mark("prior-health-note", priorBonusNote),
         );
       }
       const prefecture = node(document, "label", "事業所都道府県");
@@ -1553,7 +1679,7 @@ export function createTakeHomeRenderer(
         }),
       );
       prefecture.append(select);
-      form.append(prefecture);
+      form.append(mark("prefecture", prefecture));
       const isExactStandard =
         plan.socialInsurance.standardRemunerationMode ===
         "exact-standard-remuneration";
@@ -1561,28 +1687,32 @@ export function createTakeHomeRenderer(
         ? plan.socialInsurance.standardMonthlyRemunerationYen
         : plan.socialInsurance.monthlyRemunerationYen;
       form.append(
-        quantity<number | null>(
-          isExactStandard
-            ? "take-home-standard-remuneration"
-            : "take-home-monthly-remuneration",
-          isExactStandard ? "標準報酬月額" : "月額報酬（標準報酬推定用）",
-          remunerationValue,
-          (value, immediate) =>
-            updateQuantity(
-              plan,
-              (draft) => {
-                if (
-                  draft.socialInsurance.standardRemunerationMode ===
-                  "exact-standard-remuneration"
-                )
-                  draft.socialInsurance.standardMonthlyRemunerationYen = value;
-                else draft.socialInsurance.monthlyRemunerationYen = value;
-              },
-              immediate,
-            ),
-          "",
-          remunerationValue === null,
-          true,
+        mark(
+          "remuneration",
+          quantity<number | null>(
+            isExactStandard
+              ? "take-home-standard-remuneration"
+              : "take-home-monthly-remuneration",
+            isExactStandard ? "標準報酬月額" : "月額報酬（標準報酬推定用）",
+            remunerationValue,
+            (value, immediate) =>
+              updateQuantity(
+                plan,
+                (draft) => {
+                  if (
+                    draft.socialInsurance.standardRemunerationMode ===
+                    "exact-standard-remuneration"
+                  )
+                    draft.socialInsurance.standardMonthlyRemunerationYen =
+                      value;
+                  else draft.socialInsurance.monthlyRemunerationYen = value;
+                },
+                immediate,
+              ),
+            "",
+            remunerationValue === null,
+            true,
+          ),
         ),
       );
       if (
@@ -1601,7 +1731,7 @@ export function createTakeHomeRenderer(
               : `保存済みの月額報酬（${yen(remunerationValue)}）を使用しています（年額入力では空欄にできません）。`,
         );
         remunerationOriginNote.className = "take-home-field-note";
-        form.append(remunerationOriginNote);
+        form.append(mark("remuneration-note", remunerationOriginNote));
       }
       if (plan.socialInsurance.mode === "manual") {
         for (const [label, field] of [
@@ -1612,39 +1742,45 @@ export function createTakeHomeRenderer(
           ["雇用保険年額", "annualEmploymentInsuranceYen"],
         ] as const) {
           form.append(
-            quantity<number | null>(
-              ("take-home-" + field) as NumericKey,
-              label,
-              plan.socialInsurance.manual[field],
-              (value, immediate) =>
-                updateQuantity(
-                  plan,
-                  (draft) => {
-                    draft.socialInsurance.manual[field] = value;
-                  },
-                  immediate,
-                ),
-              "",
-              plan.socialInsurance.manual[field] === null,
-              true,
+            mark(
+              `manual-${field}`,
+              quantity<number | null>(
+                ("take-home-" + field) as NumericKey,
+                label,
+                plan.socialInsurance.manual[field],
+                (value, immediate) =>
+                  updateQuantity(
+                    plan,
+                    (draft) => {
+                      draft.socialInsurance.manual[field] = value;
+                    },
+                    immediate,
+                  ),
+                "",
+                plan.socialInsurance.manual[field] === null,
+                true,
+              ),
             ),
           );
         }
       }
       form.append(
-        quantity(
-          "take-home-other-statutory",
-          "その他法定控除年額",
-          plan.socialInsurance.manual.annualOtherStatutoryDeductionYen,
-          (value, immediate) =>
-            updateQuantity(
-              plan,
-              (draft) => {
-                draft.socialInsurance.manual.annualOtherStatutoryDeductionYen =
-                  value;
-              },
-              immediate,
-            ),
+        mark(
+          "other-statutory",
+          quantity(
+            "take-home-other-statutory",
+            "その他法定控除年額",
+            plan.socialInsurance.manual.annualOtherStatutoryDeductionYen,
+            (value, immediate) =>
+              updateQuantity(
+                plan,
+                (draft) => {
+                  draft.socialInsurance.manual.annualOtherStatutoryDeductionYen =
+                    value;
+                },
+                immediate,
+              ),
+          ),
         ),
       );
       if (
@@ -1657,7 +1793,7 @@ export function createTakeHomeRenderer(
           `その他法定控除年額（${yen(plan.socialInsurance.manual.annualOtherStatutoryDeductionYen)}）は自動計算方式でも控除に含まれます。`,
         );
         otherStatNote.className = "take-home-field-note";
-        form.append(otherStatNote);
+        form.append(mark("other-statutory-note", otherStatNote));
       }
       const residentMode = checkInput(
         document,
@@ -1670,7 +1806,7 @@ export function createTakeHomeRenderer(
               : "unsupported-uncomputed";
           }),
       );
-      form.append(residentMode);
+      form.append(mark("resident-mode", residentMode));
       if (plan.residentTax.mode === "manual-annual") {
         const residentDetailNote = node(
           document,
@@ -1687,48 +1823,57 @@ export function createTakeHomeRenderer(
         residentDetailNote.dataset.testid =
           "take-home-resident-tax-detail-status";
         form.append(
-          residentDetailNote,
-          quantity(
-            "take-home-assessment-year",
-            "住民税の年度",
-            plan.residentTax.assessmentYear,
-            (value, immediate) =>
-              updateQuantity(
-                plan,
-                (draft) => {
-                  draft.residentTax.assessmentYear = value;
-                },
-                immediate,
-              ),
+          mark("resident-detail", residentDetailNote),
+          mark(
+            "resident-year",
+            quantity(
+              "take-home-assessment-year",
+              "住民税の年度",
+              plan.residentTax.assessmentYear,
+              (value, immediate) =>
+                updateQuantity(
+                  plan,
+                  (draft) => {
+                    draft.residentTax.assessmentYear = value;
+                  },
+                  immediate,
+                ),
+            ),
           ),
         );
         form.append(
-          quantity<number | null>(
-            "take-home-resident-tax",
-            "住民税年額",
-            plan.residentTax.annualResidentTaxYen,
-            (value, immediate) =>
-              updateQuantity(
-                plan,
-                (draft) => {
-                  draft.residentTax.annualResidentTaxYen = value;
-                },
-                immediate,
-              ),
-            "",
-            plan.residentTax.annualResidentTaxYen === null,
-            true,
+          mark(
+            "resident-tax",
+            quantity<number | null>(
+              "take-home-resident-tax",
+              "住民税年額",
+              plan.residentTax.annualResidentTaxYen,
+              (value, immediate) =>
+                updateQuantity(
+                  plan,
+                  (draft) => {
+                    draft.residentTax.annualResidentTaxYen = value;
+                  },
+                  immediate,
+                ),
+              "",
+              plan.residentTax.annualResidentTaxYen === null,
+              true,
+            ),
           ),
         );
         form.append(
-          checkInput(
-            document,
-            "住民税0円を確認",
-            plan.residentTax.zeroYenConfirmed,
-            (value) =>
-              update(plan, (draft) => {
-                draft.residentTax.zeroYenConfirmed = value;
-              }),
+          mark(
+            "resident-zero",
+            checkInput(
+              document,
+              "住民税0円を確認",
+              plan.residentTax.zeroYenConfirmed,
+              (value) =>
+                update(plan, (draft) => {
+                  draft.residentTax.zeroYenConfirmed = value;
+                }),
+            ),
           ),
         );
       }
@@ -1754,21 +1899,24 @@ export function createTakeHomeRenderer(
         }),
       );
       idecoMode.append(idecoModeSelect);
-      form.append(idecoMode);
+      form.append(mark("ideco-mode", idecoMode));
       if (plan.deductions.idecoContributionMode === "manual") {
         form.append(
-          quantity(
-            "take-home-ideco",
-            "年間iDeCo掛金（手入力）",
-            plan.deductions.annualIdecoContributionYen,
-            (value, immediate) =>
-              updateQuantity(
-                plan,
-                (draft) => {
-                  draft.deductions.annualIdecoContributionYen = value;
-                },
-                immediate,
-              ),
+          mark(
+            "ideco",
+            quantity(
+              "take-home-ideco",
+              "年間iDeCo掛金（手入力）",
+              plan.deductions.annualIdecoContributionYen,
+              (value, immediate) =>
+                updateQuantity(
+                  plan,
+                  (draft) => {
+                    draft.deductions.annualIdecoContributionYen = value;
+                  },
+                  immediate,
+                ),
+            ),
           ),
         );
       } else {
@@ -1787,21 +1935,24 @@ export function createTakeHomeRenderer(
           }),
         );
         linkedPlan.append(linkedPlanSelect);
-        form.append(linkedPlan);
+        form.append(mark("linked-ideco", linkedPlan));
       }
       form.append(
-        quantity(
-          "take-home-other-income",
-          "その他所得控除年額",
-          plan.deductions.annualOtherIncomeDeductionsYen,
-          (value, immediate) =>
-            updateQuantity(
-              plan,
-              (draft) => {
-                draft.deductions.annualOtherIncomeDeductionsYen = value;
-              },
-              immediate,
-            ),
+        mark(
+          "other-income",
+          quantity(
+            "take-home-other-income",
+            "その他所得控除年額",
+            plan.deductions.annualOtherIncomeDeductionsYen,
+            (value, immediate) =>
+              updateQuantity(
+                plan,
+                (draft) => {
+                  draft.deductions.annualOtherIncomeDeductionsYen = value;
+                },
+                immediate,
+              ),
+          ),
         ),
       );
       advanced.append(form);
@@ -1901,6 +2052,9 @@ export function createTakeHomeRenderer(
             amount,
             save,
           );
+          // The first row that still blocks the calculation.
+          if (bonus.grossYen > 0 && !controls.has("bonus-details"))
+            mark("bonus-details", details);
           row.append(details);
         } else {
           dateInput.addEventListener("change", () =>
@@ -1964,11 +2118,12 @@ export function createTakeHomeRenderer(
         });
       });
       bonuses.append(addBonus);
-      advanced.append(bonuses);
+      advanced.append(mark("bonuses", bonuses));
       const result =
         context.plan?.id === plan.id && context.result
           ? context.result
           : calculateTakeHomeFromState(state, plan, member, referenceDate);
+      shownResult = result;
       const planResidentBadge = residentTaxStatusLabel(
         plan,
         year,
@@ -1987,23 +2142,42 @@ export function createTakeHomeRenderer(
         sourcePayroll?.active === true &&
         sourcePayroll.memberId === plan.memberId &&
         sourcePayroll.targetYear === plan.targetYear;
-      if (sourceIsValid)
-        bindPayrollSync(sourcePayroll.id, inheritedLayer, sourceSummary, {
-          synced: `給与計算 ${String(sourcePayroll.targetYear)}年（保存済み連携）を入力元として使用しています。税計算は正式給与のみを参照し、実質月収は使用しません。`,
-          stale: `給与計算 ${String(sourcePayroll.targetYear)}年（確定前に表示した給与・再読込待ち）を入力元として表示しています。`,
-          pending: `給与計算 ${String(sourcePayroll.targetYear)}年（反映待ちの給与・暫定）を入力元として使用しています。確定済み収支表には未反映です。`,
-        });
+      mark("source-summary", sourceSummary);
+      if (sourceIsValid) {
+        const compactSource =
+          replacement &&
+          compactPayrollSource(sourcePayroll.targetYear, "保存済み連携");
+        const slot = bindPayrollSync(
+          sourcePayroll.id,
+          inheritedLayer,
+          sourceSummary,
+          compactSource ?? {
+            synced: `給与計算 ${String(sourcePayroll.targetYear)}年（保存済み連携）を入力元として使用しています。税計算は正式給与のみを参照し、実質月収は使用しません。`,
+            stale: `給与計算 ${String(sourcePayroll.targetYear)}年（確定前に表示した給与・再読込待ち）を入力元として表示しています。`,
+            pending: `給与計算 ${String(sourcePayroll.targetYear)}年（反映待ちの給与・暫定）を入力元として使用しています。確定済み収支表には未反映です。`,
+          },
+        );
+        mark("payroll-status", slot);
+      } else if (replacement)
+        sourceSummary.textContent = activePayrollBinding
+          ? "給与の連携元を確認できません"
+          : "手取り画面で直接入力（保存済み）";
       else
         sourceSummary.textContent = activePayrollBinding
           ? "保存済みの給与連携元を解決できません。既存の連携状態を変更せず、詳細で確認してください。"
           : "手取り画面で直接入力（保存済み）を入力元として使用しています。表示だけでは給与連携へ変更しません。";
       output.append(sourceSummary);
       if (sourceIsValid) {
-        inheritedLayer.append(payrollSourceSummary(document, sourcePayroll));
+        inheritedLayer.append(
+          mark(
+            "payroll-summary",
+            payrollSourceSummary(document, sourcePayroll, Boolean(replacement)),
+          ),
+        );
         const editPayroll = node(document, "a", "給与計算で変更");
         editPayroll.href = "#/payroll";
         editPayroll.className = "take-home-link-action";
-        inheritedLayer.append(editPayroll);
+        inheritedLayer.append(mark("payroll-edit", editPayroll));
       } else if (!activePayrollBinding) {
         const directSummary = node(document, "dl");
         directSummary.className = "take-home-payroll-summary";
@@ -2022,11 +2196,16 @@ export function createTakeHomeRenderer(
             node(document, "dt", label),
             node(document, "dd", text),
           );
-        inheritedLayer.append(directSummary, salaryForm);
+        inheritedLayer.append(
+          mark("direct-summary", directSummary),
+          mark("direct-salary", salaryForm),
+        );
       }
       const primaryResidentRow = node(document, "div");
       primaryResidentRow.className = "take-home-primary-resident";
-      primaryResidentRow.append(node(document, "p", planResidentBadge));
+      primaryResidentRow.append(
+        mark("resident-status", node(document, "p", planResidentBadge)),
+      );
       const openResidentAction = node(
         document,
         "button",
@@ -2040,10 +2219,10 @@ export function createTakeHomeRenderer(
         advanced.setAttribute("open", "");
         residentMode.querySelector("input")?.focus();
       });
-      primaryResidentRow.append(openResidentAction);
+      primaryResidentRow.append(mark("resident-open", openResidentAction));
       primaryLayer.append(primaryResidentRow);
       output.append(resultTable(document, result, planResidentBadge));
-      card.append(advanced);
+      card.append(mark("advanced", advanced));
       const target = state.incomeTargets.find(
         (item) => item.memberId === member.id,
       );
@@ -2073,7 +2252,7 @@ export function createTakeHomeRenderer(
             referenceDate,
           }),
         );
-        advanced.append(link);
+        advanced.append(mark("budget-link", link));
       } else if (
         target &&
         activeLink?.sourceId === plan.id &&
@@ -2089,7 +2268,7 @@ export function createTakeHomeRenderer(
             referenceDate,
           }),
         );
-        advanced.append(unlink);
+        advanced.append(mark("budget-link", unlink));
       }
     }
     if (otherPlans.length > 0) {
@@ -2139,7 +2318,27 @@ export function createTakeHomeRenderer(
           "現在年の通常結果には混在させません。保存済みデータは削除・変更していません。",
         ),
       );
-      card.append(existing);
+      card.append(mark("existing-data", existing));
+    }
+    if (replacement) {
+      const details = shownResult
+        ? resultTable(document, shownResult).querySelector<HTMLElement>(
+            ".take-home-result-details",
+          )
+        : null;
+      replacement.render({
+        main,
+        state,
+        referenceDate,
+        member,
+        context,
+        result: shownResult,
+        resultDetails: details,
+        controls,
+        payrollLinked: controls.has("payroll-summary"),
+        openDetails: openAdvancedPlanIds,
+      });
+      return;
     }
     layout.append(output, card);
     main.append(layout);
