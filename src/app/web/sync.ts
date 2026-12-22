@@ -737,18 +737,31 @@ function followConfirmedPayroll() {
 
 let canonicalRetry: number | undefined;
 let canonicalRetryMs = 1500;
+let showAfterRefresh: (() => void) | undefined;
 /** Until a lost send result is re-read, keep trying at a widening interval. */
 function retryCanonicalRefresh() {
   if (!localFirst.needsCanonicalRefresh() || isAuthRevoked()) {
     canonicalRetryMs = 1500;
+    const show = showAfterRefresh;
+    showAfterRefresh = undefined;
+    if (!isAuthRevoked()) show?.();
     return;
   }
   if (canonicalRetry !== undefined) return;
   canonicalRetry = window.setTimeout(() => {
     canonicalRetry = undefined;
     if (localFirst.needsCanonicalRefresh()) void refreshCanonicalInBackground();
+    else retryCanonicalRefresh();
   }, canonicalRetryMs);
   canonicalRetryMs = Math.min(canonicalRetryMs * 2, 30000);
+}
+
+/** Settled by a normal screen load: the next lost result starts afresh. */
+function finishCanonicalRetry() {
+  window.clearTimeout(canonicalRetry);
+  canonicalRetry = undefined;
+  canonicalRetryMs = 1500;
+  showAfterRefresh = undefined;
 }
 
 async function refreshCanonicalInBackground() {
@@ -854,7 +867,7 @@ async function display(
     // The fate of a sent edit is unknown: this copy and the local state do not
     // belong together yet, so offer nothing to edit or save.
     setStatus("送信した内容の結果を確認しています。", true);
-    retry = window.setTimeout(() => {
+    showAfterRefresh = () => {
       if (renderEpoch === epoch)
         void load(
           undefined,
@@ -863,9 +876,11 @@ async function display(
           undefined,
           initialTakeHomeDetails,
         );
-    }, 1500);
+    };
+    retryCanonicalRefresh();
     return;
   }
+  if (online) finishCanonicalRetry();
   if (online && localFirst.ownConfirmedRevision() > current.revision) {
     // Confirmed while this copy was on its way: show the newer one instead.
     await load(

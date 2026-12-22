@@ -765,8 +765,24 @@ async function checkTakeHomePayrollSync({
   await page.locator("#payroll-base").blur();
   await committed;
   while (readState().revision === beforeLost) await page.waitForTimeout(20);
+  // While the fate of that edit cannot be read there is nothing to edit, and
+  // the reads repeat at a widening interval.
+  const checks = [];
+  await page.route(origin + "/api/ops/*", (route) => {
+    checks.push(Date.now());
+    return checks.length <= 4 ? route.abort() : route.continue();
+  });
   await page.getByRole("link", { name: "手取り計算", exact: true }).click();
-  await source.waitFor();
+  await page
+    .locator("#status")
+    .getByText("送信した内容の結果を確認しています。")
+    .waitFor();
+  assert.equal(await page.locator("#details input").count(), 0);
+  await source.waitFor({ timeout: 20000 });
+  const gaps = checks.slice(1).map((at, index) => at - checks[index]);
+  const slow = gaps.filter((gap) => gap > 1000);
+  assert.ok(slow.length >= 2, "checks must wait: " + gaps.join());
+  slow.slice(1).forEach((gap, index) => assert.ok(gap > slow[index] * 1.5));
   let failed = 0;
   await page.route(
     origin + "/api/state",
@@ -781,6 +797,8 @@ async function checkTakeHomePayrollSync({
   );
   answer();
   await reread;
+  // Not earlier: removing the last route would let the held response through.
+  await page.unroute(origin + "/api/ops/*");
   assert.equal(failed, 1);
   await waitConfirmed();
   // Once it succeeded, nothing keeps polling.

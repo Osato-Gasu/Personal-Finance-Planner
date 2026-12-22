@@ -247,6 +247,28 @@ describe("LocalFirstController (Phase 3)", () => {
       t.controller.dispose();
     });
 
+    it("does not send an operation it could not store", async () => {
+      const t = await openSend(true);
+      t.confirms[0]?.({ kind: "confirmed", newRevision: 2 });
+      await t.flushing;
+      vi.spyOn(t.backend, "writeAtomic").mockRejectedValue(new Error("quota"));
+      t.edit(330000);
+      await t.controller.flushNow();
+      expect(t.transport.sentOps).toHaveLength(1);
+      expect(t.controller.hasPendingEdits()).toBe(true);
+    });
+
+    it("discards an older copy that arrives after a newer one was applied", async () => {
+      const t = await openSend(true);
+      t.confirms[0]?.({ kind: "confirmed", newRevision: 2 });
+      await t.flushing;
+      const readMark = t.controller.readMark();
+      await t.controller.reconcileServerState(4, t.at(340000), readMark);
+      await t.controller.reconcileServerState(3, t.at(330000), readMark);
+      expect(t.shown()).toBe(340000);
+      expect(t.controller.ownConfirmedRevision()).toBe(4);
+    });
+
     it("discards an older copy whose check finishes after a newer one", async () => {
       const t = await openSend(true);
       let release: () => void = () => undefined;

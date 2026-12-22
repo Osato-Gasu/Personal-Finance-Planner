@@ -195,6 +195,7 @@ function createPassthroughLocks(): LockAdapter {
   };
 }
 
+const UNSTORED_RETRY_MS = 5000;
 const STALLED_UNSYNCED_MS = 3 * 60 * 1000;
 
 function readDocValueAtPath(doc: LocalFirstDocument, path: string): unknown {
@@ -303,7 +304,7 @@ export class LocalFirstController {
   #fullStateRevision = 0;
   #sendOutlivedOutbox = false;
   #resendAfterRefresh = false;
-  #ownConfirmations = 0;
+  #baseChanges = 0;
 
   constructor(options: LocalFirstControllerOptions = {}) {
     this.#now = options.now ?? (() => new Date().toISOString());
@@ -387,7 +388,7 @@ export class LocalFirstController {
 
   /** Take before reading the server; pass to reconcileServerState(). */
   readMark(): number {
-    return this.#ownConfirmations;
+    return this.#baseChanges;
   }
 
   /**
@@ -912,7 +913,7 @@ export class LocalFirstController {
     // stays ahead, which tells the caller to read again.
     if (
       serverRevision < this.#ownConfirmedRevision &&
-      ((readMark !== undefined && readMark !== this.#ownConfirmations) ||
+      ((readMark !== undefined && readMark !== this.#baseChanges) ||
         appliedAtStart !== this.#fullStateRevision)
     )
       return null;
@@ -926,6 +927,7 @@ export class LocalFirstController {
       this.#emit();
       return null;
     }
+    if (serverRevision !== this.#fullStateRevision) this.#baseChanges += 1;
     this.#committedServerState = structuredClone(serverState);
     this.#fullStateRevision = serverRevision;
     const resendAfterRefresh = this.#resendAfterRefresh;
@@ -1435,8 +1437,9 @@ export class LocalFirstController {
     this.#listeners.clear();
   }
 
-  async #persistAtomic(): Promise<void> {
-    if (this.#isAuthRevoked() || this.#localStoreUnverified) return;
+  /** Returns whether the current snapshot is stored on this device. */
+  async #persistAtomic(): Promise<boolean> {
+    if (this.#isAuthRevoked() || this.#localStoreUnverified) return false;
     const revokeEpochAtStart = this.#revokeEpoch;
     const genAtStart = this.#localEditGen;
     const sessionToken = this.#ensureSessionToken();
@@ -1446,7 +1449,7 @@ export class LocalFirstController {
         detail: "セッショントークンを保存できませんでした。",
         at: this.#now(),
       });
-      return;
+      return false;
     }
     const snap = this.snapshot();
     if (sessionToken) {
@@ -1471,7 +1474,7 @@ export class LocalFirstController {
       return this.#store.commitAtomic(snap, isGenerationStillActive);
     });
     if (this.#isAuthRevoked() || this.#revokeEpoch !== revokeEpochAtStart) {
-      return;
+      return false;
     }
     if (ok) {
       if (genAtStart > this.#persistedEditGen) {
@@ -1480,6 +1483,7 @@ export class LocalFirstController {
       this.#lastPersistedLocalDoc = structuredClone(snap.localState);
       this.#tabs.broadcastUpdate();
     }
+    return ok;
   }
 
   #scheduleLocalPersist(): void {
@@ -1584,7 +1588,7 @@ export class LocalFirstController {
       // Store the operation id before the request leaves: after a crash it is the
       // only way to learn whether the server committed it.
       if (stepOutbox.prepare()) {
-        await this.#persistAtomic();
+        const stored = await this.#persistAtomic();
         if (
           this.#revokeEpoch !== stepEpoch ||
           !this.#hasActiveSessionOwnership()
@@ -1593,6 +1597,11 @@ export class LocalFirstController {
         if (this.#outbox !== stepOutbox) {
           // Nothing was sent; the rebuilt queue carries these edits.
           this.#scheduleServerFlush(0);
+          return { state: "idle" as const, retryAfterMs: null };
+        }
+        if (!stored) {
+          // onWriteFailure already asked the user to check; keep it queued.
+          this.#scheduleServerFlush(UNSTORED_RETRY_MS);
           return { state: "idle" as const, retryAfterMs: null };
         }
       }
@@ -1612,7 +1621,7 @@ export class LocalFirstController {
         // Advance committedBase to match the confirmed server revision
         // only when no newer local diffs remain queued.
         const meta = stepOutbox.meta();
-        this.#ownConfirmations += 1;
+        this.#baseChanges += 1;
         if (baseBeforeStep === this.#fullStateRevision) {
           this.#fullStateRevision = meta.serverRevision;
           this.#ownConfirmedRevision = meta.serverRevision;
