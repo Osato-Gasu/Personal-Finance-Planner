@@ -164,6 +164,7 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
         `${yearLabel}の概算です`,
         result,
         plan?.mode === "legacy-manual",
+        context,
       );
       topicShown = topic;
       intent = { kind: "help", topic };
