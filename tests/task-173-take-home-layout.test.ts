@@ -85,11 +85,7 @@ function setup(
 }
 
 function guide(state: AppState, date = today) {
-  return takeHomeGuidance(
-    state,
-    date,
-    resolveCurrentTakeHomeContext(state, date),
-  );
+  return takeHomeGuidance(state, resolveCurrentTakeHomeContext(state, date));
 }
 const keys = (state: AppState, date = today) =>
   guide(state, date)?.targets.map((target) => target.key) ?? null;
@@ -172,7 +168,9 @@ describe("TASK-173 詳細の設定件数", () => {
           { length: 12 },
           () => 1,
         );
-        plan.compensation.employmentInsuranceWageOverrideYen = 100;
+        Object.assign(plan.compensation, {
+          employmentInsuranceWageOverrideYen: 100,
+        });
       }).total,
     ).toBe(0);
     // 手入力方式では県・報酬月額・雇保区分は計算に使わない。

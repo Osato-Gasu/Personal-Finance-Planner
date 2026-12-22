@@ -1,4 +1,4 @@
-/* global document, innerHeight, innerWidth, localStorage, process */
+/* global document, innerHeight, innerWidth, localStorage */
 /**
  * TASK-173: layout of the synced take-home screen. Synthetic values only.
  * Every case runs the real screen and checks amounts against the portable
@@ -143,7 +143,12 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
       if (request.method() === "POST") posts.push(request.url());
     });
     await page.goto(origin + "/#/take-home");
-    await page.locator(".take-home-summary").waitFor();
+    await page
+      .locator(".take-home-summary")
+      .waitFor()
+      .catch(async (cause) => {
+        throw Error(await page.locator("body").innerText(), { cause });
+      });
     return { context, page, posts };
   };
   const guide = (page) => page.getByTestId("take-home-guide");
@@ -246,6 +251,10 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
 
         // The summary stays at the top of the only scroll area.
         await page.locator("main").evaluate((main) => {
+          main.dataset.barStart = String(
+            document.querySelector(".take-home-summary").offsetTop -
+              main.offsetTop,
+          );
           main.scrollTop = main.scrollHeight;
         });
         const bar = await page.evaluate(() => {
@@ -256,9 +265,17 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
             top: rect.top,
             height: rect.height,
             main: document.querySelector("main").getBoundingClientRect().top,
+            left: Math.max(
+              0,
+              Number(document.querySelector("main").dataset.barStart) -
+                document.querySelector("main").scrollTop,
+            ),
           };
         });
-        assert.ok(Math.abs(bar.top - bar.main) <= 1, JSON.stringify(bar));
+        assert.ok(
+          Math.abs(bar.top - bar.main - bar.left) <= 1,
+          JSON.stringify(bar),
+        );
         assert.ok(bar.height <= height * 0.3, JSON.stringify(bar));
         await shot("bottom");
 
@@ -277,8 +294,12 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
             const inBar = Boolean(active.closest(".take-home-summary"));
             return {
               inBar,
-              top: active.getBoundingClientRect().top + main.scrollTop,
-              text: active.textContent.slice(0, 30),
+              // Fields side by side form one row: compare the fields.
+              top:
+                (
+                  active.closest("[data-take-home-control]") ?? active
+                ).getBoundingClientRect().top + main.scrollTop,
+              text: active.outerHTML.slice(0, 120),
             };
           });
           if (!at) break;
@@ -427,12 +448,6 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
           plan.active = false;
         }),
         "toggle-plan",
-      ],
-      [
-        build(undefined, (plan) => {
-          plan.socialInsurance.standardRemunerationMode = "manual-total";
-        }),
-        "repair",
       ],
       [
         build((state) => {

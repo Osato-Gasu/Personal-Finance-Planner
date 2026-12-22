@@ -957,68 +957,213 @@ main:has(.sync-editor) {
   }
 }
 
-/* Phase 2: Take-home sticky KPI bar + responsive input grid */
+/* TASK-173: take-home. Fixed summary, then inputs; DOM order is visual order. */
 .sync-editor .take-home-layout {
   display: flex;
   flex-direction: column;
   gap: 0.6rem;
 }
-.sync-editor .take-home-output,
-.sync-editor .take-home-output > .take-home-result {
-  display: contents;
+main:has(.take-home-summary) {
+  /* Inputs would show above the fixed summary through the padding. */
+  padding-top: 0;
+  scroll-padding-top: 7.5rem;
 }
-.sync-editor .take-home-primary-results {
-  order: 0;
+.sync-editor .take-home-summary {
   position: sticky;
   top: 0;
   z-index: 15;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.45rem;
-  margin: 0 -0.25rem 0.25rem;
-  padding: 0.4rem 0.25rem;
-  background: rgba(245, 247, 244, 0.96);
-  backdrop-filter: blur(6px);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.3rem 0.45rem;
+  margin: 0 -0.25rem;
+  padding: 0.35rem 0.25rem;
+  border-radius: 0;
+  background: #f5f7f4;
   border-bottom: 1px solid #cddcd7;
   box-shadow: 0 3px 10px rgba(21, 79, 73, 0.08);
 }
-.sync-editor .take-home-primary-result {
+.sync-editor .take-home-figure {
   min-width: 0;
-  padding: 0.35rem 0.55rem;
+  padding: 0.3rem 0.55rem;
   border-radius: 0.5rem;
   background: white;
   border: 1px solid #d5e2de;
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 0.05rem;
 }
-.sync-editor .take-home-primary-result > span {
-  font-size: 0.72rem;
+.sync-editor .take-home-figure > span {
+  display: block;
+  font-size: 0.76rem;
   color: #4a6660;
-  line-height: 1.25;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.3;
 }
-.sync-editor .take-home-primary-result > strong {
-  font-size: 0.94rem;
-  line-height: 1.25;
+.sync-editor .take-home-figure > strong {
+  display: block;
+  font-size: 1.08rem;
+  line-height: 1.3;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
-.sync-editor .take-home-output > :not(.take-home-result),
-.sync-editor .take-home-result > :not(.take-home-primary-results) {
-  order: 2;
+.sync-editor .take-home-meta {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  min-width: 0;
+}
+.sync-editor .take-home-assumption {
+  margin: 0;
+  padding: 0.15rem 0.55rem;
+  max-width: 100%;
+  background: transparent;
+  color: #154f49;
+  border: 1px solid #b9d7cf;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-align: start;
+}
+.sync-editor .take-home-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+.sync-editor .take-home-tags[hidden],
+.sync-editor .take-home-low-only,
+.sync-editor .take-home-show-result {
+  display: none;
+}
+.sync-editor .take-home-tag {
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  background: #fff4df;
+  border: 1px solid #e6c687;
+  color: #7c4a03;
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+.sync-editor .take-home-guide {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0.4rem 0.7rem;
+  border-radius: 0.5rem;
+  background: #fff4df;
+  border: 1px solid #e6c687;
+  color: #7c4a03;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+.sync-editor .take-home-guide-action {
+  margin: 0 0 0 0.3rem;
+  padding: 0.3rem 0.7rem;
+  font-size: 0.85rem;
+}
+.sync-editor .take-home-breakdown {
+  padding: 0.5rem 0.95rem;
+  border-radius: 0.65rem;
+  border: 1px solid #d5e2de;
+  background: white;
+}
+.sync-editor .take-home-breakdown summary,
+.sync-editor .take-home-bonus-exception > summary {
+  font-weight: 700;
+  color: #154f49;
+  cursor: pointer;
+}
+.sync-editor .take-home-formula {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.6rem;
+  font-size: 0.88rem;
+}
+.sync-editor .take-home-term > strong {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.sync-editor .take-home-heading-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.sync-editor .take-home-heading-row > :is(h4, h5) {
+  margin: 0;
+  font-size: 0.94rem;
+  color: #154f49;
+}
+.sync-editor .take-home-help-button {
+  margin: 0;
+  padding: 0;
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  border-radius: 50%;
+  background: #edf4f2;
+  color: #154f49;
+  border: 1px solid #b9d7cf;
+  font-size: 0.85rem;
+  font-weight: 700;
+  line-height: 1;
+}
+.sync-editor .take-home-count {
+  padding: 0.05rem 0.5rem;
+  border-radius: 999px;
+  background: #edf4f2;
+  color: #2f5b53;
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+.sync-editor .take-home-person,
+.sync-editor .take-home-origin {
+  margin: 0.25rem 0;
+  font-size: 0.88rem;
+}
+.sync-editor .take-home-group {
+  padding: 0.75rem 0 0.25rem;
+  border-radius: 0;
+  border-top: 1px solid #e4ece9;
+}
+.sync-editor .take-home-persist {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+}
+.sync-editor .take-home-persist > p {
+  width: auto;
+}
+.sync-editor .take-home-help {
+  box-sizing: border-box;
+  inline-size: min(34rem, calc(100vw - 2rem));
+  max-block-size: calc(100dvh - 2rem);
+  overflow-y: auto;
+  padding: 1rem 1.25rem;
+  border: 1px solid #b9d7cf;
+  border-radius: 0.75rem;
+  color: #18362f;
+}
+/* A panel taken out by a redraw is not modal any more. */
+.sync-editor .take-home-help:not(:modal) {
+  display: none;
+}
+.sync-editor .take-home-help::backdrop {
+  background: rgba(16, 40, 36, 0.45);
+}
+.sync-editor .take-home-help > h3 {
+  margin: 0;
+}
+.sync-editor .take-home-help > h3:focus {
+  outline: none;
+}
+.sync-editor .take-home-help ul {
+  margin: 0.4rem 0;
+  padding-inline-start: 1.2rem;
+}
+.sync-editor .take-home-help-source {
+  font-size: 0.82rem;
+  color: #4a6660;
+}
+.sync-editor .take-home-help-close {
+  margin: 0.3rem 0 0;
 }
 .sync-editor .take-home-card {
-  order: 4;
-  margin-top: 0.5rem;
-  padding-top: 1rem;
-  border-top: 1px solid #d9e4e0;
+  padding: 0;
 }
 .sync-editor .take-home-form {
   display: grid;
@@ -1030,10 +1175,14 @@ main:has(.sync-editor) {
 .sync-editor .take-home-form > .form-error,
 .sync-editor .take-home-form > .take-home-readonly-context,
 .sync-editor .take-home-form > p,
-.sync-editor .take-home-form > button,
+.sync-editor .take-home-form > section,
 .sync-editor .take-home-form > fieldset,
 .sync-editor .take-home-form > details {
   grid-column: 1 / -1;
+}
+.sync-editor .take-home-form > button {
+  grid-column: 1 / -1;
+  justify-self: start;
 }
 
 /* Phase 2: Budget compact summary grid + responsive form grid (list-friendly, no heavy sticky bar) */
@@ -1098,12 +1247,33 @@ main:has(.sync-editor) {
   font-variant-numeric: tabular-nums;
 }
 @media (max-height: 520px) {
-  .sync-editor .take-home-primary-results {
-    grid-template-columns: minmax(0, 1fr);
-    padding: 0.25rem;
+  /* Soft keyboard, landscape or zoom: one figure and a way to the rest. */
+  main:has(.take-home-summary) {
+    scroll-padding-top: 4.5rem;
   }
-  .sync-editor .take-home-primary-result:not(:first-child) {
+  .sync-editor .take-home-summary {
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
+    align-items: center;
+  }
+  .sync-editor .take-home-figure:nth-child(2),
+  .sync-editor .take-home-meta > .take-home-assumption {
     display: none;
+  }
+  .sync-editor .take-home-figure {
+    padding: 0.15rem 0.5rem;
+  }
+  .sync-editor .take-home-meta {
+    grid-column: auto;
+  }
+  .sync-editor .take-home-show-result {
+    display: inline-block;
+    margin: 0;
+    padding: 0.35rem 0.6rem;
+    font-size: 0.82rem;
+  }
+  .sync-editor .take-home-low-only {
+    display: block;
+    margin: 0.4rem 0;
   }
 }
 @media (min-width: 48rem) {
@@ -1112,20 +1282,6 @@ main:has(.sync-editor) {
   }
 }
 @media (min-width: 64rem) {
-  .sync-editor .take-home-primary-results {
-    gap: 0.75rem;
-    padding: 0.5rem 0.25rem;
-  }
-  .sync-editor .take-home-primary-result {
-    flex-direction: row;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.5rem;
-    padding: 0.45rem 0.85rem;
-  }
-  .sync-editor .take-home-primary-result > strong {
-    font-size: 1.06rem;
-  }
   .sync-editor .take-home-form {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0 1.75rem;
@@ -1164,5 +1320,18 @@ main:has(.sync-editor) {
   .sync-editor form > fieldset > p,
   .sync-editor form > fieldset > button {
     grid-column: 1 / -1;
+  }
+}
+@media (min-width: 48rem) and (min-height: 520.02px) {
+  main:has(.take-home-summary) {
+    scroll-padding-top: 5.5rem;
+  }
+  .sync-editor .take-home-summary {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.4fr);
+    align-items: center;
+    gap: 0.75rem;
+  }
+  .sync-editor .take-home-meta {
+    grid-column: auto;
   }
 }
