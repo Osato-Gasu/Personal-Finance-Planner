@@ -213,6 +213,16 @@ function planGuidance(
     const member = about.state.members.find(
       (item) => item.id === effective.memberId,
     );
+    const bonus = bonusInput && bonusShortage(plan, bonusInput);
+    const manualOnly = (reason: string, available: boolean) =>
+      only(
+        reason,
+        !available
+          ? undefined
+          : about.persisted
+            ? { key: "insurance-mode", action: "計算方法へ移動" }
+            : { key: "persist", action: "手入力への切替へ移動" },
+      );
     // No other automatic input can help from the year of turning 65 on.
     const birthDate = member?.birthDate ?? effective.birthDate;
     const care = getTakeHomeYearPreset(effective.targetYear)?.socialInsurance
@@ -226,15 +236,22 @@ function planGuidance(
         care.ageReachedOn,
       ).getUTCFullYear() <= effective.targetYear
     )
-      return only(
+      return manualOnly(
         "年齢により社会保険の自動計算の対象外です",
-        about.persisted
-          ? { key: "insurance-mode", action: "計算方法へ移動" }
-          : // Before saving, the way to manual entry exists only for a bonus.
-            bonusInput && bonusInsuranceBlockReason(plan, bonusInput) !== null
-            ? { key: "persist", action: "手入力への切替へ移動" }
-            : undefined,
+        // Before saving, the way to manual entry exists only for a bonus.
+        about.persisted || bonus !== null,
       );
+    if (bonus === "unsupported")
+      return manualOnly("この賞与は社会保険の自動計算の対象外です", true);
+    const askTreatment = [
+      "bonus-treatment",
+      "賞与の社会保険区分が未確認です",
+      "賞与の区分へ移動",
+    ] as const;
+    if (bonus === "treatment-only") {
+      add(...askTreatment);
+      return { reason: askTreatment[1], targets };
+    }
     const direct = !about.payrollLinked;
     if (
       effective.inputMode === "monthly" &&
@@ -242,7 +259,7 @@ function planGuidance(
       compensation.monthlyTaxableSalaryYen +
         compensation.monthlyNonTaxableCommutingYen <=
         0 &&
-      (social.monthlyRemunerationYen ?? 0) <= 0
+      (social.monthlyRemunerationYen === null || !about.persisted)
     ) {
       if (direct) add("salary", "月額の給与が0円です", "給与欄へ移動");
       else add("payroll-edit", "給与が0円です", "給与計算へ", "#/payroll");
@@ -261,34 +278,13 @@ function planGuidance(
         "前年4〜12月の標準賞与累計が未確認です",
         "累計の確認へ移動",
       );
-    if (bonusInput && bonusInsuranceBlockReason(plan, bonusInput) !== null) {
-      const treatment = confirmedBonusInsuranceTreatment(plan, bonusInput);
-      if (
-        !bonusInput.payrollLinked &&
-        bonusInput.bonuses.some(
-          (item) =>
-            item.grossYen > 0 &&
-            needsActualBonusPayment(item, bonusInput.bonuses),
-        )
-      )
-        add(
-          "bonus-details",
-          "賞与の実際の支給日と金額が未確認です",
-          "賞与の明細へ移動",
-        );
-      if (treatment === null)
-        add(
-          "bonus-treatment",
-          "賞与の社会保険区分が未確認です",
-          "賞与の区分へ移動",
-        );
-      else if (targets.at(-1)?.key !== "bonus-details")
-        add(
-          about.persisted ? "insurance-mode" : "persist",
-          "この賞与は社会保険の自動計算の対象外です",
-          about.persisted ? "計算方法へ移動" : "手入力への切替へ移動",
-        );
-    }
+    if (bonus?.details)
+      add(
+        "bonus-details",
+        "賞与の実際の支給日と金額が未確認です",
+        "賞与の明細へ移動",
+      );
+    if (bonus?.treatment) add(...askTreatment);
     const wages =
       compensation.monthlyEmploymentInsuranceWagesYen ??
       (effective.inputMode === "monthly" &&
@@ -318,9 +314,16 @@ function planGuidance(
     } else if (
       social.monthlyRemunerationYen === null
         ? effective.inputMode === "annual"
-        : social.monthlyRemunerationYen <= 0 && !targets.some(isSalary)
+        : social.monthlyRemunerationYen <= 0 && about.persisted
     )
-      add("remuneration", "報酬月額が未入力です", "報酬月額へ移動");
+      // A saved zero is used as it is, whatever the salary.
+      add(
+        "remuneration",
+        social.monthlyRemunerationYen === null
+          ? "報酬月額が未入力です"
+          : "報酬月額が0円です",
+        "報酬月額へ移動",
+      );
   } else if (social.mode === "manual") {
     for (const [field, label] of MANUAL_INSURANCE_FIELDS)
       if (social.manual[field] === null)
@@ -358,5 +361,42 @@ function planGuidance(
   return only(about.warnings[0] ?? "計算できる条件を確認できません");
 }
 
-const isSalary = (target: GuidanceTarget) =>
-  target.key === "salary" || target.key === "payroll-edit";
+/**
+ * What a bonus still needs for automatic insurance. "unsupported": nothing can
+ * make it possible. "treatment-only": the same, but the treatment is still
+ * unconfirmed and is asked before that is said, as the calculation does.
+ */
+function bonusShortage(
+  plan: CalculatedTakeHomePlan,
+  input: BonusInsuranceInput,
+):
+  | "unsupported"
+  | "treatment-only"
+  | { details: boolean; treatment: boolean }
+  | null {
+  if (bonusInsuranceBlockReason(plan, input) === null) return null;
+  const treatment = confirmedBonusInsuranceTreatment(plan, input);
+  if (treatment !== null && treatment !== "ordinary") return "unsupported";
+  // Judge the rows whose details are settled, as if the treatment were
+  // ordinary: entering the remaining details cannot lift what blocks these.
+  const unconfirmed = input.bonuses.filter(
+    (row) =>
+      !input.payrollLinked &&
+      row.grossYen > 0 &&
+      row.socialInsuranceEligible &&
+      needsActualBonusPayment(row, input.bonuses),
+  );
+  const settledBlock = bonusInsuranceBlockReason(
+    {
+      ...plan,
+      bonusInsuranceConfirmation: { scope: input.scope, treatment: "ordinary" },
+    },
+    {
+      ...input,
+      bonuses: input.bonuses.filter((row) => !unconfirmed.includes(row)),
+    },
+  );
+  if (settledBlock !== null)
+    return treatment === null ? "treatment-only" : "unsupported";
+  return { details: unconfirmed.length > 0, treatment: treatment === null };
+}

@@ -474,6 +474,21 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
       await context.close();
     }
   }
+  // An explicit zero is what the calculation uses, not an empty field.
+  {
+    const { context } = await target(
+      build(
+        (state) => {
+          state.takeHomeCompensationBindings = [];
+        },
+        (plan) => {
+          plan.socialInsurance.monthlyRemunerationYen = 0;
+        },
+      ),
+      "remuneration",
+    );
+    await context.close();
+  }
   // Age is named first, and a move is offered only where one exists.
   for (const [state, key] of [
     [

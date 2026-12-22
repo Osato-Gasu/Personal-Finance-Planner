@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createInitialState, type AppState } from "../src/domain/state";
 import type { PayrollPlan } from "../src/domain/payroll";
 import { resolveCurrentTakeHomeContext } from "../src/domain/take-home-current-context";
+import { bonusInsuranceInputFromState } from "../src/domain/take-home-bonus-insurance";
 import {
   createCalculatedTakeHomePlan,
   type CalculatedTakeHomePlan,
@@ -86,6 +87,15 @@ function setup(
 
 function guide(state: AppState, date = today) {
   return takeHomeGuidance(state, resolveCurrentTakeHomeContext(state, date));
+}
+function confirmBonus(
+  state: AppState,
+  plan: CalculatedTakeHomePlan,
+  treatment: "ordinary" | "included-in-monthly" | "unknown-or-mixed",
+) {
+  const input = bonusInsuranceInputFromState(state, plan);
+  if (!input) throw new Error("bonus input missing");
+  plan.bonusInsuranceConfirmation = { scope: input.scope, treatment };
 }
 const keys = (state: AppState, date = today) =>
   guide(state, date)?.targets.map((target) => target.key) ?? null;
@@ -524,5 +534,188 @@ describe("TASK-173 未計算の1行と移動先", () => {
       },
     });
     expect(keys(linked.state)).toEqual(["ideco-mode"]);
+  });
+
+  it("賞与の区分で対象外なら明細を求めず、明示0円の報酬月額は報酬月額へ", () => {
+    const { state, plan } = setup({
+      state: (item) => {
+        item.takeHomeCompensationBindings = [];
+      },
+    });
+    plan.compensation.monthlyTaxableSalaryYen = 300_000;
+    plan.compensation.bonuses = [
+      { ...bonus("only", "2026-06-30"), paymentDetails: "unverified" },
+    ];
+    for (const treatment of [
+      "included-in-monthly",
+      "unknown-or-mixed",
+    ] as const) {
+      confirmBonus(state, plan, treatment);
+      expect(keys(state)).toEqual(["insurance-mode"]);
+    }
+    confirmBonus(state, plan, "ordinary");
+    expect(keys(state)).toEqual(["bonus-details"]);
+
+    plan.compensation.bonuses = [];
+    delete plan.bonusInsuranceConfirmation;
+    plan.compensation.monthlyTaxableSalaryYen = 0;
+    plan.socialInsurance.monthlyRemunerationYen = 0;
+    expect(guide(state)?.targets).toMatchObject([
+      { key: "remuneration", reason: "報酬月額が0円です" },
+    ]);
+    plan.socialInsurance.monthlyRemunerationYen = null;
+    expect(keys(state)).toEqual(["salary"]);
+  });
+
+  // 案内どおりに補うと計算に届き、途中で無駄な入力を求めない。
+  it("不足の組合せでも、案内された操作はどれも計算に必要なものだけ", () => {
+    const rows = [
+      [],
+      [["only", "unverified", true, "06"]],
+      [
+        ["first", "entered", true, "06"],
+        ["second", "unverified", true, "12"],
+      ],
+      [["out", "unverified", false, "06"]],
+      [
+        ["a", "entered", true, "06"],
+        ["b", "entered", true, "06"],
+        ["c", "unverified", true, "12"],
+      ],
+    ] as const;
+    const axes = {
+      birth: [null, "1990-05-10", "1955-05-10"],
+      prefecture: ["JP-13", null],
+      inputMode: ["monthly", "annual"],
+      salary: [300_000, 0],
+      remuneration: [310_000, null, 0],
+      standard: ["estimate-from-remuneration", "exact-standard-remuneration"],
+      wages: [null, 300_000, "partial"],
+      bonuses: [0, 1, 2, 3, 4],
+      treatment: [null, "ordinary", "included-in-monthly", "unknown-or-mixed"],
+      other: [0, 5],
+      ideco: ["manual", "linked"],
+    } as const;
+    const names = Object.keys(axes) as (keyof typeof axes)[];
+    const total = names.reduce((size, name) => size * axes[name].length, 1);
+    const build = (index: number) => {
+      let rest = index;
+      const at = <K extends keyof typeof axes>(name: K) => {
+        const values: readonly (typeof axes)[K][number][] = axes[name];
+        const value = values[rest % values.length];
+        rest = Math.floor(rest / values.length);
+        return value as (typeof axes)[K][number];
+      };
+      const { state, member, plan } = setup({
+        state: (item) => {
+          item.takeHomeCompensationBindings = [];
+        },
+      });
+      const birth = at("birth");
+      if (birth) member.birthDate = birth;
+      else delete member.birthDate;
+      plan.birthDate = birth;
+      const prefecture = at("prefecture");
+      if (!prefecture) delete member.residencePrefecture;
+      plan.socialInsurance.employerPrefecture = prefecture;
+      plan.inputMode = at("inputMode");
+      const salary = at("salary");
+      plan.compensation.monthlyTaxableSalaryYen = salary;
+      plan.compensation.annualTaxableSalaryYen = salary * 12;
+      plan.socialInsurance.monthlyRemunerationYen = at("remuneration");
+      plan.socialInsurance.standardRemunerationMode = at("standard");
+      const wages = at("wages");
+      plan.compensation.monthlyEmploymentInsuranceWagesYen =
+        wages === null
+          ? null
+          : Array.from({ length: 12 }, (_, month) =>
+              wages === "partial" ? (month === 4 ? null : 1) : wages,
+            );
+      plan.compensation.bonuses = rows[at("bonuses")].map(
+        ([id, paymentDetails, socialInsuranceEligible, month]) => ({
+          ...bonus(id, `2026-${month}-30`),
+          paymentDetails,
+          socialInsuranceEligible,
+        }),
+      );
+      const treatment = at("treatment");
+      if (treatment) confirmBonus(state, plan, treatment);
+      plan.compensation.annualOtherTaxableSalaryYen = at("other");
+      plan.deductions.idecoContributionMode = at("ideco");
+      return { state, member, plan };
+    };
+    type Case = ReturnType<typeof build>;
+    const fill = ({ state, member, plan }: Case, key: string) => {
+      const social = plan.socialInsurance;
+      if (key === "birth") member.birthDate = "1990-05-10";
+      else if (key === "prefecture-correction")
+        social.employerPrefecture = "JP-13";
+      else if (key === "salary")
+        plan.compensation.monthlyTaxableSalaryYen = 300_000;
+      else if (key === "remuneration") {
+        social.monthlyRemunerationYen = 300_000;
+        social.standardMonthlyRemunerationYen = 300_000;
+      } else if (key.startsWith("wage-")) {
+        const wages: (number | null)[] =
+          plan.compensation.monthlyEmploymentInsuranceWagesYen ??
+          Array.from({ length: 12 }, () => null);
+        plan.compensation.monthlyEmploymentInsuranceWagesYen = wages;
+        wages[Number(key.slice(5)) - 1] = 1;
+      } else if (key === "bonus-details") {
+        const row = plan.compensation.bonuses.find(
+          (item) => item.paymentDetails === "unverified",
+        );
+        if (row) row.paymentDetails = "entered";
+      } else if (key === "bonus-treatment")
+        confirmBonus(state, plan, "ordinary");
+      else if (key === "insurance-mode") {
+        social.mode = "manual";
+        social.standardRemunerationMode = "manual-total";
+      } else if (key === "ideco-mode")
+        plan.deductions.idecoContributionMode = "manual";
+      else if (key.startsWith("manual-"))
+        social.manual[
+          key.slice(
+            7,
+          ) as keyof CalculatedTakeHomePlan["socialInsurance"]["manual"]
+        ] = 0;
+      else throw new Error(`no such control: ${key}`);
+    };
+    let reached = 0;
+    for (let index = 0; index < total; index += 97) {
+      const item = build(index);
+      const path: string[] = [];
+      for (
+        let next = guide(item.state);
+        next && path.length < 40;
+        next = guide(item.state)
+      ) {
+        const key = next.targets[0]?.key;
+        if (!key) {
+          // 入力欄では直せないのは、控除が給与を上回る時だけ。
+          expect(next.reason).toContain("法定控除合計");
+          break;
+        }
+        path.push(key);
+        fill(item, key);
+      }
+      const label = `${String(index)}: ${path.join(" > ")}`;
+      // 区分の確認は、対象の入力が変わると従来どおりやり直しになる。
+      const others = path.filter((key) => key !== "bonus-treatment");
+      expect(new Set(others).size, label).toBe(others.length);
+      if (guide(item.state)) continue;
+      reached += 1;
+      for (const skipped of path) {
+        // 区分は、選んで初めて対象外と分かることがある（従来の表示順）。
+        if (skipped === "bonus-treatment") continue;
+        const partial = build(index);
+        for (const key of path) if (key !== skipped) fill(partial, key);
+        expect(
+          guide(partial.state),
+          `${label} without ${skipped}`,
+        ).not.toBeNull();
+      }
+    }
+    expect(reached).toBeGreaterThan(100);
   });
 });
