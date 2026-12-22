@@ -302,6 +302,7 @@ export class LocalFirstController {
   #ownConfirmedRevision = 0;
   #fullStateRevision = 0;
   #sendOutlivedOutbox = false;
+  #ownConfirmations = 0;
 
   constructor(options: LocalFirstControllerOptions = {}) {
     this.#now = options.now ?? (() => new Date().toISOString());
@@ -381,6 +382,11 @@ export class LocalFirstController {
 
   needsFullStateReload(): boolean {
     return this.#outbox.meta().serverRevision > this.#fullStateRevision;
+  }
+
+  /** Take before reading the server; pass to reconcileServerState(). */
+  readMark(): number {
+    return this.#ownConfirmations;
   }
 
   /**
@@ -840,6 +846,7 @@ export class LocalFirstController {
   async reconcileServerState(
     serverRevision: number,
     serverState: AppState,
+    readMark?: number,
   ): Promise<ConflictReport | null> {
     this.#authRevoked = false;
     this.#revokePromise = null;
@@ -852,6 +859,14 @@ export class LocalFirstController {
     if (this.#isAuthRevoked() || this.#revokeEpoch !== revokeEpochAtStart) {
       return null;
     }
+    // An own edit was confirmed after this copy was read: never step back.
+    // ownConfirmedRevision() stays ahead, which tells the caller to read again.
+    if (
+      readMark !== undefined &&
+      readMark !== this.#ownConfirmations &&
+      serverRevision < this.#ownConfirmedRevision
+    )
+      return null;
     this.#committedServerState = structuredClone(serverState);
     this.#fullStateRevision = serverRevision;
     this.#sendOutlivedOutbox = false;
@@ -912,12 +927,43 @@ export class LocalFirstController {
       return null;
     }
 
-    // Local edits exist: perform 3-way merge against committedBase.
-    const merge = mergeDocuments3Way(
-      this.#committedBase,
-      this.#localDoc,
-      remoteDoc,
-    );
+    // The server has not moved, so an open operation is not committed yet. Keep
+    // it with the edits queued behind it; both are still needed in this order.
+    if (
+      meta.inFlight &&
+      serverRevision === meta.serverRevision &&
+      meta.lastErrorKind !== "permanent" &&
+      this.#pendingConflicts === null &&
+      !meta.pendingConflicts?.length
+    ) {
+      this.#currentState ??= serverState;
+      this.#rebuildCurrentStateFromDoc();
+      if (this.#retryTimer === undefined) this.#scheduleServerFlush(0);
+      this.#emit();
+      return null;
+    }
+
+    // Local edits exist: perform 3-way merge against committedBase. When the
+    // server copy already contains the open operation, that operation is part of
+    // the base; otherwise undoing it locally would look like "no local change".
+    let mergeBase = this.#committedBase;
+    if (meta.inFlight) {
+      const replayed = applyDomainDiffsToAppState(
+        serverState,
+        meta.inFlight.diffs,
+        [],
+      );
+      if (
+        replayed.ok &&
+        computeDomainDiffs(remoteDoc, replayed.nextDocument).length === 0
+      )
+        mergeBase = this.#advanceDocument(
+          serverState,
+          this.#committedBase,
+          meta.inFlight.diffs,
+        );
+    }
+    const merge = mergeDocuments3Way(mergeBase, this.#localDoc, remoteDoc);
     this.#committedBase = remoteDoc;
     this.#localDoc = merge.merged;
     const updatedDiffs = computeDomainDiffs(
@@ -979,7 +1025,25 @@ export class LocalFirstController {
 
     this.#pendingConflicts = null;
     this.#emit();
+    if (updatedDiffs.length > 0)
+      this.#scheduleServerFlush(SYNC_DEBOUNCE_MS.blurOrLeaveServer);
     return null;
+  }
+
+  /** `base` after `diffs`; `carrier` only supplies a valid AppState. */
+  #advanceDocument(
+    carrier: AppState,
+    base: LocalFirstDocument,
+    diffs: OutboxOperation["diffs"],
+  ): LocalFirstDocument {
+    const atBase = applyDomainDiffsToAppState(
+      carrier,
+      computeDomainDiffs(appStateToLocalFirstDocument(carrier), base),
+      [],
+    );
+    if (!atBase.ok) return base;
+    const advanced = applyDomainDiffsToAppState(atBase.nextState, diffs, []);
+    return advanced.ok ? advanced.nextDocument : base;
   }
 
   /**
@@ -1461,7 +1525,9 @@ export class LocalFirstController {
       ) {
         return { state: "idle" as const, retryAfterMs: null };
       }
-      const baseBeforeStep = stepOutbox.meta().serverRevision;
+      const before = stepOutbox.meta();
+      const baseBeforeStep = before.serverRevision;
+      const sentDiffs = before.inFlight?.diffs ?? before.queuedDiffs;
       const result = await stepOutbox.step();
       if (this.#isAuthRevoked() || this.#revokeEpoch !== stepEpoch) {
         return { state: "idle" as const, retryAfterMs: null };
@@ -1474,12 +1540,19 @@ export class LocalFirstController {
         // Advance committedBase to match the confirmed server revision
         // only when no newer local diffs remain queued.
         const meta = stepOutbox.meta();
+        this.#ownConfirmations += 1;
         if (baseBeforeStep === this.#fullStateRevision) {
           this.#fullStateRevision = meta.serverRevision;
           this.#ownConfirmedRevision = meta.serverRevision;
         }
         if (meta.queuedDiffs.length === 0 && !meta.inFlight) {
           this.#committedBase = structuredClone(this.#localDoc);
+        } else if (this.#currentState) {
+          this.#committedBase = this.#advanceDocument(
+            this.#currentState,
+            this.#committedBase,
+            sentDiffs,
+          );
         }
       }
       await this.#persistAtomic();

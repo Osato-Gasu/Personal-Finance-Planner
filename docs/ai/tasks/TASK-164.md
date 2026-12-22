@@ -8,19 +8,8 @@ mode: strict
 risk: high
 owner:
 branch: work/TASK-164
-touches_paths:
-  [
-    "src/app/web/**",
-    "src/modules/take-home/**",
-    "src/domain/take-home-*.ts",
-    "src/rules/jp/take-home/**",
-    "tests/**",
-    "tools/test-upstream-web.mjs",
-    "docs/ai/tasks/TASK-164.md",
-    "docs/ai/tasks/evidence/TASK-164-*.md",
-    "Personal-Finance-Planner.html",
-  ]
-verification: PENDING
+touches_paths: ["src/app/web/**","src/modules/take-home/**","src/domain/take-home-*.ts","src/rules/jp/take-home/**","tests/**","tools/test-upstream-web.mjs","docs/ai/tasks/TASK-164.md","docs/ai/tasks/evidence/TASK-164-*.md","Personal-Finance-Planner.html","tools/test-portable-build.mjs"]
+verification: NOT_RUN
 runtime: PENDING
 ci: NOT_REQUESTED
 next_action: "独立実装レビュー必須0の確認後、CI・Main統合・本番反映・実画面確認を行う。"
@@ -92,3 +81,6 @@ shared:
 - **前年4〜12月の健康保険標準賞与累計**：未確認のプレビューは手取りを未計算とし、確認した額（0円確認を含む）を計算・賞与区分の確認・保存で同じ値として使う。
 - **給与の同期完了**：手取り画面を開いたまま給与が確定したら、入力がなければ再表示、入力中なら入力欄を残して入力元の表示だけ更新する。送信中の画面移動で送信結果を取り逃がした場合は、正本を読み直す。
 - **直入力プラン**：年額／月額の給与欄を通常面に置き、保存済みのその他課税給与年額を表示する（編集欄は新設しない）。給与連携プランで使わない保存値は詳細に残す。
+- **送信中の画面移動**：送信中の操作は正本の版が動かない限り保持し、元の額へ戻した編集も後から順に送る。確定前に読んだ正本では表示を旧版へ戻さず、読み直しに失敗した場合は間隔を広げて再取得する。
+- **年額手入力からの自動計算**：1〜3月の対象賞与がある場合、手入力保存では累計が未確認のことがあるため、自動計算へ切り替える時に累計額の確認を必須にする。
+- **賞与0行**：賞与区分は折りたたみ内に残し、例外の申告を引き続き可能にする。

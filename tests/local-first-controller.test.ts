@@ -116,46 +116,94 @@ describe("LocalFirstController (Phase 3)", () => {
     reloaded.dispose();
   });
 
-  it("asks for a canonical re-read when a send outlives the outbox replaced during it", async () => {
-    let confirm: (outcome: OutboxSendOutcome) => void = () => undefined;
-    const transport = makeFakeTransport({
-      send: () =>
-        new Promise((resolve) => {
-          confirm = resolve;
-        }),
-    });
-    const controller = new LocalFirstController({
-      backend: new MemoryLocalFirstBackend(),
-      transport,
-    });
-    const initial = syntheticHistory();
-    initial.payrollPlans = [makeSamplePlan("p1", 300000)];
-    await controller.reconcileServerState(1, initial);
-    controller.applyPayrollEdit(makeSamplePlan("p1", 326000), "blur-or-leave");
-    const flushing = controller.flushNow();
-    await vi.waitFor(() => {
-      expect(transport.sentOps).toHaveLength(1);
+  describe("server copies read while a send is open", () => {
+    async function openSend() {
+      const confirms: ((outcome: OutboxSendOutcome) => void)[] = [];
+      const transport = makeFakeTransport({
+        send: () => new Promise((resolve) => confirms.push(resolve)),
+      });
+      const controller = new LocalFirstController({
+        backend: new MemoryLocalFirstBackend(),
+        transport,
+      });
+      const at = (yen: number) => ({
+        ...syntheticHistory(),
+        payrollPlans: [makeSamplePlan("p1", yen)],
+      });
+      const edit = (yen: number) => {
+        controller.applyPayrollEdit(makeSamplePlan("p1", yen), "blur-or-leave");
+      };
+      const shown = () =>
+        controller.currentState()?.payrollPlans[0]?.baseMonthlyYen;
+      const sent = (count: number) =>
+        vi.waitFor(() => {
+          expect(transport.sentOps).toHaveLength(count);
+        });
+      await controller.reconcileServerState(1, at(300000));
+      edit(320000);
+      const flushing = controller.flushNow();
+      await sent(1);
+      return {
+        confirms,
+        transport,
+        controller,
+        at,
+        edit,
+        shown,
+        sent,
+        flushing,
+      };
+    }
+
+    it("keeps an edit that returns to the old value and sends it after the open one", async () => {
+      const t = await openSend();
+      t.edit(300000);
+      await t.controller.reconcileServerState(1, t.at(300000));
+      expect(t.shown()).toBe(300000);
+      expect(t.controller.hasPendingEdits()).toBe(true);
+      t.confirms[0]?.({ kind: "confirmed", newRevision: 2 });
+      await t.flushing;
+      await t.sent(2);
+      expect(JSON.stringify(t.transport.sentOps[1])).toContain("300000");
+      expect(t.transport.sentOps[1]).toMatchObject({ baseRevision: 2 });
+      t.confirms[1]?.({ kind: "confirmed", newRevision: 3 });
+      await vi.waitFor(() => {
+        expect(t.controller.hasPendingEdits()).toBe(false);
+      });
+      expect(t.shown()).toBe(300000);
     });
 
-    // Another screen loads the still-old server state while the send is open.
-    await controller.reconcileServerState(1, initial);
-    expect(controller.currentState()?.payrollPlans[0]?.baseMonthlyYen).toBe(
-      326000,
-    );
-    expect(controller.needsCanonicalRefresh()).toBe(false);
-    const listener = vi.fn();
-    controller.subscribe(listener);
-    confirm({ kind: "confirmed", newRevision: 2 });
-    await flushing;
-    expect(listener).toHaveBeenCalled();
-    expect(controller.needsCanonicalRefresh()).toBe(true);
+    it("keeps the returned value when the server copy already has the open one, then asks for a re-read", async () => {
+      const t = await openSend();
+      t.edit(300000);
+      expect(
+        await t.controller.reconcileServerState(2, t.at(320000)),
+      ).toBeNull();
+      expect(t.shown()).toBe(300000);
+      expect(t.controller.hasPendingEdits()).toBe(true);
+      t.confirms[0]?.({ kind: "confirmed", newRevision: 2 });
+      await t.flushing;
+      expect(t.controller.needsCanonicalRefresh()).toBe(true);
+      await t.controller.reconcileServerState(2, t.at(320000));
+      expect(t.controller.needsCanonicalRefresh()).toBe(false);
+      expect(t.shown()).toBe(300000);
+      await t.sent(2);
+      expect(t.transport.sentOps[1]).toMatchObject({ baseRevision: 2 });
+      t.confirms[1]?.({ kind: "confirmed", newRevision: 3 });
+      await vi.waitFor(() => {
+        expect(t.controller.hasPendingEdits()).toBe(false);
+      });
+    });
 
-    const committed = structuredClone(initial);
-    committed.payrollPlans = [makeSamplePlan("p1", 326000)];
-    await controller.reconcileServerState(2, committed);
-    expect(controller.needsCanonicalRefresh()).toBe(false);
-    expect(controller.hasPendingEdits()).toBe(false);
-    expect(transport.sentOps).toHaveLength(1);
+    it("does not step back to a copy read before an own confirmation", async () => {
+      const t = await openSend();
+      const readMark = t.controller.readMark();
+      t.confirms[0]?.({ kind: "confirmed", newRevision: 2 });
+      await t.flushing;
+      await t.controller.reconcileServerState(1, t.at(300000), readMark);
+      expect(t.shown()).toBe(320000);
+      expect(t.controller.ownConfirmedRevision()).toBe(2);
+    });
   });
 
   it("retries after transient failure and catches up on reconnect", async () => {

@@ -705,6 +705,43 @@ async function checkTakeHomePayrollSync({
   await finishIdle();
   await waitConfirmed();
 
+  // Changed back while the first send is open, then the screen changes: the
+  // last value wins.
+  let release;
+  const held = new Promise((done) => {
+    release = done;
+  });
+  await page.getByRole("link", { name: "給与計算", exact: true }).click();
+  await waitConfirmed();
+  await page.route(
+    origin + "/api/diff",
+    async (route) => {
+      await held;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  const beforeReturn = readState().revision;
+  const opened = page.waitForRequest(origin + "/api/diff");
+  await page.locator("#payroll-base").fill("327000");
+  await page.locator("#payroll-base").blur();
+  await opened;
+  await page.locator("#payroll-base").fill("325000");
+  await page.locator("#payroll-base").blur();
+  await page.getByRole("link", { name: "手取り計算", exact: true }).click();
+  await source.waitFor();
+  release();
+  await page
+    .locator("#nav-sync-status .nav-sync-meta")
+    .filter({ hasText: `v${beforeReturn + 2}` })
+    .waitFor();
+  await waitConfirmed();
+  assert.equal(
+    JSON.parse(readState().payload).payrollPlans[0].baseMonthlyYen,
+    325000,
+  );
+  assert.equal(await badge.count(), 0);
+
   // Opening and closing the details never saves.
   const beforeToggle = readState().revision;
   for (let index = 0; index < 4; index += 1)
@@ -841,6 +878,42 @@ async function checkPriorHealthBonusPreview(browser, origin, saved) {
     assert.equal(writes.length, 0);
   } finally {
     await second.context.close();
+  }
+  const manual = structuredClone(preview);
+  manual.takeHomePlans = [structuredClone(saved.takeHomePlans[0])];
+  manual.takeHomeCompensationBindings = [
+    structuredClone(saved.takeHomeCompensationBindings[0]),
+  ];
+  const third = await open(manual);
+  try {
+    const { page, writes } = third;
+    await page.locator("details.take-home-details > summary").first().click();
+    const mode = page.getByRole("combobox", { name: /社会保険計算方法/ });
+    assert.equal(await mode.inputValue(), "manual");
+    assert.equal(
+      await page
+        .locator('[data-numeric-key="take-home-prior-health-bonus"]')
+        .isVisible(),
+      true,
+    );
+    let asked = "";
+    page.once("dialog", (dialog) => {
+      asked = dialog.message();
+      void dialog.dismiss();
+    });
+    await mode.selectOption("kyokai-auto");
+    assert.match(asked, /累計は 0円 として自動計算/);
+    assert.equal(await mode.inputValue(), "manual");
+    assert.equal(writes.length, 0);
+    page.once("dialog", (dialog) => void dialog.accept());
+    const request = page.waitForRequest((item) => item.method() === "POST");
+    await mode.selectOption("kyokai-auto");
+    assert.equal(
+      (await request).postDataJSON().takeHomePlans[0].socialInsurance.mode,
+      "kyokai-auto",
+    );
+  } finally {
+    await third.context.close();
   }
   console.log("take-home: prior bonus total and direct-input salary OK");
 }

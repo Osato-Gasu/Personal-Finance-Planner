@@ -414,15 +414,14 @@ export function createTakeHomeRenderer(
     payrollPlanId: string,
     layer: HTMLElement,
     sourceSummary: HTMLElement,
-    text: { synced: string; pending: string },
+    text: Record<PayrollSyncStatus, string>,
   ): void {
     const slot = node(document, "div");
     slot.setAttribute("role", "status");
     layer.append(slot);
     refreshPayrollSync = () => {
       const status = options.payrollSync?.status(payrollPlanId) ?? "synced";
-      sourceSummary.textContent =
-        status === "synced" ? text.synced : text.pending;
+      sourceSummary.textContent = text[status];
       slot.hidden = status === "synced";
       if (status === "synced") {
         slot.replaceChildren();
@@ -725,8 +724,7 @@ export function createTakeHomeRenderer(
     let bonusInsuranceLabel: HTMLElement | null = null;
     if (
       calculatedContextPlan?.socialInsurance.mode === "kyokai-auto" &&
-      bonusInput !== null &&
-      (positiveContextBonuses.length > 0 || bonusBlock !== null)
+      bonusInput !== null
     ) {
       const bonusLabel = node(
         document,
@@ -771,7 +769,21 @@ export function createTakeHomeRenderer(
         }
       });
       bonusLabel.append(bonusSelect);
-      primaryLayer.append(
+      // Without a bonus row only an exception needs declaring: keep it folded.
+      let bonusLayer: HTMLElement = primaryLayer;
+      if (positiveContextBonuses.length === 0 && bonusBlock === null) {
+        bonusLayer = node(document, "details");
+        bonusLayer.className = "take-home-bonus-exception";
+        bonusLayer.append(
+          node(
+            document,
+            "summary",
+            "賞与の扱いに例外があるとき（賞与の入力なし）",
+          ),
+        );
+        primaryLayer.append(bonusLayer);
+      }
+      bonusLayer.append(
         bonusLabel,
         node(
           document,
@@ -924,6 +936,7 @@ export function createTakeHomeRenderer(
       );
       bindPayrollSync(context.payrollPlanId, inheritedLayer, sourceSummary, {
         synced: `給与計算 ${String(context.currentYear)}年（正式給与）を一時的なプレビュー入力元として表示中。ガソリン差引後の実質月収は税・社会保険計算に使用しません。`,
+        stale: `給与計算 ${String(context.currentYear)}年（確定前に表示した給与・再読込待ち）を一時的なプレビュー入力元として表示中。`,
         pending: `給与計算 ${String(context.currentYear)}年（反映待ちの給与・暫定）を一時的なプレビュー入力元として表示中。ガソリン差引後の実質月収は税・社会保険計算に使用しません。`,
       });
       output.append(sourceSummary);
@@ -1428,7 +1441,31 @@ export function createTakeHomeRenderer(
         new Option("未計算", "unsupported-uncomputed"),
       );
       insuranceModeSelect.value = plan.socialInsurance.mode;
-      insuranceModeSelect.addEventListener("change", () =>
+      const hasJanToMarBonus = (
+        activePayrollBinding
+          ? (state.payrollPlans.find(
+              (item) => item.id === activePayrollBinding.payrollPlanId,
+            )?.bonuses ?? [])
+          : plan.compensation.bonuses
+      ).some(
+        (bonus) =>
+          bonus.socialInsuranceEligible &&
+          bonus.grossYen > 0 &&
+          Number(bonus.paymentDate.slice(5, 7)) <= 3,
+      );
+      insuranceModeSelect.addEventListener("change", () => {
+        // The saved total may never have been confirmed (saved for manual
+        // insurance), so automatic calculation starts only after confirming it.
+        if (
+          insuranceModeSelect.value === "kyokai-auto" &&
+          hasJanToMarBonus &&
+          !options.browserWindow.confirm(
+            `1〜3月に社保対象の賞与があります。前年4〜12月の健康保険標準賞与累計は ${yen(plan.socialInsurance.healthBonusPriorFiscalYearCumulativeYen)} として自動計算します。この累計額で正しいことを確認済みですか？異なる場合は取り消して、先に累計額を修正してください。`,
+          )
+        ) {
+          insuranceModeSelect.value = plan.socialInsurance.mode;
+          return;
+        }
         update(plan, (draft) => {
           draft.socialInsurance.mode =
             insuranceModeSelect.value as typeof draft.socialInsurance.mode;
@@ -1438,8 +1475,8 @@ export function createTakeHomeRenderer(
               : insuranceModeSelect.value === "kyokai-auto"
                 ? "estimate-from-remuneration"
                 : "unsupported-uncomputed";
-        }),
-      );
+        });
+      });
       insuranceMode.append(insuranceModeSelect);
       form.append(insuranceMode);
       if (plan.socialInsurance.mode === "kyokai-auto") {
@@ -1458,14 +1495,12 @@ export function createTakeHomeRenderer(
           }),
         );
         standardMode.append(standardModeSelect);
-        const hasJanToMarBonus = (
-          bonusInput?.bonuses ?? plan.compensation.bonuses
-        ).some(
-          (bonus) =>
-            bonus.socialInsuranceEligible &&
-            bonus.grossYen > 0 &&
-            Number(bonus.paymentDate.slice(5, 7)) <= 3,
-        );
+        form.append(standardMode);
+      }
+      if (
+        plan.socialInsurance.mode === "kyokai-auto" ||
+        (plan.socialInsurance.mode === "manual" && hasJanToMarBonus)
+      ) {
         const priorBonusNote = node(
           document,
           "p",
@@ -1475,7 +1510,6 @@ export function createTakeHomeRenderer(
         );
         priorBonusNote.className = "take-home-field-note";
         form.append(
-          standardMode,
           quantity(
             "take-home-prior-health-bonus",
             "前年4〜12月の健康保険標準賞与累計",
@@ -1944,6 +1978,7 @@ export function createTakeHomeRenderer(
       if (sourceIsValid)
         bindPayrollSync(sourcePayroll.id, inheritedLayer, sourceSummary, {
           synced: `給与計算 ${String(sourcePayroll.targetYear)}年（保存済み連携）を入力元として使用しています。税計算は正式給与のみを参照し、実質月収は使用しません。`,
+          stale: `給与計算 ${String(sourcePayroll.targetYear)}年（確定前に表示した給与・再読込待ち）を入力元として表示しています。`,
           pending: `給与計算 ${String(sourcePayroll.targetYear)}年（反映待ちの給与・暫定）を入力元として使用しています。確定済み収支表には未反映です。`,
         });
       else

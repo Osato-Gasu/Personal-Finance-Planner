@@ -735,18 +735,38 @@ function followConfirmedPayroll() {
   else watch.listener?.();
 }
 
+let canonicalRetry: number | undefined;
+let canonicalRetryMs = 1500;
+/** Until a lost send result is re-read, keep trying at a widening interval. */
+function retryCanonicalRefresh() {
+  if (!localFirst.needsCanonicalRefresh() || isAuthRevoked()) {
+    canonicalRetryMs = 1500;
+    return;
+  }
+  if (canonicalRetry !== undefined) return;
+  canonicalRetry = window.setTimeout(() => {
+    canonicalRetry = undefined;
+    if (localFirst.needsCanonicalRefresh()) void refreshCanonicalInBackground();
+  }, canonicalRetryMs);
+  canonicalRetryMs = Math.min(canonicalRetryMs * 2, 30000);
+}
+
 async function refreshCanonicalInBackground() {
-  if (isAuthRevoked() || refreshingCanonical || pendingWrite) return;
+  if (isAuthRevoked() || refreshingCanonical) return;
+  if (pendingWrite) {
+    retryCanonicalRefresh();
+    return;
+  }
   const startEpoch = epoch;
   refreshingCanonical = true;
   try {
+    const readMark = localFirst.readMark();
     const latest = await exchange(localStorage);
     if (!latest || isAuthRevoked() || epoch !== startEpoch) return;
     const committed = businessState(latest.payload);
-    await localFirst.reconcileServerState(latest.revision, committed);
-    if (localFirst.hasPendingEdits() && !localFirst.pendingConflicts())
-      void localFirst.flushNow();
+    await localFirst.reconcileServerState(latest.revision, committed, readMark);
     if (
+      localFirst.ownConfirmedRevision() > latest.revision ||
       isAuthRevoked() ||
       epoch !== startEpoch ||
       localFirst.pendingConflicts() ||
@@ -776,6 +796,7 @@ async function refreshCanonicalInBackground() {
     // Keep existing UI and unsaved form inputs intact on transient refresh failure.
   } finally {
     refreshingCanonical = false;
+    retryCanonicalRefresh();
   }
 }
 
@@ -788,9 +809,9 @@ localFirst.subscribe(() => {
     setStatus("別端末と競合しています。", true);
     return;
   }
+  if (localFirst.needsCanonicalRefresh()) void refreshCanonicalInBackground();
   if (localFirst.hasPendingEdits()) {
     syncStateNode.textContent = "同期中...";
-    if (localFirst.needsCanonicalRefresh()) void refreshCanonicalInBackground();
     return;
   }
   if (localFirst.needsFullStateReload()) {
@@ -815,14 +836,34 @@ async function display(
   online: boolean,
   initialMonth?: string,
   initialTakeHomeDetails?: ReadonlySet<string>,
+  readMark?: number,
 ) {
   const { current, syncedAt } = copy;
   const renderEpoch = epoch;
   activeRevision = current.revision;
   activeSyncedAt = syncedAt;
   const committedState = businessState(current.payload);
-  await localFirst.reconcileServerState(current.revision, committedState);
+  await localFirst.reconcileServerState(
+    current.revision,
+    committedState,
+    readMark,
+  );
   if (renderEpoch !== epoch) return;
+  if (
+    readMark !== undefined &&
+    readMark !== localFirst.readMark() &&
+    localFirst.ownConfirmedRevision() > current.revision
+  ) {
+    // Confirmed while this copy was on its way: show the newer one instead.
+    await load(
+      undefined,
+      false,
+      initialMonth,
+      undefined,
+      initialTakeHomeDetails,
+    );
+    return;
+  }
   const state = localFirst.hasPendingEdits()
     ? (localFirst.currentState() ?? committedState)
     : committedState;
@@ -1519,10 +1560,8 @@ async function load(
     if (optIn && expected !== optIn.selected)
       throw Error("端末設定が変更されました。再読込してください。");
     const startedAt = Date.now();
-    let current = await exchange(localStorage);
-    // An edit confirmed while this read was in flight: read again.
-    if (current && current.revision < localFirst.ownConfirmedRevision())
-      current = await exchange(localStorage);
+    const readMark = localFirst.readMark();
+    const current = await exchange(localStorage);
     if (id !== epoch) return;
     establish(localStorage, expected, startedAt);
     authRevoked = false;
@@ -1574,6 +1613,7 @@ async function load(
       void localFirst.reconcileServerState(
         current.revision,
         businessState(current.payload),
+        readMark,
       );
     setStatus(
       resumed
@@ -1591,6 +1631,7 @@ async function load(
       awaiting?.route === location.hash
         ? awaiting.openTakeHomePlans
         : openTakeHomePlans,
+      readMark,
     );
   } catch (e) {
     if (id === epoch && pendingWrite && !(e instanceof Revoked))
