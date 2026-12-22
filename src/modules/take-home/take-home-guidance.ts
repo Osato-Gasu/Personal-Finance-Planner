@@ -7,6 +7,7 @@ import {
   needsActualBonusPayment,
   type BonusInsuranceInput,
 } from "../../domain/take-home-bonus-insurance";
+import { ageBoundaryDate } from "../../domain/take-home-calculator";
 import { resolveEffectiveTakeHomePlan } from "../../domain/take-home-linked-calculator";
 import {
   needsSocialInsuranceRepair,
@@ -212,6 +213,28 @@ function planGuidance(
     const member = about.state.members.find(
       (item) => item.id === effective.memberId,
     );
+    // No other automatic input can help from the year of turning 65 on.
+    const birthDate = member?.birthDate ?? effective.birthDate;
+    const care = getTakeHomeYearPreset(effective.targetYear)?.socialInsurance
+      .careEligibility.value;
+    if (
+      birthDate &&
+      care &&
+      ageBoundaryDate(
+        birthDate,
+        care.maximumAgeExclusive,
+        care.ageReachedOn,
+      ).getUTCFullYear() <= effective.targetYear
+    )
+      return only(
+        "年齢により社会保険の自動計算の対象外です",
+        about.persisted
+          ? { key: "insurance-mode", action: "計算方法へ移動" }
+          : // Before saving, the way to manual entry exists only for a bonus.
+            bonusInput && bonusInsuranceBlockReason(plan, bonusInput) !== null
+            ? { key: "persist", action: "手入力への切替へ移動" }
+            : undefined,
+      );
     const direct = !about.payrollLinked;
     if (
       effective.inputMode === "monthly" &&
@@ -332,12 +355,6 @@ function planGuidance(
         );
   }
   if (targets.length > 0) return { reason: targets[0]?.reason ?? "", targets };
-  // With every input present, automatic insurance is unsupported only by age.
-  if (social.mode === "kyokai-auto" && about.status === "unsupported")
-    return only("年齢により社会保険の自動計算の対象外です", {
-      key: "insurance-mode",
-      action: "計算方法へ移動",
-    });
   return only(about.warnings[0] ?? "計算できる条件を確認できません");
 }
 

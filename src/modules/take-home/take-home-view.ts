@@ -2052,6 +2052,9 @@ export function createTakeHomeRenderer(
             amount,
             save,
           );
+          // The first row that still blocks the calculation.
+          if (bonus.grossYen > 0 && !controls.has("bonus-details"))
+            mark("bonus-details", details);
           row.append(details);
         } else {
           dateInput.addEventListener("change", () =>
@@ -2115,12 +2118,7 @@ export function createTakeHomeRenderer(
         });
       });
       bonuses.append(addBonus);
-      const unconfirmedPayment = bonuses.querySelector(
-        ".take-home-bonus-payment-details",
-      );
-      advanced.append(
-        mark(unconfirmedPayment ? "bonus-details" : "bonuses", bonuses),
-      );
+      advanced.append(mark("bonuses", bonuses));
       const result =
         context.plan?.id === plan.id && context.result
           ? context.result

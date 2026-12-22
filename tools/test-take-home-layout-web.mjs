@@ -474,6 +474,66 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
       await context.close();
     }
   }
+  // Age is named first, and a move is offered only where one exists.
+  for (const [state, key] of [
+    [
+      build((_, self) => {
+        self.birthDate = "1955-05-10";
+      }),
+      null,
+    ],
+    [
+      build(
+        (state, self) => {
+          self.birthDate = "1955-05-10";
+          state.takeHomeCompensationBindings = [];
+        },
+        (plan) => {
+          plan.inputMode = "annual";
+          plan.compensation.annualTaxableSalaryYen = 3_600_000;
+        },
+      ),
+      "insurance-mode",
+    ],
+  ]) {
+    const { context, page } = await target(state, key);
+    assert.match(await guide(page).innerText(), /年齢/);
+    await context.close();
+  }
+  {
+    // Two direct bonuses: go to the unconfirmed one, not to the first.
+    const row = (id, paymentDetails) => ({
+      id,
+      paymentDate: "2026-06-30",
+      grossYen: 400_000,
+      paymentDetails,
+      socialInsuranceEligible: true,
+      employmentInsuranceEligible: true,
+    });
+    const { context, page } = await target(
+      build(
+        (state) => {
+          state.takeHomeCompensationBindings = [];
+        },
+        (plan) => {
+          plan.compensation.monthlyTaxableSalaryYen = 300_000;
+          plan.compensation.bonuses = [
+            row("first", "entered"),
+            row("second", "unverified"),
+          ];
+        },
+      ),
+      "bonus-details",
+    );
+    assert.equal(
+      await page.evaluate(() =>
+        document.activeElement.closest("label")?.textContent.trim(),
+      ),
+      "実際の賞与支給日",
+    );
+    assert.equal(await page.getByLabel("賞与支給日").count(), 2);
+    await context.close();
+  }
   {
     const { context, page, posts } = await open(
       build((state) => {
@@ -554,6 +614,34 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
     }
     await page.waitForTimeout(200);
     assert.equal(posts.length, 1);
+    await context.close();
+  }
+  // A press that opens nothing must not open help at a later save.
+  for (const press of ["right", "drag"]) {
+    const { context, page, posts } = await open(rich());
+    await page
+      .locator("details.take-home-details")
+      .first()
+      .locator(":scope > summary")
+      .click();
+    const help = page.locator('[data-help-topic="deductions"]');
+    if (press === "right") {
+      await help.click({ button: "right" });
+      await page.keyboard.press("Escape");
+    } else {
+      await help.hover();
+      await page.mouse.down();
+      await page.mouse.move(5, 5);
+      await page.mouse.up();
+    }
+    // No further pointer use: only the keyboard.
+    const other = page.getByLabel("その他所得控除年額", { exact: true });
+    await other.focus();
+    await other.fill("23456");
+    await page.keyboard.press("Tab");
+    await page.waitForTimeout(700);
+    assert.equal(posts.length, 1);
+    assert.equal(await page.locator("dialog[open]").count(), 0, press);
     await context.close();
   }
   {

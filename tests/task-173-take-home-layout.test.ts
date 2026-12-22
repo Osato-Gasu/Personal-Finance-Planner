@@ -495,6 +495,29 @@ describe("TASK-173 未計算の1行と移動先", () => {
     const old = setup();
     old.member.birthDate = "1955-05-10";
     expect(guide(old.state)?.reason).toContain("年齢");
+    expect(keys(old.state)).toEqual(["insurance-mode"]);
+    // 他の未入力が重なっても、補っても計算できない理由を先に出す。
+    old.state.takeHomeCompensationBindings = [];
+    old.plan.inputMode = "annual";
+    old.plan.compensation.annualTaxableSalaryYen = 3_600_000;
+    old.plan.socialInsurance.monthlyRemunerationYen = null;
+    expect(guide(old.state)?.reason).toContain("年齢");
+    expect(keys(old.state)).toEqual(["insurance-mode"]);
+    // 65歳に達する日（誕生日の前日）が年内に入るかどうかの境目。
+    old.member.birthDate = "1962-01-01";
+    expect(keys(old.state)).toEqual(["insurance-mode"]);
+    old.member.birthDate = "1962-01-02";
+    expect(keys(old.state)).toEqual(["wage-1", "remuneration"]);
+    // 保存前の概算に切替欄はない。手入力で保存する既存操作が出る時だけ案内する。
+    const preview = setup({ plan: false });
+    preview.member.birthDate = "1955-05-10";
+    expect(guide(preview.state)?.reason).toContain("年齢");
+    expect(keys(preview.state)).toEqual([]);
+    const source = preview.state.payrollPlans[0];
+    if (!source) throw new Error("payroll missing");
+    source.bonuses = [bonus("a", "2026-06-20")];
+    expect(guide(preview.state)?.reason).toContain("年齢");
+    expect(keys(preview.state)).toEqual(["persist"]);
     const linked = setup({
       plan: (plan) => {
         plan.deductions.idecoContributionMode = "linked";

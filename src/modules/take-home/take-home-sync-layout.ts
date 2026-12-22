@@ -45,6 +45,12 @@ function watchIntent(document: Document): void {
     (event) => {
       const target = event.target as Element;
       if (target.closest("dialog")) return;
+      // Only a plain press can become the click this stands in for.
+      if (event.button !== 0 || !event.isPrimary) {
+        pressed = null;
+        intent = null;
+        return;
+      }
       pressed = target.closest("[data-help-topic], [data-guide-key]");
       const { helpTopic, guideKey } =
         pressed instanceof HTMLElement ? pressed.dataset : {};
@@ -59,22 +65,19 @@ function watchIntent(document: Document): void {
   for (const type of ["pointerup", "pointercancel"] as const)
     document.addEventListener(
       type,
-      (event) => {
-        if (
-          // Gone, or shown inert while saving: the press started the redraw.
-          pressed?.isConnected &&
-          !pressed.closest("[inert]") &&
-          (type === "pointercancel" || !pressed.contains(event.target as Node))
-        )
-          intent = null;
+      () => {
+        // Gone, or shown inert while saving: the press started the redraw and
+        // no click follows. Otherwise the click itself opens what was asked.
+        if (pressed?.isConnected && !pressed.closest("[inert]")) intent = null;
         pressed = null;
       },
       true,
     );
   document.addEventListener(
     "keydown",
-    () => {
-      if (intent?.kind === "guide") intent = null;
+    (event) => {
+      // Keys inside the open help belong to it; any other key moves on.
+      if (!(event.target as Element).closest("dialog")) intent = null;
     },
     true,
   );
@@ -314,6 +317,8 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
     // Inputs, in the order in which they are needed.
     const card = node("section", "dashboard-card input-card take-home-card");
     card.append(...take("repair"));
+    // The whole bonus list moves up while one of its rows is unconfirmed.
+    const unconfirmedBonus = take("bonus-details").length > 0;
     if (member) {
       const inherited = node("section", "take-home-layer");
       inherited.dataset.takeHomeLayer = "inherited";
@@ -358,7 +363,8 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
             ),
           );
       }
-      primary.append(...take("prior-bonus"), ...take("bonus-details"));
+      primary.append(...take("prior-bonus"));
+      if (unconfirmedBonus) primary.append(...take("bonuses"));
       const treatment = take("bonus-treatment");
       if (treatment.length > 0) {
         const rows = take("bonus-rows");
@@ -500,7 +506,7 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
                 ...take("saved-commute"),
               ]
             : []),
-          ...take("bonuses"),
+          ...(unconfirmedBonus ? [] : take("bonuses")),
           ...take("plan-actions"),
           ...take("budget-link"),
         ),
