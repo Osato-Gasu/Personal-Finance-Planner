@@ -307,6 +307,8 @@ export class LocalFirstController {
   #sendOutlivedOutbox = false;
   #resendAfterRefresh = false;
   #baseChanges = 0;
+  /** Set while a stored operation of an outdated copy waits for its fate. */
+  #heldCopy: symbol | null = null;
 
   constructor(options: LocalFirstControllerOptions = {}) {
     this.#now = options.now ?? (() => new Date().toISOString());
@@ -777,6 +779,35 @@ export class LocalFirstController {
     // Written by a tab that has not seen the version this tab already synced:
     // take only that tab's edits and conflicts from it, never its older base.
     const outdated = this.isAheadOf(saved.syncMeta.serverRevision);
+    this.#heldCopy = null;
+    let openCommitted = false;
+    if (outdated && saved.syncMeta.inFlight) {
+      // Only its record on the server tells whether that operation still has to
+      // be sent. Until then its copy stays stored and nothing replaces it.
+      const held = Symbol();
+      this.#heldCopy = held;
+      let found: boolean | null = null;
+      try {
+        ({ found } = await this.#createBoundTransport().checkOperation(
+          saved.syncMeta.inFlight.operationId,
+        ));
+      } catch {
+        // Unknown for now.
+      }
+      if (
+        this.#isAuthRevoked() ||
+        this.#revokeEpoch !== revokeEpochAtStart ||
+        this.#heldCopy !== held
+      )
+        return;
+      if (found === null || !this.#hasActiveSessionOwnership()) {
+        this.#sendOutlivedOutbox = true;
+        this.#emit();
+        return;
+      }
+      openCommitted = found;
+      this.#heldCopy = null;
+    }
     if (!outdated) this.#noteAdoptedRevision(saved.syncMeta.serverRevision);
     if (outdated || this.#localEditGen > this.#persistedEditGen) {
       // Protect unsaved local edits in this tab by 3-way merging against
@@ -784,7 +815,7 @@ export class LocalFirstController {
       // misclassified as conflicts with peer edits.
       const meta = outdated ? this.#outbox.meta() : saved.syncMeta;
       const merged = outdated
-        ? this.#mergeOutdatedCopy(saved, persistedAtStart)
+        ? this.#mergeOutdatedCopy(saved, persistedAtStart, openCommitted)
         : mergeDocuments3Way(
             this.#lastPersistedLocalDoc ?? this.#committedBase,
             this.#localDoc,
@@ -872,11 +903,12 @@ export class LocalFirstController {
   #mergeOutdatedCopy(
     saved: LocalFirstSnapshot,
     persisted: LocalFirstDocument | null,
+    openCommitted: boolean,
   ): Pick<MergeResult, "merged" | "conflicts"> {
     const carrier = this.#committedServerState ?? this.#currentState;
     const { inFlight } = saved.syncMeta;
     const savedBase =
-      inFlight && carrier
+      inFlight && openCommitted && carrier
         ? this.#advanceDocument(carrier, saved.committedBase, inFlight.diffs)
         : saved.committedBase;
     const own = persisted ?? this.#localDoc;
@@ -928,8 +960,13 @@ export class LocalFirstController {
     this.#revokePromise = null;
     const revokeEpochAtStart = this.#revokeEpoch;
     const appliedAtStart = this.#fullStateRevision;
-    if (this.#localStoreUnverified && this.#currentState) {
+    if (
+      (this.#localStoreUnverified || this.#heldCopy !== null) &&
+      this.#currentState
+    ) {
       await this.reloadFromLocalStore();
+      // Still unknown: needsCanonicalRefresh() stays set, so the caller retries.
+      if (this.#heldCopy !== null) return null;
     } else {
       await this.hydrateFromLocal();
     }
@@ -1464,6 +1501,7 @@ export class LocalFirstController {
     this.#persistedEditGen = 0;
     this.#ownConfirmedRevision = 0;
     this.#fullStateRevision = 0;
+    this.#heldCopy = null;
     this.#outbox = new SingleFlightOutbox({
       initialMeta: createEmptySyncMeta(0),
       transport: this.#createBoundTransport(),
@@ -1514,7 +1552,12 @@ export class LocalFirstController {
 
   /** Returns whether the current snapshot is stored on this device. */
   async #persistAtomic(): Promise<boolean> {
-    if (this.#isAuthRevoked() || this.#localStoreUnverified) return false;
+    if (
+      this.#isAuthRevoked() ||
+      this.#localStoreUnverified ||
+      this.#heldCopy !== null
+    )
+      return false;
     const revokeEpochAtStart = this.#revokeEpoch;
     const genAtStart = this.#localEditGen;
     const sessionToken = this.#ensureSessionToken();
@@ -1531,7 +1574,11 @@ export class LocalFirstController {
       snap.syncMeta = { ...snap.syncMeta, sessionToken };
     }
     const isGenerationStillActive = (): boolean => {
-      if (this.#isAuthRevoked() || this.#revokeEpoch !== revokeEpochAtStart) {
+      if (
+        this.#isAuthRevoked() ||
+        this.#revokeEpoch !== revokeEpochAtStart ||
+        this.#heldCopy !== null
+      ) {
         return false;
       }
       if (this.#purgeStorage && sessionToken) {

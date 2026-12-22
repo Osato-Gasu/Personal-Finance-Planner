@@ -499,6 +499,141 @@ describe("LocalFirstController (Phase 3)", () => {
       },
     );
 
+    describe("an outdated copy with an operation of unknown fate", () => {
+      const path = "actuals.payroll.p1";
+      async function storeOpenOperation(
+        yen: number,
+        { later = yen, committed = false } = {},
+      ) {
+        const fate: { found: boolean | null } = { found: null };
+        const t = await openSend(true);
+        t.confirms[0]?.({ kind: "confirmed", newRevision: 2 });
+        await t.flushing;
+        if (committed) {
+          // This tab has already read the version that contains it.
+          const server = t.at(320000);
+          server.payrollPlans[0] = {
+            ...makeSamplePlan("p1", 320000),
+            taxableAllowanceMonthlyYen: yen,
+          };
+          await t.controller.reconcileServerState(3, server);
+        }
+        const checked: string[] = [];
+        t.transport.checkOperation = (id) => {
+          checked.push(id);
+          return fate.found === null
+            ? Promise.reject(new Error("offline"))
+            : Promise.resolve(
+                fate.found ? { found: true, newRevision: 2 } : { found: false },
+              );
+        };
+        const older = await storeOutdatedCopy(t, {
+          taxableAllowanceMonthlyYen: later,
+        });
+        const value = {
+          ...makeSamplePlan("p1", 300000),
+          taxableAllowanceMonthlyYen: yen,
+        };
+        await t.backend.writeAtomic({
+          ...older,
+          syncMeta: {
+            ...older.syncMeta,
+            inFlight: {
+              operationId: "peer-op",
+              baseRevision: 1,
+              diffs: [
+                { domain: "payroll", layer: "actuals", path, op: "set", value },
+              ],
+              createdAt: "2026-12-22T00:00:00.000Z",
+              status: "ambiguous",
+            },
+          },
+        });
+        const allowance = () =>
+          t.controller.currentState()?.payrollPlans[0]
+            ?.taxableAllowanceMonthlyYen;
+        const finish = async () => {
+          t.confirms[1]?.({ kind: "confirmed", newRevision: 4 });
+          await vi.waitFor(() => {
+            expect(t.controller.hasPendingEdits()).toBe(false);
+          });
+        };
+        return { ...t, fate, checked, allowance, finish };
+      }
+
+      it("sends the edit again once the server says it was never committed", async () => {
+        const t = await storeOpenOperation(25000);
+        t.fate.found = false;
+        await t.controller.reloadFromLocalStore();
+        expect(t.checked).toEqual(["peer-op"]);
+        expect(t.shown()).toBe(320000);
+        expect(t.allowance()).toBe(25000);
+        await t.sent(2);
+        expect(t.transport.sentOps[1]).toMatchObject({ baseRevision: 2 });
+        expect(JSON.stringify(t.transport.sentOps[1])).toContain("25000");
+        await t.finish();
+      });
+
+      it("does not send a committed edit again, only the later one", async () => {
+        const same = await storeOpenOperation(25000, { committed: true });
+        same.fate.found = true;
+        await same.controller.reloadFromLocalStore();
+        expect(same.controller.hasPendingEdits()).toBe(false);
+        expect(same.controller.needsCanonicalRefresh()).toBe(true);
+        same.controller.dispose();
+
+        const t = await storeOpenOperation(25000, {
+          later: 20000,
+          committed: true,
+        });
+        t.fate.found = true;
+        await t.controller.reloadFromLocalStore();
+        // Returned to the old value after sending: still an edit of its own.
+        expect(t.allowance()).toBe(20000);
+        await t.sent(2);
+        expect(JSON.stringify(t.transport.sentOps[1])).toContain(
+          '"taxableAllowanceMonthlyYen":20000',
+        );
+        await t.finish();
+      });
+
+      it("keeps the stored operation and sends nothing until its fate is known", async () => {
+        const t = await storeOpenOperation(25000);
+        await t.controller.reloadFromLocalStore();
+        t.edit(330000);
+        await t.controller.flushNow();
+        expect(t.transport.sentOps).toHaveLength(1);
+        expect((await t.backend.readAll())?.syncMeta.inFlight).toMatchObject({
+          operationId: "peer-op",
+        });
+        await t.controller.reconcileServerState(2, t.at(320000));
+        expect(t.controller.needsCanonicalRefresh()).toBe(true);
+        expect((await t.backend.readAll())?.syncMeta.inFlight).toMatchObject({
+          operationId: "peer-op",
+        });
+        t.fate.found = false;
+        await t.controller.reconcileServerState(2, t.at(320000));
+        expect(t.controller.needsCanonicalRefresh()).toBe(false);
+        expect(t.shown()).toBe(330000);
+        expect(t.allowance()).toBe(25000);
+        const flushing = t.controller.flushNow();
+        await t.sent(2);
+        // The own edit was queued first; the other tab's edit follows it.
+        expect(JSON.stringify(t.transport.sentOps[1])).toContain("330000");
+        t.confirms[1]?.({ kind: "confirmed", newRevision: 3 });
+        await flushing;
+        await t.sent(3);
+        const third = JSON.stringify(t.transport.sentOps[2]);
+        expect(third).toContain("330000");
+        expect(third).toContain("25000");
+        expect(t.transport.sentOps[2]).toMatchObject({ baseRevision: 3 });
+        t.confirms[2]?.({ kind: "confirmed", newRevision: 4 });
+        await vi.waitFor(() => {
+          expect(t.controller.hasPendingEdits()).toBe(false);
+        });
+      });
+    });
+
     it("keeps an open conflict found in an outdated copy and sends nothing", async () => {
       const t = await openSend(true);
       t.confirms[0]?.({ kind: "confirmed", newRevision: 2 });
