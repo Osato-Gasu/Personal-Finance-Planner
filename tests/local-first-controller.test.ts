@@ -338,6 +338,119 @@ describe("LocalFirstController (Phase 3)", () => {
       });
     });
 
+    // Another tab stores its own edit of the same plan (on top of what is stored).
+    async function storePeerEdit(
+      t: Awaited<ReturnType<typeof openSend>>,
+      change: Partial<PayrollPlan>,
+    ) {
+      const stored = await t.backend.readAll();
+      if (!stored) throw new Error("nothing stored");
+      const plan = stored.localState.actuals.payroll.p1 as PayrollPlan;
+      stored.localState.actuals.payroll.p1 = { ...plan, ...change };
+      await t.backend.writeAtomic(stored);
+    }
+
+    it("does not resend when a conflict appears while the operation is checked", async () => {
+      const t = await openSend();
+      t.confirms[0]?.({ kind: "ambiguous" });
+      await t.flushing;
+      let release: () => void = () => undefined;
+      t.holdChecks(
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+      );
+      const resending = t.controller.flushNow();
+      await vi.waitFor(() => {
+        expect(t.checks()).toBe(1);
+      });
+      await storePeerEdit(t, { baseMonthlyYen: 350000 });
+      t.edit(360000);
+      await t.controller.reloadFromLocalStore();
+      expect(t.controller.pendingConflicts()?.conflicts).toHaveLength(1);
+      release();
+      await resending;
+      expect(t.transport.sentOps).toHaveLength(1);
+    });
+
+    it("takes only the edits from a stored copy that is older than an own confirmation", async () => {
+      const t = await openSend(true);
+      await storePeerEdit(t, { taxableAllowanceMonthlyYen: 25000 });
+      const read = t.backend.readAll.bind(t.backend);
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const older = await read();
+      const spy = vi
+        .spyOn(t.backend, "readAll")
+        .mockImplementationOnce(async () => {
+          await held;
+          return older;
+        });
+      const reloading = t.controller.reloadFromLocalStore();
+      await vi.waitFor(() => {
+        expect(spy).toHaveBeenCalled();
+      });
+      t.confirms[0]?.({ kind: "confirmed", newRevision: 2 });
+      await t.flushing;
+      release();
+      await reloading;
+      expect(t.shown()).toBe(320000);
+      const stored = await read();
+      expect(stored?.syncMeta.serverRevision).toBe(2);
+      expect(
+        (stored?.committedBase.actuals.payroll.p1 as PayrollPlan)
+          .baseMonthlyYen,
+      ).toBe(320000);
+      await t.sent(2);
+      expect(t.transport.sentOps[1]).toMatchObject({ baseRevision: 2 });
+      expect(
+        t.controller.currentState()?.payrollPlans[0]
+          ?.taxableAllowanceMonthlyYen,
+      ).toBe(25000);
+      t.confirms[1]?.({ kind: "confirmed", newRevision: 3 });
+      await vi.waitFor(() => {
+        expect(t.controller.hasPendingEdits()).toBe(false);
+      });
+    });
+
+    it("keeps the returned value through a conflict on another item and a screen change", async () => {
+      const t = await openSend();
+      const plan = (yen: number, allowance: number) => ({
+        ...makeSamplePlan("p1", yen),
+        taxableAllowanceMonthlyYen: allowance,
+      });
+      await storePeerEdit(t, { taxableAllowanceMonthlyYen: 25000 });
+      t.controller.applyPayrollEdit(plan(300000, 26000), "blur-or-leave");
+      await t.controller.reloadFromLocalStore();
+      expect(t.controller.pendingConflicts()?.conflicts).toHaveLength(1);
+      const report = await t.controller.reconcileServerState(1, t.at(300000));
+      expect(report?.conflicts).toHaveLength(1);
+      expect(t.shown()).toBe(300000);
+      expect(t.controller.snapshot().syncMeta.inFlight).not.toBeNull();
+      t.confirms[0]?.({ kind: "confirmed", newRevision: 2 });
+      await t.flushing;
+      const conflict = t.controller.pendingConflicts()?.conflicts[0];
+      if (!conflict) throw new Error("expected conflict");
+      await t.controller.resolveConflict(conflict, "local");
+      // The same operation is repeated under its id, then the later edits go.
+      await t.sent(2);
+      expect(
+        (t.transport.sentOps[1] as { operationId: string }).operationId,
+      ).toBe((t.transport.sentOps[0] as { operationId: string }).operationId);
+      t.confirms[1]?.({ kind: "confirmed", newRevision: 2 });
+      await t.sent(3);
+      expect(JSON.stringify(t.transport.sentOps[2])).toContain("300000");
+      expect(JSON.stringify(t.transport.sentOps[2])).toContain("26000");
+      expect(t.transport.sentOps[2]).toMatchObject({ baseRevision: 2 });
+      t.confirms[2]?.({ kind: "confirmed", newRevision: 3 });
+      await vi.waitFor(() => {
+        expect(t.controller.hasPendingEdits()).toBe(false);
+      });
+      expect(t.shown()).toBe(300000);
+    });
+
     it("discards an older copy whose check finishes after a newer one", async () => {
       const t = await openSend(true);
       let release: () => void = () => undefined;
@@ -1096,6 +1209,10 @@ describe("LocalFirstController (Phase 3)", () => {
       await tab2.resolveConflict(conflict, choice);
       await tab2.flushNow();
       const expectedYen = choice === "local" ? 360000 : 350000;
+      // The operation that may already have been sent goes first, then the choice.
+      await vi.waitFor(() => {
+        expect(tab2.hasPendingEdits()).toBe(false);
+      });
       expect(tab2.pendingConflicts()).toBeNull();
       expect(serverState.payrollPlans[0]?.baseMonthlyYen).toBe(expectedYen);
       expect(tab2.currentState()?.payrollPlans[0]?.baseMonthlyYen).toBe(

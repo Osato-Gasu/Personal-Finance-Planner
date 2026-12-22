@@ -657,6 +657,8 @@ export class LocalFirstController {
   async reloadFromLocalStore(): Promise<void> {
     if (this.#isAuthRevoked()) return;
     const revokeEpochAtStart = this.#revokeEpoch;
+    const baseChangesAtStart = this.#baseChanges;
+    const persistedAtStart = this.#lastPersistedLocalDoc;
     let verified: LocalFirstSnapshot | null = null;
     for (let attempt = 0; attempt < 2; attempt++) {
       const purgeState = this.#readPurgePending();
@@ -772,20 +774,28 @@ export class LocalFirstController {
       return;
     }
     const saved = verified;
-    this.#noteAdoptedRevision(saved.syncMeta.serverRevision);
-    if (this.#localEditGen > this.#persistedEditGen) {
+    // This tab moved to a newer version while the read was under way: take only
+    // the other tab's edits from it, never its older base.
+    const outdated =
+      this.#baseChanges !== baseChangesAtStart &&
+      this.isAheadOf(saved.syncMeta.serverRevision);
+    if (!outdated) this.#noteAdoptedRevision(saved.syncMeta.serverRevision);
+    if (outdated || this.#localEditGen > this.#persistedEditGen) {
       // Protect unsaved local edits in this tab by 3-way merging against
       // this tab's last persisted local document so own prior writes are never
       // misclassified as conflicts with peer edits.
-      const mergeBase = this.#lastPersistedLocalDoc ?? this.#committedBase;
+      const mergeBase =
+        (outdated ? persistedAtStart : this.#lastPersistedLocalDoc) ??
+        this.#committedBase;
+      const meta = outdated ? this.#outbox.meta() : saved.syncMeta;
       const merged = mergeDocuments3Way(
         mergeBase,
         this.#localDoc,
         saved.localState,
       );
-      this.#committedBase = saved.committedBase;
+      if (!outdated) this.#committedBase = saved.committedBase;
       this.#localDoc = merged.merged;
-      const diffs = this.#diffsBehind(saved.syncMeta.inFlight);
+      const diffs = this.#diffsBehind(meta.inFlight);
       const peerConflicts = merged.conflicts.map((conflict) => ({
         ...conflict,
         source: "peer-tab" as const,
@@ -794,20 +804,22 @@ export class LocalFirstController {
         [],
         this.#localDoc,
         this.#committedBase,
-        [...(saved.syncMeta.pendingConflicts ?? []), ...peerConflicts],
+        [...(meta.pendingConflicts ?? []), ...peerConflicts],
       );
       this.#pendingConflicts =
         allConflicts.length > 0
           ? {
               conflicts: structuredClone(allConflicts),
-              serverRevision: saved.syncMeta.serverRevision,
-              remoteDocument: structuredClone(saved.committedBase),
+              serverRevision: meta.serverRevision,
+              remoteDocument: structuredClone(this.#committedBase),
             }
           : null;
       this.#outbox = new SingleFlightOutbox({
         initialMeta: {
-          ...saved.syncMeta,
+          ...meta,
           queuedDiffs: diffs,
+          unsyncedSince:
+            meta.unsyncedSince ?? (diffs.length > 0 ? this.#now() : null),
           pendingConflicts: structuredClone(allConflicts),
         },
         transport: this.#createBoundTransport(),
@@ -820,6 +832,7 @@ export class LocalFirstController {
         return;
       }
       this.#emit();
+      if (outdated && diffs.length > 0) this.#scheduleServerFlush(0);
       return;
     }
 
@@ -1005,15 +1018,15 @@ export class LocalFirstController {
     if (
       meta.inFlight &&
       serverRevision === meta.serverRevision &&
-      meta.lastErrorKind !== "permanent" &&
-      this.#pendingConflicts === null &&
-      !meta.pendingConflicts?.length
+      meta.lastErrorKind !== "permanent"
     ) {
       this.#currentState ??= serverState;
       this.#rebuildCurrentStateFromDoc();
-      if (this.#retryTimer === undefined) this.#scheduleServerFlush(0);
+      const open = this.#pendingConflicts;
+      if (open) this.#onConflicts?.(open);
+      else if (this.#retryTimer === undefined) this.#scheduleServerFlush(0);
       this.#emit();
-      return null;
+      return open;
     }
 
     // Local edits exist: perform 3-way merge against committedBase. An open
@@ -1574,6 +1587,18 @@ export class LocalFirstController {
             kind: "failed",
             offline: false,
             message: "Session generation changed",
+          });
+        }
+        // The queue may have been rebuilt, or a conflict found, while the fate
+        // of this operation was being checked.
+        if (
+          this.#pendingConflicts !== null ||
+          this.#outbox.meta().inFlight?.operationId !== op.operationId
+        ) {
+          return Promise.resolve({
+            kind: "failed",
+            offline: true,
+            message: "Operation superseded",
           });
         }
         return inner.send(op);
