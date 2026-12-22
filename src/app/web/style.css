@@ -138,6 +138,23 @@ main > #status {
 .nav-footer {
   display: none;
 }
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
+}
+.header-actions .nav-sync-status {
+  padding: 0.15rem 0.35rem;
+  font-size: 0.68rem;
+  line-height: 1.25;
+  text-align: right;
+}
+.header-actions .nav-sync-status .nav-sync-meta {
+  font-size: 0.64rem;
+}
 .nav-sync-status {
   font-size: 0.75rem;
   line-height: 1.4;

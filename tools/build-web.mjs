@@ -58,7 +58,7 @@ await writeFile(
     "';\n" +
     worker,
 );
-if (fixture)
+if (fixture) {
   await build({
     configFile: false,
     build: {
@@ -68,3 +68,19 @@ if (fixture)
       rollupOptions: { output: { entryFileNames: "migration.mjs" } },
     },
   });
+  for (const [entry, name] of [
+    ["src/sync/diff-api.ts", "diff-api.mjs"],
+    ["src/sync/local-first-projection.ts", "local-first-projection.mjs"],
+    ["src/sync/state.ts", "sync-state.mjs"],
+  ]) {
+    await build({
+      configFile: false,
+      build: {
+        ssr: path.resolve(entry),
+        outDir: "dist/test-only",
+        emptyOutDir: false,
+        rollupOptions: { output: { entryFileNames: name } },
+      },
+    });
+  }
+}

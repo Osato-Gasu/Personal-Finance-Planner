@@ -64,6 +64,7 @@ export interface ConflictItem {
   base: unknown;
   local: unknown;
   remote: unknown;
+  source?: "server" | "peer-tab";
 }
 
 export type ConflictChoice = "local" | "remote";
@@ -101,6 +102,8 @@ export interface SyncMeta {
   lastErrorKind: "transient" | "permanent" | null;
   lastErrorMessage: string | null;
   lastSyncedAt: string | null;
+  pendingConflicts?: ConflictItem[];
+  sessionToken?: string;
 }
 
 export interface LocalFirstSnapshot {

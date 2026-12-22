@@ -1,12 +1,12 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { businessState, limit, validOperationId } from "./state";
 import {
-  applyDomainDiffs,
+  applyDomainDiffsToAppState,
   DIFF_PAYLOAD_LIMIT,
   parseAndValidateDiffRequest,
   type TombstoneEntry,
 } from "./diff-api";
-import type { LocalFirstDocument } from "../app/web/local-first/types";
+import { appStateToLocalFirstDocument } from "./local-first-projection";
 import { latestRepaymentPlans, projectRepayment } from "../domain/cashflow";
 import {
   assertRepaymentBridge,
@@ -19,6 +19,7 @@ import { jstDate } from "../domain/month-end";
 import { verifySourceBasis } from "../domain/cashflow-sources";
 import { resolveStart } from "../domain/savings-import";
 import { projectNisaCash } from "../domain/nisa-cashflow";
+import type { AppState } from "../domain/state";
 import {
   validateNisaLink,
   verifyNisaMember,
@@ -29,7 +30,10 @@ interface Statement {
   first<T>(): Promise<T | null>;
 }
 export interface Env {
-  DB: { prepare(sql: string): Statement };
+  DB: {
+    prepare(sql: string): Statement;
+    batch(statements: Statement[]): Promise<Array<{ results: unknown[] }>>;
+  };
   ASSETS: { fetch(request: Request): Promise<Response> };
   ORIGIN: string;
   ISSUER: string;
@@ -76,52 +80,203 @@ function reply(status: number, data: unknown = null) {
   });
 }
 const now = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
+
+type CanonicalRow = {
+  revision: number;
+  payload: string;
+  savedAt: string;
+  history: string;
+  tombstones: string;
+};
+
+async function readCanonicalState(db: Env["DB"]) {
+  const row = await db
+    .prepare(
+      `SELECT revision, payload, savedAt,
+        (SELECT json_group_array(revision) FROM (SELECT revision FROM app_state_history ORDER BY revision DESC)) AS history,
+        (SELECT json_group_array(json_object('collection', collection, 'rowId', rowId, 'deletedAt', deletedAt)) FROM local_first_tombstones) AS tombstones
+       FROM app_state WHERE id=1`,
+    )
+    .first<CanonicalRow>();
+  if (!row) return null;
+  const [savedAt, stampedOpId] = row.savedAt.split("|");
+  return {
+    revision: row.revision,
+    payload: row.payload,
+    savedAt,
+    stampedOpId: validOperationId(stampedOpId) ? stampedOpId : undefined,
+    history: JSON.parse(row.history) as number[],
+    tombstones: JSON.parse(row.tombstones) as TombstoneEntry[],
+  };
+}
+
+function validateStateTransition(
+  previous: AppState,
+  incoming: AppState,
+): boolean {
+  if (previous.cashflow && !incoming.cashflow) return false;
+  if (
+    previous.cashflow?.nisaPlans !== undefined &&
+    incoming.cashflow?.nisaPlans === undefined
+  )
+    return false;
+  if (previous.cashflow?.nisaLink && incoming.cashflow?.nisaLink === undefined)
+    return false;
+  if (!incoming.cashflow) return true;
+  if (
+    previous.cashflow?.nisaPlans?.some(
+      (old) =>
+        !incoming.cashflow?.nisaPlans?.some((plan) => plan.id === old.id),
+    )
+  )
+    return false;
+  for (const plan of incoming.cashflow.repaymentPlans) {
+    const original = previous.cashflow?.repaymentPlans.find(
+      ({ id, version }) => id === plan.id && version === plan.version,
+    );
+    if (!original) projectRepayment(plan);
+    else if (JSON.stringify(original) !== JSON.stringify(plan)) return false;
+  }
+  for (const schedule of incoming.cashflow.schedules ?? []) {
+    const original = previous.cashflow?.schedules?.find(
+      ({ id, version }) => id === schedule.id && version === schedule.version,
+    );
+    if (!original) verifySourceBasis(incoming, schedule);
+    else if (JSON.stringify(original) !== JSON.stringify(schedule))
+      return false;
+  }
+  for (const plan of incoming.cashflow.nisaPlans ?? []) {
+    const original = previous.cashflow?.nisaPlans?.find(
+      ({ id, version }) => id === plan.id && version === plan.version,
+    );
+    if (original) {
+      if (JSON.stringify(original) !== JSON.stringify(plan)) return false;
+    } else {
+      verifyNisaMember(incoming, plan);
+      projectNisaCash(plan);
+    }
+  }
+  const scenario = incoming.savingsScenarios?.[0];
+  const nisaLink = incoming.cashflow.nisaLink;
+  if (scenario && nisaLink) {
+    const previousLink = previous.cashflow?.nisaLink;
+    const changed = JSON.stringify(previousLink) !== JSON.stringify(nisaLink);
+    const sameSource =
+      previousLink?.planId === nisaLink.planId &&
+      previousLink.version === nisaLink.version;
+    if (previousLink && previousLink.opening.date !== nisaLink.opening.date)
+      return false;
+    const scenarioChanged =
+      JSON.stringify(previous.savingsScenarios?.[0]) !==
+      JSON.stringify(scenario);
+    const repaymentChanged =
+      JSON.stringify(previous.cashflow?.link) !==
+      JSON.stringify(incoming.cashflow.link);
+    if (changed || scenarioChanged || repaymentChanged) {
+      const opening = resolveStart(incoming, scenario);
+      if (opening.mode !== "manual") return false;
+      validateNisaLink(
+        incoming,
+        scenario,
+        opening,
+        incoming.cashflow,
+        !sameSource,
+      );
+    }
+  }
+  const link = incoming.cashflow.link;
+  const changedLink =
+    JSON.stringify(previous.cashflow?.link) !== JSON.stringify(link);
+  if (changedLink)
+    validateSourceSwitch(
+      incoming,
+      previous.cashflow,
+      incoming.cashflow,
+      jstDate(new Date().toISOString()),
+    );
+  if (scenario && link) {
+    const opening = resolveStart(incoming, scenario);
+    const before = previous.savingsScenarios?.[0];
+    if (changedLink) {
+      const next = linkedPlan(incoming.cashflow);
+      if (opening.mode !== "manual") return false;
+      if (next) {
+        if (
+          !latestRepaymentPlans(incoming.cashflow, link.memberId).includes(next)
+        )
+          return false;
+        if (previous.cashflow)
+          assertRepaymentBridge(
+            before ?? scenario,
+            previous.cashflow,
+            opening,
+            next,
+          );
+      }
+      validateCurrentSchedules(
+        incoming,
+        incoming.cashflow,
+        link,
+        previous.cashflow?.link,
+      );
+      validateSavingsLinkChange(
+        undefined,
+        scenario,
+        incoming.cashflow,
+        opening,
+      );
+    } else if (JSON.stringify(before) !== JSON.stringify(scenario)) {
+      const basis =
+        JSON.stringify(before?.opening) === JSON.stringify(scenario.opening)
+          ? link.opening
+          : opening.mode === "manual"
+            ? opening
+            : null;
+      if (!basis) return false;
+      validateSavingsLinkChange(before, scenario, incoming.cashflow, basis);
+    }
+  }
+  return true;
+}
+
 async function api(request: Request, env: Env, path: string) {
   const db = env.DB;
   if (request.method === "GET" && path === "/api/state") {
-    const row = await db
-      .prepare(
-        "SELECT revision,payload,savedAt,(SELECT json_group_array(revision) FROM (SELECT revision FROM app_state_history ORDER BY revision DESC)) AS history FROM app_state WHERE id=1",
-      )
-      .first<{
-        revision: number;
-        payload: string;
-        savedAt: string;
-        history: string;
-      }>();
-    if (!row) return reply(200);
+    const canonical = await readCanonicalState(db);
+    if (!canonical) return reply(200);
     // The optional stamp shares the revision's atomic write. Strip it from
     // the public timestamp and keep the business payload byte for byte.
-    const [savedAt, id] = row.savedAt.split("|");
     return reply(200, {
-      ...row,
-      savedAt,
-      history: JSON.parse(row.history) as number[],
-      ...(validOperationId(id)
-        ? { operation: { id, revision: row.revision } }
+      revision: canonical.revision,
+      payload: canonical.payload,
+      savedAt: canonical.savedAt,
+      history: canonical.history,
+      ...(canonical.stampedOpId
+        ? {
+            operation: {
+              id: canonical.stampedOpId,
+              revision: canonical.revision,
+            },
+          }
         : {}),
     });
   }
   if (request.method === "GET" && path === "/api/diff-state") {
-    const row = await db
-      .prepare(
-        "SELECT revision, document, updatedAt, (SELECT json_group_array(json_object('collection', collection, 'rowId', rowId, 'deletedAt', deletedAt)) FROM local_first_tombstones) AS tombstones FROM local_first_state WHERE id=1",
-      )
-      .first<{
-        revision: number;
-        document: string;
-        updatedAt: string;
-        tombstones: string;
-      }>();
-    if (!row) return reply(200);
-    const [updatedAt, opId] = row.updatedAt.split("|");
+    const canonical = await readCanonicalState(db);
+    if (!canonical) return reply(200);
+    const currentAppState = businessState(canonical.payload);
     return reply(200, {
-      revision: row.revision,
-      state: JSON.parse(row.document) as LocalFirstDocument,
-      tombstones: JSON.parse(row.tombstones) as TombstoneEntry[],
-      updatedAt,
-      ...(validOperationId(opId)
-        ? { operation: { id: opId, revision: row.revision } }
+      revision: canonical.revision,
+      state: appStateToLocalFirstDocument(currentAppState),
+      tombstones: canonical.tombstones,
+      updatedAt: canonical.savedAt,
+      ...(canonical.stampedOpId
+        ? {
+            operation: {
+              id: canonical.stampedOpId,
+              revision: canonical.revision,
+            },
+          }
         : {}),
     });
   }
@@ -142,13 +297,13 @@ async function api(request: Request, env: Env, path: string) {
         newRevision: opRow.revision,
       });
     }
-    // Fallback check against the atomic stamp on local_first_state.updatedAt
+    // Fallback check against the atomic stamp on canonical app_state.savedAt
     // (protects against a crash between state update and ops table insert).
     const stateRow = await db
-      .prepare("SELECT revision, updatedAt FROM local_first_state WHERE id=1")
-      .first<{ revision: number; updatedAt: string }>();
+      .prepare("SELECT revision, savedAt FROM app_state WHERE id=1")
+      .first<{ revision: number; savedAt: string }>();
     if (stateRow) {
-      const [, stampedOpId] = stateRow.updatedAt.split("|");
+      const [, stampedOpId] = stateRow.savedAt.split("|");
       if (stampedOpId === opId) {
         return reply(200, {
           found: true,
@@ -192,106 +347,99 @@ async function api(request: Request, env: Env, path: string) {
       });
     }
 
-    // 2. Read current state & tombstones.
-    const currentRow = await db
-      .prepare(
-        "SELECT revision, document, updatedAt, (SELECT json_group_array(json_object('collection', collection, 'rowId', rowId, 'deletedAt', deletedAt)) FROM local_first_tombstones) AS tombstones FROM local_first_state WHERE id=1",
-      )
-      .first<{
-        revision: number;
-        document: string;
-        updatedAt: string;
-        tombstones: string;
-      }>();
-
-    if (currentRow) {
-      const [, stampedOpId] = currentRow.updatedAt.split("|");
-      if (stampedOpId === operationId) {
-        return reply(200, {
-          applied: true,
-          idempotent: true,
-          operationId,
-          newRevision: currentRow.revision,
-        });
-      }
-    }
-
-    const currentRevision = currentRow?.revision ?? 0;
-    const currentDoc = currentRow
-      ? (JSON.parse(currentRow.document) as LocalFirstDocument)
-      : null;
-    const existingTombstones = currentRow
-      ? (JSON.parse(currentRow.tombstones) as TombstoneEntry[])
-      : [];
-
-    if (currentRevision !== baseRevision) {
-      return reply(409, {
-        serverRevision: currentRevision,
-        serverState: currentDoc,
-        tombstones: existingTombstones,
+    // 2. Read canonical app_state & tombstones.
+    const canonical = await readCanonicalState(db);
+    if (canonical && canonical.stampedOpId === operationId) {
+      return reply(200, {
+        applied: true,
+        idempotent: true,
+        operationId,
+        newRevision: canonical.revision,
       });
     }
 
-    // 3. Apply diffs enforcing tombstone persistence.
-    const { nextDocument, tombstonesToPersist } = applyDomainDiffs(
-      currentDoc,
+    if (!canonical) {
+      return reply(409, {
+        serverRevision: 0,
+        serverState: null,
+        tombstones: [],
+      });
+    }
+
+    const currentAppState = businessState(canonical.payload);
+    if (canonical.revision !== baseRevision) {
+      return reply(409, {
+        serverRevision: canonical.revision,
+        serverState: appStateToLocalFirstDocument(currentAppState),
+        tombstones: canonical.tombstones,
+      });
+    }
+
+    // 3. Apply diffs onto canonical AppState enforcing tombstone persistence.
+    const applied = applyDomainDiffsToAppState(
+      currentAppState,
       diffs,
-      existingTombstones,
+      canonical.tombstones,
     );
-    const nextJson = JSON.stringify(nextDocument);
-    if (new TextEncoder().encode(nextJson).length > DIFF_PAYLOAD_LIMIT)
+    if (!applied.ok) {
+      return reply(applied.error.status, { error: applied.error.error });
+    }
+    if (new TextEncoder().encode(applied.nextPayload).length > limit)
       return reply(413, { error: "Resulting document exceeds size limit" });
 
-    // 4. Atomic optimistic concurrency write.
-    const writeStmt =
-      baseRevision === 0
-        ? db
-            .prepare(
-              `INSERT INTO local_first_state (id, revision, document, updatedAt) VALUES (1, 1, ?, ${now}||'|'||?) ON CONFLICT(id) DO NOTHING RETURNING revision`,
-            )
-            .bind(nextJson, operationId)
-        : db
-            .prepare(
-              `UPDATE local_first_state SET document=?, revision=revision+1, updatedAt=${now}||'|'||? WHERE id=1 AND revision=? RETURNING revision`,
-            )
-            .bind(nextJson, operationId, baseRevision);
+    try {
+      if (!validateStateTransition(currentAppState, applied.nextState)) {
+        return reply(422, { error: "Business transition validation failed" });
+      }
+    } catch {
+      return reply(422, { error: "Business transition validation failed" });
+    }
 
-    const written = await writeStmt.first<{ revision: number }>();
-    if (!written) {
-      const latest = await db
+    // 4. Atomic transaction committing canonical app_state CAS, operationId,
+    // and durable tombstones together via D1 batch.
+    const nextRevision = baseRevision + 1;
+    const statements: Statement[] = [
+      db
         .prepare(
-          "SELECT revision, document, (SELECT json_group_array(json_object('collection', collection, 'rowId', rowId, 'deletedAt', deletedAt)) FROM local_first_tombstones) AS tombstones FROM local_first_state WHERE id=1",
+          `UPDATE app_state SET payload=?, revision=revision+1, savedAt=${now}||'|'||? WHERE id=1 AND revision=? RETURNING revision`,
         )
-        .first<{ revision: number; document: string; tombstones: string }>();
+        .bind(applied.nextPayload, operationId, baseRevision),
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO local_first_ops (operationId, revision, createdAt)
+           SELECT ?, revision, ${now} FROM app_state WHERE id=1 AND revision=? AND savedAt LIKE '%|' || ?`,
+        )
+        .bind(operationId, nextRevision, operationId),
+      ...applied.tombstonesToPersist.map((tomb) =>
+        db
+          .prepare(
+            `INSERT INTO local_first_tombstones (collection, rowId, deletedAt)
+             SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM app_state WHERE id=1 AND revision=? AND savedAt LIKE '%|' || ?)
+             ON CONFLICT(collection, rowId) DO UPDATE SET
+               deletedAt = CASE WHEN excluded.deletedAt > local_first_tombstones.deletedAt THEN excluded.deletedAt ELSE local_first_tombstones.deletedAt END`,
+          )
+          .bind(
+            tomb.collection,
+            tomb.rowId,
+            tomb.deletedAt,
+            nextRevision,
+            operationId,
+          ),
+      ),
+    ];
+
+    const batchResults = await db.batch(statements);
+    const written =
+      (batchResults[0]?.results[0] as { revision: number } | undefined) ?? null;
+    if (!written) {
+      const latest = await readCanonicalState(db);
       return reply(409, {
         serverRevision: latest?.revision ?? 0,
         serverState: latest
-          ? (JSON.parse(latest.document) as LocalFirstDocument)
+          ? appStateToLocalFirstDocument(businessState(latest.payload))
           : null,
-        tombstones: latest
-          ? (JSON.parse(latest.tombstones) as TombstoneEntry[])
-          : [],
+        tombstones: latest?.tombstones ?? [],
       });
-    }
-
-    // 5. Record operationId for GET reconciliation & idempotency.
-    await db
-      .prepare(
-        `INSERT OR IGNORE INTO local_first_ops (operationId, revision, createdAt) VALUES (?, ?, ${now})`,
-      )
-      .bind(operationId, written.revision)
-      .first();
-
-    // 6. Persist tombstones durably so deleted UUID rows never resurrect.
-    for (const tomb of tombstonesToPersist) {
-      await db
-        .prepare(
-          `INSERT INTO local_first_tombstones (collection, rowId, deletedAt) VALUES (?, ?, ?)
-           ON CONFLICT(collection, rowId) DO UPDATE SET
-             deletedAt = CASE WHEN excluded.deletedAt > local_first_tombstones.deletedAt THEN excluded.deletedAt ELSE local_first_tombstones.deletedAt END`,
-        )
-        .bind(tomb.collection, tomb.rowId, tomb.deletedAt)
-        .first();
     }
 
     return reply(200, {
@@ -299,7 +447,7 @@ async function api(request: Request, env: Env, path: string) {
       idempotent: false,
       operationId,
       newRevision: written.revision,
-      serverState: nextDocument,
+      serverState: applied.nextDocument,
     });
   }
   if (
@@ -360,150 +508,7 @@ async function api(request: Request, env: Env, path: string) {
           .first<{ payload: string }>();
         if (!row) return reply(409);
         const previous = businessState(row.payload);
-        if (previous.cashflow && !incoming.cashflow) return reply(400);
-        if (
-          previous.cashflow?.nisaPlans !== undefined &&
-          incoming.cashflow?.nisaPlans === undefined
-        )
-          return reply(400);
-        if (
-          previous.cashflow?.nisaLink &&
-          incoming.cashflow?.nisaLink === undefined
-        )
-          return reply(400);
-        if (incoming.cashflow) {
-          if (
-            previous.cashflow?.nisaPlans?.some(
-              (old) =>
-                !incoming.cashflow?.nisaPlans?.some(
-                  (plan) => plan.id === old.id,
-                ),
-            )
-          )
-            return reply(400);
-          for (const plan of incoming.cashflow.repaymentPlans) {
-            const original = previous.cashflow?.repaymentPlans.find(
-              ({ id, version }) => id === plan.id && version === plan.version,
-            );
-            if (!original) projectRepayment(plan);
-            else if (JSON.stringify(original) !== JSON.stringify(plan))
-              return reply(400);
-          }
-          for (const schedule of incoming.cashflow.schedules ?? []) {
-            const original = previous.cashflow?.schedules?.find(
-              ({ id, version }) =>
-                id === schedule.id && version === schedule.version,
-            );
-            if (!original) verifySourceBasis(incoming, schedule);
-            else if (JSON.stringify(original) !== JSON.stringify(schedule))
-              return reply(400);
-          }
-          for (const plan of incoming.cashflow.nisaPlans ?? []) {
-            const original = previous.cashflow?.nisaPlans?.find(
-              ({ id, version }) => id === plan.id && version === plan.version,
-            );
-            if (original) {
-              if (JSON.stringify(original) !== JSON.stringify(plan))
-                return reply(400);
-            } else {
-              verifyNisaMember(incoming, plan);
-              projectNisaCash(plan);
-            }
-          }
-          const scenario = incoming.savingsScenarios?.[0];
-          const nisaLink = incoming.cashflow.nisaLink;
-          if (scenario && nisaLink) {
-            const previousLink = previous.cashflow?.nisaLink;
-            const changed =
-              JSON.stringify(previousLink) !== JSON.stringify(nisaLink);
-            const sameSource =
-              previousLink?.planId === nisaLink.planId &&
-              previousLink.version === nisaLink.version;
-            if (
-              previousLink &&
-              previousLink.opening.date !== nisaLink.opening.date
-            )
-              return reply(400);
-            const scenarioChanged =
-              JSON.stringify(previous.savingsScenarios?.[0]) !==
-              JSON.stringify(scenario);
-            const repaymentChanged =
-              JSON.stringify(previous.cashflow?.link) !==
-              JSON.stringify(incoming.cashflow.link);
-            if (changed || scenarioChanged || repaymentChanged) {
-              const opening = resolveStart(incoming, scenario);
-              if (opening.mode !== "manual") return reply(400);
-              validateNisaLink(
-                incoming,
-                scenario,
-                opening,
-                incoming.cashflow,
-                !sameSource,
-              );
-            }
-          }
-          const link = incoming.cashflow.link;
-          const changedLink =
-            JSON.stringify(previous.cashflow?.link) !== JSON.stringify(link);
-          if (changedLink)
-            validateSourceSwitch(
-              incoming,
-              previous.cashflow,
-              incoming.cashflow,
-              jstDate(new Date().toISOString()),
-            );
-          if (scenario && link) {
-            const opening = resolveStart(incoming, scenario);
-            const before = previous.savingsScenarios?.[0];
-            if (changedLink) {
-              const next = linkedPlan(incoming.cashflow);
-              if (opening.mode !== "manual") return reply(400);
-              if (next) {
-                if (
-                  !latestRepaymentPlans(
-                    incoming.cashflow,
-                    link.memberId,
-                  ).includes(next)
-                )
-                  return reply(400);
-                if (previous.cashflow)
-                  assertRepaymentBridge(
-                    before ?? scenario,
-                    previous.cashflow,
-                    opening,
-                    next,
-                  );
-              }
-              validateCurrentSchedules(
-                incoming,
-                incoming.cashflow,
-                link,
-                previous.cashflow?.link,
-              );
-              validateSavingsLinkChange(
-                undefined,
-                scenario,
-                incoming.cashflow,
-                opening,
-              );
-            } else if (JSON.stringify(before) !== JSON.stringify(scenario)) {
-              const basis =
-                JSON.stringify(before?.opening) ===
-                JSON.stringify(scenario.opening)
-                  ? link.opening
-                  : opening.mode === "manual"
-                    ? opening
-                    : null;
-              if (!basis) return reply(400);
-              validateSavingsLinkChange(
-                before,
-                scenario,
-                incoming.cashflow,
-                basis,
-              );
-            }
-          }
-        }
+        if (!validateStateTransition(previous, incoming)) return reply(400);
       } else if (incoming.cashflow?.nisaLink) {
         const scenario = incoming.savingsScenarios?.[0];
         if (!scenario) return reply(400);

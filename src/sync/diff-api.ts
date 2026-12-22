@@ -1,3 +1,4 @@
+import type { AppState } from "../domain/state";
 import {
   createEmptyDocument,
   type DataLayer,
@@ -6,7 +7,8 @@ import {
   type IdentifiableRow,
   type LocalFirstDocument,
 } from "../app/web/local-first/types";
-import { validOperationId } from "./state";
+import { appStateToLocalFirstDocument } from "./local-first-projection";
+import { businessState, validOperationId } from "./state";
 
 export const DIFF_PAYLOAD_LIMIT = 1_999_000;
 
@@ -165,6 +167,12 @@ function validateDiffItem(
         error: `diffs[${String(index)}].rowId does not match path`,
       };
     }
+    if (op === "delete") {
+      return {
+        status: 422,
+        error: `diffs[${String(index)}].op must be set or tombstone for list paths`,
+      };
+    }
     if (op === "tombstone") {
       if (!isValidIsoTimestamp(deletedAt)) {
         return {
@@ -229,6 +237,12 @@ function validateDiffItem(
     return {
       status: 422,
       error: `diffs[${String(index)}] domain/layer does not match path boundary`,
+    };
+  }
+  if (op === "tombstone") {
+    return {
+      status: 422,
+      error: `diffs[${String(index)}].op tombstone is only valid for list paths`,
     };
   }
   if (op === "set" && value === undefined) {
@@ -438,4 +452,192 @@ export function applyDomainDiffs(
   }
 
   return { nextDocument, tombstonesToPersist };
+}
+
+function mergeRecordById<T extends { id: string }>(
+  existing: readonly T[],
+  record: Record<string, unknown>,
+): T[] | null {
+  const next: T[] = [];
+  const seen = new Set<string>();
+  for (const item of existing) {
+    if (Object.prototype.hasOwnProperty.call(record, item.id)) {
+      const candidate = record[item.id];
+      if (!isPlainObject(candidate) || candidate.id !== item.id) return null;
+      next.push(structuredClone(candidate) as T);
+      seen.add(item.id);
+    }
+  }
+  for (const [key, value] of Object.entries(record)) {
+    if (seen.has(key)) continue;
+    if (!isPlainObject(value) || value.id !== key) return null;
+    next.push(structuredClone(value) as T);
+  }
+  return next;
+}
+
+export function applyDomainDiffsToAppState(
+  currentState: AppState,
+  diffs: readonly DomainDiff[],
+  existingTombstones: readonly TombstoneEntry[],
+):
+  | {
+      ok: true;
+      nextState: AppState;
+      nextPayload: string;
+      nextDocument: LocalFirstDocument;
+      tombstonesToPersist: TombstoneEntry[];
+    }
+  | {
+      ok: false;
+      error: DiffValidationError;
+    } {
+  for (let i = 0; i < diffs.length; i++) {
+    const diff = diffs[i];
+    if (!diff) continue;
+    if (
+      diff.domain === "ui" ||
+      diff.path.startsWith("actuals.accounts[") ||
+      diff.path.startsWith("assumptions.nisaSim.") ||
+      diff.path.startsWith("assumptions.repaymentSim.")
+    ) {
+      return {
+        ok: false,
+        error: {
+          status: 422,
+          error: `diffs[${String(i)}] targets a domain not supported via /api/diff`,
+        },
+      };
+    }
+    if (
+      diff.path.startsWith("assumptions.savingsSim.") &&
+      (diff.path !== "assumptions.savingsSim.scenarios" || diff.op === "delete")
+    ) {
+      return {
+        ok: false,
+        error: {
+          status: 422,
+          error: `diffs[${String(i)}] targets an unsupported savingsSim operation`,
+        },
+      };
+    }
+  }
+
+  const currentDoc = appStateToLocalFirstDocument(currentState);
+  const { nextDocument, tombstonesToPersist } = applyDomainDiffs(
+    currentDoc,
+    diffs,
+    existingTombstones,
+  );
+
+  const nextState = structuredClone(currentState);
+  const touchedPayroll = diffs.some((d) =>
+    d.path.startsWith("actuals.payroll."),
+  );
+  const touchedTakeHome = diffs.some((d) =>
+    d.path.startsWith("assumptions.takeHomeParams."),
+  );
+  const touchedBudget = diffs.some((d) =>
+    d.path.startsWith("actuals.budgetItems["),
+  );
+  const touchedMonthEnds = diffs.some((d) =>
+    d.path.startsWith("actuals.monthEnds["),
+  );
+  const touchedSavings = diffs.some((d) =>
+    d.path.startsWith("assumptions.savingsSim."),
+  );
+
+  if (touchedPayroll) {
+    const merged = mergeRecordById<AppState["payrollPlans"][number]>(
+      nextState.payrollPlans,
+      nextDocument.actuals.payroll,
+    );
+    if (!merged) {
+      return {
+        ok: false,
+        error: { status: 422, error: "Invalid payroll diff value" },
+      };
+    }
+    nextState.payrollPlans = merged;
+  }
+
+  if (touchedTakeHome) {
+    const merged = mergeRecordById<AppState["takeHomePlans"][number]>(
+      nextState.takeHomePlans,
+      nextDocument.assumptions.takeHomeParams,
+    );
+    if (!merged) {
+      return {
+        ok: false,
+        error: { status: 422, error: "Invalid take-home diff value" },
+      };
+    }
+    nextState.takeHomePlans = merged;
+  }
+
+  if (touchedBudget) {
+    nextState.budget = {
+      ...nextState.budget,
+      items: nextDocument.actuals.budgetItems
+        .filter((row) => !row.deletedAt)
+        .map(
+          (row) =>
+            structuredClone(
+              row,
+            ) as unknown as AppState["budget"]["items"][number],
+        ),
+    };
+  }
+
+  if (touchedMonthEnds) {
+    nextState.monthEnds = nextDocument.actuals.monthEnds
+      .filter((row) => !row.deletedAt)
+      .map((row) => {
+        const clone = structuredClone(row) as Record<string, unknown>;
+        Reflect.deleteProperty(clone, "id");
+        Reflect.deleteProperty(clone, "deletedAt");
+        return clone as unknown as NonNullable<AppState["monthEnds"]>[number];
+      });
+  }
+
+  if (touchedSavings) {
+    const scenarios = nextDocument.assumptions.savingsSim.scenarios;
+    if (scenarios !== undefined) {
+      if (!Array.isArray(scenarios)) {
+        return {
+          ok: false,
+          error: { status: 422, error: "Invalid savings scenarios diff value" },
+        };
+      }
+      if (scenarios.length === 0) {
+        Reflect.deleteProperty(nextState, "savingsScenarios");
+      } else {
+        nextState.savingsScenarios = structuredClone(
+          scenarios,
+        ) as unknown as NonNullable<AppState["savingsScenarios"]>;
+      }
+    }
+  }
+
+  const nextPayload = JSON.stringify(nextState);
+  let validated: AppState;
+  try {
+    validated = businessState(nextPayload);
+  } catch {
+    return {
+      ok: false,
+      error: {
+        status: 422,
+        error: "Diff produces an invalid canonical AppState",
+      },
+    };
+  }
+
+  return {
+    ok: true,
+    nextState: validated,
+    nextPayload,
+    nextDocument: appStateToLocalFirstDocument(validated),
+    tombstonesToPersist,
+  };
 }

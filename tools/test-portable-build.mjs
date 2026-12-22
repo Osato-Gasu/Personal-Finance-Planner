@@ -6141,7 +6141,11 @@ try {
   );
   await assertContains(
     page.locator("#payroll-commuting-mode-status"),
-    "通勤手当とガソリン代試算は0円",
+    "0円（入力値保持）",
+  );
+  assert.equal(
+    await page.locator("#payroll-commuting-mode-status").textContent(),
+    "0円（入力値保持）",
   );
   const payrollDetails = page.locator("details.payroll-details");
   assert.equal(await payrollDetails.getAttribute("open"), null);
@@ -6642,7 +6646,11 @@ try {
   await carCommute.uncheck();
   await assertContains(
     page.locator("#payroll-commuting-mode-status"),
-    "通勤手当とガソリン代試算は0円",
+    "0円（入力値保持）",
+  );
+  assert.equal(
+    await page.locator("#payroll-commuting-mode-status").textContent(),
+    "0円（入力値保持）",
   );
   assert.equal(
     await page.getByLabel("出勤日数（月平均）", { exact: true }).isDisabled(),

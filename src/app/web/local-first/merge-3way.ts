@@ -23,6 +23,63 @@ function isPlainEqual(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function mergePlainRecordFields(
+  layer: Exclude<DataLayer, "ui">,
+  prefixPath: string,
+  bVal: Record<string, unknown>,
+  lVal: Record<string, unknown>,
+  rVal: Record<string, unknown>,
+  conflicts: ConflictItem[],
+): Record<string, unknown> {
+  const fieldKeys = new Set([
+    ...Object.keys(bVal),
+    ...Object.keys(lVal),
+    ...Object.keys(rVal),
+  ]);
+  const mergedObj: Record<string, unknown> = {};
+  for (const fk of fieldKeys) {
+    const bf = bVal[fk];
+    const lf = lVal[fk];
+    const rf = rVal[fk];
+    const lc = !isPlainEqual(lf, bf);
+    const rc = !isPlainEqual(rf, bf);
+    const fieldPath = `${prefixPath}.${fk}`;
+    if (!lc && !rc) {
+      if (bf !== undefined) mergedObj[fk] = bf;
+    } else if (lc && !rc) {
+      if (lf !== undefined) mergedObj[fk] = lf;
+    } else if (!lc && rc) {
+      if (rf !== undefined) mergedObj[fk] = rf;
+    } else if (isPlainEqual(lf, rf)) {
+      if (lf !== undefined) mergedObj[fk] = lf;
+    } else if (isPlainRecord(bf) && isPlainRecord(lf) && isPlainRecord(rf)) {
+      mergedObj[fk] = mergePlainRecordFields(
+        layer,
+        fieldPath,
+        bf,
+        lf,
+        rf,
+        conflicts,
+      );
+    } else {
+      // Preserve non-overlapping merged fields while surfacing leaf-level conflict.
+      if (lf !== undefined) mergedObj[fk] = lf;
+      conflicts.push({
+        layer,
+        path: fieldPath,
+        base: bf,
+        local: lf,
+        remote: rf,
+      });
+    }
+  }
+  return mergedObj;
+}
+
 function mergeRecord(
   layer: Exclude<DataLayer, "ui">,
   prefix: FieldPath,
@@ -55,6 +112,23 @@ function mergeRecord(
       autoMergedPaths.push(path);
     } else if (isPlainEqual(lVal, rVal)) {
       if (lVal !== undefined) out[key] = lVal;
+    } else if (
+      isPlainRecord(bVal) &&
+      isPlainRecord(lVal) &&
+      isPlainRecord(rVal)
+    ) {
+      // Recursive field-level 3-way merge for structured records (including nested commutingFuelEstimate).
+      out[key] = mergePlainRecordFields(
+        layer,
+        path,
+        bVal,
+        lVal,
+        rVal,
+        conflicts,
+      );
+      if (!conflicts.some((c) => c.path.startsWith(`${path}.`))) {
+        autoMergedPaths.push(path);
+      }
     } else {
       // True conflict: keep local value temporarily while surfacing explicit 2-choice.
       if (lVal !== undefined) out[key] = lVal;
@@ -281,6 +355,44 @@ export function resolveConflictChoice(
     return next;
   }
   const parts = conflict.path.split(".");
+  if (parts.length >= 4) {
+    const [layerKey, sectionKey, recordKey, ...nestedKeys] = parts;
+    if (
+      (layerKey === "actuals" || layerKey === "assumptions") &&
+      sectionKey &&
+      recordKey &&
+      nestedKeys.length > 0
+    ) {
+      const section = (
+        next[layerKey] as unknown as Record<string, Record<string, unknown>>
+      )[sectionKey];
+      let target: unknown = section?.[recordKey];
+      for (let i = 0; i < nestedKeys.length - 1; i++) {
+        const seg = nestedKeys[i];
+        if (!seg || !isPlainRecord(target)) {
+          target = undefined;
+          break;
+        }
+        const child = target[seg];
+        if (!isPlainRecord(child)) {
+          const created: Record<string, unknown> = {};
+          target[seg] = created;
+          target = created;
+        } else {
+          target = child;
+        }
+      }
+      const leafKey = nestedKeys[nestedKeys.length - 1];
+      if (leafKey && isPlainRecord(target)) {
+        if (chosenValue === undefined) {
+          Reflect.deleteProperty(target, leafKey);
+        } else {
+          target[leafKey] = structuredClone(chosenValue);
+        }
+      }
+    }
+    return next;
+  }
   if (parts.length === 3) {
     const [layerKey, sectionKey, fieldKey] = parts;
     if (

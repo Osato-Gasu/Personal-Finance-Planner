@@ -3,6 +3,54 @@ import { Buffer } from "node:buffer";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
+function waitNavVersion(tab, revision, timeout = 8000) {
+  return tab.waitForFunction(
+    (expected) => {
+      const meta = document.querySelector("#nav-sync-status .nav-sync-meta");
+      const visible = Boolean(
+        meta &&
+        meta.getBoundingClientRect().width > 0 &&
+        meta.getBoundingClientRect().height > 0 &&
+        window.getComputedStyle(meta).visibility !== "hidden",
+      );
+      return Boolean(meta?.textContent?.endsWith("・ v" + expected) && visible);
+    },
+    revision,
+    { timeout },
+  );
+}
+
+function waitNavConfirmed(tab, revision, timeout = 8000) {
+  return tab.waitForFunction(
+    (expected) => {
+      const stateEl = document.querySelector(
+        "#nav-sync-status .nav-sync-state",
+      );
+      const meta = document.querySelector("#nav-sync-status .nav-sync-meta");
+      const statusEl = document.querySelector("#status");
+      const visible = Boolean(
+        stateEl &&
+        stateEl.getBoundingClientRect().width > 0 &&
+        stateEl.getBoundingClientRect().height > 0 &&
+        window.getComputedStyle(stateEl).visibility !== "hidden" &&
+        meta &&
+        meta.getBoundingClientRect().width > 0 &&
+        meta.getBoundingClientRect().height > 0 &&
+        window.getComputedStyle(meta).visibility !== "hidden",
+      );
+      return (
+        stateEl?.textContent === "確定済み" &&
+        visible &&
+        Boolean(statusEl && statusEl.hidden && statusEl.textContent === "") &&
+        (expected === undefined ||
+          Boolean(meta?.textContent?.endsWith("・ v" + expected)))
+      );
+    },
+    revision,
+    { timeout },
+  );
+}
+
 export async function checkSavings(browser, origin, readState) {
   const context = await browser.newContext({
     viewport: { width: 320, height: 740 },
@@ -18,6 +66,8 @@ export async function checkSavings(browser, origin, readState) {
   const field = (name, tab = page) => tab.getByLabel(name, { exact: true });
   const text = (s, tab = page) =>
     tab.getByText(s, { exact: false }).first().waitFor({ timeout: 8000 });
+  const waitVersion = (revision, tab = page) =>
+    waitNavVersion(tab, revision, 8000);
   const fits = async () =>
     assert.equal(
       await page.evaluate(
@@ -36,7 +86,12 @@ export async function checkSavings(browser, origin, readState) {
     await d.accept();
     await click;
     assert.ok(msg.includes(fragment), msg);
-    await text(conflict ? "別の端末で更新" : "確定版 " + (before + 1), tab);
+    if (conflict)
+      await tab
+        .locator("#status")
+        .filter({ hasText: "別の端末で更新" })
+        .waitFor({ timeout: 8000 });
+    else await waitVersion(before + 1, tab);
     assert.equal(readState().revision, before + Number(!conflict));
   }
   const row = (month, label, tab = page) =>
@@ -542,7 +597,10 @@ export async function checkSavings(browser, origin, readState) {
     );
     await context.setOffline(true);
     await page.reload();
-    await text("閲覧のみ");
+    await page
+      .locator("#status")
+      .filter({ hasText: "閲覧のみ" })
+      .waitFor({ timeout: 8000 });
     await text("確定費目");
     assert.equal(
       await page
@@ -606,14 +664,13 @@ export async function checkCashflowRepayment(
     await field("毎月の返済設定額（円）").fill("150");
     interrupt("post");
     await confirm("返済計画を保存");
-    await text("保存結果を確認できません");
-    assert.equal(readState().revision, initial + 1);
-    await button("再読込").click();
-    await text("確定版 " + (initial + 1));
     await page
       .locator("#status")
-      .filter({ hasText: /^確定済み$/u })
-      .waitFor();
+      .filter({ hasText: "保存結果を確認できません" })
+      .waitFor({ timeout: 8000 });
+    assert.equal(readState().revision, initial + 1);
+    await button("再読込").click();
+    await waitNavConfirmed(page, initial + 1);
     assert.equal(saves, 1);
     assert.equal(readState().revision, initial + 1);
 
@@ -629,23 +686,26 @@ export async function checkCashflowRepayment(
     await review();
     interrupt("conflict");
     await confirm("表示した連携内容を保存");
-    await text("別の端末で更新されました");
+    await page
+      .locator("#status")
+      .filter({ hasText: "別の端末で更新されました" })
+      .waitFor({ timeout: 8000 });
     assert.equal(await page.getByText("保存結果を確認できません").count(), 0);
     assert.equal(readState().revision, initial + 2);
     await button("再読込").click();
-    await text("確定版 " + (initial + 2));
+    await waitNavVersion(page, initial + 2);
     assert.equal(saves, 2);
     await review();
     interrupt("get");
     await confirm("表示した連携内容を保存");
-    await text("保存結果を確認できません");
+    await page
+      .locator("#status")
+      .filter({ hasText: "保存結果を確認できません" })
+      .waitFor({ timeout: 8000 });
     assert.equal(readState().revision, initial + 3);
     interrupt("resume");
     await button("再読込").click();
-    await page
-      .locator("#status")
-      .filter({ hasText: /^確定済み$/u })
-      .waitFor();
+    await waitNavConfirmed(page);
     await text("連携中：合成返済");
     await text("月末借金 150円");
     await page.getByText("返済額を試す", { exact: true }).click();
@@ -701,9 +761,10 @@ export async function checkDelayedCashflowConflict(
     await button("表示名を保存").click();
   };
   try {
+    const waitVer = (rev) => waitNavVersion(page, rev);
     await page.goto(origin + "/#/");
     await link("ホーム").click();
-    await page.getByText("確定版 1").waitFor();
+    await waitVer(1);
     const old = await page.evaluateHandle(() => {
       const send = window.fetch;
       const held = Promise.withResolvers();
@@ -737,11 +798,15 @@ export async function checkDelayedCashflowConflict(
     assert.equal(await old.evaluate(({ held }) => held), 409);
 
     await link("貯金表").click();
-    await page.getByText("確定版 2").waitFor();
+    await waitVer(2);
     await link("ホーム").click();
-    await page.getByText("確定版 2").waitFor();
+    await waitVer(2);
+    await button("表示名を保存").waitFor();
     const queued = Promise.withResolvers();
-    await page.route(saveUrl, (route) => queued.resolve(route), { times: 1 });
+    // { times: 1 } would drop the interception while the request is still
+    // paused, and the page then sometimes never received the response.
+    const hold = (route) => queued.resolve(route);
+    await page.route(saveUrl, hold);
     const sent = page.waitForRequest(saveUrl);
     await rename("後続の合成名");
     const request = await sent;
@@ -772,6 +837,7 @@ export async function checkDelayedCashflowConflict(
     await route.fulfill({ response: replay });
 
     await status.filter({ hasText: "保存結果を確認できません" }).waitFor();
+    await page.unroute(saveUrl, hold);
     assert.equal(readState().revision, 3);
     assert.deepEqual(
       JSON.parse(readState().payload).cashflow.operation,
@@ -779,8 +845,7 @@ export async function checkDelayedCashflowConflict(
     );
     assert.equal(await page.getByText("別の端末で更新されました").count(), 0);
     await button("再読込").click();
-    await status.filter({ hasText: /^確定済み$/u }).waitFor();
-    await page.getByText("確定版 3").waitFor();
+    await waitNavConfirmed(page, 3);
     await page.getByText("後続の合成名", { exact: true }).waitFor();
     assert.equal(
       await page.getByText("遅延した合成名", { exact: true }).count(),

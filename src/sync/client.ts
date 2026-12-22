@@ -73,6 +73,10 @@ export function readOffline(storage: Storage): Copy | null {
   return { current: checked(copy.current), syncedAt: copy.syncedAt };
 }
 export const invalidation = key + ":invalidated";
+// "<time>|<generation>": when the first authenticated read of that generation
+// started. The time lets the page judge a denial recorded
+// by the service worker, which cannot read this storage.
+const established = key + ":established";
 // A revocation must hide the screen even when an older request observed it.
 export class Revoked extends Error {}
 let hide = () => {};
@@ -139,6 +143,73 @@ export async function remember(
       storage.setItem(key, JSON.stringify({ ...copy, generation: expected }));
   });
 }
+// The request predates the session in use. Its denial says nothing about
+// that session.
+export class SessionChanged extends Error {}
+// Call after an authenticated read. Only its start time proves anything: a
+// denied request that started later may have met an expired session.
+export function establish(
+  storage: Storage,
+  expected: string | null,
+  startedAt: number,
+) {
+  try {
+    if (storage.getItem(invalidation) !== expected) return;
+    const suffix = "|" + (expected ?? "");
+    if (!storage.getItem(established)?.endsWith(suffix))
+      storage.setItem(established, String(startedAt) + suffix);
+  } catch {
+    // Without the record a late denial erases the copy, as it always did.
+  }
+}
+// Whether an authenticated read of the current generation started after the
+// request. Otherwise there is no newer session to protect: erase again.
+export function predatesSession(storage: Storage, startedAt: number) {
+  try {
+    const [start, owner] = (storage.getItem(established) ?? "").split("|");
+    const time = Number(start);
+    if (owner !== (storage.getItem(invalidation) ?? "")) return false;
+    // A session from the future means that the clock has been set back.
+    return (
+      Number.isSafeInteger(startedAt) &&
+      Number.isSafeInteger(time) &&
+      startedAt > 0 &&
+      startedAt < time &&
+      time <= Date.now()
+    );
+  } catch {
+    return false;
+  }
+}
+// Call before a request, and the result if the request is denied. Erase the
+// shared copy unless its generation was revoked in the meantime or a newer
+// session is proven. There is no await between the decision and the new
+// generation. An unreadable generation proves nothing.
+export function guardDenial(storage: Storage) {
+  const startedAt = Date.now();
+  const read = () => {
+    try {
+      return storage.getItem(invalidation);
+    } catch {
+      return undefined;
+    }
+  };
+  const requested = read();
+  return async (): Promise<never> => {
+    const latest = read();
+    if (
+      (requested !== undefined &&
+        latest !== undefined &&
+        latest !== requested) ||
+      predatesSession(storage, startedAt)
+    )
+      throw new SessionChanged(
+        "端末設定が変更されました。再読込してください。",
+      );
+    await forget(storage);
+    throw new Revoked("認証を確認できないため副本を消去しました。");
+  };
+}
 export async function exchange(
   storage: Storage,
   write?: {
@@ -148,6 +219,7 @@ export async function exchange(
     operationId?: string;
   },
 ) {
+  const denied = guardDenial(storage);
   const response = await fetch("/api/" + (write?.action ?? "state"), {
     cache: "no-store",
     redirect: "manual",
@@ -172,10 +244,8 @@ export async function exchange(
     response.status === 403 ||
     response.type === "opaqueredirect" ||
     response.headers.get("Content-Type")?.includes("text/html")
-  ) {
-    await forget(storage);
-    throw new Revoked("認証を確認できないため副本を消去しました。");
-  }
+  )
+    await denied();
   if (response.status === 409)
     throw new SaveConflict(
       "別の端末で更新されました。再読込して内容を確認してください。",

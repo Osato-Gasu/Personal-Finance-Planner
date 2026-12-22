@@ -1,5 +1,6 @@
 /* global navigator, localStorage, caches, fetch, document, window, MutationObserver, Event */
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { mkdtemp, writeFile, rm, readFile, readdir } from "node:fs/promises";
@@ -22,6 +23,47 @@ const browser = await chromium.launch({
   channel: process.env.PORTABLE_BROWSER_CHANNEL || "msedge",
   headless: true,
 });
+
+function waitNavVersion(tab, revision, timeout = 10000) {
+  return tab.waitForFunction(
+    (expected) => {
+      const meta = document.querySelector("#nav-sync-status .nav-sync-meta");
+      const visible = Boolean(
+        meta &&
+        meta.getBoundingClientRect().width > 0 &&
+        meta.getBoundingClientRect().height > 0 &&
+        window.getComputedStyle(meta).visibility !== "hidden",
+      );
+      return Boolean(meta?.textContent?.endsWith("・ v" + expected) && visible);
+    },
+    revision,
+    { timeout },
+  );
+}
+
+function waitNavConfirmed(tab, timeout = 10000) {
+  return tab.waitForFunction(
+    () => {
+      const stateEl = document.querySelector(
+        "#nav-sync-status .nav-sync-state",
+      );
+      const statusEl = document.querySelector("#status");
+      const visible = Boolean(
+        stateEl &&
+        stateEl.getBoundingClientRect().width > 0 &&
+        stateEl.getBoundingClientRect().height > 0 &&
+        window.getComputedStyle(stateEl).visibility !== "hidden",
+      );
+      return (
+        stateEl?.textContent === "確定済み" &&
+        visible &&
+        Boolean(statusEl && statusEl.hidden && statusEl.textContent === "")
+      );
+    },
+    undefined,
+    { timeout },
+  );
+}
 const chainOnly = process.argv.includes("--upstream-chain");
 try {
   for (const kind of chainOnly ? ["sync"] : ["web", "synthetic", "sync"])
@@ -41,9 +83,16 @@ async function check(kind) {
       );
   }
   let current;
+  let diffApi;
+  let projectionApi;
+  let syncStateApi;
   if (kind === "sync") {
     const { syntheticHistory } =
       await import("../dist/test-only/migration.mjs");
+    diffApi = await import("../dist/test-only/diff-api.mjs");
+    projectionApi =
+      await import("../dist/test-only/local-first-projection.mjs");
+    syncStateApi = await import("../dist/test-only/sync-state.mjs");
     current = {
       revision: 1,
       savedAt: new Date().toISOString(),
@@ -57,10 +106,18 @@ async function check(kind) {
   const requests = [];
   let delayedProbe;
   let navigationStatus = 200;
+  let heldNavigation;
   let dropProbe = false;
   let heldState;
   let droppedState = false;
   let interruptedCashflow;
+  const diffOps = new Map();
+  const tombstones = new Map();
+  const listTombstones = () =>
+    Array.from(tombstones.entries()).map(([k, deletedAt]) => {
+      const [collection, ...rest] = k.split(":");
+      return { collection, rowId: rest.join(":"), deletedAt };
+    });
   const server = createServer((req, res) => {
     if (disconnected) {
       req.socket.destroy();
@@ -68,6 +125,11 @@ async function check(kind) {
     }
     const url = req.url === "/" ? "/index.html" : req.url;
     requests.push([req.method, url]);
+    if (heldNavigation && url === "/index.html") {
+      heldNavigation.resolve(res);
+      heldNavigation = undefined;
+      return;
+    }
     if (navigationStatus !== 200 && url === "/index.html") {
       res.writeHead(navigationStatus).end("denied");
       return;
@@ -109,6 +171,155 @@ async function check(kind) {
       }
       if (url === "/api/state" && req.method === "GET") {
         res.end(JSON.stringify(current ?? null));
+        return;
+      }
+      if (url === "/api/diff-state" && req.method === "GET") {
+        if (!current) {
+          res.end("null");
+          return;
+        }
+        const appState = syncStateApi.businessState(current.payload);
+        res.end(
+          JSON.stringify({
+            revision: current.revision,
+            state: projectionApi.appStateToLocalFirstDocument(appState),
+            tombstones: listTombstones(),
+            updatedAt: current.savedAt,
+            ...(current.operation ? { operation: current.operation } : {}),
+          }),
+        );
+        return;
+      }
+      if (url.startsWith("/api/ops/") && req.method === "GET") {
+        const opId = url.slice("/api/ops/".length);
+        if (!syncStateApi.validOperationId(opId)) {
+          res
+            .writeHead(400)
+            .end(JSON.stringify({ error: "Invalid operationId" }));
+          return;
+        }
+        const rev =
+          diffOps.get(opId) ??
+          (current?.operation?.id === opId ? current.revision : undefined);
+        res.end(
+          JSON.stringify(
+            rev !== undefined
+              ? { found: true, operationId: opId, newRevision: rev }
+              : { found: false, operationId: opId },
+          ),
+        );
+        return;
+      }
+      if (url === "/api/diff" && req.method === "POST") {
+        if (
+          req.headers.origin !== "http://" + req.headers.host ||
+          req.headers["content-type"] !== "application/json"
+        ) {
+          res.writeHead(403).end("null");
+          return;
+        }
+        let raw = "";
+        req.setEncoding("utf8");
+        req.on("data", (part) => {
+          raw += part;
+        });
+        req.on("end", () => {
+          if (Buffer.byteLength(raw, "utf8") > diffApi.DIFF_PAYLOAD_LIMIT) {
+            res
+              .writeHead(413)
+              .end(JSON.stringify({ error: "Payload too large" }));
+            return;
+          }
+          const parsed = diffApi.parseAndValidateDiffRequest(
+            raw,
+            req.headers["if-match"] ?? null,
+          );
+          if (!parsed.ok) {
+            res
+              .writeHead(parsed.error.status)
+              .end(JSON.stringify({ error: parsed.error.error }));
+            return;
+          }
+          const { operationId, baseRevision, diffs } = parsed.data;
+          const existing =
+            diffOps.get(operationId) ??
+            (current?.operation?.id === operationId
+              ? current.revision
+              : undefined);
+          if (existing !== undefined) {
+            res.end(
+              JSON.stringify({
+                applied: true,
+                idempotent: true,
+                operationId,
+                newRevision: existing,
+              }),
+            );
+            return;
+          }
+          const base = current?.revision ?? 0;
+          const existingTombstones = listTombstones();
+          if (!current || baseRevision !== base) {
+            res.writeHead(409).end(
+              JSON.stringify({
+                serverRevision: base,
+                serverState: current
+                  ? projectionApi.appStateToLocalFirstDocument(
+                      syncStateApi.businessState(current.payload),
+                    )
+                  : null,
+                tombstones: existingTombstones,
+              }),
+            );
+            return;
+          }
+          const applied = diffApi.applyDomainDiffsToAppState(
+            syncStateApi.businessState(current.payload),
+            diffs,
+            existingTombstones,
+          );
+          if (!applied.ok) {
+            res
+              .writeHead(applied.error.status)
+              .end(JSON.stringify({ error: applied.error.error }));
+            return;
+          }
+          if (
+            Buffer.byteLength(applied.nextPayload, "utf8") > syncStateApi.limit
+          ) {
+            res.writeHead(413).end(
+              JSON.stringify({
+                error: "Resulting document exceeds size limit",
+              }),
+            );
+            return;
+          }
+          const revision = base + 1;
+          current = {
+            savedAt: new Date().toISOString(),
+            history: [base, ...current.history],
+            payload: applied.nextPayload,
+            revision,
+            operation: { id: operationId, revision },
+          };
+          diffOps.set(operationId, revision);
+          for (const tomb of applied.tombstonesToPersist) {
+            const tKey = `${tomb.collection}:${tomb.rowId}`;
+            const prev = tombstones.get(tKey);
+            if (!prev || tomb.deletedAt > prev) {
+              tombstones.set(tKey, tomb.deletedAt);
+            }
+          }
+          res.end(
+            JSON.stringify({
+              applied: true,
+              idempotent: false,
+              operationId,
+              newRevision: revision,
+              serverState: applied.nextDocument,
+            }),
+          );
+        });
         return;
       }
       if (
@@ -204,6 +415,19 @@ async function check(kind) {
       current = initial;
       await checkSupersededUpstreamConflict(browser, origin, () => current);
       current = initial;
+      diffOps.clear();
+      tombstones.clear();
+      await checkPayrollDiffRecovery(
+        browser,
+        origin,
+        () => current,
+        (next) => {
+          current = next;
+        },
+      );
+      current = initial;
+      diffOps.clear();
+      tombstones.clear();
       const { savingsHistory } =
         await import("../dist/test-only/migration.mjs");
       current = { ...initial, payload: JSON.stringify(savingsHistory()) };
@@ -262,6 +486,8 @@ async function check(kind) {
       );
       await chain();
       current = initial;
+      diffOps.clear();
+      tombstones.clear();
       requests.length = 0;
     }
     let page = await context.newPage();
@@ -270,6 +496,9 @@ async function check(kind) {
         .getByText(text, { exact: false })
         .first()
         .waitFor({ timeout: 10000 });
+    const showVersion = async (revision, tab = page) =>
+      waitNavVersion(tab, revision, 10000);
+    const showConfirmed = async (tab = page) => waitNavConfirmed(tab, 10000);
     const click = async (name) =>
       page.getByText(name, { exact: true }).click({ timeout: 10000 });
     const offline = async (value) => {
@@ -341,6 +570,143 @@ async function check(kind) {
         await page.reload();
         await show("オフライン閲覧 オフ");
       }
+      // A navigation refused after another tab has replaced the session must
+      // not erase the new session through the worker's message, its stored
+      // denial or the refused shell.
+      for (const [code, requestedAfterRevocation] of [
+        [401, false],
+        [403, false],
+        [302, false],
+        [403, true],
+      ]) {
+        const tab = await context.newPage();
+        try {
+          await click("この端末で有効化");
+          await show("オフライン閲覧 オン");
+          await tab.goto(origin + "/#/device");
+          await tab.getByText("オフライン閲覧 オン").waitFor();
+          const session = () =>
+            tab.evaluate(async () => {
+              const db = await new Promise((resolve, reject) => {
+                const open = window.indexedDB.open("pfp-local-first-v1");
+                open.onsuccess = () => resolve(open.result);
+                open.onerror = () => reject(open.error);
+              });
+              try {
+                const stores = {};
+                for (const name of db.objectStoreNames)
+                  stores[name] = await new Promise((resolve, reject) => {
+                    const all = db.transaction(name).objectStore(name).getAll();
+                    all.onsuccess = () => resolve(all.result);
+                    all.onerror = () => reject(all.error);
+                  });
+                // Any tab's authenticated read refreshes the copy's syncedAt.
+                const storage = { ...localStorage };
+                const copyKey = "pfp:private:confirmed:v1";
+                const { syncedAt, ...copy } = JSON.parse(
+                  storage[copyKey] ?? "{}",
+                );
+                storage[copyKey] = JSON.stringify(copy);
+                return {
+                  storage,
+                  copied: !!syncedAt,
+                  stores: JSON.stringify(stores),
+                };
+              } finally {
+                db.close();
+              }
+            });
+          const old = await session();
+          const arrived = Promise.withResolvers();
+          const navigate = async () => {
+            heldNavigation = arrived;
+            const done = page.reload().catch((e) => e);
+            const held = await Promise.race([
+              arrived.promise,
+              delay(10000, null, { ref: false }),
+            ]);
+            assert.ok(held, "保留対象のナビゲーションが未到達");
+            return { done, held };
+          };
+          let navigation;
+          if (!requestedAfterRevocation) navigation = await navigate();
+          // Fail the first read of the new generation to request in between.
+          const read = Promise.withResolvers();
+          if (requestedAfterRevocation) heldState = read;
+          await tab.getByText("無効化して副本を消去", { exact: true }).click();
+          if (requestedAfterRevocation) {
+            (await read.promise).writeHead(503).end("null");
+            const retry = tab.getByRole("button", { name: "再読込" });
+            await retry.waitFor();
+            navigation = await navigate();
+            await retry.click();
+          }
+          await tab.getByText("オフライン閲覧 オフ").waitFor();
+          await tab.getByText("この端末で有効化", { exact: true }).click();
+          await tab.getByText("オフライン閲覧 オン").waitFor();
+          const renewed = await session();
+          const token = "pfp:local-first:session-token:v1";
+          assert.ok(renewed.storage[token]);
+          assert.notEqual(renewed.storage[token], old.storage[token]);
+          assert.ok(renewed.stores.includes(renewed.storage[token]));
+          if (code === 302)
+            navigation.held.setHeader("Location", "/index.html?login");
+          navigation.held.writeHead(code).end("denied");
+          await navigation.done;
+          await delay(500);
+          // The refused tab and a later launch both judge the denial.
+          for (const step of ["通知後", "再起動後"]) {
+            assert.deepEqual(
+              await session(),
+              renewed,
+              `${step}: ${code} の旧ナビゲーション拒否で新セッションを変更しないこと`,
+            );
+            assert.equal(
+              await tab.getByText("無効化して副本を消去").count(),
+              1,
+              step,
+            );
+            if (step === "通知後") {
+              await page.goto(origin + "/#/device");
+              await show("オフライン閲覧 オン");
+              await delay(300);
+            }
+          }
+          await click("無効化して副本を消去");
+          await show("オフライン閲覧 オフ");
+        } finally {
+          await tab.close();
+        }
+      }
+      console.log("sync: late navigation denial keeps the newer session OK");
+      // A denial that the worker could not record always erases: the empty
+      // marker at the next launch, the message in the open tab, even when
+      // the tab cannot read the cache either.
+      for (const report of ["marker", "message", "unreadable"]) {
+        await click("この端末で有効化");
+        await show("オフライン閲覧 オン");
+        assert.ok(await savedCopy());
+        if (report === "marker") {
+          await page.evaluate(() => caches.open("pfp-private-revoked-v1"));
+          await page.reload();
+        } else
+          await page.evaluate((unreadable) => {
+            if (unreadable)
+              for (const name of ["has", "open"])
+                Object.defineProperty(caches, name, {
+                  value: () => Promise.reject(Error("synthetic")),
+                });
+            navigator.serviceWorker.dispatchEvent(
+              new window.MessageEvent("message", {
+                data: "pfp-private-revoked-unrecorded",
+              }),
+            );
+          }, report === "unreadable");
+        await show("認証を確認できない");
+        assert.equal(await savedCopy(), null, report);
+        await page.reload();
+        await show("オフライン閲覧 オフ");
+      }
       const sibling = await context.newPage();
       await sibling.goto(origin + "/#/device");
       await sibling.getByText("サインアウト").click();
@@ -352,7 +718,7 @@ async function check(kind) {
       await click("この端末で有効化");
       await show("オフライン閲覧 オン");
       await click("ホーム");
-      await show("確定版 1");
+      await showVersion(1);
       for (const label of ["家計簿", "給与計算", "月末確定"]) {
         await page.getByRole("link", { name: label, exact: true }).click();
         await page
@@ -362,7 +728,7 @@ async function check(kind) {
         assert.equal(await page.locator("h1").first().textContent(), label);
       }
       await click("ホーム");
-      await show("確定版 1");
+      await showVersion(1);
       const other = await browser.newPage();
       try {
         await other.goto(origin + "/#/");
@@ -384,18 +750,21 @@ async function check(kind) {
           ],
         );
         await other.getByRole("link", { name: "ホーム", exact: true }).click();
-        await other.getByText("確定版 1", { exact: false }).waitFor();
+        await showVersion(1, other);
         await page.getByRole("textbox").first().fill("合成PC");
         await page.getByText("表示名を保存").first().click();
-        await show("確定版 2");
+        await showVersion(2);
         await other.getByRole("textbox").first().fill("合成携帯");
         await other.getByText("表示名を保存").first().click();
-        await other.getByText("別の端末で更新", { exact: false }).waitFor();
+        await other
+          .locator("#status")
+          .filter({ hasText: "別の端末で更新" })
+          .waitFor();
         await other.reload();
         await other.getByText("合成PC", { exact: true }).waitFor();
         await other.getByRole("textbox").first().fill("合成携帯");
         await other.getByText("表示名を保存").first().click();
-        await other.getByText("確定版 3", { exact: false }).waitFor();
+        await showVersion(3, other);
         assert.equal(
           await other.evaluate(() =>
             localStorage.getItem("pfp:private:confirmed:v1"),
@@ -455,7 +824,35 @@ async function check(kind) {
       await page.reload();
       await show("閲覧のみ");
       await show("合成携帯");
-      assert.equal(await page.locator("input,button").count(), 0);
+      const expectedOfflineMeta = await page.evaluate((syncedAt) => {
+        return (
+          new Date(syncedAt).toLocaleString("ja-JP", {
+            month: "numeric",
+            day: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+          }) + " ・ v3"
+        );
+      }, JSON.parse(confirmed).syncedAt);
+      assert.equal(
+        await page.locator("#nav-sync-status .nav-sync-meta").textContent(),
+        expectedOfflineMeta,
+      );
+      assert.equal(
+        await page.locator("#nav-sync-status .nav-sync-meta").isVisible(),
+        true,
+      );
+      assert.equal(await page.locator("input, textarea, select").count(), 0);
+      assert.equal(
+        await page.locator("button:not(.app-signout-btn)").count(),
+        0,
+      );
+      assert.equal(
+        await page
+          .locator("button.app-signout-btn")
+          .evaluate((el) => el.hidden),
+        true,
+      );
       await click("確定した全項目を見る");
       await delay(1800);
       assert.equal(await page.locator("details[open]").count(), 1);
@@ -482,14 +879,14 @@ async function check(kind) {
       let before = reads();
       disconnected = false;
       await context.setOffline(false);
-      await show("確定済み");
+      await showConfirmed();
       assert.ok(reads() > before, "静的応答後に認証APIを未照合");
       await page.evaluate(() => {
         for (const event of ["offline", "hashchange", "pageshow"])
           window.dispatchEvent(new Event(event));
       });
       await delay(1800);
-      await show("確定済み");
+      await showConfirmed();
       assert.equal(await page.getByText("閲覧のみ").count(), 0);
       await offline(true);
       await page.reload();
@@ -551,25 +948,25 @@ async function check(kind) {
         await peer.getByText("合成携帯", { exact: true }).waitFor();
         await offline(true);
         await show("閲覧のみ");
-        await peer.getByText("閲覧のみ", { exact: false }).waitFor();
+        await peer.locator("#status").filter({ hasText: "閲覧のみ" }).waitFor();
         await stuckOffline();
         await stuckOffline(peer);
         before = reads();
         disconnected = false;
         await context.setOffline(false);
-        await show("確定済み");
-        await peer.getByText("確定済み", { exact: true }).waitFor();
+        await showConfirmed();
+        await showConfirmed(peer);
         assert.ok(reads() >= before + 2);
         const settled = reads();
         const edit = page.getByRole("textbox").first();
         await edit.fill("合成復帰");
         await peer.getByText("再読込", { exact: true }).click();
-        await peer.getByText("確定済み", { exact: true }).waitFor();
+        await showConfirmed(peer);
         await delay(1800);
         assert.equal(reads(), settled + 1);
         assert.equal(await edit.inputValue(), "合成復帰");
         await page.getByText("表示名を保存").first().click();
-        await show("確定版 4");
+        await showVersion(4);
         await page.getByText("合成復帰", { exact: true }).waitFor();
         assert.equal(
           requests.filter(([method]) => method === "POST").length,
@@ -592,7 +989,7 @@ async function check(kind) {
       ].entries()) {
         if (index === 2) await page.getByLabel("訂正理由").fill("合成訂正");
         await page.getByRole("button", { name: label }).first().click();
-        await show("確定版 " + String(index + 5));
+        await showVersion(index + 5);
         assert.equal(await monthInput.inputValue(), "2025-02");
         const entry = (await saved()).monthEnds.find(
           (e) => e.month === "2025-02",
@@ -606,11 +1003,14 @@ async function check(kind) {
         await stale.getByLabel("本人の既定負担割合").first().fill("37");
         await page.getByLabel("本人の既定負担割合").first().fill("43");
         await page.getByRole("button", { name: "世帯設定を保存" }).click();
-        await show("確定版 8");
+        await showVersion(8);
         await stale.getByRole("button", { name: "世帯設定を保存" }).click();
-        await stale.getByText("別の端末で更新", { exact: false }).waitFor();
+        await stale
+          .locator("#status")
+          .filter({ hasText: "別の端末で更新" })
+          .waitFor();
         await stale.reload();
-        await stale.getByText("確定版 8", { exact: false }).waitFor();
+        await showVersion(8, stale);
         assert.equal(
           await stale.getByLabel("本人の既定負担割合").first().inputValue(),
           "43",
@@ -623,17 +1023,35 @@ async function check(kind) {
         "43",
       );
       await page.getByRole("link", { name: "給与計算" }).click();
+      const diffSaved = page.waitForResponse(
+        (response) =>
+          response.url() === origin + "/api/diff" &&
+          response.request().method() === "POST" &&
+          response.ok(),
+      );
       await page
         .getByRole("spinbutton", { name: /基本給/ })
         .first()
         .fill("340000");
-      await page.locator(".payroll-submit").first().click();
-      await show("確定版 9");
+      const diffPayload = await (await diffSaved).json();
+      assert.equal(diffPayload.newRevision, 9);
+      const homeLoaded = page.waitForResponse(
+        async (res) =>
+          res.url() === origin + "/api/state" &&
+          res.request().method() === "GET" &&
+          res.ok() &&
+          (await res.json())?.revision === 9,
+      );
+      await click("ホーム");
+      await homeLoaded;
+      await page
+        .getByRole("button", { name: "表示名を保存" })
+        .first()
+        .waitFor();
+      await showVersion(9);
       assert.ok(
         (await saved()).payrollPlans.some((p) => p.baseMonthlyYen === 340000),
       );
-      await click("ホーム");
-      await show("確定版 9");
       // A denial answered after this tab switched to the read-only copy must
       // hide it although no storage event reaches the same tab.
       const held = Promise.withResolvers();
@@ -647,17 +1065,119 @@ async function check(kind) {
       dropProbe = true;
       await page.evaluate(() => window.dispatchEvent(new Event("offline")));
       await show("閲覧のみ");
-      await show("最終同期");
+      await page
+        .locator("#details")
+        .getByText("合成復帰", { exact: true })
+        .waitFor();
+      // Verify sensitive sync meta & nav summary values ARE visible BEFORE 403 revocation.
+      const beforeRevokeCopy = JSON.parse(await savedCopy());
+      const expectedBeforeMeta = await page.evaluate(
+        ([syncedAt, rev]) =>
+          new Date(syncedAt).toLocaleString("ja-JP", {
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+          }) +
+          " ・ v" +
+          String(rev),
+        [beforeRevokeCopy.syncedAt, beforeRevokeCopy.current.revision],
+      );
+      assert.equal(
+        (
+          await page.locator("#nav-sync-status .nav-sync-meta").textContent()
+        )?.trim(),
+        expectedBeforeMeta,
+        "403直前に同期メタ情報が期待日時・版で表示されていること",
+      );
+      assert.equal(
+        await page.locator("#nav-sync-status .nav-sync-meta").isVisible(),
+        true,
+      );
+      const yenNavValue = page
+        .locator(".nav-value")
+        .filter({ hasText: /(?:総支給|手取り|余り|積立|元本|基準) [0-9,]+円$/ })
+        .first();
+      await yenNavValue.waitFor();
+      assert.equal(
+        await yenNavValue.isVisible(),
+        true,
+        "403直前にナビゲーションの金額サマリーが実表示されていること",
+      );
+      const yenNavId = await yenNavValue.getAttribute("id");
+      assert.ok(yenNavId, "金額サマリー要素にIDがあること");
+      const yenParentDescribedBy = await yenNavValue.evaluate((el) =>
+        el.parentElement?.getAttribute("aria-describedby"),
+      );
+      assert.equal(
+        yenParentDescribedBy,
+        yenNavId,
+        "403直前にaria-describedbyが金額サマリー要素IDと一致していること",
+      );
+      const assertNavSensitiveCleared = async (when) => {
+        assert.equal(
+          (await page.locator(".nav-sync-meta").textContent())?.trim() ?? "",
+          "",
+          `${when}: 同期メタ情報が消去されていること`,
+        );
+        const navValues = await page.evaluate(() =>
+          Array.from(document.querySelectorAll(".nav-value"), (el) => ({
+            text: (el.textContent ?? "").trim(),
+            hidden: el.hidden,
+            describedBy: el.parentElement?.getAttribute("aria-describedby"),
+          })),
+        );
+        assert.ok(
+          navValues.length > 0,
+          `${when}: .nav-value 要素が存在すること`,
+        );
+        for (const item of navValues) {
+          assert.equal(
+            item.text,
+            "",
+            `${when}: .nav-value の金額テキストが消去されていること`,
+          );
+          assert.equal(
+            item.hidden,
+            true,
+            `${when}: .nav-value が非表示であること`,
+          );
+          assert.equal(
+            item.describedBy,
+            null,
+            `${when}: aria-describedby が解除されていること`,
+          );
+        }
+      };
       pending.writeHead(403).end("null");
       await show("認証を確認できない");
-      assert.equal(await page.getByText("最終同期").count(), 0);
+      assert.equal(
+        await page.locator("#details").getByText("合成復帰").count(),
+        0,
+      );
+      await assertNavSensitiveCleared("認証拒否直後");
       assert.equal(await savedCopy(), null);
       await page.evaluate(() => {
         for (const event of ["offline", "hashchange", "pageshow"])
           window.dispatchEvent(new Event(event));
       });
       await delay(1800);
-      assert.equal(await page.getByText("最終同期").count(), 0);
+      assert.equal(
+        await page.locator("#details").getByText("合成復帰").count(),
+        0,
+      );
+      await assertNavSensitiveCleared("認証拒否1800ms後");
+      await page.evaluate(() => {
+        const ch = new window.BroadcastChannel("pfp-local-first-sync");
+        ch.postMessage({
+          type: "state-updated",
+          senderTabId: "revoked-peer-test",
+          at: new Date().toISOString(),
+        });
+        ch.close();
+      });
+      await delay(300);
+      await assertNavSensitiveCleared("他タブ通知後");
       assert.equal(await savedCopy(), null);
       assert.equal(
         requests.filter(([method]) => method === "POST").length,
@@ -795,14 +1315,15 @@ async function checkUpstreamConfirmation(
 ) {
   const page = await browser.newPage();
   const status = page.locator("#status");
-  const save = () => page.locator(".payroll-submit").first().click();
-  const salary = page.getByRole("spinbutton", { name: /基本給/ }).first();
-  const salaryDraft = page.locator("#details [inert] .sync-editor");
+  const save = () =>
+    page.getByRole("button", { name: "世帯設定を保存", exact: true }).click();
+  const shareInput = page.getByLabel("本人の既定負担割合").first();
+  const draftForm = page.locator("#details [inert] .sync-editor");
   const reload = () =>
     page.getByRole("button", { name: "再読込", exact: true }).click();
   const pending = () =>
     status.filter({ hasText: "保存結果を確認できません" }).waitFor();
-  const confirmed = () => status.filter({ hasText: /^確定済み$/u }).waitFor();
+  const confirmed = () => waitNavConfirmed(page);
   const saveUrl = origin + "/api/save";
   const stateUrl = origin + "/api/state";
   const saves = [];
@@ -833,8 +1354,8 @@ async function checkUpstreamConfirmation(
         json: { ...initial, revision: initial.revision + 1, operation },
       });
     });
-    await page.goto(origin + "/#/payroll");
-    await salary.fill("340000");
+    await page.goto(origin + "/#/budget");
+    await shareInput.fill("44");
     const queued = (nextPost = Promise.withResolvers());
     await save();
     const post = await queued.promise;
@@ -852,9 +1373,9 @@ async function checkUpstreamConfirmation(
       );
       assert.equal((await (await response).json()).revision, initial.revision);
       await pending();
-      await salaryDraft.waitFor();
+      await draftForm.waitFor();
       assert.equal(
-        (await salaryDraft.locator('input[type="number"]').count()) > 0,
+        (await draftForm.locator('input[type="number"]').count()) > 0,
         true,
       );
       assert.equal(saves.length, 1);
@@ -899,9 +1420,9 @@ async function checkUpstreamConfirmation(
     });
     assert.equal(JSON.parse(readState().payload).cashflow, undefined);
     await confirmed();
-    assert.equal(await salary.inputValue(), "340000");
+    assert.equal(await shareInput.inputValue(), "44");
     assert.equal(saves.length, 1);
-    await salary.fill("350000");
+    await shareInput.fill("45");
     await save();
     await confirmed();
     assert.equal(saves.length, 2);
@@ -911,10 +1432,10 @@ async function checkUpstreamConfirmation(
       '"' + (initial.revision + 1) + '"',
     );
     assert.equal(readState().revision, initial.revision + 2);
-    assert.equal(await salary.inputValue(), "350000");
+    assert.equal(await shareInput.inputValue(), "45");
     if (!lost) {
       const delayedConflict = (nextPost = Promise.withResolvers());
-      await salary.fill("360000");
+      await shareInput.fill("46");
       await save();
       const rejected = await delayedConflict.promise;
       await page.context().setOffline(true);
@@ -932,7 +1453,7 @@ async function checkUpstreamConfirmation(
       await reload();
       await confirmed();
       rejectPost = true;
-      await salary.fill("360000");
+      await shareInput.fill("46");
       await save();
       await status.filter({ hasText: "認証を確認できない" }).waitFor();
       assert.equal(await page.locator(".sync-editor input").count(), 0);
@@ -941,7 +1462,7 @@ async function checkUpstreamConfirmation(
     }
     console.log(
       lost
-        ? "upstream: lost first payroll response reconciled"
+        ? "upstream: lost first budget response reconciled"
         : "upstream: old GETs preserved the pending operation",
     );
   } finally {
@@ -956,8 +1477,9 @@ async function checkSupersededUpstreamConflict(browser, origin, readState) {
   peer.setDefaultTimeout(8000);
   const saveUrl = origin + "/api/save";
   const stateUrl = origin + "/api/state";
-  const salary = (tab) => tab.locator("#payroll-base").first();
-  const save = (tab) => tab.locator(".payroll-submit").first().click();
+  const shareInput = (tab) => tab.getByLabel("本人の既定負担割合").first();
+  const save = (tab) =>
+    tab.getByRole("button", { name: "世帯設定を保存", exact: true }).click();
   const status = page.locator("#status");
   const pending = status.filter({ hasText: "保存結果を確認できません" });
   const resume = page.getByRole("button", {
@@ -970,26 +1492,23 @@ async function checkSupersededUpstreamConflict(browser, origin, readState) {
   try {
     const initial = readState();
     await Promise.all([
-      page.goto(origin + "/#/payroll"),
-      peer.goto(origin + "/#/payroll"),
+      page.goto(origin + "/#/budget"),
+      peer.goto(origin + "/#/budget"),
     ]);
     const queued = Promise.withResolvers();
     await page.route(saveUrl, (route) => queued.resolve(route), { times: 1 });
-    await salary(page).fill("360000");
+    await shareInput(page).fill("41");
     await save(page);
     const stale = await queued.promise;
     const advance = async (value, revision) => {
-      await salary(peer).fill(value);
+      await shareInput(peer).fill(value);
       await save(peer);
-      await peer
-        .getByText("確定版 " + revision)
-        .first()
-        .waitFor();
+      await waitNavVersion(peer, revision);
     };
-    await advance("370000", initial.revision + 1);
+    await advance("42", initial.revision + 1);
     const rejected = await stale.fetch({ maxRetries: 0 });
     assert.equal(rejected.status(), 409);
-    await advance("380000", initial.revision + 2);
+    await advance("43", initial.revision + 2);
     const newest = readState();
     const compared = page.waitForResponse(stateUrl);
     await stale.fulfill({ response: rejected });
@@ -997,11 +1516,15 @@ async function checkSupersededUpstreamConflict(browser, origin, readState) {
     await pending.waitFor();
     const assertDraft = async () => {
       assert.equal(
-        await page.locator("[inert] #payroll-base").inputValue(),
-        "360000",
+        await page
+          .locator("[inert]")
+          .getByLabel("本人の既定負担割合")
+          .first()
+          .inputValue(),
+        "41",
       );
       assert.equal(
-        await salary(page).evaluate((input) => {
+        await shareInput(page).evaluate((input) => {
           input.focus();
           return document.activeElement === input;
         }),
@@ -1025,21 +1548,1179 @@ async function checkSupersededUpstreamConflict(browser, origin, readState) {
     await status
       .filter({ hasText: "前の保存結果は確認できていません" })
       .waitFor();
-    assert.equal(await salary(page).inputValue(), "380000");
+    assert.equal(await shareInput(page).inputValue(), "43");
     assert.equal(saves.length, 1);
     assert.strictEqual(readState(), newest);
-    await salary(page).fill("390000");
+    await shareInput(page).fill("47");
     await save(page);
-    await status.filter({ hasText: /^確定済み$/u }).waitFor();
+    await waitNavConfirmed(page);
     assert.equal(saves.length, 2);
     assert.equal(saves[1].headers()["if-match"], '"' + newest.revision + '"');
     assert.equal(readState().revision, newest.revision + 1);
-    assert.equal(await salary(page).inputValue(), "390000");
+    assert.equal(await shareInput(page).inputValue(), "47");
     console.log(
       "upstream: genuine 409, newer peer saves and explicit recovery without replay OK",
     );
   } finally {
     await Promise.all([page.close(), peer.close()]);
+  }
+}
+
+async function checkPayrollDiffRecovery(browser, origin, readState, setState) {
+  const context = await browser.newContext({ serviceWorkers: "block" });
+  const page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  try {
+    // Seed a valid payroll plan on canonical app_state (rev 1).
+    const seeded = JSON.parse(readState().payload);
+    const planId = "payroll-self-recovery-2026";
+    seeded.payrollPlans = [
+      {
+        id: planId,
+        memberId: "member-self",
+        targetYear: 2026,
+        active: true,
+        baseMonthlyYen: 310000,
+        taxableAllowanceMonthlyYen: 15000,
+        averageMonthlyOvertimeMinutes: 0,
+        scheduledMonthlyMinutes: 9600,
+        overtimeRateBasisPoints: 12500,
+        monthlyNonTaxableCommutingYen: 5000,
+        commutingFuelEstimate: {
+          averageWorkdaysPerMonthTenths: null,
+          roundTripDistanceKmTenths: null,
+          fuelEfficiencyKmPerLiterTenths: null,
+          gasolinePriceYenPerLiter: null,
+        },
+        commutingAllowanceMode: "legacy-monthly",
+        nonTaxableCommutingAllowanceYenPerWorkday: 800,
+        bonuses: [],
+      },
+    ];
+    setState({ ...readState(), payload: JSON.stringify(seeded) });
+
+    // 1. Response loss after commit -> GET /api/ops/:id reconciliation without double-apply.
+    await page.goto(origin + "/#/payroll");
+    const baseSalary = page.getByRole("spinbutton", { name: /基本給/ }).first();
+    await baseSalary.waitFor();
+    assert.equal(await baseSalary.inputValue(), "310000");
+
+    const baseRev = readState().revision;
+    let capturedDiffBody = null;
+    const diffReqPromise = page.waitForRequest(
+      (req) => req.url() === origin + "/api/diff" && req.method() === "POST",
+    );
+    const opsReconcilePromise = page.waitForResponse(
+      (res) =>
+        res.url().startsWith(origin + "/api/ops/") &&
+        res.request().method() === "GET" &&
+        res.ok(),
+      { timeout: 15000 },
+    );
+    await page.route(
+      origin + "/api/diff",
+      async (route) => {
+        await route.fetch();
+        await route.abort("failed");
+      },
+      { times: 1 },
+    );
+    await baseSalary.fill("365000");
+    await baseSalary.blur();
+    const firstDiffReq = await diffReqPromise;
+    capturedDiffBody = firstDiffReq.postDataJSON();
+    const opsRes = await opsReconcilePromise;
+    const opsJson = await opsRes.json();
+    assert.equal(opsJson.found, true);
+    assert.equal(opsJson.operationId, capturedDiffBody.operationId);
+    assert.equal(opsJson.newRevision, baseRev + 1);
+    assert.equal(readState().revision, baseRev + 1);
+    assert.equal(
+      JSON.parse(readState().payload).payrollPlans[0].baseMonthlyYen,
+      365000,
+    );
+
+    // Explicit idempotent replay of the exact same operationId must return 200 idempotent without bumping revision.
+    const replay = await page.evaluate(
+      async ({ body, rev }) => {
+        const res = await fetch("/api/diff", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "If-Match": '"' + String(rev) + '"',
+          },
+          body: JSON.stringify(body),
+        });
+        return { status: res.status, json: await res.json() };
+      },
+      { body: capturedDiffBody, rev: baseRev },
+    );
+    assert.equal(replay.status, 200);
+    assert.equal(replay.json.idempotent, true);
+    assert.equal(replay.json.newRevision, baseRev + 1);
+    assert.equal(readState().revision, baseRev + 1);
+
+    // Invalid UUID on /api/ops/:id must return 400.
+    const invalidOps = await page.evaluate(async () => {
+      const res = await fetch("/api/ops/not-a-uuid");
+      return res.status;
+    });
+    assert.equal(invalidOps, 400);
+
+    // Invalid Content-Type on /api/diff must return 403 and leave state/revision unchanged.
+    const revBefore403 = readState().revision;
+    const payloadBefore403 = readState().payload;
+    const badHeaderStatus = await page.evaluate(
+      async ({ body, rev }) => {
+        const res = await fetch("/api/diff", {
+          method: "POST",
+          headers: {
+            "Content-Type": "text/plain",
+            "If-Match": '"' + String(rev) + '"',
+          },
+          body: JSON.stringify(body),
+        });
+        return res.status;
+      },
+      { body: capturedDiffBody, rev: revBefore403 },
+    );
+    assert.equal(badHeaderStatus, 403);
+    assert.equal(readState().revision, revBefore403);
+    assert.equal(readState().payload, payloadBefore403);
+
+    // Cross-origin Origin header on /api/diff must also return 403 and leave state/revision unchanged.
+    const badOriginRes = await fetch(origin + "/api/diff", {
+      method: "POST",
+      headers: {
+        Origin: "https://evil.invalid",
+        "Content-Type": "application/json",
+        "If-Match": '"' + String(revBefore403) + '"',
+      },
+      body: JSON.stringify(capturedDiffBody),
+    });
+    assert.equal(badOriginRes.status, 403);
+    assert.equal(readState().revision, revBefore403);
+    assert.equal(readState().payload, payloadBefore403);
+
+    // Reloading #/payroll must show the persisted 365000 from /api/state.
+    await page.reload();
+    await baseSalary.waitFor();
+    assert.equal(await baseSalary.inputValue(), "365000");
+
+    // 2. 409 conflict & recovery: another device advances revision to baseRev + 2.
+    const peerState = JSON.parse(readState().payload);
+    peerState.payrollPlans[0].taxableAllowanceMonthlyYen = 25000;
+    const peerRev = readState().revision + 1;
+    setState({
+      savedAt: new Date().toISOString(),
+      history: [readState().revision, ...readState().history],
+      payload: JSON.stringify(peerState),
+      revision: peerRev,
+    });
+
+    const conflictPromise = page.waitForResponse(
+      (res) =>
+        res.url() === origin + "/api/diff" &&
+        res.request().method() === "POST" &&
+        res.status() === 409,
+    );
+    await baseSalary.fill("380000");
+    await baseSalary.blur();
+    const conflictRes = await conflictPromise;
+    const conflictJson = await conflictRes.json();
+    assert.equal(conflictJson.serverRevision, peerRev);
+    assert.equal(
+      conflictJson.serverState.actuals.payroll[planId]
+        .taxableAllowanceMonthlyYen,
+      25000,
+    );
+
+    // Reload reconciles serverRevision = peerRev (field-level 3-way merge preserves peer's 25000 allowance);
+    // subsequent edit to 390000 commits cleanly to peerRev + 1 while preserving BOTH 390000 and 25000.
+    await page.reload();
+    await baseSalary.waitFor();
+    const recoveredPromise = page.waitForResponse(
+      (res) =>
+        res.url() === origin + "/api/diff" &&
+        res.request().method() === "POST" &&
+        res.ok(),
+    );
+    await baseSalary.fill("390000");
+    await baseSalary.blur();
+    const recoveredJson = await (await recoveredPromise).json();
+    assert.equal(recoveredJson.newRevision, peerRev + 1);
+    assert.equal(readState().revision, peerRev + 1);
+    const finalPlan = JSON.parse(readState().payload).payrollPlans[0];
+    assert.equal(finalPlan.baseMonthlyYen, 390000);
+    assert.equal(finalPlan.taxableAllowanceMonthlyYen, 25000);
+    await page.reload();
+    await baseSalary.waitFor();
+    assert.equal(await baseSalary.inputValue(), "390000");
+    assert.equal(
+      await page
+        .getByRole("spinbutton", { name: /手当（月）/ })
+        .first()
+        .inputValue(),
+      "25000",
+    );
+
+    // 3. Held /api/diff response: verify visible transition "同期中..." BEFORE HTTP starts AND while HTTP response is held -> "確定済み".
+    let diffRequestStarted = false;
+    const heldStarted = Promise.withResolvers();
+    const heldGate = Promise.withResolvers();
+    await page.route(
+      origin + "/api/diff",
+      async (route) => {
+        diffRequestStarted = true;
+        const res = await route.fetch();
+        heldStarted.resolve();
+        await heldGate.promise;
+        await route.fulfill({ response: res });
+      },
+      { times: 1 },
+    );
+    const syncingRevBefore = readState().revision;
+    const assertSyncingVisible = (tab = page) =>
+      tab.waitForFunction(() => {
+        const stateEl = document.querySelector(
+          "#nav-sync-status .nav-sync-state",
+        );
+        return (
+          stateEl?.textContent === "同期中..." &&
+          stateEl.getBoundingClientRect().width > 0 &&
+          stateEl.getBoundingClientRect().height > 0 &&
+          window.getComputedStyle(stateEl).visibility !== "hidden"
+        );
+      });
+    await baseSalary.fill("395000");
+    await assertSyncingVisible();
+    assert.equal(
+      diffRequestStarted,
+      false,
+      "expected 同期中... BEFORE HTTP /api/diff request starts",
+    );
+    await heldStarted.promise;
+    assert.equal(diffRequestStarted, true);
+    await assertSyncingVisible();
+    heldGate.resolve();
+    await waitNavVersion(page, syncingRevBefore + 1);
+    await waitNavConfirmed(page);
+    assert.equal(
+      JSON.parse(readState().payload).payrollPlans[0].baseMonthlyYen,
+      395000,
+    );
+
+    // 4. Two-tab same-context verification:
+    //    (a) tab2 holds /api/diff -> tab1 shows "同期中..." -> release -> tab1 returns to "確定済み" & shows 398000 WITHOUT manual reload.
+    //    (b) tab1 has unsaved displayName input on #/home while tab2 commits payroll -> tab1 preserves unsaved input & saves BOTH cleanly.
+    //    (c) tab2 renames member via /api/save -> tab1 edits payroll (/api/diff) -> tab1 saves normally -> BOTH preserved!
+    const tab2 = await context.newPage();
+    try {
+      await tab2.goto(origin + "/#/payroll");
+      await tab2
+        .getByRole("spinbutton", { name: /基本給/ })
+        .first()
+        .waitFor();
+      const twoTabRev = readState().revision;
+      const tab2Held = Promise.withResolvers();
+      const tab2Gate = Promise.withResolvers();
+      await context.route(
+        origin + "/api/diff",
+        async (route) => {
+          const res = await route.fetch();
+          tab2Held.resolve();
+          await tab2Gate.promise;
+          await route.fulfill({ response: res });
+        },
+        { times: 1 },
+      );
+      await tab2
+        .getByRole("spinbutton", { name: /基本給/ })
+        .first()
+        .fill("398000");
+      await tab2
+        .getByRole("spinbutton", { name: /基本給/ })
+        .first()
+        .blur();
+      await Promise.race([
+        tab2Held.promise,
+        delay(15000).then(() => {
+          throw new Error("tab2 /api/diff was not intercepted within 15s");
+        }),
+      ]);
+      // Tab 1 MUST display "同期中..." while Tab 2 is syncing!
+      await assertSyncingVisible(page);
+      tab2Gate.resolve();
+      await waitNavVersion(tab2, twoTabRev + 1);
+      await waitNavConfirmed(tab2);
+      // Tab 1 automatically transitions "同期中..." -> "確定済み" at twoTabRev + 1 and updates input to 398000 WITHOUT manual reload!
+      await waitNavVersion(page, twoTabRev + 1);
+      await waitNavConfirmed(page);
+      await page.waitForFunction(() => {
+        const el = document.querySelector("#payroll-base");
+        return el && el.value === "398000";
+      });
+      assert.equal(await baseSalary.inputValue(), "398000");
+
+      // (b) Tab 1 has an unsaved displayName in #/home while Tab 2 commits payroll -> unsaved input MUST NOT be wiped!
+      await page.getByRole("link", { name: "ホーム", exact: true }).click();
+      await page
+        .getByRole("button", { name: "表示名を保存" })
+        .first()
+        .waitFor();
+      await page.getByRole("textbox").first().fill("入力途中の名");
+      const unsavedGuardRev = readState().revision;
+      await tab2
+        .getByRole("spinbutton", { name: /基本給/ })
+        .first()
+        .fill("398500");
+      await tab2
+        .getByRole("spinbutton", { name: /基本給/ })
+        .first()
+        .blur();
+      await waitNavVersion(tab2, unsavedGuardRev + 1);
+      await waitNavConfirmed(tab2);
+      // Tab 1 refreshes canonical state in background without clearing the unsaved textbox!
+      await waitNavVersion(page, unsavedGuardRev + 1);
+      await waitNavConfirmed(page);
+      assert.equal(
+        await page.getByRole("textbox").first().inputValue(),
+        "入力途中の名",
+      );
+      await page.getByRole("button", { name: "表示名を保存" }).first().click();
+      await waitNavVersion(page, unsavedGuardRev + 2);
+      await waitNavConfirmed(page);
+      const afterUnsavedSave = JSON.parse(readState().payload);
+      assert.equal(afterUnsavedSave.members[0].displayName, "入力途中の名");
+      assert.equal(afterUnsavedSave.payrollPlans[0].baseMonthlyYen, 398500);
+
+      // (d) Tab 1 edits #/budget while Tab 2 commits #/payroll -> saving #/budget preserves BOTH budget and peer payroll!
+      await page.getByRole("link", { name: "家計簿", exact: true }).click();
+      const budgetShareInput = page.getByLabel("本人の既定負担割合").first();
+      await budgetShareInput.waitFor();
+      await budgetShareInput.fill("47");
+      const budgetGuardRev = readState().revision;
+      await tab2
+        .getByRole("spinbutton", { name: /基本給/ })
+        .first()
+        .fill("398700");
+      await tab2
+        .getByRole("spinbutton", { name: /基本給/ })
+        .first()
+        .blur();
+      await waitNavVersion(tab2, budgetGuardRev + 1);
+      await waitNavConfirmed(tab2);
+      await waitNavVersion(page, budgetGuardRev + 1);
+      await waitNavConfirmed(page);
+      assert.equal(await budgetShareInput.inputValue(), "47");
+      await page.getByRole("button", { name: "世帯設定を保存" }).click();
+      await waitNavVersion(page, budgetGuardRev + 2);
+      await waitNavConfirmed(page);
+      const afterBudgetSave = JSON.parse(readState().payload);
+      assert.equal(afterBudgetSave.payrollPlans[0].baseMonthlyYen, 398700);
+      assert.equal(afterBudgetSave.budget.globalSelfShareBasisPoints, 4700);
+
+      // (e) Tab 1 focuses & clears #payroll-base ("") while Tab 2 commits allowance=28000 ->
+      //     Tab 1's empty #payroll-base MUST NOT be wiped, and resuming input with 360000 WITHOUT reload
+      //     MUST preserve BOTH Tab 1's 360000 and Tab 2's 28000 in canonical state!
+      await page.getByRole("link", { name: "給与計算", exact: true }).click();
+      await baseSalary.waitFor();
+      await baseSalary.focus();
+      await baseSalary.fill("");
+      const payrollFocusRev = readState().revision;
+      await tab2
+        .getByRole("spinbutton", { name: /手当（月）/ })
+        .first()
+        .fill("28000");
+      await tab2
+        .getByRole("spinbutton", { name: /手当（月）/ })
+        .first()
+        .blur();
+      await waitNavVersion(tab2, payrollFocusRev + 1);
+      await waitNavConfirmed(tab2);
+      await waitNavVersion(page, payrollFocusRev + 1);
+      await waitNavConfirmed(page);
+      assert.equal(
+        await baseSalary.inputValue(),
+        "",
+        "expected focused/empty #payroll-base not to be overwritten by peer commit",
+      );
+      await baseSalary.fill("360000");
+      await baseSalary.blur();
+      await waitNavVersion(page, payrollFocusRev + 2);
+      await waitNavConfirmed(page);
+      const afterResumePayroll = JSON.parse(readState().payload)
+        .payrollPlans[0];
+      assert.equal(afterResumePayroll.baseMonthlyYen, 360000);
+      assert.equal(afterResumePayroll.taxableAllowanceMonthlyYen, 28000);
+
+      // (e2) Nested commutingFuelEstimate fields: Tab 1 clears #payroll-distance while Tab 2 commits
+      //      #payroll-gasoline-price=180 -> Tab 1 resumes #payroll-distance=30 WITHOUT reload ->
+      //      canonical state preserves BOTH roundTripDistanceKmTenths=300 AND gasolinePriceYenPerLiter=180!
+      const openPayrollDetails = async (targetPage) => {
+        const det = targetPage
+          .locator("#details details", {
+            has: targetPage.locator("#payroll-distance"),
+          })
+          .first();
+        await det.waitFor();
+        if ((await det.getAttribute("open")) === null) {
+          await det.locator(":scope > summary").click();
+        }
+      };
+      const carToggle1 = page.getByLabel("車で通勤");
+      if (!(await carToggle1.isChecked())) {
+        const carRev = readState().revision;
+        await carToggle1.check();
+        await page.locator("#payroll-workdays").fill("20");
+        await page.locator("#payroll-workdays").blur();
+        await waitNavVersion(page, carRev + 1);
+        await waitNavConfirmed(page);
+      }
+      await openPayrollDetails(page);
+      const initFuelRev = readState().revision;
+      await page.locator("#payroll-distance").fill("20");
+      await page.locator("#payroll-distance").blur();
+      await waitNavVersion(page, initFuelRev + 1);
+      await waitNavConfirmed(page);
+      await page.locator("#payroll-gasoline-price").fill("170");
+      await page.locator("#payroll-gasoline-price").blur();
+      await waitNavVersion(page, initFuelRev + 2);
+      await waitNavConfirmed(page);
+      await waitNavVersion(tab2, initFuelRev + 2);
+      await waitNavConfirmed(tab2);
+      await openPayrollDetails(tab2);
+      // Tab 1 clears #payroll-distance ("") while Tab 2 commits #payroll-gasoline-price = 180.
+      const clearDistRev = readState().revision;
+      await page.locator("#payroll-distance").focus();
+      await page.locator("#payroll-distance").fill("");
+      await waitNavVersion(page, clearDistRev + 1);
+      await waitNavConfirmed(page);
+      await waitNavVersion(tab2, clearDistRev + 1);
+      await waitNavConfirmed(tab2);
+      await openPayrollDetails(tab2);
+      const fuelPeerRev = readState().revision;
+      await tab2.locator("#payroll-gasoline-price").fill("180");
+      await tab2.locator("#payroll-gasoline-price").blur();
+      await waitNavVersion(tab2, fuelPeerRev + 1);
+      await waitNavConfirmed(tab2);
+      await waitNavVersion(page, fuelPeerRev + 1);
+      await waitNavConfirmed(page);
+      assert.equal(await page.locator("#payroll-distance").inputValue(), "");
+      assert.equal(
+        await page.locator("#payroll-gasoline-price").inputValue(),
+        "170",
+        "Tab 1 DOM still holds stale 170 before resuming distance input",
+      );
+      // Tab 1 resumes #payroll-distance = 30 WITHOUT reloading -> BOTH 30km (300 tenths) and 180 yen preserved!
+      await page.locator("#payroll-distance").fill("30");
+      await page.locator("#payroll-distance").blur();
+      await waitNavVersion(page, fuelPeerRev + 2);
+      await waitNavConfirmed(page);
+      const afterFuelResume = JSON.parse(readState().payload).payrollPlans[0]
+        .commutingFuelEstimate;
+      assert.equal(afterFuelResume.roundTripDistanceKmTenths, 300);
+      assert.equal(afterFuelResume.gasolinePriceYenPerLiter, 180);
+
+      // (f) Tab 1 previews NISA plan on #/nisa-plans while Tab 2 saves displayName on #/home ->
+      //     Tab 1 saves NISA plan -> canonical state preserves displayName, budget, payroll, AND NISA plan!
+      await page.getByRole("link", { name: "NISA計画", exact: true }).click();
+      await page.getByRole("button", { name: "NISA案を作る" }).click();
+      await page.getByLabel("NISA計画名").fill("同時確認NISA");
+      const nisaBirth = page.getByLabel("対象メンバーの生年月日");
+      if (await nisaBirth.isEditable()) await nisaBirth.fill("1990-01-02");
+      await page.getByLabel("日本国内の居住者であることを確認").check();
+      await page.getByLabel("NISA基準日（月末・JST）").fill("2026-12-31");
+      await page.getByLabel("NISA試算終了月").fill("2027-02");
+      for (const rate of [
+        "年率リターン（bp）",
+        "年率費用（bp）",
+        "年率インフレ（bp）",
+      ]) {
+        await page.getByLabel(rate).fill("0");
+      }
+      for (const bucket of ["つみたて枠", "成長枠"]) {
+        const group = page.getByRole("group", { name: bucket, exact: true });
+        await group
+          .getByLabel("基準日時価（円）")
+          .fill(bucket === "つみたて枠" ? "500" : "0");
+        await group
+          .getByLabel("基準日簿価（円）")
+          .fill(bucket === "つみたて枠" ? "400" : "0");
+        await group.getByLabel("基準年の買付使用額（円）").fill("0");
+        await group.getByLabel("翌年再利用待ち簿価（円）").fill("0");
+      }
+      await page.getByRole("button", { name: "NISA計画を試算" }).click();
+      await page.getByRole("table", { name: "NISA評価と使用中の枠" }).waitFor();
+      // While Tab 1 has previewed NISA plan ready to save, Tab 2 updates displayName on #/home.
+      const nisaGuardRev = readState().revision;
+      await tab2.getByRole("link", { name: "ホーム", exact: true }).click();
+      await tab2.getByRole("textbox").first().fill("NISA同時確認");
+      await tab2.getByRole("button", { name: "表示名を保存" }).first().click();
+      await waitNavVersion(tab2, nisaGuardRev + 1);
+      await waitNavConfirmed(tab2);
+      await waitNavVersion(page, nisaGuardRev + 1);
+      await waitNavConfirmed(page);
+      const nisaDialog = page.waitForEvent("dialog");
+      const nisaSaveClick = page
+        .getByRole("button", { name: "NISA計画を保存" })
+        .click();
+      await (await nisaDialog).accept();
+      await nisaSaveClick;
+      await waitNavVersion(page, nisaGuardRev + 2);
+      await waitNavConfirmed(page);
+      const afterNisaSave = JSON.parse(readState().payload);
+      assert.equal(afterNisaSave.members[0].displayName, "NISA同時確認");
+      assert.equal(afterNisaSave.budget.globalSelfShareBasisPoints, 4700);
+      assert.equal(afterNisaSave.payrollPlans[0].baseMonthlyYen, 360000);
+      assert.equal(
+        afterNisaSave.cashflow?.nisaPlans?.[0]?.name,
+        "同時確認NISA",
+      );
+
+      // (g) Two-tab independent repayment plan save: Tab 1 prepares Plan A while Tab 2 saves Plan B ->
+      //     Tab 1's stale save MUST hit CAS 409 and MUST NOT delete Tab 2's Plan B!
+      await page.getByRole("link", { name: "返済計画", exact: true }).click();
+      await page.getByRole("button", { name: "返済案を作る" }).click();
+      await page.getByLabel("返済案の名前").fill("返済A");
+      await page.getByLabel("開始基準日（月末・JST）").fill("2026-12-31");
+      await page.getByRole("button", { name: "借入先を追加" }).click();
+      await page.getByLabel("借入先の名前").fill("借入A");
+      await page.getByLabel("開始元本（円）").fill("300");
+      await page.getByLabel("初回定例返済日").fill("2027-01-10");
+      await page.getByLabel("毎月の返済日（1〜31）").fill("10");
+      await page.getByLabel("毎月の返済設定額（円）").fill("150");
+
+      const repayBaseRev = readState().revision;
+      await tab2.getByRole("link", { name: "返済計画", exact: true }).click();
+      await tab2.getByRole("button", { name: "返済案を作る" }).click();
+      await tab2.getByLabel("返済案の名前").fill("返済B");
+      await tab2.getByLabel("開始基準日（月末・JST）").fill("2026-12-31");
+      await tab2.getByRole("button", { name: "借入先を追加" }).click();
+      await tab2.getByLabel("借入先の名前").fill("借入B");
+      await tab2.getByLabel("開始元本（円）").fill("500");
+      await tab2.getByLabel("初回定例返済日").fill("2027-01-15");
+      await tab2.getByLabel("毎月の返済日（1〜31）").fill("15");
+      await tab2.getByLabel("毎月の返済設定額（円）").fill("200");
+      const repayBDialog = tab2.waitForEvent("dialog");
+      const repayBClick = tab2
+        .getByRole("button", { name: "返済計画を保存" })
+        .click();
+      await (await repayBDialog).accept();
+      await repayBClick;
+      await waitNavVersion(tab2, repayBaseRev + 1);
+      await waitNavConfirmed(tab2);
+      await waitNavVersion(page, repayBaseRev + 1);
+      await waitNavConfirmed(page);
+
+      const staleRepayResponse = page.waitForResponse(
+        (res) =>
+          res.url() === origin + "/api/save" &&
+          res.request().method() === "POST",
+      );
+      const repayADialog = page.waitForEvent("dialog");
+      const repayAClick = page
+        .getByRole("button", { name: "返済計画を保存" })
+        .click();
+      await (await repayADialog).accept();
+      await repayAClick;
+      assert.equal((await staleRepayResponse).status(), 409);
+      assert.equal(readState().revision, repayBaseRev + 1);
+      const afterStaleRepay = JSON.parse(readState().payload);
+      assert.ok(
+        afterStaleRepay.cashflow?.repaymentPlans?.some(
+          (p) => p.name === "返済B",
+        ),
+        "Tab 2の返済計画Bが消失していないこと",
+      );
+
+      // (h) Two-tab concurrent #/home displayName edit: Tab 1 edits "表示名A" while Tab 2 saves "表示名B" ->
+      //     Tab 1's save MUST hit CAS 409 and preserve "表示名B"!
+      await page.getByRole("link", { name: "ホーム", exact: true }).click();
+      await page.getByRole("textbox").first().waitFor();
+      await page.getByRole("textbox").first().fill("表示名A");
+      const homeBaseRev = readState().revision;
+      await tab2.getByRole("link", { name: "ホーム", exact: true }).click();
+      await tab2.getByRole("textbox").first().waitFor();
+      await tab2.getByRole("textbox").first().fill("表示名B");
+      await tab2.getByRole("button", { name: "表示名を保存" }).first().click();
+      await waitNavVersion(tab2, homeBaseRev + 1);
+      await waitNavConfirmed(tab2);
+      await waitNavVersion(page, homeBaseRev + 1);
+      await waitNavConfirmed(page);
+      const staleHomeResponse = page.waitForResponse(
+        (res) =>
+          res.url() === origin + "/api/save" &&
+          res.request().method() === "POST",
+      );
+      await page.getByRole("button", { name: "表示名を保存" }).first().click();
+      assert.equal((await staleHomeResponse).status(), 409);
+      assert.equal(readState().revision, homeBaseRev + 1);
+      assert.equal(
+        JSON.parse(readState().payload).members[0].displayName,
+        "表示名B",
+      );
+
+      await page.getByRole("link", { name: "給与計算", exact: true }).click();
+      await baseSalary.waitFor();
+
+      // (c) Tab 2 renames member via /api/save -> Tab 1 edits payroll (/api/diff) -> Tab 1 saves -> BOTH preserved!
+      await tab2.getByRole("link", { name: "ホーム", exact: true }).click();
+      await tab2
+        .getByRole("button", { name: "表示名を保存" })
+        .first()
+        .waitFor();
+      const renameRevBefore = readState().revision;
+      await tab2.getByRole("textbox").first().fill("タブ2確定名");
+      await tab2.getByRole("button", { name: "表示名を保存" }).first().click();
+      await waitNavVersion(tab2, renameRevBefore + 1);
+      await waitNavConfirmed(tab2);
+      // Tab 1 automatically reloads full state (including "タブ2確定名") via needsFullStateReload().
+      await waitNavVersion(page, renameRevBefore + 1);
+      await waitNavConfirmed(page);
+      // Tab 1 navigates to payroll, commits a /api/diff edit, then returns to #/home and saves -> BOTH preserved!
+      await page.getByRole("link", { name: "給与計算", exact: true }).click();
+      await baseSalary.waitFor();
+      const afterPeerDiffRev = readState().revision;
+      await baseSalary.fill("399000");
+      await baseSalary.blur();
+      await waitNavVersion(page, afterPeerDiffRev + 1);
+      await waitNavConfirmed(page);
+      await page.getByRole("link", { name: "ホーム", exact: true }).click();
+      await page
+        .getByRole("button", { name: "表示名を保存" })
+        .first()
+        .waitFor();
+      const finalTwoTabSaveRev = readState().revision;
+      await page.getByRole("button", { name: "表示名を保存" }).first().click();
+      await waitNavVersion(page, finalTwoTabSaveRev + 1);
+      await waitNavConfirmed(page);
+      const twoTabFinal = JSON.parse(readState().payload);
+      assert.equal(twoTabFinal.members[0].displayName, "タブ2確定名");
+      assert.equal(twoTabFinal.payrollPlans[0].baseMonthlyYen, 399000);
+      await page.getByRole("link", { name: "給与計算", exact: true }).click();
+      await baseSalary.waitFor();
+    } finally {
+      await tab2.close();
+    }
+
+    // 5. Same-field conflict browser UI resolution (both "remote" and "local" choices)
+    //    + /api/save blocked before resolution and allowed after.
+    for (const choice of ["remote", "local"]) {
+      const peerConflictState = JSON.parse(readState().payload);
+      const remoteSalary = choice === "remote" ? 420000 : 440000;
+      const remoteAllowance = choice === "remote" ? 28000 : 31000;
+      const localSalary = choice === "remote" ? 410000 : 430000;
+      peerConflictState.payrollPlans[0].baseMonthlyYen = remoteSalary;
+      peerConflictState.payrollPlans[0].taxableAllowanceMonthlyYen =
+        remoteAllowance;
+      const conflictRev = readState().revision + 1;
+      setState({
+        savedAt: new Date().toISOString(),
+        history: [readState().revision, ...readState().history],
+        payload: JSON.stringify(peerConflictState),
+        revision: conflictRev,
+      });
+
+      const cPromise = page.waitForResponse(
+        (res) =>
+          res.url() === origin + "/api/diff" &&
+          res.request().method() === "POST" &&
+          res.status() === 409,
+      );
+      await baseSalary.fill(String(localSalary));
+      await baseSalary.blur();
+      await cPromise;
+
+      // Reload surfaces persisted conflict UI with explicit 2-choice buttons.
+      await page.reload();
+      await page.locator(".sync-conflict-box").waitFor();
+      assert.ok(
+        (await page.locator(".sync-conflict-box").textContent())?.includes(
+          `actuals.payroll.${planId}.baseMonthlyYen`,
+        ),
+      );
+
+      // Before resolution, /api/save on #/home must be blocked.
+      let blockedSaveCount = 0;
+      const onReq = (req) => {
+        if (req.url() === origin + "/api/save" && req.method() === "POST")
+          blockedSaveCount++;
+      };
+      page.on("request", onReq);
+      await page.getByRole("link", { name: "ホーム", exact: true }).click();
+      await page
+        .getByRole("button", { name: "表示名を保存" })
+        .first()
+        .waitFor();
+      await page.getByRole("button", { name: "表示名を保存" }).first().click();
+      await page
+        .locator("#status")
+        .filter({ hasText: "別端末と競合しています" })
+        .waitFor();
+      assert.equal(blockedSaveCount, 0);
+      page.off("request", onReq);
+
+      // Resolve via UI button.
+      await page.getByRole("link", { name: "給与計算", exact: true }).click();
+      await page.locator(".sync-conflict-box").waitFor();
+      if (choice === "remote") {
+        await page
+          .getByRole("button", { name: "別端末の値を採用", exact: true })
+          .click();
+        await waitNavConfirmed(page);
+        await page.reload();
+        await baseSalary.waitFor();
+        assert.equal(await baseSalary.inputValue(), String(remoteSalary));
+        assert.equal(
+          await page
+            .getByRole("spinbutton", { name: /手当（月）/ })
+            .first()
+            .inputValue(),
+          String(remoteAllowance),
+        );
+        // After remote resolution, normal /api/save on #/home succeeds and preserves remote salary & allowance.
+        const saveRevBeforeRemote = readState().revision;
+        await page.getByRole("link", { name: "ホーム", exact: true }).click();
+        await page
+          .getByRole("button", { name: "表示名を保存" })
+          .first()
+          .click();
+        await waitNavVersion(page, saveRevBeforeRemote + 1);
+        await waitNavConfirmed(page);
+        const afterRemoteSavePlan = JSON.parse(readState().payload)
+          .payrollPlans[0];
+        assert.equal(afterRemoteSavePlan.baseMonthlyYen, remoteSalary);
+        assert.equal(
+          afterRemoteSavePlan.taxableAllowanceMonthlyYen,
+          remoteAllowance,
+        );
+        await page.getByRole("link", { name: "給与計算", exact: true }).click();
+        await baseSalary.waitFor();
+      } else {
+        const resolvedDiffPromise = page.waitForResponse(
+          (res) =>
+            res.url() === origin + "/api/diff" &&
+            res.request().method() === "POST" &&
+            res.ok(),
+        );
+        await page
+          .getByRole("button", { name: "この端末の値を採用", exact: true })
+          .click();
+        await resolvedDiffPromise;
+        await waitNavVersion(page, conflictRev + 1);
+        await waitNavConfirmed(page);
+        await page.reload();
+        await baseSalary.waitFor();
+        assert.equal(await baseSalary.inputValue(), String(localSalary));
+        assert.equal(
+          await page
+            .getByRole("spinbutton", { name: /手当（月）/ })
+            .first()
+            .inputValue(),
+          String(remoteAllowance),
+        );
+        // After local resolution, normal /api/save on #/home succeeds and preserves local salary & remote allowance.
+        const saveRevBefore = readState().revision;
+        await page.getByRole("link", { name: "ホーム", exact: true }).click();
+        await page
+          .getByRole("button", { name: "表示名を保存" })
+          .first()
+          .click();
+        await waitNavVersion(page, saveRevBefore + 1);
+        await waitNavConfirmed(page);
+        const afterLocalSavePlan = JSON.parse(readState().payload)
+          .payrollPlans[0];
+        assert.equal(afterLocalSavePlan.baseMonthlyYen, localSalary);
+        assert.equal(
+          afterLocalSavePlan.taxableAllowanceMonthlyYen,
+          remoteAllowance,
+        );
+      }
+    }
+
+    // 5b. In-flight refreshCanonicalInBackground() interrupted by 403 while reconcileServerState()
+    //     is awaiting IndexedDB commit must NOT resurrect .nav-sync-meta, .nav-value, or aria-describedby.
+    const racePage = await context.newPage();
+    try {
+      await racePage.goto(origin + "/#/payroll");
+      await racePage.locator("#payroll-base").waitFor();
+      await waitNavConfirmed(racePage);
+      await page.getByRole("link", { name: "給与計算", exact: true }).click();
+      await baseSalary.waitFor();
+      const raceRev = readState().revision;
+      const targetRev = raceRev + 1;
+      await racePage.evaluate((expectedRev) => {
+        window.__idbCompleteHeld = false;
+        window.__idbCompleteDone = false;
+        window.__releaseIdbComplete = null;
+        const origTx = window.IDBDatabase.prototype.transaction;
+        const origPut = window.IDBObjectStore.prototype.put;
+        let armed = true;
+        window.IDBDatabase.prototype.transaction = function (
+          storeNames,
+          mode,
+          ...rest
+        ) {
+          const tx = origTx.call(this, storeNames, mode, ...rest);
+          if (armed && mode === "readwrite") {
+            let matchesTargetRev = false;
+            const origObjectStore = tx.objectStore.bind(tx);
+            tx.objectStore = (name) => {
+              const store = origObjectStore(name);
+              store.put = function (value, key) {
+                if (
+                  key === "syncMeta" &&
+                  value &&
+                  value.serverRevision === expectedRev
+                ) {
+                  matchesTargetRev = true;
+                  armed = false;
+                }
+                return origPut.call(this, value, key);
+              };
+              return store;
+            };
+            let userOnComplete = null;
+            Object.defineProperty(tx, "oncomplete", {
+              configurable: true,
+              get: () => userOnComplete,
+              set: (fn) => {
+                userOnComplete = fn;
+                const desc = Object.getOwnPropertyDescriptor(
+                  window.IDBTransaction.prototype,
+                  "oncomplete",
+                );
+                desc.set.call(tx, (ev) => {
+                  if (matchesTargetRev) {
+                    window.__idbCompleteHeld = true;
+                    window.__releaseIdbComplete = () => {
+                      if (typeof userOnComplete === "function") {
+                        userOnComplete.call(tx, ev);
+                      }
+                      window.queueMicrotask(() => {
+                        window.__idbCompleteDone = true;
+                      });
+                    };
+                    return;
+                  }
+                  if (typeof userOnComplete === "function") {
+                    userOnComplete.call(tx, ev);
+                  }
+                });
+              },
+            });
+          }
+          return tx;
+        };
+      }, targetRev);
+      const raceState200 = racePage.waitForResponse(
+        async (res) =>
+          res.url() === origin + "/api/state" &&
+          res.status() === 200 &&
+          (await res.json()).revision === targetRev,
+      );
+      await baseSalary.fill("354000");
+      await baseSalary.blur();
+      await waitNavVersion(page, targetRev);
+      await waitNavConfirmed(page);
+      await raceState200;
+      await racePage.waitForFunction(() => window.__idbCompleteHeld === true);
+      // While reconcileServerState() is paused on targetRev, inject a 403 on GET /api/state in racePage.
+      await racePage.route(
+        origin + "/api/state",
+        (route) =>
+          route.fulfill({
+            status: 403,
+            contentType: "application/json",
+            body: "null",
+          }),
+        { times: 1 },
+      );
+      await racePage.evaluate(() =>
+        window.dispatchEvent(new Event("hashchange")),
+      );
+      // Before the held IndexedDB write completes and the serialized clear runs,
+      // status shows "消去しています" (never prematurely claiming "消去しました")
+      // while UI sensitive elements are already wiped immediately.
+      await racePage
+        .locator("#status")
+        .filter({ hasText: "端末内の副本を消去しています。" })
+        .waitFor();
+      assert.equal(
+        (await racePage.locator(".nav-sync-meta").textContent())?.trim() ?? "",
+        "",
+      );
+      // Release the held reconcileServerState() completion and explicitly wait for
+      // the held callback, the serialized IndexedDB clear, AND the final revoked message!
+      await racePage.evaluate(() => window.__releaseIdbComplete?.());
+      await racePage.waitForFunction(() => window.__idbCompleteDone === true);
+      await racePage
+        .locator("#status")
+        .filter({ hasText: "認証を確認できない" })
+        .waitFor();
+      await racePage.waitForFunction(
+        () =>
+          new Promise((resolve) => {
+            const req = window.indexedDB.open("pfp-local-first-v1", 1);
+            req.onerror = () => resolve(false);
+            req.onsuccess = () => {
+              const db = req.result;
+              if (!db.objectStoreNames.contains("state")) {
+                db.close();
+                resolve(true);
+                return;
+              }
+              const tx = db.transaction("state", "readonly");
+              const keysReq = tx.objectStore("state").getAllKeys();
+              tx.oncomplete = () => {
+                db.close();
+                resolve(keysReq.result.length === 0);
+              };
+              tx.onerror = () => {
+                db.close();
+                resolve(false);
+              };
+            };
+          }),
+      );
+      assert.equal(
+        (await racePage.locator(".nav-sync-meta").textContent())?.trim() ?? "",
+        "",
+      );
+      const raceAfterRelease = await racePage.evaluate(() =>
+        Array.from(document.querySelectorAll(".nav-value"), (el) => ({
+          text: (el.textContent ?? "").trim(),
+          hidden: el.hidden,
+          describedBy: el.parentElement?.getAttribute("aria-describedby"),
+        })),
+      );
+      for (const item of raceAfterRelease) {
+        assert.equal(item.text, "");
+        assert.equal(item.hidden, true);
+        assert.equal(item.describedBy, null);
+      }
+    } finally {
+      await racePage.close();
+    }
+
+    // 5c. Background refreshCanonicalInBackground() GET /api/state itself returning 403
+    //     must NOT stay stuck on "端末内の副本を消去しています。" — it must transition cleanly
+    //     to "認証を確認できない" with a visible "再読込" button and cleared sensitive UI.
+    const bg403Page = await context.newPage();
+    try {
+      await page.reload();
+      await baseSalary.waitFor();
+      await waitNavConfirmed(page);
+      await bg403Page.goto(origin + "/#/payroll");
+      await bg403Page.locator("#payroll-base").waitFor();
+      await waitNavConfirmed(bg403Page);
+      await bg403Page.route(
+        origin + "/api/state",
+        (route) =>
+          route.fulfill({
+            status: 403,
+            contentType: "application/json",
+            body: "null",
+          }),
+        { times: 1 },
+      );
+      await baseSalary.fill("354500");
+      await baseSalary.blur();
+      await bg403Page
+        .locator("#status")
+        .filter({ hasText: "認証を確認できない" })
+        .waitFor();
+      await bg403Page
+        .getByRole("button", { name: "再読込", exact: true })
+        .waitFor();
+      assert.equal(
+        (await bg403Page.locator(".nav-sync-meta").textContent())?.trim() ?? "",
+        "",
+      );
+    } finally {
+      await bg403Page.close();
+    }
+
+    // 6. Auth revocation (403) on POST /api/diff in Tab 1 must clear #details, .nav-sync-meta,
+    //    .nav-value, aria-describedby, pendingWrite draft, AND IndexedDB in BOTH Tab 1 and peer Tab 2!
+    const peer403Tab = await context.newPage();
+    const heldPeerSaveGate = Promise.withResolvers();
+    try {
+      await page.reload();
+      await baseSalary.waitFor();
+      await waitNavConfirmed(page);
+      await peer403Tab.goto(origin + "/#/budget");
+      const peerBudgetInput = peer403Tab
+        .getByLabel("本人の既定負担割合")
+        .first();
+      await peerBudgetInput.waitFor();
+      await waitNavConfirmed(peer403Tab);
+      // Verify peer Tab 2 displays sync meta and yen summary BEFORE Tab 1's 403.
+      assert.ok(
+        ((await peer403Tab.locator(".nav-sync-meta").textContent())?.trim() ??
+          "") !== "",
+      );
+      await peer403Tab
+        .locator(".nav-value")
+        .filter({ hasText: /円$/ })
+        .first()
+        .waitFor();
+      // Put Tab 2 into a pending /api/save confirmation state BEFORE Tab 1 hits 403.
+      const heldPeerSaveArrived = Promise.withResolvers();
+      const heldPeerSaveDone = Promise.withResolvers();
+      await peer403Tab.route(
+        origin + "/api/save",
+        async (route) => {
+          heldPeerSaveArrived.resolve();
+          await heldPeerSaveGate.promise;
+          try {
+            await route.abort("failed");
+          } finally {
+            heldPeerSaveDone.resolve();
+          }
+        },
+        { times: 1 },
+      );
+      await peerBudgetInput.fill("55");
+      await peer403Tab.getByRole("button", { name: "世帯設定を保存" }).click();
+      await Promise.race([
+        heldPeerSaveArrived.promise,
+        delay(15000).then(() => {
+          throw new Error("peer403Tab /api/save did not arrive within 15s");
+        }),
+      ]);
+
+      await page.route(
+        origin + "/api/diff",
+        (route) =>
+          route.fulfill({
+            status: 403,
+            contentType: "application/json",
+            body: "null",
+          }),
+        { times: 1 },
+      );
+      await baseSalary.fill("355000");
+      await baseSalary.blur();
+      await page
+        .locator("#status")
+        .filter({ hasText: "認証を確認できない" })
+        .waitFor();
+      // Wait for Tab 2 to process the cross-tab storage invalidation event.
+      await peer403Tab
+        .locator("#status")
+        .filter({ hasText: "端末設定が変更されました" })
+        .waitFor();
+      // Register the /api/state abort route BEFORE releasing the held /api/save
+      // so Playwright keeps CDP Fetch interception active across both routes.
+      const peerReloadAborted = Promise.withResolvers();
+      await peer403Tab.route(
+        origin + "/api/state",
+        async (route) => {
+          peerReloadAborted.resolve();
+          await route.abort("failed");
+        },
+        { times: 1 },
+      );
+      // Release Tab 2's pre-revocation held /api/save and also fail a manual reload GET ->
+      // explicitly wait for both failed requests and settled error status, then verify
+      // Tab 2's pre-revocation pendingWrite draft MUST NOT reappear!
+      const peerSaveFailed = peer403Tab.waitForEvent(
+        "requestfailed",
+        (req) => req.url() === origin + "/api/save",
+      );
+      heldPeerSaveGate.resolve();
+      await Promise.all([peerSaveFailed, heldPeerSaveDone.promise]);
+      await peer403Tab.getByRole("button", { name: "再読込" }).click();
+      await Promise.race([
+        peerReloadAborted.promise,
+        delay(15000).then(() => {
+          throw new Error(
+            "peer403Tab /api/state reload did not fire within 15s",
+          );
+        }),
+      ]);
+      await peer403Tab
+        .locator("#status")
+        .filter({ hasText: "確定を確認できません" })
+        .waitFor();
+      for (const [label, tab] of [
+        ["Tab 1 (403直接受信)", page],
+        ["Tab 2 (保存待ち＋他タブ失効通知)", peer403Tab],
+      ]) {
+        assert.equal(
+          await tab.locator("#details input").count(),
+          0,
+          `${label}: #details の入力欄（および未確定下書き）が消去されていること`,
+        );
+        assert.equal(
+          (await tab.locator(".nav-sync-meta").textContent())?.trim() ?? "",
+          "",
+          `${label}: .nav-sync-meta が消去されていること`,
+        );
+        const navAfter = await tab.evaluate(() =>
+          Array.from(document.querySelectorAll(".nav-value"), (el) => ({
+            text: (el.textContent ?? "").trim(),
+            hidden: el.hidden,
+            describedBy: el.parentElement?.getAttribute("aria-describedby"),
+          })),
+        );
+        for (const item of navAfter) {
+          assert.equal(item.text, "", `${label}: .nav-value が空であること`);
+          assert.equal(
+            item.hidden,
+            true,
+            `${label}: .nav-value が非表示であること`,
+          );
+          assert.equal(
+            item.describedBy,
+            null,
+            `${label}: aria-describedby が解除されていること`,
+          );
+        }
+      }
+      // Verify IndexedDB store `pfp-local-first-v1` is completely cleared after 403.
+      const idbKeysAfter403 = await page.evaluate(
+        () =>
+          new Promise((resolve, reject) => {
+            const req = window.indexedDB.open("pfp-local-first-v1", 1);
+            req.onerror = () => reject(req.error);
+            req.onsuccess = () => {
+              const db = req.result;
+              if (!db.objectStoreNames.contains("state")) {
+                db.close();
+                resolve([]);
+                return;
+              }
+              const tx = db.transaction("state", "readonly");
+              const getAllKeys = tx.objectStore("state").getAllKeys();
+              tx.oncomplete = () => {
+                db.close();
+                resolve(getAllKeys.result);
+              };
+              tx.onerror = () => {
+                db.close();
+                reject(tx.error);
+              };
+            };
+          }),
+      );
+      assert.deepEqual(
+        idbKeysAfter403,
+        [],
+        "403後に IndexedDB の local-first データが完全消去されていること",
+      );
+    } finally {
+      heldPeerSaveGate.resolve();
+      await peer403Tab.close();
+    }
+
+    console.log(
+      "sync: payroll /api/diff response loss, /api/ops reconciliation, idempotency, 409 recovery, syncing transition, 2-tab & conflict UI OK",
+    );
+  } finally {
+    await context.close();
   }
 }
 

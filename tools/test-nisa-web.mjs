@@ -1,4 +1,4 @@
-/* global document */
+/* global document, window */
 import assert from "node:assert/strict";
 
 export async function checkNisaCashflow(browser, origin, readState, interrupt) {
@@ -10,7 +10,24 @@ export async function checkNisaCashflow(browser, origin, readState, interrupt) {
   const button = (name) => page.getByRole("button", { name, exact: true });
   const link = (name) => page.getByRole("link", { name, exact: true });
   const text = (value) => page.getByText(value).first().waitFor();
-  const status = page.locator("#status");
+  const waitConfirmed = () =>
+    page.waitForFunction(() => {
+      const stateEl = document.querySelector(
+        "#nav-sync-status .nav-sync-state",
+      );
+      const statusEl = document.querySelector("#status");
+      const visible = Boolean(
+        stateEl &&
+        stateEl.getBoundingClientRect().width > 0 &&
+        stateEl.getBoundingClientRect().height > 0 &&
+        window.getComputedStyle(stateEl).visibility !== "hidden",
+      );
+      return (
+        stateEl?.textContent === "確定済み" &&
+        visible &&
+        Boolean(statusEl && statusEl.hidden && statusEl.textContent === "")
+      );
+    });
   const net = (month) =>
     page.getByRole("region", { name: month + " の名目純資産" });
   const current = () => JSON.parse(readState().payload);
@@ -80,10 +97,13 @@ export async function checkNisaCashflow(browser, origin, readState, interrupt) {
     await preview.waitFor();
     interrupt("post");
     await confirm("NISA計画を保存");
-    await text("保存結果を確認できません");
+    await page
+      .locator("#status")
+      .filter({ hasText: "保存結果を確認できません" })
+      .waitFor();
     assert.equal(readState().revision, initial + 1);
     await button("再読込").click();
-    await status.filter({ hasText: /^確定済み$/u }).waitFor();
+    await waitConfirmed();
     const plan = current().cashflow.nisaPlans[0];
     assert.ok(plan.id && plan.version);
 
@@ -169,7 +189,7 @@ export async function checkNisaCashflow(browser, origin, readState, interrupt) {
     await label("積立額（円）").fill("175");
     await button("NISA計画を試算").click();
     await confirm("NISA計画を保存");
-    await status.filter({ hasText: /^確定済み$/u }).waitFor();
+    await waitConfirmed();
     assert.equal(readState().revision, initial + 3);
     assert.equal(current().cashflow.nisaLink.version, plan.version);
     await link("貯金表").click();
