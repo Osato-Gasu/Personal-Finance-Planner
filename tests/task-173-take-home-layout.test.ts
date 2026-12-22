@@ -444,7 +444,9 @@ describe("TASK-173 ヘルプ", () => {
     expect(keys(state)).toEqual(["remuneration"]);
     const blank = about("socialInsurance", "空欄");
     expect(blank).toHaveLength(1);
-    expect(blank[0]).toMatch(/給与連携中と月額入力.*年額入力では.*必要/);
+    expect(blank[0]).toMatch(
+      /自動計算で「報酬月額から概算」.*給与連携中または月額の直接入力.*年額の直接入力では.*必要/,
+    );
   });
 
   it("移行済み手入力では、税の概算の前提を出さない", () => {
