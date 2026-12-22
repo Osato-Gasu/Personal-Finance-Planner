@@ -389,35 +389,91 @@ describe("TASK-175 標準報酬月額の由来", () => {
 });
 
 describe("TASK-175 生成元の文言に依存しない", () => {
-  it("警告の言い回しを変えても、出し分けは変わらない", () => {
-    const cases = [
-      () =>
-        setup({
-          plan: (plan) => {
-            plan.deductions.annualIdecoContributionYen = 120_000;
-          },
-        }),
-      () => setup(),
-      () => setup({ preview: true }),
-      () => {
-        const state = setup();
-        linkIdeco(state, 10_000);
-        return state;
+  const ideco = () =>
+    setup({
+      plan: (plan) => {
+        plan.deductions.annualIdecoContributionYen = 120_000;
       },
-    ];
-    const points = () => cases.map((build) => show(build()).help.points);
+    });
+  const cases = [
+    ideco,
+    () => setup(),
+    () => setup({ preview: true }),
+    () => {
+      const state = setup();
+      linkIdeco(state, 10_000);
+      return state;
+    },
+    // A manual resident tax keeps the calculator result as it is.
+    () =>
+      setup({
+        plan: (plan) => {
+          plan.deductions.annualIdecoContributionYen = 120_000;
+          plan.residentTax = {
+            ...plan.residentTax,
+            mode: "manual-annual",
+            assessmentYear: 2026,
+            annualResidentTaxYen: 100_000,
+          };
+        },
+      }),
+  ];
+  const points = () => cases.map((build) => show(build()).help.points);
+  const original = { ...TAKE_HOME_WARNING };
+  const all = (text: string) => ({
+    generalEstimate: text,
+    idecoLimitNotVerified: text,
+    standardRemunerationEstimated: text,
+  });
+
+  it.each<[string, Partial<typeof TAKE_HOME_WARNING>]>([
+    [
+      "2種の警告を同じ短文にする",
+      {
+        idecoLimitNotVerified: "概算の注意です",
+        standardRemunerationEstimated: "概算の注意です",
+      },
+    ],
+    ["出し分ける3種をすべて同じ短文にする", all("概算の注意です")],
+    [
+      "警告文の一部を言い換える",
+      {
+        generalEstimate: original.generalEstimate.replace("概算", "試算"),
+        idecoLimitNotVerified: original.idecoLimitNotVerified.replace(
+          "未検証",
+          "未確認",
+        ),
+        standardRemunerationEstimated:
+          original.standardRemunerationEstimated.replace("概算", "推計"),
+      },
+    ],
+    ["省く前提の文と同じにする", all("住民税は手入力")],
+    [
+      "出し分けない警告と同じ文にする",
+      all("iDeCoによる住民税軽減額は未計算です"),
+    ],
+  ])("%s", (_, reworded) => {
     const before = points();
-    const original = { ...TAKE_HOME_WARNING };
     try {
-      TAKE_HOME_WARNING.idecoLimitNotVerified = "言い換えた上限の警告";
-      TAKE_HOME_WARNING.standardRemunerationEstimated = "言い換えた概算の警告";
+      Object.assign(TAKE_HOME_WARNING, reworded);
       // The calculator really emits the new wording.
-      expect(show(setup()).result.warnings).toEqual(
-        expect.arrayContaining(Object.values(TAKE_HOME_WARNING)),
+      expect(show(ideco()).result.warnings).toEqual(
+        expect.arrayContaining(Object.values(reworded)),
       );
       expect(points()).toEqual(before);
     } finally {
       Object.assign(TAKE_HOME_WARNING, original);
+    }
+  });
+
+  it("種別は警告と同じ並びで、文言を持たない", () => {
+    for (const build of cases) {
+      const { result } = show(build());
+      const kinds = result.warningKinds ?? [];
+      for (const kind of Object.keys(TAKE_HOME_WARNING))
+        expect(result.warnings[kinds.indexOf(kind as never)]).toBe(
+          original[kind as keyof typeof original],
+        );
     }
   });
 });

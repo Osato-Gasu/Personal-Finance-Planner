@@ -8,7 +8,7 @@ mode: strict
 risk: normal
 owner: Claude Code（実装）
 branch: work/TASK-175
-touches_paths: ["src/modules/take-home/**", "src/domain/take-home-warnings.ts", "src/domain/take-home-calculator.ts", "Personal-Finance-Planner.html", "tests/task-173-take-home-layout.test.ts", "tests/task-175-take-home-warning-preflight.test.ts", "tests/fixtures/task-175-take-home-help.snapshot.json", "docs/ai/tasks/TASK-175.md", "docs/ai/tasks/evidence/TASK-175-primary-audit.md"]
+touches_paths: ["src/modules/take-home/**", "src/domain/take-home-warnings.ts", "src/domain/take-home-calculator.ts", "src/domain/take-home-current-context.ts", "src/domain/take-home-plan.ts", "Personal-Finance-Planner.html", "tests/task-173-take-home-layout.test.ts", "tests/task-175-take-home-warning-preflight.test.ts", "tests/fixtures/task-175-take-home-help.snapshot.json", "docs/ai/tasks/TASK-175.md", "docs/ai/tasks/evidence/TASK-175-primary-audit.md"]
 verification: SELF_ONLY
 runtime: PENDING
 ci: PENDING_REMOTE_CI
@@ -56,3 +56,9 @@ shared:
 ## 全文固定ファイルの変更理由
 固定ファイルに差が出たら、ここに理由を追記してから手で更新する（試験は自動更新しない）。
 - 初版：固定の新設。基点の文言からの変更は、控除の説明の1行追加と、対象2警告の言い直しだけ。
+
+## 後継修正（2026-12-23、ぴぴの依頼。基点 2d7523c0d2429100234a81111a4839a72f7fa849）
+- 指摘（上流再レビュー、解釈系実害1件）：種別の判定が表示文字列の完全一致に残り、2種を同じ短文にすると標準報酬月額の警告まで iDeCo 扱いで消える。
+- 決定：統合を止め、判定の分離を先に行う。前の修正枠は使用済みのため後継として実施。修正は最大1回。レビューは上流が担当し、合格の連絡までPRを作らない。
+- 変更：計算結果に警告と同じ並びの種別 `warningKinds` を足し、ヘルプは種別だけで判定する。全体の注意文を省く判定も同じ種別にした。住民税概算の経路にあった、警告から「住民税は手入力」を除く処理（該当なし）は、並びをずらすため外した。警告の文言・順序・計算・保存は不変。
+- 検証（ノートPCの隔離VM、合成データ）：typecheck・lint・format:check・test 1203件・test:rules 77件・verify:launcher・test:web。全体ヘルプの本文と年手取りは 2d7523c0 と11状態×2画面幅で同一、単体HTMLの手取り画面は Main と12状態で同一。判定を文言一致や旧除去処理へ戻すと対照試験が失敗する。`test-portable-build.mjs` はVMで実行できず未実施（CIで確認）。

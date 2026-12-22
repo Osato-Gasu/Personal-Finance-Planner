@@ -1,6 +1,6 @@
 import type { CurrentTakeHomeContextResolution } from "../../domain/take-home-current-context";
 import type { TakeHomeResult } from "../../domain/take-home-plan";
-import { TAKE_HOME_WARNING } from "../../domain/take-home-warnings";
+import type { TakeHomeWarningKind } from "../../domain/take-home-warnings";
 
 export type HelpTopic =
   | "all"
@@ -112,7 +112,6 @@ const alreadySaid = new Set([
   "給与所得のみ",
   "住民税は手入力",
   "配偶者・扶養控除はモデル化していません",
-  "概算です。給与明細・年末調整・確定申告・住民税決定通知と差が生じる場合があります",
 ]);
 
 /** The plan or preview that the shown result was calculated from. */
@@ -122,24 +121,27 @@ export type HelpBasis = Pick<
 >;
 
 /**
- * Says the two calculator warnings in the terms of the input that was really
- * used. Null drops a warning that does not apply to this result.
+ * Says two calculator warnings in the terms of the input that was really used.
+ * Null drops a warning that does not apply to this result, or one that the
+ * fixed points already say.
  */
 function preciseWarning(
+  kind: TakeHomeWarningKind | null,
   text: string,
   result: Readonly<TakeHomeResult>,
   basis: HelpBasis | null,
 ): string | null {
+  if (kind === "generalEstimate") return null;
   const plan =
     basis?.plan?.mode === "calculated" && basis.plan.id === result.planId
       ? basis.plan
       : null;
-  if (text === TAKE_HOME_WARNING.idecoLimitNotVerified)
+  if (kind === "idecoLimitNotVerified")
     return plan?.deductions.idecoContributionMode === "manual" &&
       plan.deductions.annualIdecoContributionYen > 0
       ? "年額で入力したiDeCo掛金が制度上限内かは、この手取り試算では確認していません"
       : null;
-  if (text !== TAKE_HOME_WARNING.standardRemunerationEstimated) return text;
+  if (kind !== "standardRemunerationEstimated") return text;
   if (!plan) return "標準報酬月額は概算です";
   const social = plan.socialInsurance;
   if (
@@ -175,11 +177,16 @@ export function takeHomeHelp(
     };
   const applied =
     result?.status === "complete"
-      ? [...result.assumptions, ...result.warnings].flatMap((text) => {
-          if (alreadySaid.has(text) || text.startsWith("事業所都道府県:"))
-            return [];
-          return preciseWarning(text, result, basis) ?? [];
-        })
+      ? [
+          ...result.assumptions.filter(
+            (text) =>
+              !alreadySaid.has(text) && !text.startsWith("事業所都道府県:"),
+          ),
+          ...result.warnings.flatMap((text, index) => {
+            const kind = result.warningKinds?.[index] ?? null;
+            return preciseWarning(kind, text, result, basis) ?? [];
+          }),
+        ]
       : [];
   return {
     title: "計算の前提",
