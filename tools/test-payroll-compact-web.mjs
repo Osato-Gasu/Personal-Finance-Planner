@@ -51,9 +51,9 @@ const huge = plan({
 
 const sizes = [
   { name: "pc", width: 1280, height: 800, columns: 2 },
-  { name: "phone", width: 390, height: 844, columns: 2 },
-  { name: "short", width: 390, height: 500, columns: 2 },
-  { name: "keyboard", width: 390, height: 420, columns: 2 },
+  { name: "phone", width: 390, height: 844, columns: 1 },
+  { name: "short", width: 390, height: 500, columns: 1 },
+  { name: "keyboard", width: 390, height: 420, columns: 1 },
   { name: "landscape", width: 844, height: 390, columns: 2 },
   { name: "narrow", width: 320, height: 640, columns: 1 },
   { name: "text150", width: 390, height: 844, columns: 1, text: "150%" },
@@ -81,6 +81,42 @@ const devicePlans = (page) =>
         };
       }),
   );
+
+// Inputs whose text is wider than the space inside them.
+// With textSize the root font size changes in the same task, so the values are
+// judged before any observer of the screen has had a chance to run.
+const cutValues = (page, textSize = null) =>
+  page.evaluate((size) => {
+    if (size) document.documentElement.style.fontSize = size;
+    return [
+      ...document.querySelectorAll(
+        ".payroll-form .numeric-control > .numeric-control-row > input",
+      ),
+    ]
+      .filter((input) => input.clientWidth > 0)
+      .filter((input) => {
+        const style = getComputedStyle(input);
+        const probe = document.createElement("span");
+        probe.textContent = input.value;
+        probe.style.cssText =
+          "position:absolute;visibility:hidden;white-space:pre";
+        probe.style.fontFamily = style.fontFamily;
+        probe.style.fontSize = style.fontSize;
+        probe.style.fontWeight = style.fontWeight;
+        probe.style.fontVariantNumeric = style.fontVariantNumeric;
+        document.body.append(probe);
+        const width = probe.getBoundingClientRect().width;
+        probe.remove();
+        return (
+          width >
+          input.clientWidth -
+            parseFloat(style.paddingLeft) -
+            parseFloat(style.paddingRight) +
+            0.5
+        );
+      })
+      .map((input) => input.id + "=" + input.value + " " + input.clientWidth);
+  }, textSize);
 
 const figures = (page) =>
   page
@@ -267,7 +303,7 @@ export async function checkPayrollCompact(
     [],
     async ({ page, at }) => {
       await at("car-commute").click();
-      assert.ok(await at("workdays").isVisible());
+      await at("workdays").waitFor();
       assert.deepEqual(await figures(page), SAMPLE);
       await at("workdays").fill("20");
       await at("workdays").blur();
@@ -325,7 +361,7 @@ export async function checkPayrollCompact(
     "車通勤の表示と非表示で値を保持",
     [plan({ commutingAllowanceMode: "car-daily" })],
     async ({ page, at }) => {
-      assert.ok(await at("workdays").isVisible());
+      await at("workdays").waitFor();
       await at("car-commute").click();
       assert.ok(await at("workdays").isHidden());
       await persisted(
@@ -352,7 +388,7 @@ export async function checkPayrollCompact(
     ],
     async (tools) => {
       const { page, at, unchanged } = tools;
-      assert.ok(await at("workdays").isVisible());
+      await at("workdays").waitFor();
       assert.match(
         await page.locator("#payroll-commuting-mode-status").textContent(),
         /旧月額を使用中/u,
@@ -415,27 +451,33 @@ export async function checkPayrollCompact(
       }),
     ],
     async ({ page }) => {
-      const cut = await page.evaluate(() => {
-        const canvas = document.createElement("canvas").getContext("2d");
-        return [
-          ...document.querySelectorAll(
-            ".payroll-form .numeric-control > .numeric-control-row > input",
-          ),
-        ]
-          .filter((input) => input.offsetParent)
-          .filter((input) => {
-            const style = getComputedStyle(input);
-            canvas.font = style.font;
-            return (
-              canvas.measureText(input.value).width >
-              input.clientWidth -
-                parseFloat(style.paddingLeft) -
-                parseFloat(style.paddingRight)
-            );
-          })
-          .map((input) => input.id + " " + input.clientWidth);
-      });
+      const cut = await cutValues(page);
       assert.deepEqual(cut, []);
+    },
+    { width: 390, height: 844 },
+  );
+
+  await scenario(
+    "長い値は1列になり、短くすれば2列に戻る",
+    [plan()],
+    async ({ page, at }) => {
+      const columns = () =>
+        page.evaluate(() =>
+          document.querySelector("#payroll-base").getBoundingClientRect()
+            .top ===
+          document.querySelector("#payroll-allowance").getBoundingClientRect()
+            .top
+            ? 2
+            : 1,
+        );
+      assert.equal(await columns(), 2);
+      await at("base").fill("9999999999");
+      assert.equal(await columns(), 1);
+      assert.deepEqual(await cutValues(page), []);
+      assert.ok(await at("base").evaluate((n) => n === document.activeElement));
+      await at("base").fill("250000");
+      assert.equal(await columns(), 2);
+      assert.deepEqual(await cutValues(page), []);
     },
     { width: 390, height: 844 },
   );
@@ -446,9 +488,10 @@ export async function checkPayrollCompact(
       [huge],
       async ({ page, at, unchanged }) => {
         if (size.text)
-          await page.evaluate(
-            (value) => (document.documentElement.style.fontSize = value),
-            size.text,
+          assert.deepEqual(
+            await cutValues(page, size.text),
+            [],
+            "文字を大きくした直後に欠ける",
           );
         await delay(200);
         const shot = async (suffix) => {
@@ -550,12 +593,26 @@ export async function checkPayrollCompact(
         assert.ok(seen.bonus.width >= seen.form.width - 1, "賞与は全幅");
         assert.ok(seen.form.width <= (size.text ? 1680 : 840.5), "最大幅");
         assert.equal(seen.open, 0, "詳細と刻み設定は閉じる");
+        assert.deepEqual(await cutValues(page), [], "入力欄の値が欠ける");
         for (const frame of seen.frames) {
           assert.equal(frame.align, "right");
           const [input, unit, minus, plus] = frame.parts;
-          assert.ok(input.right <= unit.left + 0.5, "値→単位");
-          assert.ok(unit.right <= minus.left + 0.5, "単位→−");
-          assert.ok(minus.right <= plus.left + 0.5, "−と＋が重ならない");
+          // Enlarged text may move the unit and buttons to further lines.
+          if (!size.text) {
+            assert.ok(input.right <= unit.left + 0.5, "値→単位");
+            assert.ok(unit.right <= minus.left + 0.5, "単位→−");
+            assert.ok(minus.right <= plus.left + 0.5, "−と＋の順");
+          }
+          frame.parts.forEach((one, index) => {
+            for (const other of frame.parts.slice(index + 1))
+              assert.ok(
+                one.right <= other.left + 0.5 ||
+                  other.right <= one.left + 0.5 ||
+                  one.bottom <= other.top + 0.5 ||
+                  other.bottom <= one.top + 0.5,
+                "枠内の部品が重ならない",
+              );
+          });
           assert.ok(plus.right <= frame.right + 0.5, "枠内");
           assert.ok(input.width >= 40, "入力幅 " + input.width);
           if (!size.text) {
@@ -588,7 +645,22 @@ export async function checkPayrollCompact(
               const main = document.querySelector("main");
               if (!node?.closest(".payroll-form")) return null;
               const rect = node.getBoundingClientRect();
+              // An open help panel is an overlay drawn over the results, so
+              // overlapping them hides nothing: check that it really is on top.
+              // The panel lets the pointer through, which also hides it from
+              // hit tests, so that is lifted while asking.
+              let onTop = false;
+              if (node.matches(".payroll-help-panel")) {
+                node.style.pointerEvents = "auto";
+                onTop = [rect.top + 2, rect.bottom - 2].every((y) =>
+                  node.contains(
+                    document.elementFromPoint(rect.left + rect.width / 2, y),
+                  ),
+                );
+                node.style.pointerEvents = "";
+              }
               return {
+                onTop,
                 name:
                   node.id || node.getAttribute("aria-label") || node.tagName,
                 top: rect.top,
@@ -601,10 +673,45 @@ export async function checkPayrollCompact(
             });
             if (!found) return false;
             order.push(found.name);
-            if (found.top < found.band - 1 || found.bottom > found.end + 1)
+            if (
+              !found.onTop &&
+              (found.top < found.band - 1 || found.bottom > found.end + 1)
+            )
               hidden.push(step + " " + JSON.stringify(found));
             return true;
           };
+          // Every help panel shows above the results and the header. Tab only
+          // sometimes stops on one, so each is opened here.
+          const triggers = page.locator(
+            ".payroll-form .payroll-help-trigger:visible",
+          );
+          const total = await triggers.count();
+          assert.ok(total >= 5, "説明の数 " + total);
+          for (let index = 0; index < total; index += 1) {
+            await triggers.nth(index).focus();
+            const under = await triggers.nth(index).evaluate((trigger) => {
+              const panel = document.getElementById(
+                trigger.getAttribute("aria-controls"),
+              );
+              const rect = panel.getBoundingClientRect();
+              const found = [];
+              panel.style.pointerEvents = "auto";
+              for (const x of [0.1, 0.5, 0.9])
+                for (const y of [0.05, 0.5, 0.95]) {
+                  const hit = document.elementFromPoint(
+                    rect.left + rect.width * x,
+                    rect.top + rect.height * y,
+                  );
+                  // Points outside the window are not covered by anything.
+                  if (hit && !panel.contains(hit))
+                    found.push(panel.id + " " + hit.tagName + "#" + hit.id);
+                }
+              panel.style.pointerEvents = "";
+              return found;
+            });
+            assert.deepEqual(under.slice(0, 3), [], "説明欄が隠れる");
+            await triggers.nth(index).evaluate((trigger) => trigger.blur());
+          }
           // A long help panel is itself a scroller, which Chrome focuses; its
           // trigger's blur then drops the focus, so a few stops can be outside
           // the form before the next Tab continues.

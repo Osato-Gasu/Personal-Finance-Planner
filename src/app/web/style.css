@@ -1664,3 +1664,15 @@ main:has(.payroll-compact) {
   overflow-wrap: anywhere;
   text-align: start;
 }
+/* A long value takes the whole row rather than losing digits. */
+.sync-editor .payroll-compact .payroll-form.payroll-long-values,
+.sync-editor .payroll-compact .payroll-long-values .payroll-details-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+.sync-editor .payroll-compact .numeric-control > .numeric-control-row {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.sync-editor .payroll-compact .numeric-control-row > input {
+  min-height: 2rem;
+}

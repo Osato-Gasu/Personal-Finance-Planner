@@ -428,6 +428,60 @@ function keepFocusBelowResults(
   }).observe(results);
 }
 
+/**
+ * Keeps every typed digit readable: when a value does not fit half the form,
+ * both grids fall back to one column in the same order. A value too long even
+ * for that pushes its unit and steppers onto a second line of the same frame.
+ */
+function keepValuesVisible(document: Document, form: HTMLFormElement): void {
+  const view = document.defaultView;
+  if (!view?.ResizeObserver) return;
+  const fit = () => {
+    const gap = parseFloat(view.getComputedStyle(form).columnGap) || 0;
+    const half = (form.clientWidth - gap) / 2;
+    let narrow = false;
+    for (const input of form.querySelectorAll<HTMLInputElement>(
+      ".numeric-control > .numeric-control-row > input",
+    )) {
+      const row = input.parentElement;
+      // A closed or hidden field has no width to judge.
+      if (!row || input.clientWidth === 0) continue;
+      const style = view.getComputedStyle(input);
+      const probe = node(document, "span", input.value);
+      probe.style.cssText =
+        "position:absolute;visibility:hidden;white-space:pre";
+      probe.style.fontFamily = style.fontFamily;
+      probe.style.fontSize = style.fontSize;
+      probe.style.fontWeight = style.fontWeight;
+      probe.style.fontVariantNumeric = style.fontVariantNumeric;
+      form.append(probe);
+      const needed = Math.ceil(
+        probe.getBoundingClientRect().width +
+          parseFloat(style.paddingLeft) +
+          parseFloat(style.paddingRight) +
+          1,
+      );
+      probe.remove();
+      // In em so that the width follows a text-size change at once, without
+      // waiting for the next measurement.
+      const em = needed / parseFloat(style.fontSize);
+      input.style.minWidth = `min(100%, ${em.toFixed(3)}em)`;
+      if (input.closest(".payroll-bonus-block")) continue;
+      // Unit, buttons and border: the same in one column or two.
+      let rest = row.offsetWidth - row.clientWidth;
+      for (const part of row.children)
+        if (part !== input) rest += (part as HTMLElement).offsetWidth;
+      if (needed + rest > half) narrow = true;
+    }
+    form.classList.toggle("payroll-long-values", narrow);
+  };
+  // Bubbling reaches the form after the control's own handler changed a value.
+  for (const type of ["input", "change", "click"])
+    form.addEventListener(type, fit);
+  form.addEventListener("toggle", fit, true);
+  new view.ResizeObserver(fit).observe(form);
+}
+
 export function resolveCommutingAllowanceModeForSave(options: {
   selectedMode: CommutingAllowanceMode | null;
   checkboxChecked: boolean;
@@ -1104,6 +1158,7 @@ export function createPayrollRenderer(
       })();
     });
     inputCard.append(form);
+    if (compact) keepValuesVisible(document, form);
     (planManagement ?? inputCard).append(status);
 
     const output = node(document, "section");
