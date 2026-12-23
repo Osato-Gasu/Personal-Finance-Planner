@@ -145,7 +145,13 @@ async function world(browser, origin, code) {
       /** Saves a value and waits until it is on the device. */
       async save(yen) {
         await call("edit", yen);
-        await until("save " + yen, async () => salary(await api.stored(), yen));
+        // Behind an unresolved operation the edit is kept beside the snapshot.
+        await until(
+          "save " + yen,
+          async () =>
+            salary(await api.stored(), yen) ||
+            keptSalaries(await call("pending")).includes(yen),
+        );
       },
       async atBarrier() {
         await until("barrier", () => call("blocked"));
@@ -158,6 +164,10 @@ async function world(browser, origin, code) {
 
 const salary = (stored, yen) =>
   stored?.localState.actuals.payroll.p1?.baseMonthlyYen === yen;
+const keptSalaries = ({ series }) =>
+  series.flatMap(({ edits }) =>
+    edits.map(({ newValue }) => newValue.baseMonthlyYen),
+  );
 const operationId = (stored) => stored.syncMeta.inFlight?.operationId;
 const stopped = (stored) =>
   stored.gate?.operations[operationId(stored)]?.state === "halted" ||
@@ -702,6 +712,164 @@ const staleStopChecks = {
   },
 };
 
+/** Nothing of the frozen version or of the kept edits may be lost. */
+async function assertKept(tab, before, yens) {
+  const after = await tab.stored();
+  for (const part of ["localState", "committedBase", "syncMeta"])
+    assert.deepEqual(after[part], before[part], "changed " + part);
+  assert.deepEqual(
+    keptSalaries(await tab.call("pending")).toSorted(),
+    yens,
+    "kept edits",
+  );
+}
+
+/** TASK-174 M1 and M2 on the port of TASK-171; A never hears of B or C. */
+const pendingChecks = {
+  async "one series of another tab: only the series resends"(w) {
+    const { a, lookup } = await lostThenLookup(w);
+    const b = await w.tab({ deaf: true });
+    await b.save(360000);
+    const before = await b.stored();
+    w.server.script.post = "lost";
+    await lookup.answer("notFound");
+    await a.call("settle");
+    await quiet();
+    assert.equal(w.server.posts.length, 1, "the ordinary route sends nothing");
+    assert.equal(await a.call("pendingStatus"), "review");
+    await assertKept(b, before, [360000]);
+    await b.call("reconcile", 1, 250000);
+    assert.equal(w.server.posts.length, 2, "the series sends once");
+    assert.deepEqual(w.server.posts[1], w.server.posts[0]);
+    await assertKept(b, before, [360000]);
+  },
+  async "two series of other tabs: neither route sends"(w) {
+    const { a, lookup } = await lostThenLookup(w);
+    const b = await w.tab({ deaf: true });
+    const c = await w.tab({ deaf: true });
+    await b.save(360000);
+    await c.save(370000);
+    const before = await b.stored();
+    w.server.script.post = "ok";
+    await lookup.answer("notFound");
+    await a.call("settle");
+    for (const tab of [a, b, c]) {
+      await tab.call("reconcile", 1, 250000);
+      await tab.call("flushNow");
+    }
+    await quiet();
+    assert.equal(w.server.posts.length, 1);
+    await assertKept(b, before, [360000, 370000]);
+    // This tab's own later edit is stored as well, never only in memory.
+    await a.save(380000);
+    await assertKept(b, before, [360000, 370000, 380000]);
+    const restarted = await w.tab();
+    await restarted.call("flushNow");
+    await quiet();
+    assert.equal(await restarted.call("pendingStatus"), "review");
+    assert.equal(w.server.posts.length, 1);
+  },
+  async "after the series is settled the waiting tab goes on"(w) {
+    const { a, lookup } = await lostThenLookup(w);
+    const b = await w.tab({ deaf: true });
+    await b.save(360000);
+    await lookup.answer("notFound");
+    await a.call("settle");
+    assert.equal(await a.call("pendingStatus"), "review");
+    w.server.script.check = "found";
+    w.server.script.post = "lost";
+    await b.call("reconcile", 2, 300000);
+    await until("consumption", async () => salary(await b.stored(), 360000));
+    assert.deepEqual((await b.call("pending")).series, []);
+    await a.call("reconcile", 2, 300000);
+    assert.equal(await a.call("pendingStatus"), "none");
+    assert.equal(salary(await a.stored(), 360000), true);
+  },
+  async "422 while another tab keeps edits: no second POST"(w) {
+    const a = await w.tab({ deaf: true });
+    const post = w.server.hold("post");
+    await a.call("edit", 300000);
+    const sent = await post;
+    const b = await w.tab({ deaf: true });
+    await b.save(360000);
+    const before = await b.stored();
+    await sent.answer("422");
+    await until(
+      "stored refusal",
+      async () => (await b.call("pending")).rejected.length === 1,
+    );
+    w.server.script.post = "ok";
+    const id = operationId(before);
+    assert.equal((await b.call("pending")).rejected[0].operationId, id);
+    await b.call("reconcile", 1, 250000);
+    assert.equal(await b.call("pendingStatus"), "stopped");
+    await b.call("flushNow");
+    await a.call("flushNow");
+    await a.call("reconcile", 1, 250000);
+    await quiet();
+    await a.page.close();
+    await b.page.close();
+    const restarted = await w.tab();
+    await restarted.call("flushNow");
+    await restarted.call("reconcile", 1, 250000);
+    await quiet();
+    assert.equal(w.server.posts.length, 1);
+    assert.equal(await restarted.call("pendingStatus"), "stopped");
+    await assertKept(restarted, before, [360000]);
+  },
+  async "422 without kept edits: a prepared resend is refused"(w) {
+    const a = await w.tab({ deaf: true, unlocked: true });
+    const post = w.server.hold("post");
+    await a.call("edit", 300000);
+    const sent = await post;
+    // B has read the open operation and waits for its lookup.
+    const lookup = w.server.hold("check");
+    const b = await w.tab({ deaf: true, unlocked: true, idle: true });
+    await b.call("start", "flushNow");
+    const asked = await lookup;
+    // The snapshot write that follows A's refusal has not happened yet.
+    await a.call("arm", 2);
+    await sent.answer("422");
+    await a.atBarrier();
+    const [refused] = (await b.call("pending")).rejected;
+    assert.equal(refused.operationId, w.server.posts[0].operationId);
+    w.server.script.post = "ok";
+    await asked.answer("notFound");
+    await b.call("settle");
+    await quiet();
+    assert.equal(w.server.posts.length, 1);
+    await a.call("release");
+  },
+  async "409 while another tab keeps edits: looked up, not sent again"(w) {
+    const a = await w.tab({ deaf: true });
+    const post = w.server.hold("post");
+    await a.call("edit", 300000);
+    const sent = await post;
+    const b = await w.tab({ deaf: true });
+    await b.save(360000);
+    const before = await b.stored();
+    w.server.script.post = "ok";
+    await sent.answer("409");
+    await a.call("settle");
+    await delay(5000);
+    assert.equal(w.server.posts.length, 1);
+    assert.deepEqual((await b.call("pending")).rejected, []);
+    await assertKept(b, before, [360000]);
+  },
+  async "other failures are no refusal"(w) {
+    for (const [index, kind] of ["500", "lost", "409"].entries()) {
+      const a = await w.tab({ deaf: true });
+      w.server.script.post = kind;
+      await a.call("edit", 300000 + index);
+      await a.call("flushNow");
+      await quiet();
+      assert.ok(w.server.posts.length > 0);
+      assert.deepEqual((await a.call("pending")).rejected, []);
+      await a.page.close();
+    }
+  },
+};
+
 export async function checkOperationGates(browser) {
   const code = await bundle();
   const web = createServer((_request, response) => {
@@ -712,6 +880,7 @@ export async function checkOperationGates(browser) {
   await once(web, "listening");
   const origin = "http://127.0.0.1:" + web.address().port + "/";
   const failures = [];
+  const only = process.env.GATES_GROUP;
   try {
     for (const [group, checks] of Object.entries({
       "release race": releaseChecks,
@@ -721,7 +890,9 @@ export async function checkOperationGates(browser) {
       "held copy": heldChecks,
       "retry dispatch": retryChecks,
       "409 recovery": recheckChecks,
+      "pending edits": pendingChecks,
     })) {
+      if (only && group !== only) continue;
       for (const [name, check] of Object.entries(checks)) {
         const w = await world(browser, origin, code);
         try {

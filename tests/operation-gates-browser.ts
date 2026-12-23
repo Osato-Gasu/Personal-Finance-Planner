@@ -152,6 +152,14 @@ const api = {
   async stored() {
     return JSON.parse(JSON.stringify(await reader().readAll())) as unknown;
   },
+  /** Edits behind an unresolved operation, and operations refused for good. */
+  async pending() {
+    const stored = await reader().readPending?.();
+    return JSON.parse(
+      JSON.stringify({ series: stored?.series, rejected: stored?.rejected }),
+    ) as unknown;
+  },
+  pendingStatus: () => controller.pendingEditStatus(),
   async changeSession(token: string) {
     await patchRecord("syncMeta", (meta) => ({
       ...meta,

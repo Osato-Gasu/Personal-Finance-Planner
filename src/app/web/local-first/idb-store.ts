@@ -5,10 +5,25 @@ import {
   type OperationGate,
   type SyncMeta,
 } from "./types";
+import {
+  emptyPending,
+  isOperationRecord,
+  pendingMainKey,
+  rejectedOperationKey,
+  sameMain,
+  type FrozenSeries,
+  type PendingAppend,
+  type PendingRecords,
+  type PendingResend,
+  type PendingSeries,
+  type RejectedOperation,
+} from "./pending-edits";
 
 export const LOCAL_FIRST_DB_NAME = "pfp-local-first-v1";
-export const LOCAL_FIRST_DB_VERSION = 1;
+export const LOCAL_FIRST_DB_VERSION = 2;
 export const LOCAL_FIRST_STORE_NAME = "state";
+/** Edits behind an unresolved operation, and rejected operations. */
+export const LOCAL_FIRST_PENDING_STORE_NAME = "pendingEdits";
 
 export const SNAPSHOT_KEYS = {
   localState: "localState",
@@ -26,23 +41,35 @@ export type ClearResult = "cleared" | "skipped-mismatch" | "failed";
 
 export type WriteResult = "written" | "skipped-mismatch" | "stale";
 
+/** Deletes a pending series in the transaction that stores its result. */
+export interface PendingConsumption {
+  series: PendingSeries;
+  main: LocalFirstSnapshot;
+  throughSeq: number;
+  onAbortReady?: (abort: () => void) => void;
+}
+
 /** Makes a write conditional on the save generation the writer has seen. */
 export interface WriteGuard {
   expected: number;
   /** The write was refused because the stored content moved on. */
   stale?: boolean;
+  /** The write was refused because unconsumed pending edits are stored. */
+  pending?: boolean;
   /** The gate record after a successful write. */
   gate?: OperationGate;
+  consume?: PendingConsumption;
 }
 
 /**
- * Judges the latest stored record inside the transaction that serializes all
+ * Judges the latest stored records inside the transaction that serializes all
  * writers. Return a gate to store it, true to accept without a change, false to
  * refuse.
  */
 export type GateDecision = (
   saved: LocalFirstSnapshot | null,
   gate: OperationGate,
+  pending: PendingRecords,
 ) => OperationGate | boolean;
 
 /** Everything that makes one saved version differ from another. */
@@ -79,6 +106,22 @@ export interface LocalFirstIdbBackend {
   /** Atomic check-and-update of the gate; resolves to whether it was accepted. */
   compareAndSet(decide: GateDecision): Promise<boolean>;
   clear(target?: ClearMode): Promise<"cleared" | "skipped-mismatch">;
+  /** The snapshot and the pending records of one consistent read. */
+  readPending?(): Promise<{ main: LocalFirstSnapshot | null } & PendingRecords>;
+  appendPending?(
+    append: PendingAppend,
+    isAllowed: () => boolean,
+  ): Promise<WriteResult>;
+  updatePendingResend?(
+    series: FrozenSeries,
+    attempt: PendingResend,
+    isAllowed: () => boolean,
+  ): Promise<WriteResult | "multiple-series" | "rejected">;
+  /** Forbids this device any further POST of the operation. */
+  recordRejected?(
+    operation: Omit<RejectedOperation, "id" | "kind">,
+    isAllowed: () => boolean,
+  ): Promise<WriteResult>;
 }
 
 export interface WriteFailureEvent {
@@ -116,6 +159,7 @@ export class MemoryLocalFirstBackend implements LocalFirstIdbBackend {
     const decision = decide(
       structuredClone(this.#snapshot),
       structuredClone(this.#gate),
+      emptyPending(),
     );
     if (typeof decision === "object") this.#gate = structuredClone(decision);
     return Promise.resolve(decision !== false);
@@ -214,8 +258,24 @@ export function createIndexedDbBackend(
         if (!db.objectStoreNames.contains(LOCAL_FIRST_STORE_NAME)) {
           db.createObjectStore(LOCAL_FIRST_STORE_NAME);
         }
+        if (!db.objectStoreNames.contains(LOCAL_FIRST_PENDING_STORE_NAME)) {
+          db.createObjectStore(LOCAL_FIRST_PENDING_STORE_NAME, {
+            keyPath: "id",
+          });
+        }
       };
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => {
+        const db = request.result;
+        if (opened !== pending) {
+          db.close();
+          return;
+        }
+        db.onversionchange = () => {
+          db.close();
+          if (opened === pending) opened = null;
+        };
+        resolve(db);
+      };
       request.onerror = () => {
         if (opened === pending) opened = null;
         reject(request.error ?? new Error("IndexedDB open failed"));
@@ -229,53 +289,105 @@ export function createIndexedDbBackend(
     return pending;
   };
 
-  /** Reads the whole record in `tx` and hands it over in the same task. */
-  const readRecord = (
-    store: IDBObjectStore,
-    done: (
-      saved: LocalFirstSnapshot | null,
-      gate: OperationGate,
-      meta: SyncMeta | undefined,
-    ) => void,
-  ): void => {
+  /** Requests the whole record; the result is for after they succeeded. */
+  const readMain = (store: IDBObjectStore) => {
     const localReq = store.get(SNAPSHOT_KEYS.localState);
     const baseReq = store.get(SNAPSHOT_KEYS.committedBase);
     const metaReq = store.get(SNAPSHOT_KEYS.syncMeta);
     const gateReq = store.get(SNAPSHOT_KEYS.gate);
-    // Requests of one transaction succeed in order: all are ready here.
-    gateReq.onsuccess = () => {
+    return (): { saved: LocalFirstSnapshot | null; gate: OperationGate } => {
       const localState = localReq.result as LocalFirstDocument | undefined;
       const committedBase = baseReq.result as LocalFirstDocument | undefined;
       const syncMeta = metaReq.result as SyncMeta | undefined;
-      done(
-        localState && committedBase && syncMeta
-          ? { localState, committedBase, syncMeta }
-          : null,
-        (gateReq.result as OperationGate | undefined) ?? createEmptyGate(),
-        syncMeta,
-      );
+      const gate =
+        (gateReq.result as OperationGate | undefined) ?? createEmptyGate();
+      if (!localState && !committedBase && !syncMeta)
+        return { saved: null, gate };
+      // Damaged is not the same as empty: nothing may be written over it.
+      if (!localState || !committedBase || !syncMeta)
+        throw new Error("IndexedDB snapshot is incomplete");
+      return { saved: { localState, committedBase, syncMeta }, gate };
     };
   };
 
+  /**
+   * One transaction over both stores, so that every writer, every send and every
+   * pending record is serialized. `run` gets the records in the task in which the
+   * last read succeeded.
+   */
   const transact = async <T>(
     mode: IDBTransactionMode,
     label: string,
-    run: (store: IDBObjectStore, resolve: (value: T) => void) => void,
+    run: (
+      records: {
+        saved: LocalFirstSnapshot | null;
+        gate: OperationGate;
+        pending: PendingRecords;
+      },
+      stores: { state: IDBObjectStore; pending: IDBObjectStore },
+    ) => T,
+    onAbortReady?: (abort: () => void) => void,
   ): Promise<T> => {
     const db = await openDb();
     return new Promise<T>((resolve, reject) => {
-      const tx = db.transaction(LOCAL_FIRST_STORE_NAME, mode);
-      let value: T;
-      run(tx.objectStore(LOCAL_FIRST_STORE_NAME), (next) => {
-        value = next;
+      const tx = db.transaction(
+        [LOCAL_FIRST_STORE_NAME, LOCAL_FIRST_PENDING_STORE_NAME],
+        mode,
+      );
+      const state = tx.objectStore(LOCAL_FIRST_STORE_NAME);
+      const pending = tx.objectStore(LOCAL_FIRST_PENDING_STORE_NAME);
+      onAbortReady?.(() => {
+        try {
+          tx.abort();
+        } catch (error) {
+          // A completed transaction has no active writes left to abort.
+          if (!(
+            error instanceof DOMException && error.name === "InvalidStateError"
+          ))
+            throw error;
+        }
       });
+      let value: T;
+      let failure: Error | undefined;
+      const main = readMain(state);
+      const pendingReq = pending.getAll();
+      // Requests of one transaction succeed in order: all are ready here.
+      pendingReq.onsuccess = () => {
+        try {
+          const all = pendingReq.result as (
+            PendingSeries | RejectedOperation
+          )[];
+          value = run(
+            {
+              ...main(),
+              pending: {
+                series: all.filter(
+                  (item): item is PendingSeries => !isOperationRecord(item),
+                ),
+                rejected: all.filter(isOperationRecord),
+              },
+            },
+            { state, pending },
+          );
+        } catch (error) {
+          failure =
+            error instanceof Error
+              ? error
+              : new Error(`IndexedDB ${label} failed`);
+          tx.abort();
+        }
+      };
       tx.oncomplete = () => resolve(value);
-      tx.onerror = () =>
-        reject(tx.error ?? new Error(`IndexedDB ${label} failed`));
       tx.onabort = () =>
-        reject(tx.error ?? new Error(`IndexedDB ${label} aborted`));
+        reject(failure ?? tx.error ?? new Error(`IndexedDB ${label} aborted`));
     });
   };
+
+  const readPending = () =>
+    transact("readonly", "read", ({ saved, gate, pending }) => ({
+      main: saved && { ...saved, gate },
+      ...pending,
+    }));
 
   return {
     async readAll(): Promise<LocalFirstSnapshot | null> {
@@ -283,22 +395,18 @@ export function createIndexedDbBackend(
       return new Promise<LocalFirstSnapshot | null>((resolve, reject) => {
         const tx = db.transaction(LOCAL_FIRST_STORE_NAME, "readonly");
         const store = tx.objectStore(LOCAL_FIRST_STORE_NAME);
-        const localReq = store.get(SNAPSHOT_KEYS.localState);
-        const baseReq = store.get(SNAPSHOT_KEYS.committedBase);
-        const metaReq = store.get(SNAPSHOT_KEYS.syncMeta);
-        const gateReq = store.get(SNAPSHOT_KEYS.gate);
+        const main = readMain(store);
         tx.oncomplete = () => {
-          const localState = localReq.result as LocalFirstDocument | undefined;
-          const committedBase = baseReq.result as
-            LocalFirstDocument | undefined;
-          const syncMeta = metaReq.result as SyncMeta | undefined;
-          if (!localState || !committedBase || !syncMeta) {
-            resolve(null);
-            return;
+          try {
+            const { saved, gate } = main();
+            resolve(saved && { ...saved, gate });
+          } catch (error) {
+            reject(
+              error instanceof Error
+                ? error
+                : new Error("IndexedDB read failed"),
+            );
           }
-          const gate =
-            (gateReq.result as OperationGate | undefined) ?? createEmptyGate();
-          resolve({ localState, committedBase, syncMeta, gate });
         };
         tx.onerror = () =>
           reject(tx.error ?? new Error("IndexedDB read failed"));
@@ -306,16 +414,120 @@ export function createIndexedDbBackend(
           reject(tx.error ?? new Error("IndexedDB read aborted"));
       });
     },
+    readPending,
 
     compareAndSet(decide: GateDecision): Promise<boolean> {
-      return transact("readwrite", "update", (store, resolve) => {
-        readRecord(store, (saved, gate) => {
-          const decision = decide(saved, gate);
+      return transact(
+        "readwrite",
+        "update",
+        ({ saved, gate, pending }, stores) => {
+          const decision = decide(saved, gate, pending);
           if (typeof decision === "object")
-            store.put(decision, SNAPSHOT_KEYS.gate);
-          resolve(decision !== false);
-        });
-      });
+            stores.state.put(decision, SNAPSHOT_KEYS.gate);
+          return decision !== false;
+        },
+      );
+    },
+
+    async appendPending(append, isAllowed) {
+      const { main, id, sessionToken, outdated } = append.series;
+      const mainKey = await pendingMainKey(main);
+      return transact<WriteResult>(
+        "readwrite",
+        "pending write",
+        ({ saved, gate, pending }, stores) => {
+          if (!isAllowed() || !sameMain(saved && { ...saved, gate }, main))
+            return "skipped-mismatch";
+          const existing = pending.series.find((series) => series.id === id);
+          if (
+            existing &&
+            (existing.mainKey !== mainKey ||
+              existing.sessionToken !== sessionToken ||
+              existing.outdated !== outdated)
+          )
+            return "skipped-mismatch";
+          const edits = existing?.edits ?? [];
+          let seq = edits.at(-1)?.seq ?? 0;
+          const ids = new Set(edits.map((edit) => edit.id));
+          for (const edit of append.edits) {
+            if (!ids.has(edit.id)) edits.push({ ...edit, seq: ++seq });
+          }
+          stores.pending.put({
+            ...(!existing && append.inheritedSend
+              ? { resendState: "attempting" as const }
+              : {}),
+            ...existing,
+            id,
+            sessionToken,
+            mainKey,
+            outdated,
+            edits,
+          } satisfies PendingSeries);
+          return "written";
+        },
+      );
+    },
+
+    updatePendingResend(series, attempt, isAllowed) {
+      return transact<WriteResult | "multiple-series" | "rejected">(
+        "readwrite",
+        "resend update",
+        ({ saved, gate, pending }, stores) => {
+          if (
+            !isAllowed() ||
+            !sameMain(saved && { ...saved, gate }, series.main)
+          )
+            return "skipped-mismatch";
+          const siblings = pending.series.filter(
+            ({ sessionToken }) => sessionToken === series.sessionToken,
+          );
+          const current = siblings.find(({ id }) => id === series.id);
+          if (attempt.stage === "start") {
+            if (siblings.length > 1 || (siblings.length === 1 && !current))
+              return "multiple-series";
+            if (
+              !current ||
+              current.resendState ||
+              current.edits.length !== attempt.editIds.length ||
+              current.edits.some(
+                ({ id }, index) => id !== attempt.editIds[index],
+              )
+            )
+              return "skipped-mismatch";
+            const operationId = series.main.syncMeta.inFlight?.operationId;
+            const refused = pending.rejected.some(
+              (item) =>
+                item.sessionToken === series.sessionToken &&
+                item.operationId === operationId,
+            );
+            current.resendState = refused ? "permanent" : "attempting";
+            stores.pending.put(current);
+            return refused ? "rejected" : "written";
+          }
+          if (!current || current.resendState !== "attempting")
+            return "skipped-mismatch";
+          if (attempt.permanent) current.resendState = "permanent";
+          else Reflect.deleteProperty(current, "resendState");
+          stores.pending.put(current);
+          return "written";
+        },
+      );
+    },
+
+    recordRejected(operation, isAllowed) {
+      return transact<WriteResult>(
+        "readwrite",
+        "rejection write",
+        (_records, stores) => {
+          if (!isAllowed()) return "skipped-mismatch";
+          stores.pending.put({
+            ...operation,
+            id: rejectedOperationKey(operation),
+            kind: "operation",
+          } satisfies RejectedOperation);
+          return "written";
+        },
+      );
     },
 
     writeAtomic(
@@ -323,33 +535,59 @@ export function createIndexedDbBackend(
       isWriteAllowed?: () => boolean,
       guard?: WriteGuard,
     ): Promise<WriteResult> {
-      return transact("readwrite", "write", (store, resolve) => {
-        readRecord(store, (saved, gate, storedMeta) => {
+      const consume = guard?.consume;
+      return transact<WriteResult>(
+        "readwrite",
+        "write",
+        ({ saved, gate, pending }, stores) => {
           const token = snapshot.syncMeta.sessionToken;
+          const storedToken = saved?.syncMeta.sessionToken;
           // Never overwrite a newer session generation written by another tab.
           if (
             (isWriteAllowed && !isWriteAllowed()) ||
-            (token &&
-              storedMeta?.sessionToken &&
-              storedMeta.sessionToken !== token)
-          ) {
-            resolve("skipped-mismatch");
-            return;
-          }
+            (storedToken && storedToken !== token)
+          )
+            return "skipped-mismatch";
           if (guard && guard.expected !== gate.saveGeneration) {
             guard.stale = true;
-            resolve("stale");
-            return;
+            return "stale";
+          }
+          // The pending edits refer to exactly this stored version: nothing
+          // replaces it until they are consumed together with it.
+          const series = pending.series.filter(
+            ({ sessionToken }) => sessionToken === (token ?? null),
+          );
+          if (!consume) {
+            if (series.length > 0) {
+              if (guard) guard.pending = true;
+              return "skipped-mismatch";
+            }
+          } else {
+            const [stored] = series;
+            if (
+              series.length !== 1 ||
+              !stored ||
+              stored.id !== consume.series.id ||
+              !sameMain(saved && { ...saved, gate }, consume.main) ||
+              stored.mainKey !== consume.series.mainKey ||
+              stored.outdated !== consume.series.outdated ||
+              JSON.stringify(stored.edits) !==
+                JSON.stringify(consume.series.edits) ||
+              stored.edits.at(-1)?.seq !== consume.throughSeq
+            )
+              return "skipped-mismatch";
           }
           const next = nextGate(gate, saved, snapshot);
-          store.put(snapshot.localState, SNAPSHOT_KEYS.localState);
-          store.put(snapshot.committedBase, SNAPSHOT_KEYS.committedBase);
-          store.put(snapshot.syncMeta, SNAPSHOT_KEYS.syncMeta);
-          store.put(next, SNAPSHOT_KEYS.gate);
+          stores.state.put(snapshot.localState, SNAPSHOT_KEYS.localState);
+          stores.state.put(snapshot.committedBase, SNAPSHOT_KEYS.committedBase);
+          stores.state.put(snapshot.syncMeta, SNAPSHOT_KEYS.syncMeta);
+          stores.state.put(next, SNAPSHOT_KEYS.gate);
+          if (consume) stores.pending.delete(consume.series.id);
           if (guard) guard.gate = next;
-          resolve("written");
-        });
-      });
+          return "written";
+        },
+        consume?.onAbortReady,
+      );
     },
 
     async clear(
@@ -357,25 +595,32 @@ export function createIndexedDbBackend(
     ): Promise<"cleared" | "skipped-mismatch"> {
       const db = await openDb();
       return new Promise<"cleared" | "skipped-mismatch">((resolve, reject) => {
-        const tx = db.transaction(LOCAL_FIRST_STORE_NAME, "readwrite");
+        const tx = db.transaction(
+          [LOCAL_FIRST_STORE_NAME, LOCAL_FIRST_PENDING_STORE_NAME],
+          "readwrite",
+        );
         const store = tx.objectStore(LOCAL_FIRST_STORE_NAME);
+        const pending = tx.objectStore(LOCAL_FIRST_PENDING_STORE_NAME);
         let outcome: "cleared" | "skipped-mismatch" = "cleared";
         if (target.mode === "all") {
           store.clear();
+          pending.clear();
         } else {
+          const token = target.mode === "token" ? target.token : null;
           const metaReq = store.get(SNAPSHOT_KEYS.syncMeta);
-          metaReq.onsuccess = () => {
+          const pendingReq = pending.getAll();
+          pendingReq.onsuccess = () => {
             const meta = metaReq.result as SyncMeta | undefined;
-            const shouldClear =
-              target.mode === "legacy-without-token"
-                ? !meta || !meta.sessionToken
-                : !meta ||
-                  !meta.sessionToken ||
-                  meta.sessionToken === target.token;
-            if (shouldClear) {
+            if (!meta?.sessionToken || meta.sessionToken === token) {
               store.clear();
             } else {
               outcome = "skipped-mismatch";
+            }
+            // Only what belongs to the cleared session, whatever main holds.
+            for (const item of pendingReq.result as (
+              PendingSeries | RejectedOperation
+            )[]) {
+              if (item.sessionToken === token) pending.delete(item.id);
             }
           };
         }
@@ -409,6 +654,34 @@ export class AtomicLocalStore {
 
   load(): Promise<LocalFirstSnapshot | null> {
     return this.#backend.readAll();
+  }
+
+  readPending() {
+    return this.#backend.readPending?.();
+  }
+
+  appendPending(append: PendingAppend, isAllowed: () => boolean) {
+    return this.#backend.appendPending?.(append, isAllowed);
+  }
+
+  updatePendingResend(
+    series: FrozenSeries,
+    attempt: PendingResend,
+    isAllowed: () => boolean,
+  ) {
+    return this.#backend.updatePendingResend?.(series, attempt, isAllowed);
+  }
+
+  /** Reports a failure: without the record other tabs could send again. */
+  async recordRejected(
+    operation: Omit<RejectedOperation, "id" | "kind">,
+    isAllowed: () => boolean,
+  ): Promise<void> {
+    try {
+      await this.#backend.recordRejected?.(operation, isAllowed);
+    } catch (error) {
+      this.#onWriteFailure?.({ error, at: this.#now() });
+    }
   }
 
   async commitAtomic(
