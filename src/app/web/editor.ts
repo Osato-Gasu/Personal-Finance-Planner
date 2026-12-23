@@ -105,6 +105,7 @@ export function editor(
             ...common,
             onPayrollDraft,
             hideSaveButton: Boolean(onPayrollDraft),
+            carCommuteHelp: true,
           })
         : route === "#/take-home"
           ? createTakeHomeRenderer({

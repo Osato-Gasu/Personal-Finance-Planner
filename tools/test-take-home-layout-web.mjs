@@ -130,14 +130,14 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
     change(state, self);
     return state;
   };
-  const open = async (state, size = [1280, 800]) => {
+  const open = async (state, size = [1280, 800], now = fixed) => {
     writeState(state);
     const context = await browser.newContext({
       viewport: { width: size[0], height: size[1] },
     });
     const page = await context.newPage();
     page.setDefaultTimeout(8000);
-    await page.clock.setFixedTime(fixed);
+    await page.clock.setFixedTime(now);
     const posts = [];
     page.on("request", (request) => {
       if (request.method() === "POST") posts.push(request.url());
@@ -190,6 +190,30 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
       ),
       "horizontal scroll",
     );
+
+  // TASK-177: opening the car-commute help must not create a payroll plan.
+  {
+    const { context, page, posts } = await open(build());
+    writeState(
+      build((state) => {
+        state.payrollPlans = [];
+      }),
+    );
+    await page.goto(origin + "/#/payroll");
+    await page.reload();
+    const trigger = page.getByRole("button", {
+      name: "車通勤の説明",
+      exact: true,
+    });
+    await trigger.click();
+    await trigger.click();
+    await trigger.focus();
+    await page.keyboard.press("Escape");
+    await trigger.blur();
+    await page.waitForTimeout(2500);
+    assert.deepEqual(posts, [], "car-commute help saved");
+    await context.close();
+  }
 
   // A1: every size, with the preview, a plan with open details and help.
   const rich = () =>
@@ -380,6 +404,121 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
       }
     }
 
+  // TASK-176: only inputs, figures, short states and actions until opened.
+  for (const size of [
+    [1920, 1080],
+    [1280, 800],
+    [390, 844],
+    [390, 420],
+  ]) {
+    const { context, page, posts } = await open(rich(), size);
+    const main = page.locator("main");
+    const before = await main.innerText();
+    for (const text of [
+      "住民税:",
+      "課税月額（給与から）",
+      "給与計算で変更",
+      "保存済み連携",
+      "勤務先の都道府県：",
+    ])
+      assert.ok(!before.includes(text), text);
+    assert.equal(
+      await page.getByRole("link", { name: "給与計算で変更" }).count(),
+      0,
+    );
+    const meta = page.locator("#nav-sync-status .nav-sync-meta");
+    assert.equal(await meta.isVisible(), false);
+    assert.match(await meta.textContent(), / ・ v\d+$/);
+    assert.equal(
+      await page.locator(".take-home-assumption").first().textContent(),
+      "2026年・前提を見る",
+    );
+    const fold = page.locator(
+      '[data-take-home-advanced-plan-id="take-home-inherited"]',
+    );
+    await fold.locator(":scope > summary").click();
+    await fold.getByText("課税月額（給与から）").waitFor();
+    await fold.getByRole("link", { name: "給与計算で変更" }).waitFor();
+    if (size[1] <= 520)
+      await page.getByRole("button", { name: "結果を見る" }).click();
+    await page.locator('[data-help-topic="all"]:visible').first().click();
+    const help = await page.getByRole("dialog").innerText();
+    assert.match(help, /前提：住民税0円（手入力）/);
+    assert.match(help, /勤務先の都道府県：神奈川県（保存済み）/);
+    assert.match(help, /同期の日時と版：.* ・ v\d+/);
+    await page.keyboard.press("Escape");
+    await noSideScroll(page);
+    // Other tabs keep the date and version.
+    await page.goto(origin + "/#/payroll");
+    await page.locator("#payroll-base").waitFor();
+    await meta.waitFor();
+    assert.deepEqual(posts, []);
+    await context.close();
+  }
+  {
+    // A preview: one "家計に未反映", the resident line in the breakdown, and
+    // field names without the procedural notes.
+    const { context, page } = await open(
+      build((state, self) => {
+        delete self.residencePrefecture;
+      }),
+    );
+    assert.equal(await page.getByText("家計に未反映").count(), 1);
+    await page.getByRole("combobox", { name: /事業所都道府県/ }).waitFor();
+    assert.ok(
+      !(await page.locator("main").innerText()).includes("（計算に必要）"),
+    );
+    const badge = page.getByTestId("take-home-resident-tax-badge");
+    assert.equal(await badge.isVisible(), false);
+    await page.locator("details.take-home-breakdown > summary").click();
+    await badge.waitFor();
+    await context.close();
+  }
+
+  // TASK-176: a low screen still tells an unsupported year from a result that
+  // is only not calculated yet.
+  for (const size of [
+    [390, 420],
+    [640, 400],
+    [1280, 800],
+  ]) {
+    const low = size[1] <= 520;
+    const unsupported = await open(
+      build(),
+      size,
+      new Date("2027-01-15T03:00:00.000Z"),
+    );
+    const state = unsupported.page
+      .locator(".take-home-summary")
+      .getByRole("status");
+    const tag = state.getByText("2027年・ルール未対応", { exact: true });
+    assert.equal(await tag.isVisible(), low, String(size));
+    assert.equal(
+      await unsupported.page
+        .locator(".take-home-meta > .take-home-assumption")
+        .isVisible(),
+      !low,
+    );
+    await noSideScroll(unsupported.page);
+    if (shots && low)
+      await unsupported.page.screenshot({
+        path: path.join(shots, `unsupported-${size.join("x")}.png`),
+      });
+    await unsupported.context.close();
+    const missing = await open(
+      build((value) => {
+        value.payrollPlans = [];
+      }),
+      size,
+    );
+    assert.ok(
+      !(await missing.page.locator(".take-home-summary").innerText()).includes(
+        "ルール未対応",
+      ),
+    );
+    await missing.context.close();
+  }
+
   // Counts and near-field states.
   {
     const { context, page } = await open(rich());
@@ -389,9 +528,17 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
       await page.reload();
       await page.locator(".take-home-summary").waitFor();
       assert.match(await summary.first().innerText(), /3件設定中/);
-      await page
-        .getByRole("button", { name: "住民税の手入力設定を開く" })
-        .click();
+      // TASK-176: the status line and its button stay folded until asked for.
+      const openResident = page.getByRole("button", {
+        name: "住民税の手入力設定を開く",
+      });
+      assert.equal(
+        await page.getByTestId("take-home-resident-tax-badge").isVisible(),
+        false,
+      );
+      assert.equal(await openResident.count(), 0);
+      await summary.first().click();
+      await openResident.click();
       assert.equal(
         await page.evaluate(() =>
           document.activeElement.closest("label")?.textContent.trim(),
@@ -404,19 +551,47 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
     }
   }
 
-  // A2: one line, one way forward, and it goes away once calculated.
+  // A2: one way forward, the reason in the help, both gone once calculated.
+  const readReason = async (page) => {
+    const entry = page.locator('[data-help-topic="all"]:visible');
+    // On a low screen the premises are reached through the breakdown.
+    if ((await entry.count()) === 0)
+      await page.getByRole("button", { name: "結果を見る" }).click();
+    const dialog = page.getByRole("dialog");
+    const backToEntry = () =>
+      page.evaluate(() => document.activeElement?.dataset.helpTopic);
+    await entry.first().click();
+    const text = await dialog.innerText();
+    await dialog.getByRole("button", { name: "閉じる" }).click();
+    assert.equal(await backToEntry(), "all");
+    await entry.first().click();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await backToEntry(), "all");
+    return /手取りは未計算です：(.+)/.exec(text)?.[1] ?? "";
+  };
   const target = async (state, key, size) => {
     const view = await open(state, size);
     const { page, posts } = view;
-    assert.equal(await guide(page).count(), 1);
-    assert.match(await guide(page).innerText(), /手取りは未計算です/);
     assert.equal(await annual(page).innerText(), "未計算");
     assert.ok(
       !(await page.locator(".take-home-summary").innerText()).includes("0円"),
     );
-    if (key === null)
-      assert.equal(await guide(page).locator("button, a").count(), 0);
-    else {
+    // Not on the screen and not read aloud before the help is opened.
+    const main = await page.locator("main").innerText();
+    assert.ok(!main.includes("手取りは未計算です"), main);
+    assert.equal(
+      await page
+        .getByRole("paragraph")
+        .getByText(/手取りは未計算/)
+        .count(),
+      0,
+    );
+    assert.equal(await guide(page).count(), key === null ? 0 : 1);
+    view.reason = await readReason(page);
+    assert.ok(view.reason, "reason in help");
+    assert.ok(!main.includes(view.reason), view.reason);
+    if (key !== null) {
       assert.equal(await guide(page).locator("button, a").count(), 1);
       await guide(page).getByRole("button").click();
       assert.equal(await focusedKey(page), key);
@@ -486,9 +661,12 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
         },
       ),
     );
-    await page
-      .getByText(/プロフィールの1980-07-01を使用.*1995-07-01は未使用/)
-      .waitFor();
+    const both = page.getByText(
+      /プロフィールの1980-07-01を使用.*1995-07-01は未使用/,
+    );
+    assert.equal(await both.isVisible(), false);
+    await page.getByText("生年月日：プロフィールを使用").click();
+    await both.waitFor();
     await context.close();
   }
   // An explicit zero is what the calculation uses, not an empty field.
@@ -528,8 +706,8 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
       "insurance-mode",
     ],
   ]) {
-    const { context, page } = await target(state, key);
-    assert.match(await guide(page).innerText(), /年齢/);
+    const { context, reason } = await target(state, key);
+    assert.match(reason, /年齢/);
     await context.close();
   }
   {
