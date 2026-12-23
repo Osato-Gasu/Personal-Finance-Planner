@@ -6,13 +6,13 @@ kind: fix
 status: REVIEW
 mode: strict
 risk: normal
-owner: Claude Code（実装）
+owner: Codex（最終修正）
 branch: work/TASK-187
-touches_paths: ["src/app/web/**", "tests/local-first-controller.test.ts", "tests/local-first-operation-gates.test.ts", "tests/operation-gates-browser.ts", "tools/test-operation-gates-web.mjs", "tools/test-upstream-web.mjs", "tools/test-web.mjs", "docs/ai/tasks/TASK-187.md", "docs/ai/tasks/evidence/TASK-187-primary-audit.md"]
+touches_paths: ["src/app/web/**", "tests/local-first-controller.test.ts", "tests/local-first-operation-gates.test.ts", "tests/local-first-outbox.test.ts", "tests/operation-gates-browser.ts", "tools/test-operation-gates-web.mjs", "tools/test-upstream-web.mjs", "tools/test-web.mjs", "docs/ai/tasks/TASK-187.md", "docs/ai/tasks/evidence/TASK-187-primary-audit.md"]
 verification: SELF_ONLY
 runtime: PENDING
 ci: PENDING_REMOTE_CI
-next_action: "上流の独立実装レビュー。合格の連絡後にPR・CI・Main統合・配備"
+next_action: "候補枝への push と必須CIの結果を返し、ぴぴによる独立再レビュー手配を待つ"
 shared:
 ---
 
@@ -85,3 +85,17 @@ front matter は統治検査の必須形式に合わせて書き換えた。上�
 - 試験：2タブ試験は32件。模擬サーバーが条件付き書込みと操作記録を持ち、適用回数を数える。409後に新IDで送る改造では適用が2件になり赤になることを確認した。
 - 負対照：再照会ゲートを外すと未開始の4件、持ち置きの停止遷移を外すと2件が赤。解除の4比較・解除ゲート・送信ゲートの対照も取り直して赤を確認した。反映ゲートを外して赤になるのは遅着の成功だけになった（遅着の409は再照会の開始ゲートでも止まる）。
 - ローカルの確認は開発PCのホストで headless 実行したもの。VMでの確認は候補SHAのCIで行う。
+
+## 最終担当への引継ぎ（2026-12-23）
+
+367e719 の初回と a33e82984d1ffc948453cebf9b6121cab372eef6 の自力修正1回を消化済み。後者は409の3件を解消したが、待機明けの照会開始が未保護で再レビュー不合格。Gemini照会後の判断と今回の最終担当への発注を受領。固定設計 be69820fe1e47561000710ec716d9f51a026fb88 を維持し、Codex が単独で最終修正・試験・work/TASK-187 への push までを担当。追加の自力修正枠は設けない。共有保存と通信の境界を変更するため、修正差分と試験・全出口の監査を独立再レビューする必要がある。手配はぴぴ。PR・統合・配備は行わない。
+
+適用版は既記の b03d4088。今回の読取版は共通 fb127f51a462c4909def38dc8fd7c11934dfea1f の AGENTS.md・RULES.md と Project Main e3c197d41a3f82707782cc7bd447351f71c4cfd4 の AGENTS.md（作業木と一致）・PROJECT.md・BACKLOG.md。現行の作業先・報告手順を適用。ノートPCの登録ルート内の専用 checkout・Git管理領域・tmp と証拠先、空き、対象枝と稼働を照合。ホストで合成値の単体試験、隔離 Windows VM の既存CIでブラウザーを含む確認を行う。
+
+着手解釈：保存後の待機から戻るたびに、その回の照合キーを通信入口まで渡す。停止成立と通信開始の順序を共有保存と同じ境界で決め、拒否を未到達扱いしない。通常再試行、直接照会、409回復と再送で停止後の通信が0件、停止なしの正常系と従来の回帰が通り、全出口を逆引きできることを合格条件とする。
+
+### 最終修正と自己検証
+
+- 再照合時の Project Main は 32c3123943635c9e01e9d55e177768d7bd5a833a（着手時から TASK-186 の記録のみ変更）。共通の読取版と両ファイルは上記と同じ。固定設計・基点・許可に変更なし。
+- 最終担当 Codex が通常再試行・直接照会・409回復・POSTを共通入口に集約。試行ごとにキーを固定し、任意の再照会関数と共有の可変キーを廃止。競合の選択肢に必要な読取り専用の照合では、競合中も停止・世代を確認して照会できる。送信は保留。詳細は[全出口監査](evidence/TASK-187-primary-audit.md#最終候補の全出口監査2026-12-23)。
+- 修正前に3経路で停止後のGETを各1件再現。修正後は合成値の全64ファイル・1308件、型検査・Lint・書式、ビルドした起動HTMLのバイト一致、差分の空白検査に合格。ローカルは npm 経由で tsc の検索に失敗したため、導入済みの各 CLI を Node 24 から直接実行。再レビュー用のログは専用領域の evidence/final-187 に保管。同じコミットの隔離VMでの結果は手動起動CIの実行記録で追跡。次の手番はぴぴによる独立再レビュー手配。

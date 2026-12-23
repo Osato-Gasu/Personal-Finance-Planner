@@ -44,12 +44,8 @@ export type OperationCheckResult =
 
 export interface OutboxTransport {
   send(op: OutboxOperation): Promise<OutboxSendOutcome>;
-  checkOperation(operationId: string): Promise<OperationCheckResult>;
-  /**
-   * The lookup that follows a 409, behind the caller's dispatch gate.
-   * `null`: refused, so nothing was asked. Without it the lookup is direct.
-   */
-  recheckOperation?(operationId: string): Promise<OperationCheckResult | null>;
+  /** null means dispatch was refused, never evidence of non-delivery. */
+  checkOperation(operationId: string): Promise<OperationCheckResult | null>;
 }
 
 /**
@@ -63,19 +59,16 @@ export interface OutboxTransport {
  */
 export class SingleFlightOutbox {
   #meta: SyncMeta;
-  readonly #transport: OutboxTransport;
   readonly #now: () => string;
   readonly #createId: () => string;
   #sending = false;
 
   constructor(options: {
     initialMeta: SyncMeta;
-    transport: OutboxTransport;
     now?: () => string;
     createId?: () => string;
   }) {
     this.#meta = structuredClone(options.initialMeta);
-    this.#transport = options.transport;
     this.#now = options.now ?? (() => new Date().toISOString());
     this.#createId = options.createId ?? (() => crypto.randomUUID());
   }
@@ -141,7 +134,7 @@ export class SingleFlightOutbox {
    * Executes at most one Single-Flight send step.
    * Returns next recommended retry delay in ms (null when idle or permanent stop).
    */
-  async step(): Promise<OutboxStepResult> {
+  async step(transport: OutboxTransport): Promise<OutboxStepResult> {
     if (this.#sending) return { state: "busy", retryAfterMs: null };
     if (this.#meta.lastErrorKind === "permanent") {
       return { state: "stopped", retryAfterMs: null };
@@ -151,9 +144,10 @@ export class SingleFlightOutbox {
     if (this.#meta.inFlight && this.#meta.inFlight.status === "ambiguous") {
       this.#sending = true;
       try {
-        const check = await this.#transport.checkOperation(
+        const check = await transport.checkOperation(
           this.#meta.inFlight.operationId,
         );
+        if (check === null) return { state: "superseded", retryAfterMs: null };
         if (check.found) {
           this.#markConfirmed(check.newRevision);
           return {
@@ -177,7 +171,7 @@ export class SingleFlightOutbox {
     const activeOp = this.#meta.inFlight;
     this.#sending = true;
     try {
-      const outcome = await this.#transport.send(structuredClone(activeOp));
+      const outcome = await transport.send(structuredClone(activeOp));
       if (outcome.kind === "confirmed") {
         this.#markConfirmed(outcome.newRevision);
         return {
@@ -195,9 +189,7 @@ export class SingleFlightOutbox {
         this.checkFirst();
         let check: OperationCheckResult | null;
         try {
-          check = this.#transport.recheckOperation
-            ? await this.#transport.recheckOperation(activeOp.operationId)
-            : await this.#transport.checkOperation(activeOp.operationId);
+          check = await transport.checkOperation(activeOp.operationId);
         } catch (error) {
           return this.#lookupFailed(error);
         }

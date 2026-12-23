@@ -379,8 +379,6 @@ export class LocalFirstController {
   #knownGeneration = 0;
   /** Counts versions stored by others that this tab has come across. */
   #foreignAdvances = 0;
-  /** Key of the operation the outbox is working on. */
-  #stepKey: AnswerKey = { foreign: 0, ticket: 0 };
 
   constructor(options: LocalFirstControllerOptions = {}) {
     this.#now = options.now ?? (() => new Date().toISOString());
@@ -448,7 +446,6 @@ export class LocalFirstController {
   #createOutbox(meta: SyncMeta): SingleFlightOutbox {
     return new SingleFlightOutbox({
       initialMeta: meta,
-      transport: this.#createBoundTransport(),
       now: this.#now,
       createId: this.#createId,
     });
@@ -593,14 +590,15 @@ export class LocalFirstController {
   }
 
   /**
-   * Dispatch gate: starts a request about an operation (its POST, or the lookup
-   * after a 409) inside the transaction that serializes every writer, so no
-   * newer version or stop can be stored between the check and the start.
+   * Dispatch gate: starts every lookup and POST inside the transaction
+   * that serializes every writer. No newer version or stop can be stored
+   * between the check and the start.
    * The answer is awaited outside of it. `null`: refused, nothing was started.
    */
   async #startIfLatest<T>(
     operationId: string,
     key: AnswerKey,
+    kind: "post" | "lookup" | "reconcile",
     start: () => Promise<T>,
   ): Promise<T | null> {
     const epoch = this.#revokeEpoch;
@@ -610,7 +608,9 @@ export class LocalFirstController {
         if (
           this.#revokeEpoch !== epoch ||
           !this.#hasActiveSessionOwnership() ||
-          this.#pendingConflicts !== null ||
+          // Read-only reconciliation needs the operation's fate to show
+          // the conflict choices. Sending and recovery still wait for them.
+          (kind !== "reconcile" && this.#pendingConflicts !== null) ||
           !this.#isLatest(saved, gate, operationId, key) ||
           gate.operations[operationId]?.state === "halted"
         )
@@ -622,15 +622,6 @@ export class LocalFirstController {
       }),
     );
     return started ?? null;
-  }
-
-  async #dispatch(
-    op: OutboxOperation,
-    key: AnswerKey,
-    send: () => Promise<OutboxSendOutcome>,
-  ): Promise<OutboxSendOutcome> {
-    const sent = await this.#startIfLatest(op.operationId, key, send);
-    return sent ?? { kind: "superseded" };
   }
 
   /**
@@ -1237,8 +1228,11 @@ export class LocalFirstController {
       let failure: string | null = null;
       if (!held.halted) {
         try {
-          ({ found } =
-            await this.#createBoundTransport().checkOperation(operationId));
+          const check = await this.#createGatedTransport(
+            key(),
+            "reconcile",
+          ).checkOperation(operationId);
+          found = check?.found ?? null;
         } catch (error) {
           // Unknown: for now, or until resumed.
           if (error instanceof OperationCheckError && error.halt)
@@ -1467,8 +1461,11 @@ export class LocalFirstController {
       let found: boolean | null = null;
       let failure: string | null = null;
       try {
-        ({ found } =
-          await this.#createBoundTransport().checkOperation(operationId));
+        const check = await this.#createGatedTransport(
+          key,
+          "reconcile",
+        ).checkOperation(operationId);
+        found = check?.found ?? null;
       } catch (error) {
         if (error instanceof OperationCheckError && error.halt)
           failure = error.message;
@@ -2182,17 +2179,13 @@ export class LocalFirstController {
     op: OutboxOperation,
     key: AnswerKey,
   ): Promise<"committed" | "rejected" | "halted" | "unknown"> {
-    const { inner, isBound } = this.#createSessionTransport();
+    const transport = this.#createGatedTransport(key, "held");
     const locked = await this.#tabs.runAsSender(async () => {
-      const outcome = await this.#dispatch(op, key, () => inner.send(op));
+      const outcome = await transport.send(op);
       let check: OperationCheckResult | null = null;
       if (outcome.kind === "failed" && outcome.status === 409) {
         try {
-          check = isBound()
-            ? await this.#startIfLatest(op.operationId, key, () =>
-                inner.checkOperation(op.operationId),
-              )
-            : null;
+          check = await transport.checkOperation(op.operationId);
         } catch (error) {
           return error instanceof OperationCheckError &&
             error.halt &&
@@ -2221,10 +2214,12 @@ export class LocalFirstController {
     return locked.acquired ? locked.value : "unknown";
   }
 
-  #createSessionTransport(): {
-    inner: OutboxTransport;
-    isBound: () => boolean;
-  } {
+  /** Only this adapter sees the raw transport. One key covers the whole
+   * attempt, including a resend after a miss and a fresh lookup after 409. */
+  #createGatedTransport(
+    key: AnswerKey,
+    source: SingleFlightOutbox | "held" | "reconcile",
+  ): OutboxTransport {
     const boundEpoch = this.#revokeEpoch;
     const isBound = () =>
       this.#revokeEpoch === boundEpoch && this.#hasActiveSessionOwnership();
@@ -2239,40 +2234,31 @@ export class LocalFirstController {
           void this.revokeAndClearLocal();
         }
       });
-    return { inner, isBound };
-  }
-
-  #createBoundTransport(): OutboxTransport {
-    const { inner, isBound } = this.#createSessionTransport();
+    const owner = typeof source === "string" ? undefined : source;
+    const current = () => isBound() && (!owner || this.#outbox === owner);
     return {
-      send: (op) => {
-        if (!isBound()) {
-          return Promise.resolve({
-            kind: "failed",
-            offline: false,
-            message: "Session generation changed",
-          });
-        }
-        // The queue may have been rebuilt, or a conflict found, while the fate
-        // of this operation was being checked.
+      send: async (op) => {
         if (
-          this.#pendingConflicts !== null ||
-          this.#outbox.meta().inFlight?.operationId !== op.operationId
-        ) {
-          return Promise.resolve({ kind: "superseded" });
-        }
-        return this.#dispatch(op, this.#stepKey, () => inner.send(op));
+          source === "reconcile" ||
+          !current() ||
+          (owner && owner.meta().inFlight?.operationId !== op.operationId)
+        )
+          return { kind: "superseded" };
+        const sent = await this.#startIfLatest(
+          op.operationId,
+          key,
+          "post",
+          () => inner.send(op),
+        );
+        return sent ?? { kind: "superseded" };
       },
-      checkOperation: (operationId) => {
-        if (!isBound()) {
-          return Promise.resolve({ found: false });
-        }
-        return inner.checkOperation(operationId);
-      },
-      recheckOperation: (operationId) =>
-        isBound()
-          ? this.#startIfLatest(operationId, this.#stepKey, () =>
-              inner.checkOperation(operationId),
+      checkOperation: (operationId) =>
+        current()
+          ? this.#startIfLatest(
+              operationId,
+              key,
+              source === "reconcile" ? "reconcile" : "lookup",
+              () => inner.checkOperation(operationId),
             )
           : Promise.resolve(null),
     };
@@ -2340,11 +2326,12 @@ export class LocalFirstController {
         foreign: this.#foreignAdvances,
         ticket: this.#ticketOf(operationId ?? ""),
       };
-      this.#stepKey = key;
       const before = stepOutbox.meta();
       const baseBeforeStep = before.serverRevision;
       const sentDiffs = before.inFlight?.diffs ?? before.queuedDiffs;
-      const result = await stepOutbox.step();
+      const result = await stepOutbox.step(
+        this.#createGatedTransport(key, stepOutbox),
+      );
       if (this.#isAuthRevoked() || this.#revokeEpoch !== stepEpoch) {
         return { state: "idle" as const, retryAfterMs: null };
       }

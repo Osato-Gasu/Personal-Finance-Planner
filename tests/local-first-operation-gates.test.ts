@@ -246,6 +246,58 @@ async function sentAndLost(check: Reply[]) {
   return { api, ...tab, original, meta };
 }
 
+/** The other tab stops the same operation without notifying the waiting tab. */
+async function stopInPeer(backend: MemoryLocalFirstBackend, id: string) {
+  const peerApi = fakeServer();
+  peerApi.script.check = [json(422)];
+  const peer = open(peerApi, backend);
+  await peer.controller.reconcileServerState(2, server(310000));
+  expect(peerApi.checks).toEqual([id]);
+  expect(peerApi.posts).toEqual([]);
+  const stopped = await backend.readAll();
+  expect(stopped?.gate?.operations[id]?.state).toBe("halted");
+  return stopped;
+}
+
+describe("a stop before lookup dispatch", () => {
+  it("fires the booked retry after a peer stopped during backoff, with no GET or POST", async () => {
+    const t = await sentAndLost([notFound]);
+    await pass(1999);
+    expect(vi.getTimerCount()).toBe(1);
+    const stopped = await stopInPeer(t.backend, t.original.operationId);
+    const reads = vi.spyOn(t.backend, "compareAndSet");
+    await pass(1);
+    expect(reads).toHaveBeenCalled();
+    expect(t.controller.isOperationCheckHalted()).toBe(true);
+    expect(t.api.checks).toEqual([]);
+    expect(t.api.posts).toEqual([t.original]);
+    expect(await t.backend.readAll()).toEqual(stopped);
+  });
+
+  it.each(["retry", "reconcile"] as const)(
+    "%s: a peer stops after the preliminary read but before GET",
+    async (path) => {
+      const t = await sentAndLost([notFound]);
+      const read = t.backend.compareAndSet.bind(t.backend);
+      let stopped: Awaited<ReturnType<typeof stopInPeer>> | undefined;
+      // Return the old read only after the peer's stop has committed.
+      vi.spyOn(t.backend, "compareAndSet").mockImplementationOnce(
+        async (decide) => {
+          const result = await read(decide);
+          stopped = await stopInPeer(t.backend, t.original.operationId);
+          return result;
+        },
+      );
+      if (path === "retry") await pass(2000);
+      else await t.controller.reconcileServerState(2, server(310000));
+      expect(stopped).toBeDefined();
+      expect(t.api.checks).toEqual([]);
+      expect(t.api.posts).toEqual([t.original]);
+      expect(await t.backend.readAll()).toEqual(stopped);
+    },
+  );
+});
+
 describe("a lookup that cannot recover (outbox)", () => {
   it.each([400, 422])(
     "stops after one lookup on %i and keeps everything across a restart",
@@ -802,6 +854,22 @@ describe("direct lookup of an outdated stored copy", () => {
       expect(next.controller.isOperationCheckHalted()).toBe(false);
     },
   );
+
+  it("does not start the held lookup if a peer stops after the snapshot read", async () => {
+    const t = await outdatedCopy([notFound]);
+    const read = t.backend.readAll.bind(t.backend);
+    let stopped: Awaited<ReturnType<typeof stopInPeer>> | undefined;
+    vi.spyOn(t.backend, "readAll").mockImplementationOnce(async () => {
+      const saved = await read();
+      stopped = await stopInPeer(t.backend, PEER_OP);
+      return saved;
+    });
+    await t.controller.reloadFromLocalStore();
+    expect(stopped).toBeDefined();
+    expect(t.api.checks).toEqual([]);
+    expect(t.api.posts).toHaveLength(1);
+    expect(await read()).toEqual(stopped);
+  });
 
   it("asks when a later edit meets the other tab's edit of the same item", async () => {
     const t = await outdatedCopy([json(400)]);

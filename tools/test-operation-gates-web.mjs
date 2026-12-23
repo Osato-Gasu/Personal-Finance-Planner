@@ -129,6 +129,10 @@ async function world(browser, origin, code) {
   const tab = async (options) => {
     const page = await context.newPage();
     page.setDefaultTimeout(10000);
+    if (options?.freeze) {
+      await page.clock.install({ time: new Date("2026-12-22T00:00:00Z") });
+      await page.clock.pauseAt(new Date("2026-12-22T00:01:00Z"));
+    }
     await page.goto(origin);
     await page.addScriptTag({ content: code });
     const call = (name, ...args) =>
@@ -469,10 +473,12 @@ async function lateConflict(w, a, post, overtake) {
   await overtake(w, a);
   const before = await a.stored();
   const asked = w.server.checks.length;
+  const sent = w.server.posts.length;
   await post.answer("409");
   await a.call("settle");
   await delay(1000);
   assert.equal(w.server.checks.length, asked, "the re-check must not start");
+  assert.equal(w.server.posts.length, sent, "no further POST");
   const after = await a.stored();
   for (const part of ["localState", "committedBase", "syncMeta", "gate"])
     assert.deepEqual(after[part], before[part], "changed " + part);
@@ -499,6 +505,62 @@ const overtaken = {
     assert.ok(ticket(next) > ticket(first));
   },
 };
+
+/** A misses the broadcast. Only the shared record can prevent a stale GET. */
+const retryChecks = {};
+for (const duringBackoff of [true, false]) {
+  const when = duringBackoff ? "during backoff" : "after the retry gate read";
+  retryChecks["peer stops " + when + ": no GET or POST"] = async (w) => {
+    const a = await w.tab({ deaf: true, freeze: true });
+    await a.call("edit", 300000);
+    await a.call("flushNow");
+    assert.equal(w.server.posts.length, 1);
+    assert.equal(w.server.checks.length, 0);
+    const first = await a.stored();
+    assert.equal(first.syncMeta.inFlight.status, "ambiguous");
+    // In the second case let prepare's write and the preliminary read finish.
+    // The next storage call is the dispatch gate, before the actual fetch.
+    await a.call("arm", duringBackoff ? 0 : 2);
+    if (!duringBackoff) {
+      await a.page.clock.fastForward(2000);
+      await a.atBarrier();
+    }
+    await overtaken["a stop in another tab"](w, a);
+    const before = await a.stored();
+    assert.deepEqual(w.server.checks, [operationId(first)]);
+    if (duringBackoff) {
+      await a.page.clock.fastForward(2000);
+      await a.atBarrier(); // The real retry callback ran.
+    }
+    await a.call("release");
+    await until("A observed the stop", () => a.call("halted"));
+    await a.page.clock.fastForward(60000);
+    const restart = await w.tab({ idle: true });
+    assert.equal(await restart.call("halted"), true);
+    assert.deepEqual(await restart.stored(), before);
+    assert.deepEqual(w.server.checks, [operationId(first)], "only B's GET");
+    assert.equal(w.server.posts.length, 1, "only A's initial POST");
+  };
+}
+
+for (const held of [false, true]) {
+  retryChecks[(held ? "held" : "ordinary") + " resend: stopped after miss"] =
+    async (w) => {
+      const { a, lookup } = await (held ? heldCopy(w) : lostThenLookup(w));
+      await a.call("arm", held ? 1 : 0); // held copies reflect the miss first
+      await lookup.answer("notFound");
+      await a.atBarrier();
+      await overtaken["a stop in another tab"](w, a);
+      const before = await a.stored();
+      const checks = w.server.checks.length;
+      const posts = w.server.posts.length;
+      await a.call("release");
+      await a.call("settle");
+      assert.equal(w.server.checks.length, checks);
+      assert.equal(w.server.posts.length, posts);
+      assert.deepEqual(await a.stored(), before);
+    };
+}
 
 const recheckChecks = {};
 for (const status of ["400", "422"]) {
@@ -657,6 +719,7 @@ export async function checkOperationGates(browser) {
       "stale stop flowback": staleStopChecks,
       "after a 409": conflictChecks,
       "held copy": heldChecks,
+      "retry dispatch": retryChecks,
       "409 recovery": recheckChecks,
     })) {
       for (const [name, check] of Object.entries(checks)) {
