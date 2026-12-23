@@ -1889,10 +1889,15 @@ export class LocalFirstController {
   /**
    * Convenience helper for live payroll edits.
    */
-  applyPayrollEdit(plan: PayrollPlan, kind: EditKind = "text-or-number"): void {
-    if (this.#pendingConflicts !== null || !this.#currentState) return;
+  /** False when the edit is not taken: nothing of it is stored or sent. */
+  applyPayrollEdit(
+    plan: PayrollPlan,
+    kind: EditKind = "text-or-number",
+  ): boolean {
+    if (this.#pendingConflicts !== null || !this.#currentState) return false;
     const next = applyPayrollPlanToState(this.#currentState, plan);
     this.applyStateEdit(next, kind);
+    return true;
   }
 
   /**

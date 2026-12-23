@@ -31,7 +31,8 @@ interface Options {
   getReferenceDate: () => string;
   requestRender: () => void;
   confirmBonusReplacement?: (message: string) => boolean;
-  onPayrollDraft?: ((plan: PayrollPlan) => void) | undefined;
+  /** Returns the plan as now held, or null when the edit was not taken. */
+  onPayrollDraft?: ((plan: PayrollPlan) => PayrollPlan | null) | undefined;
   /** Hides the manual save button in Local-First auto-saving web mode. */
   hideSaveButton?: boolean | undefined;
   /** The synced web screen also explains the car-commute choice. */
@@ -1021,10 +1022,13 @@ export function createPayrollRenderer(
           ),
           bonuses,
         };
-        options.onPayrollDraft(draftPlan);
-        // Only a plan that can be stored replaces the figures on screen.
-        validatePayrollPlan(draftPlan);
-        showFormal(draftPlan);
+        const held = options.onPayrollDraft(draftPlan);
+        // The figures follow what was taken, never the input alone, and only
+        // a plan that can be stored replaces them.
+        if (held) {
+          validatePayrollPlan(held);
+          showFormal(held);
+        }
       } catch {
         // Incomplete or invalid raw input stays local in the input element;
         // never emit NaN or partial invalid state into the shared Draft.

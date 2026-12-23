@@ -358,6 +358,88 @@ export async function checkPayrollCompact(
   );
 
   await scenario(
+    "競合中は保存しない入力を結果にも出さない",
+    [plan({ averageMonthlyOvertimeMinutes: 0 })],
+    async ({ page, at, unchanged }) => {
+      // Another device changes the same field first.
+      const peer = readState();
+      const payload = JSON.parse(peer.payload);
+      payload.payrollPlans[0].baseMonthlyYen = 240000;
+      setState({
+        savedAt: new Date().toISOString(),
+        history: [peer.revision, ...peer.history],
+        payload: JSON.stringify(payload),
+        revision: peer.revision + 1,
+      });
+      const refused = page.waitForResponse(
+        (res) =>
+          res.url() === origin + "/api/diff" &&
+          res.request().method() === "POST" &&
+          res.status() === 409,
+      );
+      await at("base").fill("250001");
+      await at("base").fill("250000");
+      await at("base").fill("245000");
+      await at("base").blur();
+      await refused;
+      await page.reload();
+      await page.locator(".sync-conflict-box").waitFor();
+      await at("base").waitFor();
+      const shown = await figures(page);
+      // While the conflict is open nothing is stored, so nothing is shown.
+      await unchanged(async () => {
+        await at("base").fill("260000");
+        assert.deepEqual(await figures(page), shown, "打鍵");
+        await at("base").blur();
+        await at("allowance").fill("30000");
+        await at("allowance").blur();
+        await page
+          .getByRole("button", { name: /^基本給（月）を.*増やす$/u })
+          .click();
+        assert.deepEqual(await figures(page), shown, "離脱と増減");
+      });
+    },
+  );
+
+  await scenario(
+    "別タブの値を取り込んだ保存は、結果にも同じ値を使う",
+    [plan({ averageMonthlyOvertimeMinutes: 0 })],
+    async ({ page, at }) => {
+      // While a send is still out, this screen is not redrawn with the other
+      // tab's change; its own edit is then merged into that newer plan.
+      let release;
+      const held = new Promise((resolve) => (release = resolve));
+      await page.context().route("**/api/diff", async (route) => {
+        await held;
+        await route.continue();
+      });
+      const other = await page.context().newPage();
+      other.setDefaultTimeout(8000);
+      await other.goto(origin + "/#/payroll");
+      await other.locator("#payroll-allowance").waitFor();
+      await waitConfirmed(other);
+      await other.locator("#payroll-allowance").fill("20000");
+      await other.locator("#payroll-allowance").blur();
+      await delay(QUIET);
+      assert.equal(
+        await at("allowance").inputValue(),
+        "10000",
+        "この画面は前の値",
+      );
+      await at("base").fill("260000");
+      assert.equal((await figures(page))[0], "280,000円");
+      await at("base").blur();
+      release();
+      await persisted(
+        () =>
+          stored()[0].baseMonthlyYen === 260000 &&
+          stored()[0].taxableAllowanceMonthlyYen === 20000,
+        "両方の保存",
+      );
+    },
+  );
+
+  await scenario(
     "車通勤の表示と非表示で値を保持",
     [plan({ commutingAllowanceMode: "car-daily" })],
     async ({ page, at }) => {

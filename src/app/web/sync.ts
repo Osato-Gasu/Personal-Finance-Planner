@@ -1074,7 +1074,16 @@ async function display(
       initialMonth,
       initialTakeHomeDetails,
       (plan) => {
-        if (id !== epoch) return;
+        if (id !== epoch) return null;
+        // The plan as it is now held, which is what the screen may show; null
+        // while a conflict stops edits from being taken.
+        const held = () =>
+          localFirst.pendingConflicts()
+            ? null
+            : (localFirst
+                .currentState()
+                ?.payrollPlans.find((candidate) => candidate.id === plan.id) ??
+              null);
         const prevEmitted = lastEmittedPayrollPlans.get(plan.id);
         lastEmittedPayrollPlans.set(plan.id, structuredClone(plan));
         const latestPlan = localFirst
@@ -1086,17 +1095,20 @@ async function display(
           JSON.stringify(latestPlan) !== JSON.stringify(prevEmitted)
         ) {
           const newlyChangedPaths = collectChangedLeafPaths(prevEmitted, plan);
-          if (newlyChangedPaths.length === 0) return;
+          if (newlyChangedPaths.length === 0) return held();
           const mergedPlan: Record<string, unknown> = structuredClone(
             latestPlan,
           ) as unknown as Record<string, unknown>;
           for (const path of newlyChangedPaths) {
             writePath(mergedPlan, path, readPath(plan, path));
           }
-          localFirst.applyPayrollEdit(mergedPlan as unknown as PayrollPlan);
-          return;
+          return localFirst.applyPayrollEdit(
+            mergedPlan as unknown as PayrollPlan,
+          )
+            ? held()
+            : null;
         }
-        localFirst.applyPayrollEdit(plan);
+        return localFirst.applyPayrollEdit(plan) ? held() : null;
       },
       {
         status: (planId) =>
