@@ -3,16 +3,16 @@ schema: 1
 id: TASK-183
 title: "手取り自動算定の状態判定を説明文から分離する"
 kind: fix
-status: REVIEW
+status: MERGED
 mode: strict
 risk: normal
 owner: Claude Code（実装）
 branch: work/TASK-183
 touches_paths: ["src/domain/take-home-calculator.ts", "src/domain/take-home-social-reasons.ts", "Personal-Finance-Planner.html", "tests/task-183-take-home-result-reasons.test.ts", "docs/ai/tasks/TASK-183.md", "docs/ai/tasks/evidence/TASK-183-primary-audit.md"]
-verification: SELF_ONLY
+verification: PASS
 runtime: PENDING
-ci: PENDING_REMOTE_CI
-next_action: "ぴぴが手配する独立実装レビュー。合格後、指示を受けてPR・統合・配備"
+ci: PASS
+next_action: "本番配備と配備後確認。開発PCはCloudflare未認証のため、ぴぴが配備する環境を手配する"
 shared:
 ---
 
@@ -45,3 +45,16 @@ shared:
 見出し欄は、統治検査（`tools/validate-ai-governance.ps1`）が設計SHAの時点で失敗したため、現行の形式に合わせた（`base` は本文の「基準」に記載済み）。上の設計本文は変えていない。
 
 理由ごとの状態は `src/domain/take-home-social-reasons.ts` で決める。未対応は年齢の3経路、入力不足は都道府県・生年月日・報酬の未入力・報酬が正でない・公式等級不一致・雇用保険賃金の未入力と一部未入力。理由と優先順の対応表は `tests/task-183-take-home-result-reasons.test.ts`。
+
+## 統合（2026-12-23 JST、開発PC）
+
+- レビュー：上流の独立実装レビューは候補 `30b823222b21d1da1d6a4bc57c693393661712d1` で実害あり0件（依頼元からの連絡による記録）。
+- CI：[Governance CI](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/51209912140) が同じSHAで全段合格（test:portable を含む）。
+- 統合：PR #257 を Main `2c620732f86de3bb6419571d1946f0d54f22c157` に統合。統合コミットと候補のツリーは一致。統合直前の Main は基点 545ec2ee のまま。
+- 配備前ゲート（統合後の Main）：typecheck・lint・format:check・test 1232件・test:rules 77件・verify:launcher・build:sync・統治検査が合格。
+
+## 本番配備と配備後確認（未実施）
+
+- 停止理由：開発PCには Cloudflare の認証と非公開の配備設定がない（2026-12-16 の読取確認と、今回の設定ファイル・環境変数の確認）。本番には何も操作していない。
+- 再開地点：配備できる環境（TASK-175 はノートPCで配備）で Main `2c620732` 以降を取得し、`npm run build:sync` の `dist/sync` を非公開の配備設定で配備する。開発PCでのビルドは `index-DMAfbDxZ.js`・`index-BeNm92Dx.css`。戻し先は配備前に有効な Worker 版（TASK-175 の記録では `3d91610d-aecc-43cc-80fb-6d6f42093fae`）。
+- 残る確認：旧版（TASK-175 の記録では `index-Cs9mqGfl.js`）から新版への切り替わり（再読み込みと、全て閉じて開き直し）、保存・復元の往復、手取り画面の状態表示。画面の文言と状態は旧版と同じため、画面だけでは判定方式の違いは見分けられない。方式は自動試験で確認済みで、画面では新版の読込と状態表示を確認する。
