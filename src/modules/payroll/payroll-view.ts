@@ -446,6 +446,34 @@ export function createPayrollRenderer(
     };
     updateCommutingModePresentation();
     commutingToggle.append(commutingToggleHeading, commutingModeStatus);
+    const annualBonusField = field(
+      document,
+      "payroll-annual-bonus",
+      "賞与（年）",
+      "既存賞与明細の合計。新規1件は現在日付支給として概算し、既存明細の支給日・対象区分は無断変更しません。",
+      annualBonus,
+      decorate,
+    );
+    // The sync screen saves as you type and cannot confirm a replacement, so
+    // several existing rows are kept as they are and the total is read-only.
+    const keptBonuses =
+      options.onPayrollDraft && selected && selected.bonuses.length > 1
+        ? selected.bonuses
+        : null;
+    if (keptBonuses) {
+      annualBonus.readOnly = true;
+      const lock = node(
+        document,
+        "small",
+        "複数の賞与明細を保持するため、ここでは直接変更できません。",
+      );
+      lock.id = "payroll-annual-bonus-lock";
+      annualBonus.setAttribute(
+        "aria-describedby",
+        `${annualBonus.getAttribute("aria-describedby") ?? ""} ${lock.id}`,
+      );
+      annualBonus.parentElement?.after(lock);
+    }
     form.append(
       field(
         document,
@@ -471,14 +499,7 @@ export function createPayrollRenderer(
         overtime,
         decorate,
       ),
-      field(
-        document,
-        "payroll-annual-bonus",
-        "賞与（年）",
-        "既存賞与明細の合計。新規1件は現在日付支給として概算し、既存明細の支給日・対象区分は無断変更しません。",
-        annualBonus,
-        decorate,
-      ),
+      annualBonusField,
       commutingToggle,
       field(
         document,
@@ -677,17 +698,20 @@ export function createPayrollRenderer(
     const emitDraft = () => {
       if (!options.onPayrollDraft || saving) return;
       try {
-        const nextAnnualBonus = nonNegativeInteger(
-          annualBonus.value,
-          "賞与（年）",
-        );
-        const bonuses = adaptAnnualBonuses({
-          bonuses: selected?.bonuses ?? [],
-          annualBonusYen: nextAnnualBonus,
-          referenceDate,
-          createId: options.createId,
-          allowMultipleReplacement: false,
-        });
+        // Kept rows never read the input: a stale or empty value there must
+        // not stop the other fields from being saved.
+        const bonuses = keptBonuses
+          ? keptBonuses.map((bonus) => ({ ...bonus }))
+          : adaptAnnualBonuses({
+              bonuses: selected?.bonuses ?? [],
+              annualBonusYen: nonNegativeInteger(
+                annualBonus.value,
+                "賞与（年）",
+              ),
+              referenceDate,
+              createId: options.createId,
+              allowMultipleReplacement: false,
+            });
         const commutingFuelEstimate: CommutingFuelEstimateInput = {
           averageWorkdaysPerMonthTenths:
             storedFields.get("payroll-workdays")?.() ??
