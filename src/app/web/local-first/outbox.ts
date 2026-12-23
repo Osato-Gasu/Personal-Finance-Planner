@@ -3,7 +3,8 @@ import { classifySyncFailure, computeBackoffMs } from "./error-classifier";
 
 export type OutboxSendOutcome =
   | { kind: "confirmed"; newRevision: number }
-  | { kind: "ambiguous" }
+  /** `unresolved`: refused, but not by anything known to be the server. */
+  | { kind: "ambiguous"; unresolved?: true }
   /** Refused at the dispatch gate: nothing was sent. */
   | { kind: "superseded" }
   | {

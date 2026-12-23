@@ -60,6 +60,7 @@ import {
   type DomainDiff,
   type MergeResult,
   type OperationGate,
+  type SendRight,
   type OutboxOperation,
   type SyncMeta,
 } from "./types";
@@ -112,8 +113,13 @@ export interface LocalFirstControllerOptions {
 function isAuthRevokedResponse(res: Response): boolean {
   if (res.status === 401 || res.status === 403 || res.type === "opaqueredirect")
     return true;
-  // An error page of an overloaded or failing origin says nothing about auth.
-  if (res.status === 429 || (res.status >= 500 && res.status <= 599))
+  // An error page of an overloaded or failing origin, or of something that
+  // refuses the content on the way, says nothing about auth.
+  if (
+    res.status === 422 ||
+    res.status === 429 ||
+    (res.status >= 500 && res.status <= 599)
+  )
     return false;
   return Boolean(res.headers.get("Content-Type")?.includes("text/html"));
 }
@@ -168,6 +174,43 @@ interface AnswerKey {
   saveGeneration?: number;
 }
 
+/** One POST attempt: its right is reserved first, and used when it leaves. */
+interface SendAttempt {
+  id: string;
+  stage: "reserve" | "use";
+  /** The server did not know the operation when this attempt began. */
+  missed: boolean;
+  /** Set when another attempt holds the only right; a lookup may free it. */
+  spent?: "for-good" | "until-lookup";
+  /** The right to restore when nothing is sent after all. */
+  previous?: SendRight | undefined;
+}
+
+/**
+ * A closing page sees its open request fail like a lost connection. Such an end
+ * is stored only once the tab has outlived it by this much.
+ */
+const SETTLE_LOST_MS = 1000;
+
+/**
+ * The Worker names the operation it refuses. Any other 422, such as one of a
+ * proxy in between, does not tell what became of the operation.
+ */
+async function isFormalRefusal(
+  res: Response,
+  operationId: string,
+): Promise<boolean> {
+  try {
+    const body = (await res.json()) as {
+      error?: unknown;
+      operationId?: unknown;
+    } | null;
+    return typeof body?.error === "string" && body.operationId === operationId;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Default HTTP transport targeting Phase 2 Worker endpoints:
  * - POST /api/diff
@@ -209,6 +252,8 @@ export function createHttpDiffTransport(
           }
           return { kind: "ambiguous" };
         }
+        if (res.status === 422 && !(await isFormalRefusal(res, op.operationId)))
+          return { kind: "ambiguous", unresolved: true };
         return {
           kind: "failed",
           status: res.status,
@@ -405,6 +450,8 @@ export class LocalFirstController {
   #peerPending = false;
   /** The last operation whose POST was refused as already rejected. */
   #refusedRejectedId: string | null = null;
+  /** This tab's last attempt that ended without an answer. */
+  #lostAttemptId: string | null = null;
   #pendingWriteFailed = false;
   #pendingResendStopped = false;
   #normalSendingId: string | null = null;
@@ -656,12 +703,13 @@ export class LocalFirstController {
     kind: "post" | "lookup" | "reconcile",
     start: () => Promise<T>,
     resend: FrozenSeries | null = null,
+    attempt: SendAttempt | null = null,
   ): Promise<T | null> {
     const epoch = this.#revokeEpoch;
     let started: Promise<T> | undefined;
     let refusal = null as "peer-pending" | "rejected" | null;
     await this.#enqueueIdbOp(() =>
-      this.#store.compareAndSet((saved, gate, pending) => {
+      this.#store.compareAndSet((saved, gate, pending, rights) => {
         if (
           this.#revokeEpoch !== epoch ||
           !this.#hasActiveSessionOwnership() ||
@@ -698,7 +746,42 @@ export class LocalFirstController {
             refusal = "peer-pending";
             return false;
           }
-          if (resend && series[0]?.resendState !== "attempting") return false;
+          if (
+            resend &&
+            (series[0]?.resendState !== "attempting" ||
+              // Another tab may have added to it since the resend was reserved.
+              series[0].edits.length !== this.#pendingEdits.length ||
+              series[0].edits.some(
+                ({ id }, index) => id !== this.#pendingEdits[index]?.id,
+              ))
+          )
+            return false;
+          const right = rights[operationId];
+          if (attempt?.stage === "reserve") {
+            // An unanswered first POST is taken over once, after a lookup.
+            if (
+              right &&
+              right.state !== "answered" &&
+              right.attemptId !== this.#lostAttemptId &&
+              !(right.state === "sent" && attempt.missed)
+            ) {
+              attempt.spent =
+                right.state === "sent" ? "until-lookup" : "for-good";
+              return false;
+            }
+            attempt.previous = right;
+            started = start();
+            return {
+              rights: {
+                ...rights,
+                [operationId]: {
+                  attemptId: attempt.id,
+                  state: right ? ("resent" as const) : ("sent" as const),
+                },
+              },
+            };
+          }
+          if (right?.attemptId !== attempt?.id) return false;
         }
         started = start();
         // Awaited after the transaction; keep a rejection handled until then.
@@ -711,6 +794,28 @@ export class LocalFirstController {
       if (refusal === "rejected") this.#refusedRejectedId = operationId;
     }
     return started ?? null;
+  }
+
+  /**
+   * Gives the right of an attempt back once its end is known. Without this
+   * record, because the tab was closed, it stays spent.
+   */
+  async #settleAttempt(
+    operationId: string,
+    attempt: SendAttempt,
+    state: "answered" | "unresolved" | "unsent",
+  ): Promise<void> {
+    await this.#enqueueIdbOp(() =>
+      this.#store.compareAndSet((_saved, _gate, _pending, rights) => {
+        const right = rights[operationId];
+        if (right?.attemptId !== attempt.id) return false;
+        const next = { ...rights };
+        if (state !== "unsent") next[operationId] = { ...right, state };
+        else if (attempt.previous) next[operationId] = attempt.previous;
+        else Reflect.deleteProperty(next, operationId);
+        return { rights: next };
+      }),
+    );
   }
 
   /**
@@ -3202,53 +3307,103 @@ export class LocalFirstController {
     const resend =
       typeof source === "object" && "resend" in source ? source.resend : null;
     const sessionToken = this.#activeSessionToken;
+    // Held copies and series are sent only after a lookup that found nothing.
+    let missed = !owner;
     const current = () => isBound() && (!owner || this.#outbox === owner);
-    return {
-      send: async (op) => {
-        if (
-          source === "reconcile" ||
-          !current() ||
-          (owner && owner.meta().inFlight?.operationId !== op.operationId)
-        )
-          return { kind: "superseded" };
-        const sent = await this.#startIfLatest(
-          op.operationId,
-          key,
-          "post",
-          async () => {
-            // An edit made meanwhile freezes behind this very send.
-            if (!resend) this.#normalSendingId = op.operationId;
-            try {
-              return await inner.send(op);
-            } finally {
-              if (!resend && this.#normalSendingId === op.operationId)
-                this.#normalSendingId = null;
-            }
-          },
-          resend,
-        );
-        // A formal refusal of this very request, whether or not edits wait
-        // behind it. Stored before anyone acts on it.
-        if (sent?.kind === "failed" && sent.status === 422) {
-          await this.#enqueueIdbOp(() =>
-            this.#store.recordRejected(
-              { sessionToken, operationId: op.operationId, status: 422 },
-              isBound,
-            ),
-          );
-        }
-        return sent ?? { kind: "superseded" };
-      },
-      checkOperation: (operationId) =>
-        current()
-          ? this.#startIfLatest(
-              operationId,
-              key,
-              source === "reconcile" ? "reconcile" : "lookup",
-              () => inner.checkOperation(operationId),
-            )
-          : Promise.resolve(null),
+    const lookUp = async (operationId: string) => {
+      if (!current()) return null;
+      const check = await this.#startIfLatest(
+        operationId,
+        key,
+        source === "reconcile" ? "reconcile" : "lookup",
+        () => inner.checkOperation(operationId),
+      );
+      missed ||= check?.found === false;
+      return check;
     };
+    const send = async (op: OutboxOperation): Promise<OutboxSendOutcome> => {
+      if (
+        source === "reconcile" ||
+        !current() ||
+        (owner && owner.meta().inFlight?.operationId !== op.operationId)
+      )
+        return { kind: "superseded" };
+      const attempt: SendAttempt = {
+        id: crypto.randomUUID(),
+        stage: "reserve",
+        missed,
+      };
+      // Stored in a transaction of its own: a right that is not on disk
+      // before the request leaves would not survive a closed tab.
+      const reserved = await this.#startIfLatest(
+        op.operationId,
+        key,
+        "post",
+        () => Promise.resolve(true),
+        resend,
+        attempt,
+      );
+      if (attempt.spent === "until-lookup") {
+        let check: OperationCheckResult | null;
+        try {
+          check = await lookUp(op.operationId);
+        } catch {
+          // The next step asks again, and stops if that cannot help.
+          return { kind: "ambiguous" };
+        }
+        if (check === null) return { kind: "superseded" };
+        return check.found
+          ? { kind: "confirmed", newRevision: check.newRevision }
+          : send(op);
+      }
+      // Its fate stays open: look it up again later, but never send it.
+      if (attempt.spent) return { kind: "ambiguous" };
+      if (!reserved) return { kind: "superseded" };
+      attempt.stage = "use";
+      const sent = await this.#startIfLatest(
+        op.operationId,
+        key,
+        "post",
+        async () => {
+          // An edit made meanwhile freezes behind this very send.
+          if (!resend) this.#normalSendingId = op.operationId;
+          try {
+            return await inner.send(op);
+          } finally {
+            if (!resend && this.#normalSendingId === op.operationId)
+              this.#normalSendingId = null;
+          }
+        },
+        resend,
+        attempt,
+      );
+      // A formal refusal of this very request, whether or not edits wait
+      // behind it. Stored before anyone acts on it.
+      if (sent?.kind === "failed" && sent.status === 422) {
+        await this.#enqueueIdbOp(() =>
+          this.#store.recordRejected(
+            { sessionToken, operationId: op.operationId, status: 422 },
+            isBound,
+          ),
+        );
+      } else if (sent === null) {
+        await this.#settleAttempt(op.operationId, attempt, "unsent");
+      } else if (sent.kind === "ambiguous" && sent.unresolved) {
+        await this.#settleAttempt(op.operationId, attempt, "unresolved");
+      } else if (
+        sent.kind === "confirmed" ||
+        (sent.kind === "failed" && sent.status !== undefined)
+      ) {
+        await this.#settleAttempt(op.operationId, attempt, "answered");
+      } else {
+        this.#lostAttemptId = attempt.id;
+        globalThis.setTimeout(() => {
+          void this.#settleAttempt(op.operationId, attempt, "answered");
+        }, SETTLE_LOST_MS);
+      }
+      return sent ?? { kind: "superseded" };
+    };
+    return { send, checkOperation: lookUp };
   }
 
   #hasActiveSessionOwnership(): boolean {

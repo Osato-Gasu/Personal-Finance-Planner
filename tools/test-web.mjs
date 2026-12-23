@@ -253,9 +253,12 @@ async function check(kind, takeHomeLayout = false) {
             req.headers["if-match"] ?? null,
           );
           if (!parsed.ok) {
-            res
-              .writeHead(parsed.error.status)
-              .end(JSON.stringify({ error: parsed.error.error }));
+            res.writeHead(parsed.error.status).end(
+              JSON.stringify({
+                error: parsed.error.error,
+                operationId: parsed.operationId,
+              }),
+            );
             return;
           }
           const { operationId, baseRevision, diffs } = parsed.data;
@@ -299,7 +302,7 @@ async function check(kind, takeHomeLayout = false) {
           if (!applied.ok) {
             res
               .writeHead(applied.error.status)
-              .end(JSON.stringify({ error: applied.error.error }));
+              .end(JSON.stringify({ error: applied.error.error, operationId }));
             return;
           }
           if (
@@ -2167,7 +2170,10 @@ async function checkPendingEdits(browser, origin, readState, setState) {
           }
           await route.fulfill({
             status: 422,
-            json: { error: "Synthetic permanent rejection" },
+            json: {
+              error: "Synthetic permanent rejection",
+              operationId: route.request().postDataJSON().operationId,
+            },
           });
         } else {
           await route.continue();

@@ -124,6 +124,23 @@ export interface OperationGate {
   >;
 }
 
+/**
+ * The one-time right to POST an operation, stored before the request leaves, so
+ * that a closed tab cannot leave a second POST to the next one.
+ * - sent: the first POST left. If its tab vanished, one takeover is allowed.
+ * - resent: a repeated POST left. Until it is answered nobody sends again.
+ * - answered: the sending tab outlived it, whatever the end was; one more POST
+ *   is allowed.
+ * - unresolved: answered by something that is not known to be the server.
+ */
+export interface SendRight {
+  attemptId: string;
+  state: "sent" | "resent" | "answered" | "unresolved";
+}
+
+/** By operation id. */
+export type SendRights = Record<string, SendRight>;
+
 export function createEmptyGate(): OperationGate {
   return { saveGeneration: 0, ticket: 0, operations: {} };
 }

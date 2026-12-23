@@ -3,6 +3,7 @@ import {
   type LocalFirstDocument,
   type LocalFirstSnapshot,
   type OperationGate,
+  type SendRights,
   type SyncMeta,
 } from "./types";
 import {
@@ -30,6 +31,7 @@ export const SNAPSHOT_KEYS = {
   committedBase: "committedBase",
   syncMeta: "syncMeta",
   gate: "operationGate",
+  sendRights: "sendRights",
 } as const;
 
 export type ClearMode =
@@ -63,14 +65,15 @@ export interface WriteGuard {
 
 /**
  * Judges the latest stored records inside the transaction that serializes all
- * writers. Return a gate to store it, true to accept without a change, false to
- * refuse.
+ * writers. Return a gate or the send rights to store them, true to accept
+ * without a change, false to refuse.
  */
 export type GateDecision = (
   saved: LocalFirstSnapshot | null,
   gate: OperationGate,
   pending: PendingRecords,
-) => OperationGate | boolean;
+  rights: SendRights,
+) => OperationGate | { rights: SendRights } | boolean;
 
 /** Everything that makes one saved version differ from another. */
 function savedContent(snapshot: LocalFirstSnapshot): string {
@@ -94,6 +97,13 @@ function nextGate(
   return saved && savedContent(saved) === savedContent(next)
     ? gate
     : { ...gate, saveGeneration: gate.saveGeneration + 1 };
+}
+
+/** Only the open operation of the stored version can still be sent. */
+function openRights(rights: SendRights, next: LocalFirstSnapshot): SendRights {
+  const id = next.syncMeta.inFlight?.operationId;
+  const right = id === undefined ? undefined : rights[id];
+  return id !== undefined && right ? { [id]: right } : {};
 }
 
 export interface LocalFirstIdbBackend {
@@ -136,6 +146,7 @@ export interface WriteFailureEvent {
 export class MemoryLocalFirstBackend implements LocalFirstIdbBackend {
   #snapshot: LocalFirstSnapshot | null = null;
   #gate: OperationGate = createEmptyGate();
+  #rights: SendRights = {};
   #failNextWrite: Error | null = null;
   #failNextClear: Error | null = null;
 
@@ -160,8 +171,12 @@ export class MemoryLocalFirstBackend implements LocalFirstIdbBackend {
       structuredClone(this.#snapshot),
       structuredClone(this.#gate),
       emptyPending(),
+      structuredClone(this.#rights),
     );
-    if (typeof decision === "object") this.#gate = structuredClone(decision);
+    if (typeof decision === "object") {
+      if ("rights" in decision) this.#rights = structuredClone(decision.rights);
+      else this.#gate = structuredClone(decision);
+    }
     return Promise.resolve(decision !== false);
   }
 
@@ -193,6 +208,7 @@ export class MemoryLocalFirstBackend implements LocalFirstIdbBackend {
     const { localState, committedBase, syncMeta } = snapshot;
     const next = structuredClone({ localState, committedBase, syncMeta });
     this.#gate = nextGate(this.#gate, this.#snapshot, next);
+    this.#rights = openRights(this.#rights, next);
     this.#snapshot = next;
     if (guard) guard.gate = structuredClone(this.#gate);
     return Promise.resolve("written");
@@ -212,6 +228,7 @@ export class MemoryLocalFirstBackend implements LocalFirstIdbBackend {
       }
       this.#snapshot = null;
       this.#gate = createEmptyGate();
+      this.#rights = {};
       return Promise.resolve("cleared");
     }
     if (target.mode === "token") {
@@ -224,10 +241,12 @@ export class MemoryLocalFirstBackend implements LocalFirstIdbBackend {
       }
       this.#snapshot = null;
       this.#gate = createEmptyGate();
+      this.#rights = {};
       return Promise.resolve("cleared");
     }
     this.#snapshot = null;
     this.#gate = createEmptyGate();
+    this.#rights = {};
     return Promise.resolve("cleared");
   }
 }
@@ -323,6 +342,7 @@ export function createIndexedDbBackend(
         saved: LocalFirstSnapshot | null;
         gate: OperationGate;
         pending: PendingRecords;
+        rights: SendRights;
       },
       stores: { state: IDBObjectStore; pending: IDBObjectStore },
     ) => T,
@@ -350,6 +370,7 @@ export function createIndexedDbBackend(
       let value: T;
       let failure: Error | undefined;
       const main = readMain(state);
+      const rightsReq = state.get(SNAPSHOT_KEYS.sendRights);
       const pendingReq = pending.getAll();
       // Requests of one transaction succeed in order: all are ready here.
       pendingReq.onsuccess = () => {
@@ -366,6 +387,7 @@ export function createIndexedDbBackend(
                 ),
                 rejected: all.filter(isOperationRecord),
               },
+              rights: (rightsReq.result as SendRights | undefined) ?? {},
             },
             { state, pending },
           );
@@ -420,10 +442,13 @@ export function createIndexedDbBackend(
       return transact(
         "readwrite",
         "update",
-        ({ saved, gate, pending }, stores) => {
-          const decision = decide(saved, gate, pending);
-          if (typeof decision === "object")
-            stores.state.put(decision, SNAPSHOT_KEYS.gate);
+        ({ saved, gate, pending, rights }, stores) => {
+          const decision = decide(saved, gate, pending, rights);
+          if (typeof decision === "object") {
+            if ("rights" in decision)
+              stores.state.put(decision.rights, SNAPSHOT_KEYS.sendRights);
+            else stores.state.put(decision, SNAPSHOT_KEYS.gate);
+          }
           return decision !== false;
         },
       );
@@ -539,7 +564,7 @@ export function createIndexedDbBackend(
       return transact<WriteResult>(
         "readwrite",
         "write",
-        ({ saved, gate, pending }, stores) => {
+        ({ saved, gate, pending, rights }, stores) => {
           const token = snapshot.syncMeta.sessionToken;
           const storedToken = saved?.syncMeta.sessionToken;
           // Never overwrite a newer session generation written by another tab.
@@ -582,6 +607,10 @@ export function createIndexedDbBackend(
           stores.state.put(snapshot.committedBase, SNAPSHOT_KEYS.committedBase);
           stores.state.put(snapshot.syncMeta, SNAPSHOT_KEYS.syncMeta);
           stores.state.put(next, SNAPSHOT_KEYS.gate);
+          stores.state.put(
+            openRights(rights, snapshot),
+            SNAPSHOT_KEYS.sendRights,
+          );
           if (consume) stores.pending.delete(consume.series.id);
           if (guard) guard.gate = next;
           return "written";

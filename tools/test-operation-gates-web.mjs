@@ -69,6 +69,12 @@ function fakeServer() {
     if (kind === "lost") return route.abort();
     const json = (status, body) => send(route, status, body);
     if (kind === "ok") return json(200, { newRevision: 2 });
+    // The Worker's own refusal; a bare 422 may come from anything in between.
+    if (kind === "refused")
+      return json(422, {
+        error: "Business transition validation failed",
+        operationId: id,
+      });
     if (kind === "commit") return json(...commit(route, id));
     if (kind === "record") {
       const newRevision = model.records.get(id);
@@ -482,16 +488,23 @@ async function assertStaysStopped(w, a) {
 async function lateConflict(w, a, post, overtake) {
   await overtake(w, a);
   const before = await a.stored();
+  const kept = await a.call("pending");
   const asked = w.server.checks.length;
   const sent = w.server.posts.length;
   await post.answer("409");
   await a.call("settle");
   await delay(1000);
-  assert.equal(w.server.checks.length, asked, "the re-check must not start");
+  // Looking up is harmless while edits are kept; after a stop it is not.
+  if (kept.series.length === 0)
+    assert.equal(w.server.checks.length, asked, "the re-check must not start");
   assert.equal(w.server.posts.length, sent, "no further POST");
   const after = await a.stored();
-  for (const part of ["localState", "committedBase", "syncMeta", "gate"])
+  for (const part of ["localState", "committedBase", "syncMeta"])
     assert.deepEqual(after[part], before[part], "changed " + part);
+  // A held copy records the formal answer, which leaves the version as it is.
+  if (kept.series.length === 0) assert.deepEqual(after.gate, before.gate);
+  else assert.equal(after.gate.saveGeneration, before.gate.saveGeneration);
+  assert.deepEqual((await a.call("pending")).series, kept.series);
 }
 
 const overtaken = {
@@ -500,9 +513,12 @@ const overtaken = {
     const b = await w.tab({ idle: true });
     await b.call("reconcile", first.syncMeta.serverRevision, 250000);
     await b.save(360000);
-    assert.ok(
-      (await b.stored()).gate.saveGeneration > first.gate.saveGeneration,
-    );
+    // Ruling of 2026-12-24: an edit kept beside the snapshot does not advance
+    // the shared save generation. The kept edit itself stops the resend.
+    const next = await b.stored();
+    assert.equal(next.gate.saveGeneration, first.gate.saveGeneration);
+    assert.deepEqual(next.localState, first.localState);
+    assert.deepEqual(keptSalaries(await b.call("pending")), [360000]);
   },
   async "a stop in another tab"(w, a) {
     const first = await a.stored();
@@ -528,6 +544,9 @@ for (const duringBackoff of [true, false]) {
     assert.equal(w.server.checks.length, 0);
     const first = await a.stored();
     assert.equal(first.syncMeta.inFlight.status, "ambiguous");
+    // Let the tab store that it outlived the lost POST, before the barriers.
+    await a.page.clock.fastForward(1000);
+    await quiet();
     // In the second case let prepare's write and the preliminary read finish.
     // The next storage call is the dispatch gate, before the actual fetch.
     await a.call("arm", duringBackoff ? 0 : 2);
@@ -591,14 +610,15 @@ for (const status of ["400", "422"]) {
   };
 }
 for (const [what, overtake] of Object.entries(overtaken)) {
-  recheckChecks[what + " before the re-check: not started"] = async (w) => {
+  const outcome = what === "a newer save" ? "nothing sent" : "not started";
+  recheckChecks[what + " before the re-check: " + outcome] = async (w) => {
     const a = await w.tab({ deaf: true });
     await a.call("reconcile", 1, 250000);
     const post = w.server.hold("post");
     await a.call("edit", 300000);
     await lateConflict(w, a, await post, overtake);
   };
-  recheckChecks["held copy, " + what + " before the re-check: not started"] =
+  recheckChecks["held copy, " + what + " before the re-check: " + outcome] =
     async (w) => {
       const { a, lookup } = await heldCopy(w);
       const post = w.server.hold("post");
@@ -724,6 +744,39 @@ async function assertKept(tab, before, yens) {
   );
 }
 
+/** Two tabs carry one series; B appends while A is about to resend for it. */
+async function appendedDuringResend(w, skip) {
+  const { a: first, lookup } = await lostThenLookup(w);
+  const writer = await w.tab({ deaf: true });
+  await writer.save(360000);
+  await lookup.answer("503");
+  await first.call("settle");
+  await first.page.close();
+  await writer.page.close();
+  w.server.script.check = "503";
+  const a = await w.tab({ deaf: true });
+  const b = await w.tab({ deaf: true });
+  assert.equal(await b.call("pendingStatus"), "stored");
+  const before = await b.stored();
+  const check = w.server.hold("check");
+  const resend = a.call("reconcile", 1, 250000);
+  const asked = await check;
+  await a.call("arm", skip);
+  await asked.answer("notFound");
+  await a.atBarrier();
+  await b.save(370000);
+  w.server.script.post = "lost";
+  await a.call("release");
+  await resend;
+  assert.equal(w.server.posts.length, 1, "A has not seen the appended edit");
+  await assertKept(b, before, [360000, 370000]);
+  // B knows the whole series, so it may send.
+  w.server.script.check = "notFound";
+  await b.call("reconcile", 1, 250000);
+  assert.equal(w.server.posts.length, 2);
+  assert.deepEqual(w.server.posts[1], w.server.posts[0]);
+}
+
 /** TASK-174 M1 and M2 on the port of TASK-171; A never hears of B or C. */
 const pendingChecks = {
   async "one series of another tab: only the series resends"(w) {
@@ -793,7 +846,7 @@ const pendingChecks = {
     const b = await w.tab({ deaf: true });
     await b.save(360000);
     const before = await b.stored();
-    await sent.answer("422");
+    await sent.answer("refused");
     await until(
       "stored refusal",
       async () => (await b.call("pending")).rejected.length === 1,
@@ -829,7 +882,7 @@ const pendingChecks = {
     const asked = await lookup;
     // The snapshot write that follows A's refusal has not happened yet.
     await a.call("arm", 2);
-    await sent.answer("422");
+    await sent.answer("refused");
     await a.atBarrier();
     const [refused] = (await b.call("pending")).rejected;
     assert.equal(refused.operationId, w.server.posts[0].operationId);
@@ -839,6 +892,93 @@ const pendingChecks = {
     await quiet();
     assert.equal(w.server.posts.length, 1);
     await a.call("release");
+  },
+  async "a resend cut off by closing the tab is not repeated"(w) {
+    const { a, lookup } = await lostThenLookup(w);
+    const post = w.server.hold("post");
+    await lookup.answer("notFound");
+    await post;
+    assert.equal(w.server.posts.length, 2, "the resend after the lookup");
+    // Neither its answer nor a refusal is ever recorded.
+    await a.page.close();
+    w.server.script.post = "ok";
+    const b = await w.tab();
+    const asked = w.server.checks.length;
+    // The lock of the closed tab may be released a moment later.
+    await until("lookup", async () => {
+      await b.call("flushNow");
+      return w.server.checks.length > asked;
+    });
+    await b.call("reconcile", 1, 250000);
+    await delay(5000);
+    assert.equal(w.server.posts.length, 2, "nobody sends it a third time");
+    const checks = w.server.checks.length;
+    assert.ok(checks > 1, "the result is still looked up");
+    assert.ok(checks < 12, "but not in a tight loop: " + checks);
+    // Later edits are kept, and do not send it either.
+    const before = await b.stored();
+    await b.save(360000);
+    const c = await w.tab();
+    await c.call("flushNow");
+    await c.call("reconcile", 1, 250000);
+    await quiet();
+    assert.equal(w.server.posts.length, 2);
+    await assertKept(c, before, [360000]);
+    // A formal success still settles it.
+    w.server.script.check = "found";
+    await c.call("reconcile", 2, 300000);
+    await until("settled", async () => salary(await c.stored(), 360000));
+  },
+  async "a first send cut off by closing the tab is repeated once"(w) {
+    const a = await w.tab({ deaf: true });
+    let post = w.server.hold("post");
+    await a.call("edit", 300000);
+    await post;
+    await a.page.close();
+    post = w.server.hold("post");
+    const b = await w.tab();
+    // The lock of the closed tab may be released a moment later.
+    await until("takeover", async () => {
+      await b.call("start", "flushNow");
+      return w.server.posts.length === 2;
+    });
+    await post;
+    assert.deepEqual(w.server.posts[1], w.server.posts[0]);
+    await b.page.close();
+    w.server.script.post = "ok";
+    const c = await w.tab();
+    await c.call("flushNow");
+    await delay(3000);
+    assert.equal(w.server.posts.length, 2);
+  },
+  "same series: an edit appended before the first check of the resend": (w) =>
+    appendedDuringResend(w, 2),
+  "same series: an edit appended after the resend was reserved": (w) =>
+    appendedDuringResend(w, 3),
+  async "a 422 of unknown origin: kept and looked up only"(w) {
+    const a = await w.tab({ deaf: true });
+    w.server.script.post = "422";
+    await a.call("edit", 300000);
+    await until("answer", async () =>
+      Boolean((await a.stored())?.syncMeta.lastErrorKind),
+    );
+    const before = await a.stored();
+    w.server.script.post = "ok";
+    assert.deepEqual((await a.call("pending")).rejected, []);
+    const b = await w.tab();
+    for (const tab of [a, b]) {
+      await tab.call("flushNow");
+      await tab.call("reconcile", 1, 250000);
+    }
+    await delay(3000);
+    assert.equal(w.server.posts.length, 1, "neither sent again nor reissued");
+    assert.ok(w.server.checks.length > 0);
+    const after = await b.stored();
+    assert.deepEqual(after.localState, before.localState);
+    assert.equal(operationId(after), operationId(before));
+    w.server.script.check = "found";
+    await b.call("reconcile", 2, 300000);
+    await until("settled", async () => !operationId(await b.stored()));
   },
   async "409 while another tab keeps edits: looked up, not sent again"(w) {
     const a = await w.tab({ deaf: true });
