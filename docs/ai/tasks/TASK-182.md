@@ -1,9 +1,19 @@
 ---
+schema: 1
 id: TASK-182
 title: "端末保存の再読込で既存競合を最新値から再評価する"
-status: DRAFT
-base: 545ec2eef1025fe22ef3152f6c8e3fc6d05c55b3
-branch: design/TASK-182-reevaluate-existing-conflicts
+kind: fix
+status: REVIEW
+mode: strict
+risk: normal
+owner: Claude Code（実装）
+branch: work/TASK-182
+touches_paths: ["src/app/web/local-first/controller.ts", "src/app/web/local-first/types.ts", "src/app/web/sync.ts", "tests/local-first-controller.test.ts", "tools/test-web.mjs", "docs/ai/tasks/TASK-182.md", "docs/ai/tasks/evidence/TASK-182-primary-audit.md"]
+verification: SELF_ONLY
+runtime: PENDING
+ci: PENDING_REMOTE_CI
+next_action: "上流の独立実装レビュー。合格の連絡後にPR・CI・Main統合・配備"
+shared:
 ---
 
 # TASK-182｜端末保存の再読込で既存競合を最新値から再評価する
