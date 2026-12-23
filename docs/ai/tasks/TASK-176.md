@@ -3,16 +3,16 @@ schema: 1
 id: TASK-176
 title: "手取り計算の初期表示を、入力・結果・短い状態に絞る"
 kind: fix
-status: REVIEW
+status: DONE
 mode: strict
 risk: high
 owner: Claude Code（実装）
 branch: work/TASK-176
 touches_paths: ["src/modules/take-home/**", "src/app/web/style.css", "Personal-Finance-Planner.html", "tests/task-176-take-home-display.test.ts", "tools/test-take-home-layout-web.mjs", "tools/test-portable-build.mjs", "tools/test-upstream-web.mjs", "docs/ai/tasks/TASK-176.md", "docs/ai/tasks/evidence/TASK-176-primary-audit.md"]
-verification: NOT_RUN
-runtime: PENDING
-ci: PENDING_REMOTE_CI
-next_action: "test:portable（Windows）の実行と独立レビュー。PR・統合・配備は指示があるまで行わない。"
+verification: PASS
+runtime: PENDING_USER_TRIAL_LATER
+ci: PASS
+next_action: "Main統合・本番配備・VM内の配備後確認まで完了。本番の認証後の画面は未確認（本人の利用時に確認）。"
 shared:
 ---
 # TASK-176｜手取り計算の初期表示を絞る
@@ -99,3 +99,13 @@ TASK-173の表示契約だけを限定改訂する。同系統のTASK-175は既�
 - 高さ520px以下で対象年の未対応が「未計算」と区別できない：上部に「2027年・ルール未対応」の形の短い状態を、低い画面だけ出す。
 - 給与の後からの変更が、詳細を閉じたままだと通知されない：上部の短い状態の領域を `role="status"` にし、反映待ちでは「確定済み収支表には未反映」を足す。状態が2件以上の低い画面では別の段に置く。
 - 追加した試験：低い画面と高い画面での対象年未対応の表示、反映待ちの通知、画面を開いたまま別タブで給与が確定した場合の通知。追加前の実装では失敗することを確認した。
+
+## 統合・本番配備・配備後確認（2026-12-23、ノートPC）
+
+- レビュー：上流の再レビューは候補 `591474a66b2e99f2ca035d094ccea5f62bd2d064` で実害0件（依頼元からの連絡による記録）。その後、先に統合された TASK-183 と TASK-186 を取り込んだ（手書きソースの衝突なし。起動用HTMLだけを作り直し）。取り込み後の内容は独立レビューを受けていない。
+- CI：[Governance CI](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/51242389784) が統合した候補 `8ebed5ea202e2890be54dd66555add652d4ecf80` で合格（`test:portable` を含む。TASK-001 の境界確認は CI 側で対象外）。
+- 統合：PR #260 を Main `14a4e2ed119cbad6334466e84eaf9c897b4980d8` に統合。統合コミットと候補のツリーは一致。
+- 本番配備：Worker 版 `8b3c166c-b5fe-4dd6-aa23-9055261740e3`（100%）。戻し先は `7452de61-9ea0-4805-8288-d019c163e433`（TASK-186、Main `452b1fa1`）。バインディングは前後一致、未認証アクセスは前後とも 302。クライアントは `index-A1vfMlvT.js`・`index-CKsP2n9c.css`。
+- 同梱：配備直前の稼働版が TASK-186（TASK-183 を含む）だったため、今回の配備で新しく本番に出たのは TASK-176 だけ。
+- 配備後確認（隔離VM、合成データ）：配備した7ファイルは一致。直前の稼働版と同じ Main のビルド `index-Bx7HliyK.js` から新版へ、再読み込みで切り替わり、全タブを閉じて開き直すと旧キャッシュが消える。書込み0件、ページエラー0件。
+- 未確認：本番の認証後の画面（手取りの表示、切り替わり、保存・復元）。読み上げソフトでの確認。
