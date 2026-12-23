@@ -94,6 +94,14 @@ describe("TASK-177 賞与の案内と算定の対応範囲", () => {
     expect(
       adaptAnnualBonuses({ ...options, bonuses: [] })[0]?.paymentDate,
     ).toBe("2026-08-13");
+    // 0 yen removes the row, so the help must not promise to keep its date.
+    expect(
+      adaptAnnualBonuses({
+        ...options,
+        annualBonusYen: 0,
+        bonuses: [bonus(6)],
+      }),
+    ).toEqual([]);
   });
 
   it("手取りの案内は連携1行を算定できると説明しない", () => {
@@ -101,6 +109,9 @@ describe("TASK-177 賞与の案内と算定の対応範囲", () => {
     expect(points).toContain("「通常の賞与のみ（確認済み）」");
     expect(points).toContain("連携している賞与が1行だけの場合");
     expect(points).not.toContain("「通常の賞与のみ」は");
+    // Same-month payments are combined before the truncation.
+    expect(points).toContain("月ごとの合計の千円未満を切り捨て");
+    expect(points).not.toContain("1回ごとに");
   });
 });
 

@@ -1,5 +1,6 @@
 import type { CurrentTakeHomeContextResolution } from "../../domain/take-home-current-context";
 import type { TakeHomeResult } from "../../domain/take-home-plan";
+import type { TakeHomeWarningKind } from "../../domain/take-home-warnings";
 
 export type HelpTopic =
   | "all"
@@ -22,7 +23,7 @@ const officialSource =
   "計算できたときは、「内訳」の「適用ルールと公式根拠」に公式資料があります。";
 
 const priorBonusTotal =
-  "1〜3月の賞与で確認する「前年4〜12月の累計」は、同じ健康保険で受けた賞与を、1回ごとに千円未満を切り捨てて合計した額です。賞与明細で確かめます。支給がなかったと確認できるときだけ0円にし、分からなければ勤務先に確認します。";
+  "1〜3月の賞与で確認する「前年4〜12月の累計」は、同じ健康保険で受けた賞与を月ごとに合計し、月ごとの合計の千円未満を切り捨ててから足した額です。賞与明細で確かめます。支給がなかったと確認できるときだけ0円にし、分からなければ勤務先に確認します。";
 
 const categories: Record<Exclude<HelpTopic, "all">, HelpText> = {
   payroll: {
@@ -52,9 +53,9 @@ const categories: Record<Exclude<HelpTopic, "all">, HelpText> = {
       "生年月日は、運転免許証などの本人確認書類で確かめます。",
       "勤務先の都道府県は、自宅の住所ではなく、勤務先の事業所が加入している協会けんぽの支部の県です。資格情報のお知らせなどの支部名で確かめ、分からなければ勤務先に確認します。",
       priorBonusTotal,
-      "直接入力の賞与は、賞与明細の実際の支給日と税引前の額を入れます。「賞与を追加」で入る日付と額は初期値なので、明細に合わせて直します。",
+      "直接入力の賞与は、賞与明細の実際の支給日と税引前の額を入れます。「賞与を追加」した直後の行は仮の内容なので、明細の内容を入れます。「実支給明細を保存」が表示される場合は、入力後に押します。",
       "「標準賞与額の自動計算に含める」は、社会保険料の対象になる支給なら選んだままにします。外した支給（金額あり）があると社会保険料は自動計算できないため、年額の手入力を使います。",
-      "暫定の計算を家計で使うと決めたときに「この給与連携を保存」を押します。金額を確かめるだけなら保存は不要です。「給与連携を保存して社会保険料を手入力」は、自動計算できないときに、保存して年額の手入力へ切り替える操作です。",
+      "暫定の計算を家計で使うと決めたときに「この給与連携を保存」を押します。金額を確かめるだけなら保存は不要です。「給与連携を保存して社会保険料を手入力」は、賞与の条件で自動計算できないときに表示され、保存して年額の手入力へ切り替える操作です。",
       "「修復する組合せ」が表示されたら、社会保険料を明細などの年額で入れるなら「年額を手入力」、協会けんぽで通知された標準報酬月額が分かるなら「標準報酬月額を直接入力」、分からなければ「報酬月額から概算」を選びます。保険の加入先が分からない間は「未計算（未対応）」にします。",
       "「手入力値を無効化」は、移行済みの手入力値を使わないようにする操作で、値は消えません。使い続けるなら変更しません。",
     ],
@@ -143,7 +144,6 @@ const alreadySaid = new Set([
   "給与所得のみ",
   "住民税は手入力",
   "配偶者・扶養控除はモデル化していません",
-  "概算です。給与明細・年末調整・確定申告・住民税決定通知と差が生じる場合があります",
 ]);
 
 /** The plan or preview that the shown result was calculated from. */
@@ -153,24 +153,27 @@ export type HelpBasis = Pick<
 >;
 
 /**
- * Says the two calculator warnings in the terms of the input that was really
- * used. Null drops a warning that does not apply to this result.
+ * Says two calculator warnings in the terms of the input that was really used.
+ * Null drops a warning that does not apply to this result, or one that the
+ * fixed points already say.
  */
 function preciseWarning(
+  kind: TakeHomeWarningKind | null,
   text: string,
   result: Readonly<TakeHomeResult>,
   basis: HelpBasis | null,
 ): string | null {
+  if (kind === "generalEstimate") return null;
   const plan =
     basis?.plan?.mode === "calculated" && basis.plan.id === result.planId
       ? basis.plan
       : null;
-  if (text === "iDeCo掛金の制度上限は未検証です")
+  if (kind === "idecoLimitNotVerified")
     return plan?.deductions.idecoContributionMode === "manual" &&
       plan.deductions.annualIdecoContributionYen > 0
       ? "年額で入力したiDeCo掛金が制度上限内かは、この手取り試算では確認していません"
       : null;
-  if (text !== "標準報酬月額は入力した報酬月額からの概算です") return text;
+  if (kind !== "standardRemunerationEstimated") return text;
   if (!plan) return "標準報酬月額は概算です";
   const social = plan.socialInsurance;
   if (
@@ -206,11 +209,16 @@ export function takeHomeHelp(
     };
   const applied =
     result?.status === "complete"
-      ? [...result.assumptions, ...result.warnings].flatMap((text) => {
-          if (alreadySaid.has(text) || text.startsWith("事業所都道府県:"))
-            return [];
-          return preciseWarning(text, result, basis) ?? [];
-        })
+      ? [
+          ...result.assumptions.filter(
+            (text) =>
+              !alreadySaid.has(text) && !text.startsWith("事業所都道府県:"),
+          ),
+          ...result.warnings.flatMap((text, index) => {
+            const kind = result.warningKinds?.[index] ?? null;
+            return preciseWarning(kind, text, result, basis) ?? [];
+          }),
+        ]
       : [];
   return {
     title: "計算の前提",

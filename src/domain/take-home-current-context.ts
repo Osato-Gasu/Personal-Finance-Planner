@@ -372,10 +372,8 @@ function calculatePlanWithResidentTaxEstimate(
       // The estimate is calculated through a temporary manual-zero/estimate
       // plan so strict primitives remain unchanged.  Remove that temporary
       // label before presenting provenance to callers.
-      warnings: [
-        ...result.warnings.filter((warning) => warning !== "住民税は手入力"),
-        ...warnings,
-      ],
+      // Only append to warnings: warningKinds is matched to them by position.
+      warnings: [...result.warnings, ...warnings],
       assumptions: [
         ...result.assumptions.filter(
           (assumption) => assumption !== "住民税は手入力",

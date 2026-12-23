@@ -8,6 +8,10 @@ import {
   bonusInsuranceInput,
   type BonusInsuranceInput,
 } from "./take-home-bonus-insurance";
+import {
+  TAKE_HOME_WARNING,
+  type TakeHomeWarningKind,
+} from "./take-home-warnings";
 import type {
   AppliedBonusBasis,
   AppliedRule,
@@ -928,6 +932,19 @@ export function calculateTakeHome(
       preset.incomeTax.reconstructionTax,
       ...preset.incomeTax.incomeDeductions,
     ].map(applied);
+    const notices: [TakeHomeWarningKind | null, string][] = [
+      ["generalEstimate", TAKE_HOME_WARNING.generalEstimate],
+      ["idecoLimitNotVerified", TAKE_HOME_WARNING.idecoLimitNotVerified],
+      [null, "iDeCoによる住民税軽減額は未計算です"],
+    ];
+    if (
+      plan.socialInsurance.standardRemunerationMode ===
+      "estimate-from-remuneration"
+    )
+      notices.push([
+        "standardRemunerationEstimated",
+        TAKE_HOME_WARNING.standardRemunerationEstimated,
+      ]);
     return {
       status: "complete",
       planId: plan.id,
@@ -971,15 +988,8 @@ export function calculateTakeHome(
       incomeTaxAfterIdecoPreRoundedYen: afterIdeco.preRoundedCombinedTax,
       appliedRules: [...rules, ...social.appliedRules],
       socialInsuranceBasis: social.basis,
-      warnings: [
-        "概算です。給与明細・年末調整・確定申告・住民税決定通知と差が生じる場合があります",
-        "iDeCo掛金の制度上限は未検証です",
-        "iDeCoによる住民税軽減額は未計算です",
-        ...(plan.socialInsurance.standardRemunerationMode ===
-        "estimate-from-remuneration"
-          ? ["標準報酬月額は入力した報酬月額からの概算です"]
-          : []),
-      ],
+      warnings: notices.map(([, text]) => text),
+      warningKinds: notices.map(([kind]) => kind),
       unsupportedConditions: [],
       assumptions: [
         "単一勤務先",

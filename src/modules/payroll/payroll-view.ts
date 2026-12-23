@@ -432,15 +432,21 @@ export function createPayrollRenderer(
     const commutingToggleLabel = node(document, "label", "車で通勤");
     commutingToggleLabel.htmlFor = carCommute.id;
     commutingToggleHeading.append(carCommute, commutingToggleLabel);
-    if (options.carCommuteHelp)
-      commutingToggleHeading.append(
-        help(
-          document,
-          "payroll-car-commute-help",
-          "車通勤",
-          "車で通勤し、出勤日数×日額の通勤手当で計算するならオンにします。オフは通勤手当0円で、電車・バスなどの手当もこの画面では計算しません（入力値は残ります）。\n「旧月額を使用中」の表示がある場合、旧の月額を使い続けるならチェックを操作しないでください。",
-        ),
+    if (options.carCommuteHelp) {
+      const carCommuteHelp = help(
+        document,
+        "payroll-car-commute-help",
+        "車通勤",
+        "車で通勤し、出勤日数×日額の通勤手当で計算するならオンにします。オフは通勤手当0円で、電車・バスなどの手当もこの画面では計算しません（入力値は残ります）。\n「旧月額を使用中」の表示がある場合、旧の月額を使い続けるならチェックを操作しないでください。",
       );
+      // The form saves a draft on any button click or focusout inside it;
+      // opening this help must not create or save a plan.
+      for (const type of ["click", "focusout"])
+        carCommuteHelp.addEventListener(type, (event) =>
+          event.stopPropagation(),
+        );
+      commutingToggleHeading.append(carCommuteHelp);
+    }
     const commutingModeStatus = node(document, "small");
     commutingModeStatus.id = "payroll-commuting-mode-status";
     commutingModeStatus.className = "payroll-commuting-mode-status";
@@ -486,7 +492,7 @@ export function createPayrollRenderer(
         document,
         "payroll-annual-bonus",
         "賞与（年）",
-        "賞与明細の税引前の額の1年分。新しく入れると現在日の概算1行になります。既存の1行は金額を変えても支給日が残ります。\n複数の明細の合計を変えると、確認のうえ現在日の1件に置き換わります。\n区分は回数だけで決めず勤務先に確認します。毎月の保険料の基準に入らないと確認でき支給月・金額が分かれば「通常の賞与のみ（確認済み）」、同種が年4回以上で基準に入れば「標準報酬月額に入る賞与等がある」です。性質の違う2回＋2回は同種4回と数えません。\n給与連携の賞与が1行だけだと、確認済みでも手取りの社会保険料は自動計算できません。年額の手入力を使います。",
+        "賞与明細の税引前の額の1年分。新しく入れると現在日の概算1行になります。既存の1行は金額を変えても支給日が残りますが、0円にすると行が消えます。\n明細が複数ある場合、自動保存の画面では合計を変えても保存されず、その間はほかの欄の変更も保存されません。保存ボタンのある画面では、確認のうえ現在日の1件に置き換わります（0円なら明細は消えます）。\n区分は回数だけで決めず勤務先に確認します。毎月の保険料の基準に入らないと確認でき支給月・金額が分かれば「通常の賞与のみ（確認済み）」、同種が年4回以上で基準に入れば「標準報酬月額に入る賞与等がある」です。性質の違う2回＋2回は同種4回と数えません。\n給与連携の賞与が1行だけだと、確認済みでも手取りの社会保険料は自動計算できません。年額の手入力を使います。",
         annualBonus,
         decorate,
       ),

@@ -4,6 +4,7 @@ import type {
 } from "../rules/jp/take-home/social-insurance/rules-2026";
 import { DEFAULT_TAKE_HOME_SUPPORTED_YEAR } from "./take-home-support";
 import { getTakeHomeYearPreset } from "../rules/jp/take-home/year-presets";
+import type { TakeHomeWarningKind } from "./take-home-warnings";
 
 export type ISODate = string;
 export type TakeHomePlanStatus =
@@ -288,6 +289,8 @@ export interface TakeHomeResult {
   appliedRules: readonly AppliedRule[];
   socialInsuranceBasis: SocialInsuranceBasis;
   warnings: readonly string[];
+  /** Kind of the warning at the same position; absent or null: shown as is. */
+  warningKinds?: readonly (TakeHomeWarningKind | null)[];
   unsupportedConditions: readonly string[];
   assumptions: readonly string[];
 }

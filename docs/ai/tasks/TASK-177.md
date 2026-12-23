@@ -8,7 +8,7 @@ mode: strict
 risk: normal
 owner: Claude Code（実装）
 branch: work/TASK-177
-touches_paths: ["src/modules/take-home/**", "src/modules/payroll/payroll-view.ts", "src/app/web/editor.ts", "src/app/web/style.css", "src/styles.css", "Personal-Finance-Planner.html", "tests/task-177-decision-help.test.ts", "tests/fixtures/task-175-take-home-help.snapshot.json", "tests/fixtures/task-177-payroll-help.json", "docs/ai/tasks/TASK-177.md", "docs/ai/tasks/evidence/TASK-177-primary-audit.md", "docs/ai/tasks/evidence/TASK-177-placement.md"]
+touches_paths: ["src/modules/take-home/**", "src/modules/payroll/payroll-view.ts", "src/app/web/editor.ts", "src/app/web/style.css", "src/styles.css", "Personal-Finance-Planner.html", "tests/task-177-decision-help.test.ts", "tests/fixtures/task-175-take-home-help.snapshot.json", "tests/fixtures/task-177-payroll-help.json", "docs/ai/tasks/TASK-177.md", "docs/ai/tasks/evidence/TASK-177-primary-audit.md", "docs/ai/tasks/evidence/TASK-177-placement.md", "tools/test-take-home-layout-web.mjs"]
 verification: SELF_ONLY
 runtime: PENDING
 ci: PENDING_REMOTE_CI
@@ -70,3 +70,14 @@ TASK-176 `ca0452f49706b659a9a5482a41c9d54027e4204d` は手取りタブの既定�
 - typecheck、lint、format:check、test（1214件）、test:rules（77件）、test:nisa、test:ideco、test:overview、build、verify:launcher、test:web：合格。実装前のソースに戻すと task-175・task-177 の試験が14件失敗し、戻すと34件合格。
 - 一時的な画面確認（1920×1080、1280×800、390×844、390×420、640×400）：手取りの7カテゴリと給与の13項目。閉じた状態で非表示、開閉・Escape・フォーカス復帰、横スクロールと欠けなし、開閉の前後で入力値と保存状態が同じ、送信0件。
 - 未実施：test:portable（Windows の Edge／Chrome が必要。CI で確認する）、独立レビュー、実機での読み上げ。
+
+### 修正（1回目・最終、2026-12-23）
+
+- 上流レビューの確定3件を修正した。解釈系の1件（閉じた本文を aria-describedby が参照する点）は、共有部品の見直しとして別TASKへ分離されたため変えていない。
+  - 給与計画がない状態で「車通勤の説明」を押すと計画が保存される：ヘルプの外枠で click と focusout の伝播を止めた。保存・初期化の仕組みは変えていない。
+  - 前年累計の端数処理：「月ごとに合計し、月ごとの合計の千円未満を切り捨ててから足す」に直した。
+  - 「賞与（年）」：0円で行が消えることを追記した。
+- 追加した全ヘルプ文と実装の照合で、ほかに直した食い違い：明細が複数のとき、自動保存の画面では合計を変えても確認も保存もされない。「賞与を追加」の行は自動計算の場合に日付と額が空欄で出る。「保存して社会保険料を手入力」は賞与の条件で自動計算できないときだけ出る。
+- 基点を Main `545ec2eef1025fe22ef3152f6c8e3fc6d05c55b3`（TASK-175 統合済み）へ取り込み直した。
+- 今回直していない、Mainに元からある挙動（別TASKを推奨）：既存の給与ヘルプ11個と、入力欄のフォーカスを編集なしで外す操作でも計画が保存される。自動保存の画面で複数明細の合計を変えると、ほかの欄の変更も保存されない。
+- 再実行（隔離VM、合成値のみ）：typecheck、lint、format:check、test（1220件）、test:rules（77件）、test:nisa（68件）、test:ideco（86件）、test:overview（28件）、build、verify:launcher、test:web：合格。伝播の停止を外すと、追加した test:web の確認が失敗する。test:portable、CI、再レビューは未実施。
