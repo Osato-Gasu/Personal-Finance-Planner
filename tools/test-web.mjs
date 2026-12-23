@@ -15,6 +15,7 @@ import {
   checkSavings,
 } from "./test-savings-web.mjs";
 import { checkNisaCashflow } from "./test-nisa-web.mjs";
+import { checkPayrollBonusProtection } from "./test-payroll-bonus-web.mjs";
 import { checkUpstreamChain } from "./test-upstream-web.mjs";
 import { checkTakeHomeLayout } from "./test-take-home-layout-web.mjs";
 import { chromium } from "playwright-core";
@@ -426,6 +427,18 @@ async function check(kind, takeHomeLayout = false) {
         );
         return;
       }
+      await checkPayrollBonusProtection(
+        browser,
+        origin,
+        () => current,
+        (next) => {
+          current = next;
+          diffOps.clear();
+          tombstones.clear();
+        },
+        waitNavConfirmed,
+      );
+      current = initial;
       await checkUpstreamConfirmation(browser, origin, () => current);
       current = initial;
       await checkUpstreamConfirmation(browser, origin, () => current, true);

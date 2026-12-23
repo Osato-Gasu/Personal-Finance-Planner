@@ -3,12 +3,17 @@ schema: 1
 id: TASK-186
 title: "賞与明細の保護中も給与の他項目を保存する"
 kind: fix
-status: DRAFT
+status: ACTIVE
 mode: strict
 risk: normal
-verification: PENDING
+owner: Claude Code（実装）
+branch: work/TASK-186
+touches_paths: ["src/modules/payroll/payroll-view.ts", "Personal-Finance-Planner.html", "tools/test-web.mjs", "tools/test-payroll-bonus-web.mjs", "tests/payroll-explicit-entry.ts", "docs/ai/tasks/TASK-186.md", "docs/ai/tasks/evidence/TASK-186-primary-audit.md"]
+verification: NOT_RUN
 runtime: PENDING
 ci: PENDING_REMOTE_CI
+next_action: "受入試験を変更前の実装で赤にしてから修正する"
+shared:
 ---
 
 # TASK-186｜賞与明細の保護中も給与の他項目を保存する
@@ -31,3 +36,9 @@ Main `cb7bab4673750bb82e2fca20f9c3944c18d2fbfb`。共通規定は `ai-dev-workfl
 
 ## 次の門
 隔離VM・合成データのみ。固定版を読取専用で独立設計レビューし、本人GO後に運航側が発注。実装後は保存型の回帰を上流の独立レビューで確認する。現時点はDRAFTで、実装・発注・配備はしない。
+
+## 実装記録
+
+適用: ai-dev-workflow `b03d4088c86ee4d37663db0b56e1723fe204de07` の `AGENTS.md`・`RULES.md`（着手時のリモート main と一致）。基点は Main `cb7bab4673750bb82e2fca20f9c3944c18d2fbfb`（設計時と同じ）、作業枝 `work/TASK-186` は設計 `84f6b18e1a868fb39f56bdd9d1ffd66fe718cf05` から。許可は実装と作業枝への push まで。PR・統合・配備は指示待ち。独立実装レビューは依頼元が手配する。
+
+着手解釈: 同期版で賞与明細が複数あるときは年間合計を読み取り専用にし、保存候補では入力値を整数化せず既存明細を使う。計算式・保存形式・同期の仕組み・明示保存版の確認付き置換・賞与0件と1件の扱いは変えない。合格は、古い入力値（35万円・0円・空欄）が残っても基本給などの編集が再読込後に残り、賞与明細が元のままであること。
