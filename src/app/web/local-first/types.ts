@@ -134,13 +134,16 @@ export interface OperationGate {
  * - sent: the first POST left. If its tab vanished, one takeover is allowed.
  * - answered: the sending tab outlived the first POST, or the user resumed the
  *   operation explicitly; one more POST is allowed.
+ * - reserved: one more POST is about to leave, but has not. It becomes "resent"
+ *   in the transaction in which the request starts; until then, another tab may
+ *   take it over like "sent".
  * - resent: that one more POST left. Nobody sends again before an explicit
  *   resume, unless the server answered that it is unavailable for now.
  * - unresolved: answered by something that is not known to be the server.
  */
 export interface SendRight {
   attemptId: string;
-  state: "sent" | "resent" | "answered" | "unresolved";
+  state: "sent" | "reserved" | "resent" | "answered" | "unresolved";
   /** The repeated POST was allowed by an explicit resume. */
   resumed?: true;
 }

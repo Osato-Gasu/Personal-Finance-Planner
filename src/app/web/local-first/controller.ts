@@ -471,12 +471,12 @@ export class LocalFirstController {
   #refusedRejectedId: string | null = null;
   /** This tab's last attempt that ended without an answer. */
   #lostAttemptId: string | null = null;
+  /** Must not be followed by a POST, but that could not be stored yet. */
+  #unrecordedAttemptId: string | null = null;
   #pendingWriteFailed = false;
   #pendingResendStopped = false;
   /** Stopped because the server refused the operation for good. */
   #pendingRejected = false;
-  /** A resend for the pending edits was reserved and never finished. */
-  #pendingOrphaned = false;
   #normalSendingId: string | null = null;
   #inheritedPendingSend: FrozenSeries | null = null;
   #pendingBusy = false;
@@ -797,7 +797,8 @@ export class LocalFirstController {
     let started: Promise<T> | undefined;
     let refusal = null as "peer-pending" | "rejected" | null;
     const isPost = kind === "post";
-    await this.#enqueueIdbOp(() =>
+    let resent = null as SendRights | null;
+    const stored = await this.#enqueueIdbOp(() =>
       this.#store.compareAndSet((saved, gate, pending, rights) => {
         if (
           this.#revokeEpoch !== epoch ||
@@ -851,15 +852,25 @@ export class LocalFirstController {
             return false;
           const right = rights[operationId];
           if (attempt?.stage === "reserve") {
+            if (right && right.attemptId === this.#unrecordedAttemptId) {
+              attempt.spent = "for-good";
+              return {
+                rights: {
+                  ...rights,
+                  [operationId]: { ...right, state: "unresolved" as const },
+                },
+              };
+            }
+            const isOpen =
+              right?.state === "sent" || right?.state === "reserved";
             // An unanswered first POST is taken over once, after a lookup.
             if (
               right &&
               right.state !== "answered" &&
               right.attemptId !== this.#lostAttemptId &&
-              !(right.state === "sent" && attempt.missed)
+              !(isOpen && attempt.missed)
             ) {
-              attempt.spent =
-                right.state === "sent" ? "until-lookup" : "for-good";
+              attempt.spent = isOpen ? "until-lookup" : "for-good";
               return false;
             }
             attempt.previous = right;
@@ -870,24 +881,30 @@ export class LocalFirstController {
                 ...rights,
                 [operationId]: {
                   attemptId: attempt.id,
-                  state: right ? ("resent" as const) : ("sent" as const),
+                  state: right ? ("reserved" as const) : ("sent" as const),
                   ...(right?.resumed ? { resumed: true as const } : {}),
                 },
               },
             };
           }
-          if (right?.attemptId !== attempt?.id) return false;
+          if (!right || right.attemptId !== attempt?.id) return false;
+          resent =
+            right.state === "reserved"
+              ? { ...rights, [operationId]: { ...right, state: "resent" } }
+              : null;
         }
         started = start();
         // Awaited after the transaction; keep a rejection handled until then.
         started.catch(() => undefined);
-        return true;
+        return resent ? { rights: resent } : true;
       }),
     );
     if (this.#revokeEpoch === epoch) {
       if (refusal === "peer-pending") this.#notePeerPending();
       if (refusal === "rejected") this.#refusedRejectedId = operationId;
     }
+    // The request is under way, but the right does not say so.
+    if (!stored && resent && attempt) this.#unrecordedAttemptId = attempt.id;
     return started ?? null;
   }
 
@@ -901,8 +918,8 @@ export class LocalFirstController {
     operationId: string,
     attempt: SendAttempt,
     state: "answered" | "unresolved" | "unsent",
-  ): Promise<void> {
-    await this.#enqueueIdbOp(() =>
+  ): Promise<boolean> {
+    return this.#enqueueIdbOp(() =>
       this.#store.compareAndSet((_saved, _gate, _pending, rights) => {
         const right = rights[operationId];
         if (right?.attemptId !== attempt.id) return false;
@@ -913,6 +930,16 @@ export class LocalFirstController {
         return { rights: next };
       }),
     );
+  }
+
+  /** If this cannot be stored, this tab remembers it until it can be. */
+  async #settleUnresolved(
+    operationId: string,
+    attempt: SendAttempt,
+  ): Promise<void> {
+    if (!(await this.#settleAttempt(operationId, attempt, "unresolved")))
+      // Stored by the next attempt to send, which then sends nothing.
+      this.#unrecordedAttemptId = attempt.id;
   }
 
   /**
@@ -1024,8 +1051,6 @@ export class LocalFirstController {
     ];
     if (this.#inheritedPendingSend) return;
     this.#pendingRejected ||= stored.resendState === "permanent";
-    this.#pendingOrphaned =
-      stored.resendState === "attempting" && !stored.inheritedSend;
     this.#pendingResendStopped =
       this.#pendingRejected || stored.resendState !== undefined;
   }
@@ -1044,7 +1069,6 @@ export class LocalFirstController {
     this.#pendingWriteFailed = false;
     this.#pendingResendStopped = false;
     this.#pendingRejected = false;
-    this.#pendingOrphaned = false;
     this.#inheritedPendingSend = null;
     this.#heldCopy = null;
     this.#heldSnapshot = null;
@@ -1209,7 +1233,6 @@ export class LocalFirstController {
             .map((series) => {
               const released = { ...series };
               Reflect.deleteProperty(released, "resendState");
-              Reflect.deleteProperty(released, "inheritedSend");
               return released;
             }),
         };
@@ -1223,7 +1246,6 @@ export class LocalFirstController {
       return;
     }
     this.#gate = latest;
-    this.#pendingOrphaned = false;
     this.#pendingResendStopped = this.#pendingRejected;
     this.#tabs.broadcastUpdate();
     if (held) {
@@ -2624,7 +2646,6 @@ export class LocalFirstController {
     if (this.#normalSendingId === operationId) {
       this.#inheritedPendingSend = this.#pendingSeries;
     }
-    this.#pendingOrphaned = false;
     this.#pendingRejected = main.syncMeta.lastErrorKind === "permanent";
     this.#pendingResendStopped =
       this.#inheritedPendingSend !== null || this.#pendingRejected;
@@ -2901,7 +2922,6 @@ export class LocalFirstController {
           if (
             !this.#pendingRejected &&
             (this.#isResendUsed(op.operationId) ||
-              this.#pendingOrphaned ||
               (serverRevision > op.baseRevision + 1 &&
                 state !== "resumed" &&
                 state !== "rejected"))
@@ -3128,7 +3148,6 @@ export class LocalFirstController {
         this.#pendingWriteFailed = false;
         this.#pendingResendStopped = false;
         this.#pendingRejected = false;
-        this.#pendingOrphaned = false;
         this.#inheritedPendingSend = null;
         this.#sendOutlivedOutbox = false;
         this.#localDoc = next.localState;
@@ -3459,7 +3478,6 @@ export class LocalFirstController {
     this.#pendingWriteFailed = false;
     this.#pendingResendStopped = false;
     this.#pendingRejected = false;
-    this.#pendingOrphaned = false;
     this.#rights = {};
     this.#inheritedPendingSend = null;
     this.#peerPending = false;
@@ -3799,12 +3817,17 @@ export class LocalFirstController {
       // A formal refusal of this very request, whether or not edits wait
       // behind it. Stored before anyone acts on it.
       if (sent?.kind === "failed" && sent.status === 422) {
-        await this.#enqueueIdbOp(() =>
+        const recorded = await this.#enqueueIdbOp(() =>
           this.#store.recordRejected(
             { sessionToken, operationId: op.operationId, status: 422 },
             isBound,
           ),
         );
+        if (!recorded) {
+          // Not on record: its fate stays open, but it is not sent again.
+          await this.#settleUnresolved(op.operationId, attempt);
+          return { kind: "ambiguous", unresolved: true, exhausted: true };
+        }
       } else if (sent === null) {
         await this.#settleAttempt(op.operationId, attempt, "unsent");
       } else if (
@@ -3817,7 +3840,7 @@ export class LocalFirstController {
       ) {
         // Its right stays used, whatever the end was.
       } else if (sent.kind === "ambiguous" && sent.unresolved) {
-        await this.#settleAttempt(op.operationId, attempt, "unresolved");
+        await this.#settleUnresolved(op.operationId, attempt);
       } else if (
         sent.kind === "confirmed" ||
         (sent.kind === "failed" && sent.status !== undefined)

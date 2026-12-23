@@ -20,8 +20,6 @@ export interface PendingSeries {
   mainKey: string;
   outdated: boolean;
   resendState?: "attempting" | "permanent";
-  /** "attempting" is the ordinary POST that the edits were frozen behind. */
-  inheritedSend?: true;
   edits: PendingEdit[];
 }
 
@@ -62,7 +60,7 @@ export function rejectedOperationKey({
 
 export type FrozenSeries = Omit<
   PendingSeries,
-  "edits" | "mainKey" | "resendState" | "inheritedSend"
+  "edits" | "mainKey" | "resendState"
 > & {
   main: LocalFirstSnapshot;
 };

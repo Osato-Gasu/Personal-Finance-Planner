@@ -7,6 +7,7 @@ import {
   createIndexedDbBackend,
   LOCAL_FIRST_DB_NAME,
   LOCAL_FIRST_STORE_NAME,
+  type GateDecision,
   type LocalFirstIdbBackend,
 } from "../src/app/web/local-first/idb-store";
 import {
@@ -48,6 +49,14 @@ let skipped = 0;
 const running: Promise<unknown>[] = [];
 
 /** Every storage call passes here, so a test can stop the next one. */
+/** How many transactions that record the end of a POST still fail. */
+let failingRecords = 0;
+const failRecord = () => {
+  if (failingRecords === 0) return;
+  failingRecords -= 1;
+  throw new Error("record failed");
+};
+
 function gated(inner: LocalFirstIdbBackend): LocalFirstIdbBackend {
   return new Proxy(inner, {
     get(target, name) {
@@ -59,6 +68,21 @@ function gated(inner: LocalFirstIdbBackend): LocalFirstIdbBackend {
           const hold = armed;
           armed = undefined;
           await hold?.();
+        }
+        if (name === "recordRejected") failRecord();
+        if (name === "compareAndSet") {
+          const decide = args[0] as GateDecision;
+          return inner.compareAndSet((...records) => {
+            const decision = decide(...records);
+            if (
+              typeof decision === "object" &&
+              Object.values(decision.rights ?? {}).some(
+                ({ state }) => state === "unresolved",
+              )
+            )
+              failRecord();
+            return decision;
+          });
         }
         return Reflect.apply(member, target, args) as unknown;
       };
@@ -87,6 +111,26 @@ async function patchRecord(
     tx.onerror = () => reject(new Error("patch failed"));
   });
   db.close();
+}
+
+async function readRecord(key: string): Promise<unknown> {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open(LOCAL_FIRST_DB_NAME);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(new Error("open failed"));
+  });
+  try {
+    return await new Promise((resolve, reject) => {
+      const request = db
+        .transaction(LOCAL_FIRST_STORE_NAME, "readonly")
+        .objectStore(LOCAL_FIRST_STORE_NAME)
+        .get(key);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(new Error("read failed"));
+    });
+  } finally {
+    db.close();
+  }
 }
 
 const reader = () => createIndexedDbBackend(indexedDB);
@@ -163,6 +207,32 @@ const api = {
     ) as unknown;
   },
   pendingStatus: () => controller.pendingEditStatus(),
+  failRecords(count: number) {
+    failingRecords = count;
+  },
+  /** The stored send rights, by operation id. */
+  rights: () => readRecord("sendRights"),
+  /** Turns the database into the one that the version before left behind. */
+  async asOlderVersion() {
+    const names = ["localState", "committedBase", "syncMeta", "gate"];
+    const records = await Promise.all(names.map(readRecord));
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.deleteDatabase(LOCAL_FIRST_DB_NAME);
+      request.onsuccess = () => resolve();
+      request.onerror = () => reject(new Error("delete failed"));
+    });
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(LOCAL_FIRST_DB_NAME, 1);
+      request.onupgradeneeded = () => {
+        const store = request.result.createObjectStore(LOCAL_FIRST_STORE_NAME);
+        for (const [index, name] of names.entries())
+          store.put(records[index], name);
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(new Error("open failed"));
+    });
+    db.close();
+  },
   async changeSession(token: string) {
     await patchRecord("syncMeta", (meta) => ({
       ...meta,

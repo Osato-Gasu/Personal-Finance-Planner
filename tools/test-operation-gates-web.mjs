@@ -363,7 +363,8 @@ const sendChecks = {
   },
   "a late success changes nothing": (w) => lateAnswer(w, "ok"),
   "a late 409 changes nothing": (w) => lateAnswer(w, "409"),
-  "a late refusal changes nothing": (w) => lateAnswer(w, "422"),
+  "a late refusal changes nothing": (w) => lateAnswer(w, "refused"),
+  "a late 422 of unknown origin changes nothing": (w) => lateAnswer(w, "422"),
   async "parallel POSTs of one id: the 409 side finds it confirmed"(w) {
     const a = await w.tab({ deaf: true, unlocked: true });
     await a.call("reconcile", 1, 250000);
@@ -1069,6 +1070,20 @@ async function resendCutOff(w) {
   return id;
 }
 
+/** Runs `start` until the right to send again is stored, before that POST. */
+async function untilReserved(tab, id, start) {
+  const attempt = async () => (await tab.call("rights"))?.[id]?.attemptId;
+  const before = await attempt();
+  await tab.call("arm");
+  start().catch(() => {});
+  await tab.atBarrier();
+  while ((await attempt()) === before) {
+    await tab.call("arm");
+    await tab.call("release");
+    await tab.atBarrier();
+  }
+}
+
 /** Nothing goes by itself any more, but all values are still there. */
 async function assertAwaitsUser(w, tab, id, yens) {
   await until("manual confirmation", () => tab.call("halted"));
@@ -1080,6 +1095,26 @@ async function assertAwaitsUser(w, tab, id, yens) {
   assert.equal(w.server.posts.length, sent, "no more POSTs");
   assert.equal(operationId(before), id);
   await assertKept(tab, before, yens);
+}
+
+/** The answer to the first POST cannot be stored; the tab stays open. */
+async function failedRecord(w, answer) {
+  const a = await w.tab({ deaf: true });
+  const post = w.server.hold("post");
+  await a.call("edit", 300000);
+  const sent = await post;
+  const id = w.server.posts[0].operationId;
+  await a.call("failRecords", 2);
+  await sent.answer(answer);
+  await quiet();
+  await busy([a], 1, 250000);
+  assert.equal(postsOf(w, id), 1, "not sent again");
+  await assertAwaitsUser(w, a, id, []);
+  // Recorded by now: other tabs do not send it either.
+  const b = await w.tab({ deaf: true });
+  await b.call("flushNow");
+  await quiet();
+  assert.equal(w.server.posts.length, 1);
 }
 
 const resolvedChecks = {
@@ -1284,6 +1319,77 @@ const resolvedChecks = {
     );
     assert.equal(await a.call("pendingStatus"), "stored");
   },
+  async "handover 1: an operation of the version before is resent once"(w) {
+    const a = await w.tab({ deaf: true });
+    let post = w.server.hold("post");
+    await a.call("edit", 300000);
+    await post;
+    const id = w.server.posts[0].operationId;
+    await quiet();
+    await a.call("asOlderVersion");
+    await a.page.close();
+    await quiet();
+    post = w.server.hold("post");
+    const b = await w.tab({ deaf: true });
+    await post;
+    assert.deepEqual(w.server.posts[1], w.server.posts[0]);
+    await b.page.close();
+    await quiet();
+    const c = await w.tab({ deaf: true });
+    await busy([c], 1, 250000);
+    assert.equal(postsOf(w, id), 2, "the POST of the older version counts");
+    await assertAwaitsUser(w, c, id, []);
+  },
+  async "handover 2: closed between the right and the resend: still resent"(w) {
+    const a = await w.tab({ deaf: true });
+    const post = w.server.hold("post");
+    await a.call("edit", 300000);
+    await post;
+    const id = w.server.posts[0].operationId;
+    await a.page.close();
+    await quiet();
+    const b = await w.tab({ deaf: true, idle: true });
+    await untilReserved(b, id, () => b.call("flushNow"));
+    assert.equal(postsOf(w, id), 1);
+    await b.page.close();
+    await quiet();
+    w.server.script.post = "ok";
+    const c = await w.tab({ deaf: true });
+    await until("resend", () => postsOf(w, id) === 2);
+    await until("settled", async () => !operationId(await c.stored()));
+    assert.equal(w.server.posts.length, 2);
+  },
+  async "handover 2: the same with edits kept behind the operation"(w) {
+    const { a, b, id } = await sharedSeries(w);
+    await b.page.close();
+    w.server.script.check = "notFound";
+    await untilReserved(a, id, () => a.call("reconcile", 1, 250000));
+    assert.equal(postsOf(w, id), 1);
+    await a.page.close();
+    await quiet();
+    w.server.script.post = "ok";
+    const c = await w.tab({ deaf: true });
+    assert.equal(postsOf(w, id), 2);
+    w.server.script.check = "found";
+    await c.call("reconcile", 2, 300000);
+    await assertRebased(w, c, { id, base: 2, yen: 360000, posts: 3 });
+  },
+  async "handover 2: a live tab loses a right that another has taken"(w) {
+    const { a, b, id } = await sharedSeries(w);
+    await b.page.close();
+    w.server.script.check = "notFound";
+    await untilReserved(a, id, () => a.call("reconcile", 1, 250000));
+    // Passes A's sender lock: only the stored right decides.
+    const c = await w.tab({ deaf: true, unlocked: true });
+    await until("resend", () => postsOf(w, id) === 2);
+    await a.call("release");
+    await busy([a, c], 1, 250000);
+    assert.equal(postsOf(w, id), 2, "one resend in all");
+  },
+  "handover 4: a 422 of unknown origin whose record fails is not resent": (w) =>
+    failedRecord(w, "422"),
+  "handover 4: a formal refusal whose record fails is not resent": (w) =>
+    failedRecord(w, "refused"),
   async "A: a used-up resend is settled by an explicit resume"(w) {
     const { a, lookup } = await lostThenLookup(w);
     const id = w.server.posts[0].operationId;

@@ -114,6 +114,22 @@ function openRights(rights: SendRights, next: LocalFirstSnapshot): SendRights {
 }
 
 /**
+ * Version 1 kept no send rights. The operation it left open may have been sent
+ * once already, so that only the takeover of a first POST remains.
+ */
+function countOlderSend(upgrade: IDBTransaction | null): void {
+  const store = upgrade?.objectStore(LOCAL_FIRST_STORE_NAME);
+  const request = store?.get(SNAPSHOT_KEYS.syncMeta);
+  if (!store || !request) return;
+  request.onsuccess = () => {
+    const id = (request.result as SyncMeta | undefined)?.inFlight?.operationId;
+    if (id === undefined) return;
+    const rights: SendRights = { [id]: { attemptId: id, state: "sent" } };
+    store.put(rights, SNAPSHOT_KEYS.sendRights);
+  };
+}
+
+/**
  * - edits-changed: another tab added to the series; read it again first.
  * - exhausted: an earlier resend was cut off, so it may have left.
  */
@@ -286,8 +302,9 @@ export function createIndexedDbBackend(
       );
     }
     const pending = new Promise<IDBDatabase>((resolve, reject) => {
-      request.onupgradeneeded = () => {
+      request.onupgradeneeded = ({ oldVersion }) => {
         const db = request.result;
+        if (oldVersion === 1) countOlderSend(request.transaction);
         if (!db.objectStoreNames.contains(LOCAL_FIRST_STORE_NAME)) {
           db.createObjectStore(LOCAL_FIRST_STORE_NAME);
         }
@@ -496,7 +513,7 @@ export function createIndexedDbBackend(
           }
           stores.pending.put({
             ...(!existing && append.inheritedSend
-              ? { resendState: "attempting" as const, inheritedSend: true }
+              ? { resendState: "attempting" as const }
               : {}),
             ...existing,
             id,
@@ -535,15 +552,13 @@ export function createIndexedDbBackend(
                 item.sessionToken === series.sessionToken &&
                 item.operationId === operationId,
             );
-            // Only the first POST, which the edits were frozen behind, may be
-            // followed by a resend when its tab vanished.
+            // Its tab may have vanished. Whether the resend has left is decided
+            // by the send right alone.
             const right = rights[operationId ?? ""]?.state;
             if (
               !refused &&
               current.resendState &&
-              (!current.inheritedSend ||
-                right === "resent" ||
-                right === "unresolved")
+              (right === "resent" || right === "unresolved")
             )
               return "exhausted";
             if (
@@ -555,13 +570,11 @@ export function createIndexedDbBackend(
             )
               return "edits-changed";
             current.resendState = refused ? "permanent" : "attempting";
-            Reflect.deleteProperty(current, "inheritedSend");
             stores.pending.put(current);
             return refused ? "rejected" : "written";
           }
           if (!current || current.resendState !== "attempting")
             return "skipped-mismatch";
-          Reflect.deleteProperty(current, "inheritedSend");
           if (attempt.permanent) current.resendState = "permanent";
           else Reflect.deleteProperty(current, "resendState");
           stores.pending.put(current);
@@ -736,11 +749,13 @@ export class AtomicLocalStore {
   async recordRejected(
     operation: Omit<RejectedOperation, "id" | "kind">,
     isAllowed: () => boolean,
-  ): Promise<void> {
+  ): Promise<boolean> {
     try {
       await this.#backend.recordRejected?.(operation, isAllowed);
+      return true;
     } catch (error) {
       this.#onWriteFailure?.({ error, at: this.#now() });
+      return false;
     }
   }
 
