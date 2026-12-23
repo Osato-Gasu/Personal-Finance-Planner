@@ -112,7 +112,8 @@ function takeHomePlan(memberId, change = () => {}) {
 }
 
 export async function checkTakeHomeLayout(browser, origin, writeState, read) {
-  const { upstreamHistory } = await import("../dist/test-only/migration.mjs");
+  const { upstreamHistory, approveUpstreamCashflow } =
+    await import("../dist/test-only/migration.mjs");
   const shots = process.env.TAKE_HOME_SCREENS;
   const legacyHtml = await readFile(
     process.env.PFP_LEGACY_BASELINE_HTML ?? "Personal-Finance-Planner.html",
@@ -130,9 +131,14 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
     change(state, self);
     return state;
   };
-  const open = async (state, size = [1280, 800], now = fixed) => {
+  const open = async (
+    state,
+    size = [1280, 800],
+    now = fixed,
+    host = browser,
+  ) => {
     writeState(state);
-    const context = await browser.newContext({
+    const context = await host.newContext({
       viewport: { width: size[0], height: size[1] },
     });
     const page = await context.newPage();
@@ -1029,6 +1035,234 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
     await page.goto(origin + "/#/take-home");
     await confirmNeeded();
     assert.equal(posts.length, 1);
+    await context.close();
+  }
+
+  // TASK-188 R1: Back that restores the page from the browser's cache is a new
+  // visit, so the confirmation is gone.
+  {
+    // Playwright turns this cache off by default.
+    const cached = await browser.browserType().launch({
+      channel: process.env.PORTABLE_BROWSER_CHANNEL || "msedge",
+      headless: true,
+      ignoreDefaultArgs: ["--disable-back-forward-cache"],
+    });
+    try {
+      const { context, page, posts } = await open(
+        build((state) => {
+          state.payrollPlans[0].bonuses = ["02-25", "07-10"].map((day) => ({
+            id: day,
+            paymentDate: "2026-" + day,
+            grossYen: 500_000,
+            socialInsuranceEligible: true,
+            employmentInsuranceEligible: true,
+          }));
+        }, manual),
+        [1280, 800],
+        fixed,
+        cached,
+      );
+      const none = page.getByLabel(
+        "前年4〜12月の標準賞与累計なし（0円）を確認済み",
+      );
+      const treatment = page.locator("select.take-home-bonus-insurance");
+      await exampleTag(page).waitFor();
+      await none.check();
+      await treatment.selectOption("ordinary");
+      await estimateTag(page).waitFor();
+      await page.evaluate(() => {
+        globalThis.addEventListener("pageshow", (event) => {
+          globalThis.takeHomeRestored = event.persisted;
+        });
+      });
+      await page.goto("about:blank");
+      await page.goBack({ waitUntil: "commit" });
+      // Only a page restored with its memory still has this listener.
+      await page.waitForFunction(() => globalThis.takeHomeRestored === true);
+      await page.locator(".take-home-summary").waitFor();
+      await exampleTag(page).or(estimateTag(page)).waitFor();
+      assert.equal(await estimateTag(page).count(), 0, "confirmation kept");
+      assert.equal(await exampleTag(page).count(), 1);
+      assert.equal(await none.isChecked(), false);
+      assert.equal(
+        await page
+          .getByLabel(/前年4〜12月の健康保険標準賞与累計（/)
+          .inputValue(),
+        "",
+      );
+      assert.equal(await treatment.inputValue(), "");
+      assert.deepEqual(posts, []);
+      await context.close();
+      console.log("TASK-188 bfcache restore ends the confirmation: PASS");
+    } finally {
+      await cached.close();
+    }
+  }
+
+  // TASK-188 acceptance 2: outside the calculation no figure is shown at all,
+  // even with every annual premium entered.
+  {
+    const entered = (plan) => {
+      manual(plan);
+      for (const key of Object.keys(plan.socialInsurance.manual))
+        plan.socialInsurance.manual[key] ??= 1_000;
+    };
+    for (const state of [
+      build(undefined, (plan) => {
+        entered(plan);
+        plan.employment.oneEmployerFullYearConfirmed = false;
+      }),
+      build((draft, self) => {
+        self.birthDate = "1955-05-10";
+        draft.payrollPlans = [];
+      }),
+    ]) {
+      const { context, page, posts } = await open(state);
+      assert.equal(await annual(page).innerText(), "未計算");
+      assert.equal(await exampleTag(page).count(), 0);
+      assert.equal(await estimateTag(page).count(), 0);
+      assert.doesNotMatch(
+        await page.locator(".take-home-summary").innerText(),
+        /\d円/,
+      );
+      assert.deepEqual(posts, []);
+      await context.close();
+    }
+    console.log("TASK-188 no figure outside the calculation: PASS");
+  }
+
+  // TASK-188 acceptance 6: after annual premiums are partly entered, saved and
+  // reloaded, the household and the approved cashflow sheet show what they did.
+  for (const linkKind of ["auto", "explicit", "none"]) {
+    const complete = build(
+      (draft) => {
+        if (linkKind === "auto") return;
+        draft.budgetIncomePolicies = [];
+        if (linkKind === "explicit")
+          draft.links.push({
+            id: "link",
+            targetId: "budget-income-self",
+            sourceType: "take-home-result",
+            sourceId: "plan",
+            field: "averageMonthlyTakeHomeYen",
+            active: true,
+          });
+      },
+      (plan) => {
+        manual(plan);
+        Object.assign(plan.socialInsurance.manual, {
+          annualHealthInsuranceYen: 111_000,
+          annualCareInsuranceYen: 0,
+          annualAdditionalInsuranceYen: 1_000,
+          annualPensionYen: 222_000,
+          annualEmploymentInsuranceYen: 3_000,
+        });
+        plan.residentTax = {
+          ...plan.residentTax,
+          mode: "manual-annual",
+          annualResidentTaxYen: 144_000,
+        };
+      },
+    );
+    // Approved while the result was complete; not complete since.
+    const state = approveUpstreamCashflow(complete, "plan");
+    const premiums = state.takeHomePlans[0].socialInsurance.manual;
+    premiums.annualPensionYen = null;
+    premiums.annualHealthInsuranceYen = null;
+    const approved = state.cashflow.schedules.find(
+      ({ kind }) => kind === "salary",
+    ).entries[0].yen;
+    const { context, page, posts } = await open(complete);
+    writeState(state);
+    const stored = () => JSON.parse(read().payload);
+    const screen = async (hash, ready) => {
+      await page.goto(origin + "/" + hash);
+      await page.reload();
+      await ready().waitFor();
+      return page.locator("main").innerText();
+    };
+    const values = async () => {
+      const household = await screen("#/budget", () =>
+        page.getByRole("radio", { name: "簡易集計" }),
+      );
+      // The household figures kept beside every screen.
+      const summaries = await page.locator("nav .nav-value").allTextContents();
+      // The whole sheet screen: every month's rows, balances and status.
+      const sheet = await screen("#/savings", () =>
+        page.getByRole("table").first(),
+      );
+      const { links, budgetIncomePolicies, cashflow } = stored();
+      // Every save stamps its own operation id on the sheet's data.
+      delete cashflow.operation;
+      return {
+        household,
+        summaries,
+        sheet,
+        saved: { links, budgetIncomePolicies, cashflow },
+      };
+    };
+    const before = await values();
+    assert.ok(
+      before.sheet.includes("+" + approved.toLocaleString("ja-JP")),
+      before.sheet,
+    );
+    // The household's own figure: unresolved for a link, else its legacy 0.
+    assert.match(
+      before.household,
+      linkKind === "none" ? /世帯手取り\s+0円\s/ : /世帯手取り\s+未計算\s/,
+    );
+    assert.match(before.sheet, /12\/29\s+給与\s+\+3,326,940\s+3,364,940/);
+    const same = async (step) => {
+      const now = await values();
+      for (const key of ["household", "summaries", "sheet", "saved"])
+        assert.deepStrictEqual(
+          now[key],
+          before[key],
+          `${linkKind} ${step} ${key}`,
+        );
+    };
+    const showEstimate = async () => {
+      await page.goto(origin + "/#/take-home");
+      await page.reload();
+      await estimateTag(page).waitFor();
+      return annual(page).innerText();
+    };
+    const estimate = await showEstimate();
+    assert.notEqual(estimate, approved.toLocaleString("ja-JP") + "円");
+    await same("first view");
+    assert.deepEqual(posts, []);
+    await showEstimate();
+    await page
+      .locator("details.take-home-details")
+      .first()
+      .locator(":scope > summary")
+      .click();
+    const revision = read().revision;
+    const field = page.getByLabel("厚生年金年額", { exact: true });
+    await field.fill("222000");
+    await field.press("Tab");
+    await page.waitForTimeout(2500);
+    assert.equal(read().revision, revision + 1);
+    assert.equal(
+      stored().takeHomePlans[0].socialInsurance.manual.annualPensionYen,
+      222_000,
+    );
+    await estimateTag(page).waitFor();
+    await same("partly entered, saved and reloaded");
+    assert.equal(posts.length, 1);
+    console.log(
+      `TASK-188 acceptance 6 ${linkKind}: ` +
+        JSON.stringify({
+          estimate,
+          household: /世帯手取り\s+(\S+)/.exec(before.household)?.[1],
+          self: /本人\s+手取り (\S+)/.exec(before.household)?.[1],
+          summaries: before.summaries.filter(Boolean),
+          sheet: before.sheet
+            .split("\n")
+            .filter((line) => /^12\/|月末|要確認/.test(line))
+            .slice(0, 6),
+        }),
+    );
     await context.close();
   }
 

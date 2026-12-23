@@ -1697,6 +1697,8 @@ document.addEventListener("visibilitychange", () => {
   else void localFirst.flushNow();
 });
 window.addEventListener("pagehide", () => {
+  // Leaving the page ends the confirmations, also when Back restores it.
+  takeHomeDisplayMemory = createTakeHomeDisplayMemory();
   void localFirst.flushNow();
   window.clearTimeout(retry);
   clear("");

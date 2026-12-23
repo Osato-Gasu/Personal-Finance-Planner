@@ -128,6 +128,20 @@ function annualSalaryYen(plan: Readonly<CalculatedTakeHomePlan>): number {
         pay.bonuses.reduce((sum, bonus) => sum + bonus.grossYen, 0);
 }
 
+/** Reaches the age of the first care-insurance category by the target year. */
+function outOfScopeAge(targetYear: number, birthDate: string): boolean {
+  const preset = getTakeHomeYearPreset(targetYear);
+  if (!preset) return true;
+  const care = preset.socialInsurance.careEligibility.value;
+  return (
+    ageBoundaryDate(
+      birthDate,
+      care.maximumAgeExclusive,
+      care.ageReachedOn,
+    ).getUTCFullYear() <= targetYear
+  );
+}
+
 /** Known to be outside the automatic calculation, whatever else is entered. */
 function outOfScope(
   state: Readonly<AppState>,
@@ -147,15 +161,10 @@ function outOfScope(
   const birthDate =
     state.members.find((item) => item.id === plan.memberId)?.birthDate ??
     plan.birthDate;
-  const care = preset.socialInsurance.careEligibility.value;
   return (
     plan.socialInsurance.mode === "kyokai-auto" &&
     Boolean(birthDate) &&
-    ageBoundaryDate(
-      birthDate as string,
-      care.maximumAgeExclusive,
-      care.ageReachedOn,
-    ).getUTCFullYear() <= plan.targetYear
+    outOfScopeAge(plan.targetYear, birthDate as string)
   );
 }
 
@@ -259,22 +268,27 @@ export function resolveTakeHomeDisplay(
   if (context.result?.status === "complete") return { kind: "formal" };
   const { currentYear: year, member } = context;
   if (year === null || !member) return unavailable;
+  // Outside the calculation by the formal result itself: no figure stands in.
+  const status = context.result?.status;
+  if (
+    status === "unsupported" ||
+    status === "missing-rule" ||
+    status === "out-of-range"
+  )
+    return unavailable;
   if (context.status === "transient-preview") {
     if (
-      outOfScope(
-        { ...state, takeHomeCompensationBindings: [] },
-        context.plan,
-      ) ||
-      ["unsupported", "missing-rule", "out-of-range"].includes(
-        context.result.status,
-      )
+      outOfScope({ ...state, takeHomeCompensationBindings: [] }, context.plan)
     )
       return unavailable;
     return example(year);
   }
   // No plan and no usable salary yet. Anything else without a plan is
   // inconsistent data that conditions of our own must not paper over.
-  if (context.status === "blocked" && !context.plan) return example(year);
+  if (context.status === "blocked" && !context.plan)
+    return member.birthDate && outOfScopeAge(year, member.birthDate)
+      ? unavailable
+      : example(year);
   if (context.status !== "persisted" || context.plan.mode !== "calculated")
     return unavailable;
   const saved = context.plan;
@@ -291,7 +305,9 @@ export function resolveTakeHomeDisplay(
     ].some((value) => value === null);
   // A complete set of entered premiums is what the user chose.
   if (saved.socialInsurance.mode === "manual" && !manualIgnored)
-    return example(year, { plan: saved, result: context.result });
+    return outOfScope(state, saved)
+      ? unavailable
+      : example(year, { plan: saved, result: context.result });
   const { plan, source } = estimationCopy(state, saved);
   if (outOfScope(state, plan)) return unavailable;
   const effective = effectiveOf(state, plan);

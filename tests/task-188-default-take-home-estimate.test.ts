@@ -408,6 +408,71 @@ describe("TASK-188 受入2: 入力例と、対象外・不整合の区別", () =
   });
 });
 
+describe("TASK-188 受入2: 対象外では入力例の金額も出さない", () => {
+  type Change = (plan: CalculatedTakeHomePlan) => void;
+  const outside: [string, PayrollPlan, Change][] = [
+    [
+      "単一勤務先・通年でない",
+      payroll(),
+      (p) => (p.employment.oneEmployerFullYearConfirmed = false),
+    ],
+    [
+      "給与所得のみでない",
+      payroll(),
+      (p) => (p.employment.salaryIncomeOnlyConfirmed = false),
+    ],
+    ["給与収入が上限超", payroll({ baseMonthlyYen: 2_000_000 }), () => {}],
+  ];
+  const missingIdeco: Change = (p) =>
+    (p.deductions.idecoContributionMode = "linked");
+
+  // Every premium entered used to reach the example before the scope check.
+  it.each(outside)("年額5項目の全入力で%s", (_label, source, change) => {
+    const state = linkedManual(allEntered, source, change);
+    expect(resolveCurrentTakeHomeContext(state, DATE).result?.status).toBe(
+      "unsupported",
+    );
+    expect(show(state)).toEqual({ kind: "unavailable" });
+  });
+
+  it.each(outside)("年額が一部空欄で%s", (_label, source, change) => {
+    const state = linkedManual({}, source, change);
+    expect(show(state)).toEqual({ kind: "unavailable" });
+  });
+
+  // The formal result stops at the earlier shortage and says "incomplete".
+  it.each(outside)(
+    "全入力で先に別の不足があっても、%s",
+    (_label, source, change) => {
+      const state = linkedManual(allEntered, source, (p) => {
+        change(p);
+        missingIdeco(p);
+      });
+      expect(resolveCurrentTakeHomeContext(state, DATE).result?.status).toBe(
+        "incomplete",
+      );
+      expect(show(state)).toEqual({ kind: "unavailable" });
+    },
+  );
+
+  it("全入力でも、対象内の不足は入力例のまま", () => {
+    const state = linkedManual(allEntered, payroll(), missingIdeco);
+    expect(resolveCurrentTakeHomeContext(state, DATE).result?.status).toBe(
+      "incomplete",
+    );
+    expect(show(state).kind).toBe("example");
+  });
+
+  it.each([
+    ["給与がなく65歳以上", "1956-01-02", "unavailable"],
+    ["給与がなく64歳以下", "1970-01-02", "example"],
+  ] as const)("保存プランがなく%s", (_label, birthDate, kind) => {
+    const state = person();
+    me(state).birthDate = birthDate;
+    expect(show(state).kind).toBe(kind);
+  });
+});
+
 describe("TASK-188 受入3: 給与の任意欄と総支給・概算", () => {
   const fuel = {
     averageWorkdaysPerMonthTenths: 200,
