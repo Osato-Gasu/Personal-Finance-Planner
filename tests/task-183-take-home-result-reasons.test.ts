@@ -5,6 +5,7 @@ import {
   type CalculatedTakeHomePlan,
   type TakeHomeResult,
 } from "../src/domain/take-home-plan";
+import { SOCIAL_INSURANCE_REASON } from "../src/domain/take-home-social-reasons";
 
 /*
  * TASK-183: the status of an automatic social insurance result, for every
@@ -182,4 +183,56 @@ describe("TASK-183 first reason wins", () => {
   ] as const)("%s", (_label, changes, status, message) => {
     expectStopped(calculate(...changes), status, message);
   });
+});
+
+/** Runs with one reason reworded, then puts the wording back. */
+function reworded<T>(
+  key: keyof typeof SOCIAL_INSURANCE_REASON,
+  rewrite: (message: string) => string,
+  run: () => T,
+): T {
+  const reason = SOCIAL_INSURANCE_REASON[key];
+  const original = reason.message;
+  reason.message = rewrite(original);
+  try {
+    return run();
+  } finally {
+    reason.message = original;
+  }
+}
+
+describe("TASK-183 rewording does not change the status", () => {
+  it.each([
+    ["age75ReachedInTargetYear", age75InYear, AGE_75_IN_YEAR],
+    ["age75OrOver", age75Before, AGE_75_BEFORE],
+    ["careFirstCategory", age65to74, AGE_65_TO_74],
+  ] as const)(
+    "%s stays unsupported without 「対象外」",
+    (key, change, message) => {
+      const rewrite = (text: string) =>
+        text.replace("自動計算対象外です", "算定できません");
+      expect(rewrite(message)).not.toContain("対象外");
+      reworded(key, rewrite, () => {
+        expectStopped(calculate(change), "unsupported", rewrite(message));
+      });
+    },
+  );
+
+  it.each([
+    ["prefectureMissing", noPrefecture, PREFECTURE],
+    ["birthDateMissing", noBirthDate, BIRTH_DATE],
+    ["remunerationMissing", remuneration(null), NO_REMUNERATION],
+    ["remunerationNotPositive", remuneration(0), NOT_POSITIVE],
+    ["standardRemunerationOffGrade", offGrade, OFF_GRADE],
+    ["employmentWagesMissing", noWages, NO_WAGES],
+    ["employmentWagesPartial", partialWages, PARTIAL_WAGES],
+  ] as const)(
+    "%s stays incomplete with 「対象外」 added",
+    (key, change, message) => {
+      const rewrite = (text: string) => `${text}（対象外）`;
+      reworded(key, rewrite, () => {
+        expectStopped(calculate(change), "incomplete", rewrite(message));
+      });
+    },
+  );
 });

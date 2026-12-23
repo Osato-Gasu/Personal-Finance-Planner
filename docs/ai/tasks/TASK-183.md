@@ -1,9 +1,19 @@
 ---
+schema: 1
 id: TASK-183
 title: "手取り自動算定の状態判定を説明文から分離する"
-status: READY
-base: 545ec2eef1025fe22ef3152f6c8e3fc6d05c55b3
-branch: design/TASK-183-type-take-home-result-reasons
+kind: fix
+status: REVIEW
+mode: strict
+risk: normal
+owner: Claude Code（実装）
+branch: work/TASK-183
+touches_paths: ["src/domain/take-home-calculator.ts", "src/domain/take-home-social-reasons.ts", "Personal-Finance-Planner.html", "tests/task-183-take-home-result-reasons.test.ts", "docs/ai/tasks/TASK-183.md", "docs/ai/tasks/evidence/TASK-183-primary-audit.md"]
+verification: SELF_ONLY
+runtime: PENDING
+ci: PENDING_REMOTE_CI
+next_action: "ぴぴが手配する独立実装レビュー。合格後、指示を受けてPR・統合・配備"
+shared:
 ---
 
 # TASK-183｜手取り自動算定の状態判定を説明文から分離する
@@ -31,3 +41,7 @@ branch: design/TASK-183-type-take-home-result-reasons
 適用: ai-dev-workflow `b03d4088c86ee4d37663db0b56e1723fe204de07` の `AGENTS.md`・`RULES.md`。作業枝 `work/TASK-183`（設計 `a7219f5be1692149726486d6204a8d50271ae1a9` から）。許可は実装と作業枝への push まで。PR・統合・配備は未指示。
 
 着手解釈: 自動社会保険を算定できないときの状態を、本文の「対象外」の有無ではなく理由ごとの定義で決める。計算式・制度条件・保存形式・本文・金額・表示順は変えない。合格は、変更前のコードで固定した理由と優先順の対応表が変更後も一致し、本文を言い換えても状態が変わらないこと。
+
+見出し欄は、統治検査（`tools/validate-ai-governance.ps1`）が設計SHAの時点で失敗したため、現行の形式に合わせた（`base` は本文の「基準」に記載済み）。上の設計本文は変えていない。
+
+理由ごとの状態は `src/domain/take-home-social-reasons.ts` で決める。未対応は年齢の3経路、入力不足は都道府県・生年月日・報酬の未入力・報酬が正でない・公式等級不一致・雇用保険賃金の未入力と一部未入力。理由と優先順の対応表は `tests/task-183-take-home-result-reasons.test.ts`。

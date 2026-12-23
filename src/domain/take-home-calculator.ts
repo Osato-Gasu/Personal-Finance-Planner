@@ -12,6 +12,10 @@ import {
   TAKE_HOME_WARNING,
   type TakeHomeWarningKind,
 } from "./take-home-warnings";
+import {
+  SOCIAL_INSURANCE_REASON,
+  type SocialInsuranceReason,
+} from "./take-home-social-reasons";
 import type {
   AppliedBonusBasis,
   AppliedRule,
@@ -352,7 +356,7 @@ interface SocialResult {
 function automaticSocial(
   plan: CalculatedTakeHomePlan,
   preset: TakeHomeYearPreset,
-): SocialResult | string {
+): SocialResult | SocialInsuranceReason {
   const targetYear = preset.targetYear;
   const {
     healthRules,
@@ -368,8 +372,8 @@ function automaticSocial(
     standardBonusRule,
   } = preset.socialInsurance;
   const prefecture = plan.socialInsurance.employerPrefecture;
-  if (!prefecture) return "事業所都道府県が未入力です";
-  if (!plan.birthDate) return "生年月日が未入力です";
+  if (!prefecture) return SOCIAL_INSURANCE_REASON.prefectureMissing;
+  if (!plan.birthDate) return SOCIAL_INSURANCE_REASON.birthDateMissing;
   const eligibility = socialInsuranceEligibilityMonthsForPreset(
     plan.birthDate,
     preset,
@@ -385,10 +389,10 @@ function automaticSocial(
       healthEligibility.value.qualificationLostOn,
     )
   ) {
-    return `${String(targetYear)}年中の75歳到達後に必要な後期高齢者医療保険料は自動計算対象外です`;
+    const reason = SOCIAL_INSURANCE_REASON.age75ReachedInTargetYear;
+    return { ...reason, message: `${String(targetYear)}${reason.message}` };
   }
-  if (healthMonths.size === 0)
-    return "75歳以上の健康保険は協会けんぽ自動計算対象外です";
+  if (healthMonths.size === 0) return SOCIAL_INSURANCE_REASON.age75OrOver;
   const careFirstCategoryStart = ageBoundaryDate(
     plan.birthDate,
     careEligibility.value.maximumAgeExclusive,
@@ -396,7 +400,7 @@ function automaticSocial(
   );
   const supportYearEnd = new Date(Date.UTC(targetYear, 11, 31));
   if (careFirstCategoryStart <= supportYearEnd) {
-    return "65～74歳の介護保険第1号被保険者の保険料は自動計算対象外です。第1号介護保険料を0円として扱っていません。社会保険計算方法を年額手入力へ切り替え、項目別に入力してください";
+    return SOCIAL_INSURANCE_REASON.careFirstCategory;
   }
   const remuneration =
     plan.socialInsurance.standardRemunerationMode ===
@@ -407,9 +411,8 @@ function automaticSocial(
           ? plan.compensation.monthlyTaxableSalaryYen +
             plan.compensation.monthlyNonTaxableCommutingYen
           : null));
-  if (remuneration === null) return "標準報酬月額または報酬月額が未入力です";
-  if (remuneration <= 0)
-    return "標準報酬月額または報酬月額は正の金額が必要です";
+  if (remuneration === null) return SOCIAL_INSURANCE_REASON.remunerationMissing;
+  if (remuneration <= 0) return SOCIAL_INSURANCE_REASON.remunerationNotPositive;
   if (
     plan.socialInsurance.standardRemunerationMode ===
       "exact-standard-remuneration" &&
@@ -417,7 +420,7 @@ function automaticSocial(
       (value) => value === remuneration,
     )
   )
-    return "標準報酬月額が公式等級に一致しません";
+    return SOCIAL_INSURANCE_REASON.standardRemunerationOffGrade;
   const pensionValues =
     pensionStandardRemunerationTable.value.standardMonthlyValuesYen;
   const pensionMinimum = pensionValues[0] ?? 88_000;
@@ -554,16 +557,16 @@ function automaticSocial(
         )
       : null);
   if (!monthlyEmploymentWages) {
-    return "雇用保険の月別対象賃金（賞与を除く）が未入力です";
+    return SOCIAL_INSURANCE_REASON.employmentWagesMissing;
   }
   if (monthlyEmploymentWages.some((wage) => wage === null)) {
-    return "雇用保険の月別対象賃金（賞与を除く）は12か月すべての入力が必要です";
+    return SOCIAL_INSURANCE_REASON.employmentWagesPartial;
   }
   let employment = 0;
   for (let month = 1; month <= 12; month += 1) {
     const monthlyWage = monthlyEmploymentWages[month - 1];
     if (monthlyWage === null || monthlyWage === undefined) {
-      return "雇用保険の月別対象賃金（賞与を除く）は12か月すべての入力が必要です";
+      return SOCIAL_INSURANCE_REASON.employmentWagesPartial;
     }
     const date = `${String(targetYear)}-${String(month).padStart(2, "0")}-15`;
     const rule = ruleOn(employmentRules, date);
@@ -852,12 +855,8 @@ export function calculateTakeHome(
       };
     } else {
       const automatic = automaticSocial(plan, preset);
-      if (typeof automatic === "string")
-        return emptyResult(
-          plan,
-          automatic.includes("対象外") ? "unsupported" : "incomplete",
-          automatic,
-        );
+      if ("status" in automatic)
+        return emptyResult(plan, automatic.status, automatic.message);
       social = automatic;
     }
     let residentTax: number;
