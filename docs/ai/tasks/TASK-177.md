@@ -3,22 +3,22 @@ schema: 1
 id: TASK-177
 title: "手取り・給与の入力判断をヘルプに置く"
 kind: fix
-status: REVIEW
+status: DONE
 mode: strict
 risk: normal
 owner: Claude Code（実装）
 branch: work/TASK-177
 touches_paths: ["src/modules/take-home/**", "src/modules/payroll/payroll-view.ts", "src/app/web/editor.ts", "src/app/web/style.css", "src/styles.css", "Personal-Finance-Planner.html", "tests/task-177-decision-help.test.ts", "tests/fixtures/task-175-take-home-help.snapshot.json", "tests/fixtures/task-177-payroll-help.json", "docs/ai/tasks/TASK-177.md", "docs/ai/tasks/evidence/TASK-177-primary-audit.md", "docs/ai/tasks/evidence/TASK-177-placement.md", "tools/test-take-home-layout-web.mjs"]
-verification: SELF_ONLY
-runtime: PENDING
-ci: PENDING_REMOTE_CI
-next_action: "上流の独立実装レビュー。合格の連絡後にTASK-175の統合を確認し、PR・CI・Main統合・配備"
+verification: PASS
+runtime: PENDING_USER_TRIAL_LATER
+ci: PASS
+next_action: "Main統合・本番配備・配備後確認（VM内）まで完了。本番の認証後の画面は未確認（本人の利用時に確認）。"
 shared:
 ---
 
 # TASK-177｜手取り・給与の入力判断をヘルプに置く
 
-状態：READY。資産管理／表示・文言のみ。基点 Main `e74672f55984c74c1e250c37050eb9c299100a4d`。ProjectのAGENTS・PROJECT・BACKLOG、TASK-071・173/175/176を照合。共通規定は ai-dev-workflow `b03d4088c86ee4d37663db0b56e1723fe204de07` のAGENTS・RULESを適用。TASK-177の既存文書／枝／同番号TASKのPRは見当たらない。本人指示2026-12-22を反映。
+状態：DONE。資産管理／表示・文言のみ。基点 Main `e74672f55984c74c1e250c37050eb9c299100a4d`。ProjectのAGENTS・PROJECT・BACKLOG、TASK-071・173/175/176を照合。共通規定は ai-dev-workflow `b03d4088c86ee4d37663db0b56e1723fe204de07` のAGENTS・RULESを適用。TASK-177の既存文書／枝／同番号TASKのPRは見当たらない。本人指示2026-12-22を反映。
 
 ## 位置づけ
 TASK-176 `ca0452f49706b659a9a5482a41c9d54027e4204d` は手取りタブの既定表示に限定し、TASK-175 `464e7ea00352d5213c0a2c34d9719bc963f1583f` は既存警告2件と軽量提出前検査。今回は**手取りと給与の判断案内**を一つの後継に切り、175/176の文書・試験・対象範囲は書き換えない。176が配置・見せ方を持ち、本TASKがヘルプに入れる判断基準を持つ。175の2警告は正本を参照し、同じ説明を複製・上書きしない。既存ヘルプの該当箇所を一本化し、両方の変更が重なる場合は先行成果と予定差分を着手前比較し、同じ文章・条件を二重実装しない。175の既存スナップショットに意図差分が必要なら、追加基準と対応箇所だけ正式に固定し、無断更新や件数免除をしない。後続実装時は176の採用済み表示契約を基点確認し、未統合なら依存の順を決める。
@@ -90,3 +90,13 @@ TASK-176 `ca0452f49706b659a9a5482a41c9d54027e4204d` は手取りタブの既定�
 - TASK-186 で事実でなくなった1文だけを直した：「自動保存の画面では合計を変えても保存されず、その間はほかの欄の変更も保存されません」→「自動保存の画面では合計を直接変更できず、既存の明細を保持します」。
 - 再実行（隔離VM、合成値のみ）：typecheck、lint、format:check、test（1249件）、test:rules、test:nisa、test:ideco、test:overview、build、verify:launcher、test:web：合格。test:web は1回目が予算の競合確認（test-web.mjs の checkSupersededUpstreamConflict）で応答待ちの時間切れ、無変更の再実行で合格。
 - 候補 `83ab35f1` の [CI](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/51243745249) は合格。統合前に Main が `14a4e2ed`（TASK-176 統合）へ進んだため取り込み、起動HTMLを作り直した。手取りのヘルプ文は変えていない。隔離VMの再実行は test 1258件を含め全ゲート合格。176 の畳み込み後の画面で、表示される2区分のヘルプは5つの画面サイズすべてで末尾まで読める。
+
+## 統合・本番配備・配備後確認（2026-12-23 JST、ノートPC）
+
+- レビュー：上流の再レビュー対象は候補 `c5cbf801`。残った解釈系1件は依頼元の決定で却下（問題なし）。その後に取り込んだ TASK-186・TASK-176 と、ヘルプ1文の直し（上の記録）は独立レビューを受けていない。
+- CI：[Governance CI](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/51248126485) が統合した候補 `c166fc115813078b907b684f9723833ca5e8d2f1` で合格。
+- 統合：PR #262 を Main `1c3f4bf1a6ac8965108f01d0db1f9318e8c9bbd5` に統合。候補との差は、先に Main に入っていた TASK-176 の記録（TASK-176.md）だけ。
+- 配備前ゲート（統合後の Main）：typecheck、lint、format:check、test 1258件、test:rules 77件、verify:launcher、build:sync が合格。
+- 本番配備：Worker 版 `0cc77be2-7854-4b48-ba9f-b3562a7c7d9f`（100%）。戻し先は `8b3c166c-b5fe-4dd6-aa23-9055261740e3`（TASK-176、Main `14a4e2ed`）。バインディングと未認証アクセス（302）は前後一致。D1 の版と内容ハッシュは前後一致。クライアントは `index-Blkp62Vr.js`・`index-D2Xi0wNK.css`。
+- 配備後確認（隔離VM、合成データ・合成サーバー）：配備した7ファイルは VM のビルドとハッシュ一致。直前の稼働版の `index-A1vfMlvT.js` が入った状態から、再読み込みで新版へ切り替わり、全タブを閉じて開き直すと旧キャッシュが消える。車通勤と賞与のヘルプを開閉しても保存されず、給与の編集と再読み込みは保存どおり。ページエラー0件。
+- 未確認：本番の認証後の画面（切り替わりとヘルプ表示）。読み上げソフトでの確認。
