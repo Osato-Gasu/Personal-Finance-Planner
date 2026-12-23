@@ -3582,15 +3582,45 @@ describe("stored conflicts re-evaluated on reload (TASK-182)", () => {
     },
   );
 
-  it("still leads back to the server value when the peer base already equals it", async () => {
-    const t = await twoTabs(400000);
-    t.b.applyPayrollEdit(makeSamplePlan("p1", 360000));
-    await t.b.reloadFromLocalStore();
-    expect(amounts(t.b)).toEqual([PATH, "peer-tab", 360000, 350000]);
-    await t.b.resolveConflict(only(t.b), "remote");
-    expect(amounts(t.b)).toEqual([PATH, "server", 350000, 400000]);
-    expect(t.sent()).toBe(0);
-  });
+  it.each(["local", "remote"] as const)(
+    "still leads back to the server value when the peer base already equals it (%s)",
+    async (choice) => {
+      const t = await twoTabs(400000);
+      t.b.applyPayrollEdit(makeSamplePlan("p1", 360000));
+      await t.b.reloadFromLocalStore();
+      expect(amounts(t.b)).toEqual([PATH, "peer-tab", 360000, 350000]);
+      expect(only(t.b).base).toBe(400000);
+      await expectKept(t);
+      await t.b.resolveConflict(only(t.b), choice);
+      const chosen = choice === "local" ? 360000 : 350000;
+      expect(amounts(t.b)).toEqual([PATH, "server", chosen, 400000]);
+      expect(t.sent()).toBe(0);
+    },
+  );
+
+  // The server moves after the peer candidate was made. 30万 is both the older
+  // base of the server candidate (40万 case) and B's own base (30万 case).
+  it.each([
+    [400000, "local", 360000],
+    [400000, "remote", 350000],
+    [300000, "local", 360000],
+    [300000, "remote", 350000],
+  ] as const)(
+    "asks again when the server moved to 30万 (B stored %i, peer choice %s)",
+    async (bStored, choice, chosen) => {
+      const t = await twoTabs(bStored);
+      t.b.applyPayrollEdit(makeSamplePlan("p1", 360000));
+      await t.b.reloadFromLocalStore();
+      await t.b.reconcileServerState(3, at(300000));
+      expect(amounts(t.b)).toEqual([PATH, "peer-tab", 360000, 350000]);
+      expect(only(t.b).base).toBe(bStored);
+      t.goOnline();
+      await t.b.resolveConflict(only(t.b), choice);
+      await t.b.flushNow();
+      expect(t.sent()).toBe(0);
+      expect(amounts(t.b)).toEqual([PATH, "server", chosen, 300000]);
+    },
+  );
 
   it("clears the conflict only when both values became the same", async () => {
     const t = await twoTabs(350000);
@@ -3697,6 +3727,19 @@ describe("stored conflicts re-evaluated on reload (TASK-182)", () => {
 
     it("refuses the same amounts with another origin", async () => {
       const { t, old } = await shownThen({ source: "peer-tab" });
+      await expectRefused(t, old);
+    });
+
+    it("refuses the choice once a server conflict is held beside it", async () => {
+      const { t } = await shownThen({ source: "peer-tab" });
+      const old = only(t.b);
+      const copy = await t.backend.readAll();
+      if (!copy) throw new Error("nothing stored");
+      copy.syncMeta.pendingConflicts = [
+        { ...old, heldServer: { base: 300000 } },
+      ];
+      await t.backend.writeAtomic(copy);
+      await t.b.reloadFromLocalStore();
       await expectRefused(t, old);
     });
 

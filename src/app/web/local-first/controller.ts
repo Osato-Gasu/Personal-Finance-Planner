@@ -641,16 +641,12 @@ export class LocalFirstController {
     const put = (item: ConflictItem): void => {
       const held = conflictMap.get(item.path);
       if (held?.source === "peer-tab") return;
-      // A peer-tab conflict taking over a server conflict must still lead back
-      // to it: resolveConflict() does so only while base differs from server.
-      const hidesServer =
-        held !== undefined &&
-        item.source === "peer-tab" &&
-        JSON.stringify(item.base) ===
-          JSON.stringify(readDocValueAtPath(remoteDoc, item.path));
+      // Kept beside the peer-tab candidate, whose own base stays as it is.
       conflictMap.set(
         item.path,
-        hidesServer ? { ...item, base: structuredClone(held.base) } : item,
+        held !== undefined && item.source === "peer-tab"
+          ? { ...item, heldServer: { base: structuredClone(held.base) } }
+          : item,
       );
     };
     for (const list of existingLists) {
@@ -1249,7 +1245,14 @@ export class LocalFirstController {
   ): Promise<boolean> {
     const seen = this.#conflictGenerations.get(conflict);
     const identity = (c: ConflictItem): string =>
-      JSON.stringify([c.path, c.source ?? "server", c.base, c.local, c.remote]);
+      JSON.stringify([
+        c.path,
+        c.source ?? "server",
+        c.base,
+        c.local,
+        c.remote,
+        c.heldServer ?? null,
+      ]);
     const active = this.#pendingConflicts?.conflicts.find(
       (c) =>
         seen !== undefined &&
@@ -1271,14 +1274,16 @@ export class LocalFirstController {
         this.#committedBase,
         active.path,
       );
+      // A held server conflict is asked even if the server now matches the base.
       if (
-        JSON.stringify(latestServerValue) !== JSON.stringify(active.base) &&
+        (active.heldServer !== undefined ||
+          JSON.stringify(latestServerValue) !== JSON.stringify(active.base)) &&
         JSON.stringify(chosenValue) !== JSON.stringify(latestServerValue)
       ) {
         remaining.push({
           layer: active.layer,
           path: active.path,
-          base: structuredClone(active.base),
+          base: structuredClone((active.heldServer ?? active).base),
           local: structuredClone(chosenValue),
           remote: structuredClone(latestServerValue),
           source: "server",

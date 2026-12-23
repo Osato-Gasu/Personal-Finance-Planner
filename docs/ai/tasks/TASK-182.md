@@ -35,6 +35,9 @@ branch: design/TASK-182-reevaluate-existing-conflicts
 - 固定設計 `744ed9a3566c9d8f366bb114a5b9e538bbf203b0`、基点 `545ec2eef1025fe22ef3152f6c8e3fc6d05c55b3`。上の本文は変えていない。READY確定は発注の指示による（front matterの表示は固定設計のまま）。
 - 共通規定 `ai-dev-workflow` `b03d4088c86ee4d37663db0b56e1723fe204de07` の `AGENTS.md`・`RULES.md`（読取は実装後・候補固定前）。
 - 実装: 再読込は保存済み競合を既存として再評価する。端末間の未解決候補はサーバー候補で置き換えない。旧画面の選択は由来・基点・金額・世代が一致しなければ何も変えず、画面に無効と示す。
-- 端末間候補がサーバー候補に重なり、その基点がサーバー値と同じ場合は、サーバー候補の基点を引き継ぐ（選択後にサーバー値との競合を残すため）。
-- 確認（Windows、Node 24）: typecheck・lint・format:check・`npm test`（1218件）・test:rules／nisa／ideco／overview・verify:launcher・test:web・`git diff --check`・governance検査と契約試験が合格。`test:portable` はCIで確認する（未実施）。
+- 端末間候補がサーバー候補に重なる場合、端末間候補の基点は変えず、サーバー候補を `heldServer` として別に保持する。選択後は、サーバー値が基点と同じでも、選んだ値と違えば確認する。
+- 上流レビュー: 候補 `dd2442ed` は不合格（回帰1件）。同候補は上記の場合に端末間候補の基点をサーバー候補の旧基点へ置き換えており、サーバーがその旧値へ戻ると再確認なしで送信していた。上の2行はその修正（今回1回の修正枠）。
+- 修正後の確認（Windows、Node 24）: 対照試験は Main `545ec2ee` で再確認あり、`dd2442ed` で再確認なし・送信1件、修正後で再確認あり・送信0件。typecheck・lint・format:check・`npm test`（1224件）・test:rules／nisa／ideco／overview・verify:launcher・test:web が合格。`test:portable` は未実施。修正後の独立レビューは未実施。
+- 統治検査の訂正: `tools/validate-ai-governance.ps1` と `tools/test-governance-contract.ps1` は、この記録の front matter の項目不足・未認識項目により `dd2442ed` でも修正後でも失敗する（Main `545ec2ee` は合格）。下の行の「governance検査と契約試験が合格」は再現しない。front matter は固定設計のままで未修正。
+- `dd2442ed` 時点の確認（Windows、Node 24）: typecheck・lint・format:check・`npm test`（1218件）・test:rules／nisa／ideco／overview・verify:launcher・test:web・`git diff --check`・governance検査と契約試験が合格。`test:portable` はCIで確認する（未実施）。
 - 独立実装レビューは未実施。PR・Main統合・配備は未実施。
