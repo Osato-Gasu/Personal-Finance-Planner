@@ -82,3 +82,11 @@ TASK-176 `ca0452f49706b659a9a5482a41c9d54027e4204d` は手取りタブの既定�
 - 今回直していない、Mainに元からある挙動（別TASKを推奨）：既存の給与ヘルプ11個と、入力欄のフォーカスを編集なしで外す操作でも計画が保存される。自動保存の画面で複数明細の合計を変えると、ほかの欄の変更も保存されない。
 - 再実行（隔離VM、合成値のみ）：typecheck、lint、format:check、test（1220件）、test:rules（77件）、test:nisa（68件）、test:ideco（86件）、test:overview（28件）、build、verify:launcher、test:web：合格。伝播の停止を外すと、追加した test:web の確認が失敗する。test:portable、CI、再レビューは未実施。
 - 作業中に Main が `cb7bab43`（TASK-183 統合済み）へ進んだため、続けて取り込んだ。起動HTMLは作り直し、同じゲートを再実行して合格（test は1249件）。TASK-183 は算定状態の決め方の整理で、ヘルプ文の根拠は変わらない。
+
+### 再レビュー後の統合準備（2026-12-23）
+
+- 上流の再レビューで残った解釈系1件（賞与ヘルプの停止条件の言い回し）は、依頼元の決定で却下（問題なし）。当該の文を実関数で確かめた：給与連携の賞与が正額1行（0円行を足しても）は停止、2行と直接入力1行は自動計算できる。単数の制約の欠落も、向きの逆転もない。
+- 候補 `c5cbf801` の後に Main が `452b1fa1`（TASK-186 統合）へ進み、`payroll-view.ts` が競合した。TASK-186 の読み取り専用表示を残し、賞与（年）の説明は TASK-177 の文を使う。
+- TASK-186 で事実でなくなった1文だけを直した：「自動保存の画面では合計を変えても保存されず、その間はほかの欄の変更も保存されません」→「自動保存の画面では合計を直接変更できず、既存の明細を保持します」。
+- 再実行（隔離VM、合成値のみ）：typecheck、lint、format:check、test（1249件）、test:rules、test:nisa、test:ideco、test:overview、build、verify:launcher、test:web：合格。test:web は1回目が予算の競合確認（test-web.mjs の checkSupersededUpstreamConflict）で応答待ちの時間切れ、無変更の再実行で合格。
+

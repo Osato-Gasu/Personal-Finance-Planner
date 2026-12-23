@@ -463,6 +463,34 @@ export function createPayrollRenderer(
     };
     updateCommutingModePresentation();
     commutingToggle.append(commutingToggleHeading, commutingModeStatus);
+    const annualBonusField = field(
+      document,
+      "payroll-annual-bonus",
+      "賞与（年）",
+      "賞与明細の税引前の額の1年分。新しく入れると現在日の概算1行になります。既存の1行は金額を変えても支給日が残りますが、0円にすると行が消えます。\n明細が複数ある場合、自動保存の画面では合計を直接変更できず、既存の明細を保持します。保存ボタンのある画面では、確認のうえ現在日の1件に置き換わります（0円なら明細は消えます）。\n区分は回数だけで決めず勤務先に確認します。毎月の保険料の基準に入らないと確認でき支給月・金額が分かれば「通常の賞与のみ（確認済み）」、同種が年4回以上で基準に入れば「標準報酬月額に入る賞与等がある」です。性質の違う2回＋2回は同種4回と数えません。\n給与連携の賞与が1行だけだと、確認済みでも手取りの社会保険料は自動計算できません。年額の手入力を使います。",
+      annualBonus,
+      decorate,
+    );
+    // The sync screen saves as you type and cannot confirm a replacement, so
+    // several existing rows are kept as they are and the total is read-only.
+    const keptBonuses =
+      options.onPayrollDraft && selected && selected.bonuses.length > 1
+        ? selected.bonuses
+        : null;
+    if (keptBonuses) {
+      annualBonus.readOnly = true;
+      const lock = node(
+        document,
+        "small",
+        "複数の賞与明細を保持するため、ここでは直接変更できません。",
+      );
+      lock.id = "payroll-annual-bonus-lock";
+      annualBonus.setAttribute(
+        "aria-describedby",
+        `${annualBonus.getAttribute("aria-describedby") ?? ""} ${lock.id}`,
+      );
+      annualBonus.parentElement?.after(lock);
+    }
     form.append(
       field(
         document,
@@ -488,14 +516,7 @@ export function createPayrollRenderer(
         overtime,
         decorate,
       ),
-      field(
-        document,
-        "payroll-annual-bonus",
-        "賞与（年）",
-        "賞与明細の税引前の額の1年分。新しく入れると現在日の概算1行になります。既存の1行は金額を変えても支給日が残りますが、0円にすると行が消えます。\n明細が複数ある場合、自動保存の画面では合計を変えても保存されず、その間はほかの欄の変更も保存されません。保存ボタンのある画面では、確認のうえ現在日の1件に置き換わります（0円なら明細は消えます）。\n区分は回数だけで決めず勤務先に確認します。毎月の保険料の基準に入らないと確認でき支給月・金額が分かれば「通常の賞与のみ（確認済み）」、同種が年4回以上で基準に入れば「標準報酬月額に入る賞与等がある」です。性質の違う2回＋2回は同種4回と数えません。\n給与連携の賞与が1行だけだと、確認済みでも手取りの社会保険料は自動計算できません。年額の手入力を使います。",
-        annualBonus,
-        decorate,
-      ),
+      annualBonusField,
       commutingToggle,
       field(
         document,
@@ -694,17 +715,20 @@ export function createPayrollRenderer(
     const emitDraft = () => {
       if (!options.onPayrollDraft || saving) return;
       try {
-        const nextAnnualBonus = nonNegativeInteger(
-          annualBonus.value,
-          "賞与（年）",
-        );
-        const bonuses = adaptAnnualBonuses({
-          bonuses: selected?.bonuses ?? [],
-          annualBonusYen: nextAnnualBonus,
-          referenceDate,
-          createId: options.createId,
-          allowMultipleReplacement: false,
-        });
+        // Kept rows never read the input: a stale or empty value there must
+        // not stop the other fields from being saved.
+        const bonuses = keptBonuses
+          ? keptBonuses.map((bonus) => ({ ...bonus }))
+          : adaptAnnualBonuses({
+              bonuses: selected?.bonuses ?? [],
+              annualBonusYen: nonNegativeInteger(
+                annualBonus.value,
+                "賞与（年）",
+              ),
+              referenceDate,
+              createId: options.createId,
+              allowMultipleReplacement: false,
+            });
         const commutingFuelEstimate: CommutingFuelEstimateInput = {
           averageWorkdaysPerMonthTenths:
             storedFields.get("payroll-workdays")?.() ??
