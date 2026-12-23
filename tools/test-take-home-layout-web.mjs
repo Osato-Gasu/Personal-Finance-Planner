@@ -191,6 +191,30 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
       "horizontal scroll",
     );
 
+  // TASK-177: opening the car-commute help must not create a payroll plan.
+  {
+    const { context, page, posts } = await open(build());
+    writeState(
+      build((state) => {
+        state.payrollPlans = [];
+      }),
+    );
+    await page.goto(origin + "/#/payroll");
+    await page.reload();
+    const trigger = page.getByRole("button", {
+      name: "車通勤の説明",
+      exact: true,
+    });
+    await trigger.click();
+    await trigger.click();
+    await trigger.focus();
+    await page.keyboard.press("Escape");
+    await trigger.blur();
+    await page.waitForTimeout(2500);
+    assert.deepEqual(posts, [], "car-commute help saved");
+    await context.close();
+  }
+
   // A1: every size, with the preview, a plan with open details and help.
   const rich = () =>
     build(undefined, (plan) => {
