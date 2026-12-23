@@ -365,6 +365,16 @@ export function createPayrollRenderer(
     let commutingModeTouched = false;
     let saving = false;
     const storedFields = new Map<string, () => number | undefined>();
+    // Only the payroll's own value controls count as edits. Help, step settings,
+    // the activate button and untouched fields must not create or save a plan.
+    const valueControls = new Set<EventTarget>();
+    const unconfirmedControls = new Set<EventTarget>();
+    let emitDraft = () => {};
+    const editDraft = (control: EventTarget | null) => {
+      if (!control || !valueControls.has(control)) return;
+      unconfirmedControls.add(control);
+      emitDraft();
+    };
     const decorate = (control: HTMLInputElement, label: string, id: string) => {
       const minutes =
         id === "payroll-overtime"
@@ -388,7 +398,12 @@ export function createPayrollRenderer(
                   ? ""
                   : String(stored) + "分（正確な値）",
         isLocked: () => saving,
+        // A step button changes the value without any input event.
+        onLocalStep: () => {
+          editDraft(control);
+        },
       });
+      valueControls.add(control);
       storedFields.set(id, quantity.currentStored);
       return quantity.group;
     };
@@ -410,6 +425,7 @@ export function createPayrollRenderer(
     );
     const carCommute = input(document, "checkbox", "car-daily");
     carCommute.id = "payroll-car-commute";
+    valueControls.add(carCommute);
     carCommute.checked = initialCommutingMode === "car-daily";
     if (initialCommutingMode === "legacy-monthly") {
       carCommute.indeterminate = true;
@@ -712,7 +728,7 @@ export function createPayrollRenderer(
       form.append(activate);
     }
     const draftPlanId = selected?.id ?? options.createId();
-    const emitDraft = () => {
+    emitDraft = () => {
       if (!options.onPayrollDraft || saving) return;
       try {
         // Kept rows never read the input: a stale or empty value there must
@@ -784,13 +800,16 @@ export function createPayrollRenderer(
       }
     };
     if (options.onPayrollDraft) {
-      form.addEventListener("input", emitDraft);
-      form.addEventListener("change", emitDraft);
-      form.addEventListener("focusout", emitDraft);
-      form.addEventListener("click", (event) => {
-        if ((event.target as HTMLElement | null)?.closest("button")) {
-          queueMicrotask(emitDraft);
-        }
+      form.addEventListener("input", (event) => {
+        editDraft(event.target);
+      });
+      form.addEventListener("change", (event) => {
+        editDraft(event.target);
+      });
+      // Leaving an edited field commits it once; leaving any other does nothing.
+      form.addEventListener("focusout", (event) => {
+        if (event.target && unconfirmedControls.delete(event.target))
+          emitDraft();
       });
     }
     if (!options.hideSaveButton) {

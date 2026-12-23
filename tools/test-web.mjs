@@ -18,6 +18,7 @@ import { checkNisaCashflow } from "./test-nisa-web.mjs";
 import { checkPayrollBonusProtection } from "./test-payroll-bonus-web.mjs";
 import { checkUpstreamChain } from "./test-upstream-web.mjs";
 import { checkTakeHomeLayout } from "./test-take-home-layout-web.mjs";
+import { checkPayrollNoop } from "./test-payroll-noop-web.mjs";
 import { chromium } from "playwright-core";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -68,13 +69,16 @@ function waitNavConfirmed(tab, timeout = 10000) {
 }
 const chainOnly = process.argv.includes("--upstream-chain");
 const layoutOnly = process.argv.includes("--take-home-layout");
+const noopOnly = process.argv.includes("--payroll-noop");
 try {
   if (!layoutOnly)
-    for (const kind of chainOnly ? ["sync"] : ["web", "synthetic", "sync"])
+    for (const kind of chainOnly || noopOnly
+      ? ["sync"]
+      : ["web", "synthetic", "sync"])
       await check(kind);
   // Last and with its own server: it takes long, and the timing of the checks
   // above must not depend on it.
-  if (!chainOnly) await check("sync", true);
+  if (!chainOnly && !noopOnly) await check("sync", true);
 } finally {
   await browser.close();
 }
@@ -427,18 +431,33 @@ async function check(kind, takeHomeLayout = false) {
         );
         return;
       }
-      await checkPayrollBonusProtection(
+      const reset = (next) => {
+        current = next;
+        diffOps.clear();
+        tombstones.clear();
+      };
+      if (!noopOnly) {
+        await checkPayrollBonusProtection(
+          browser,
+          origin,
+          () => current,
+          reset,
+          waitNavConfirmed,
+        );
+        current = initial;
+      }
+      await checkPayrollNoop(
         browser,
         origin,
         () => current,
-        (next) => {
-          current = next;
-          diffOps.clear();
-          tombstones.clear();
-        },
+        reset,
+        requests,
         waitNavConfirmed,
       );
+      if (noopOnly) return;
       current = initial;
+      diffOps.clear();
+      tombstones.clear();
       await checkUpstreamConfirmation(browser, origin, () => current);
       current = initial;
       await checkUpstreamConfirmation(browser, origin, () => current, true);
