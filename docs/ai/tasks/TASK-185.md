@@ -3,12 +3,17 @@ schema: 1
 id: TASK-185
 title: "給与を触っていない操作で計画を自動作成しない"
 kind: fix
-status: DRAFT
+status: REVIEW
 mode: strict
 risk: normal
-verification: PENDING
+owner: Claude Code（実装）
+branch: work/TASK-185
+touches_paths: ["src/modules/payroll/payroll-view.ts", "Personal-Finance-Planner.html", "tools/test-web.mjs", "tools/test-payroll-noop-web.mjs", "tests/payroll-draft-entry.ts", "docs/ai/tasks/TASK-185.md", "docs/ai/tasks/evidence/TASK-185-primary-audit.md"]
+verification: SELF_ONLY
 runtime: PENDING
 ci: PENDING_REMOTE_CI
+next_action: "ぴぴが手配する独立実装レビュー。合格後、指示を受けてPR・統合・配備（統合順は TASK-186 の後）"
+shared:
 ---
 
 # TASK-185｜給与を触っていない操作で計画を自動作成しない
@@ -31,3 +36,38 @@ Main `cb7bab4673750bb82e2fca20f9c3944c18d2fbfb`。共通規定は `ai-dev-workfl
 
 ## 次の門
 隔離VM・合成データのみ。固定版を読取専用で独立設計レビューし、本人GO後に運航側が発注。実装後は保存型の回帰を上流の独立レビューで確認する。現時点はDRAFTで、実装・発注・配備はしない。
+
+## 実装記録
+
+適用: ai-dev-workflow `b03d4088c86ee4d37663db0b56e1723fe204de07` の `AGENTS.md`・`RULES.md`（着手時のリモート main と一致）。基点は Main `cb7bab4673750bb82e2fca20f9c3944c18d2fbfb`（設計時と同じ）、作業枝 `work/TASK-185` は設計 `8a1f7d2caad205e0db6c33bc44a6d968c35d86f0` から。上の「次の門」は設計時点の記述で、その後、依頼元から READY として実装と作業枝への push の指示を受けた。PR・統合・配備は指示待ち。独立実装レビューは依頼元が手配する。
+
+着手解釈: 同期版の給与画面で、給与の値を持つ欄の入力・モード変更・増減ボタンで値が動いた時だけ保存案を出す。計算式・保存形式・同期の仕組み・明示保存版は変えない。合格は、無操作で作成も保存もせず、実編集は従来どおり残ること。
+
+### 変更
+
+- フォーム全体の「ボタンの click」で案を出す処理をやめ、増減ボタンは値が動いた時の通知（`onLocalStep`）から直接出す。
+- `input`・`change` は給与の値を持つ12欄だけを対象にする（刻み幅の設定欄などは対象外）。
+- `focusout` は、その欄で編集した後に離れた時に1回だけ出す。
+
+### 確認（2026-12-23 JST、合成データのみ）
+
+隔離した QEMU の Linux ゲスト（Debian 13、Chromium 156、Node 24）で、合成サーバーに対して実行した。
+
+- 製品の版は `751b714caf5329953da7cf00b74cf519a24ccd2c`。`tools/test-web.mjs --payroll-noop` の21件が合格。全体の `test:web` も合格。
+- 負対照（同じ試験で `payroll-view.ts` だけ基点）：7件が失敗。計画なしの無操作、計画なしの値が動かない増減、イベント単体2件（無操作で案が出る）、編集後の未編集欄とヘルプで再送信（年間賞与の明細IDが作り直される）。残り14件は基点でも合格。
+- 変異対照（増減ボタンの通知だけを外す）：増減ボタンの実編集など5件が失敗。
+- TASK-186（`784e98599404da708278f6810e4f789e2f09aef2`）との統合状態（手元だけの使い捨て統合、push していない）：`test:web` 全段合格。186 の対照と 185 の21件を含む。
+- `typecheck`・`lint`・`format:check`・`npm test`（1232件）・`verify:launcher`・`git diff --check` は合格。
+- 単一HTMLを HTTP で配信した明示作成・更新は動作。`file://` では Linux ゲストで基点と候補の両方が通常編集を停止するため、`file://` の確認は Windows の CI で行う。
+- CI 51232789751（`751b714`）は、この TASK ファイルの front matter の必須項目不足で governance 検査が失敗し、製品の試験まで進んでいない。
+
+### 仕様上の注意
+
+- 計画がある状態の無操作は、基点でも保存内容を変えない。症状が出るのは計画がない時と、編集後の再送信。
+- 出勤日数が空の間は、車通勤のチェックだけでは保存できない（基点と同じ）。チェックを入れて外すと、実操作として計画ができる（基点と同じ）。
+- 保存済みと同じ値を1文字ずつ打ち直すと、途中の値の送信はあり得る。最終の内容は変わらない。
+- 「有効化」ボタンから古い内容の案が出る経路はなくなった。
+
+### TASK-186 と統合する時の衝突
+
+`Personal-Finance-Planner.html`（生成物。統合後に `npm run build` で作り直す）と `tools/test-web.mjs`（双方が同じ位置に試験の呼び出しを追加）。後者は両方の呼び出しを残し、`--payroll-noop` の時は186の試験を飛ばす。`payroll-view.ts` は自動で統合できた。
