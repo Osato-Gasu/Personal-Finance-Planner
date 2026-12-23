@@ -1041,7 +1041,10 @@ main:has(.take-home-summary) {
   flex-wrap: wrap;
   gap: 0.25rem;
 }
-.sync-editor .take-home-tags[hidden],
+/* Empty: out of the layout, still there to announce. */
+.sync-editor .take-home-tags:empty {
+  position: absolute;
+}
 .sync-editor .take-home-low-only,
 .sync-editor .take-home-show-result {
   display: none;
@@ -1281,6 +1284,21 @@ main:has(.take-home-summary) {
   .sync-editor .take-home-low-only {
     display: block;
     margin: 0.4rem 0;
+  }
+  .sync-editor .take-home-tag.take-home-low-only {
+    margin: 0;
+  }
+  /* Two states get their own row, so the fixed summary stays low. */
+  main:has(.take-home-tag ~ .take-home-tag) {
+    scroll-padding-top: 6rem;
+  }
+  .sync-editor .take-home-meta:has(.take-home-tag ~ .take-home-tag) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .sync-editor .take-home-show-result {
+    grid-column: 3;
+    grid-row: 1;
   }
 }
 @media (min-width: 48rem) {

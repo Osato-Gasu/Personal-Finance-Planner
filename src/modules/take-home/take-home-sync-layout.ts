@@ -300,7 +300,10 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
       "all",
       button("take-home-assumption take-home-low-only", ""),
     );
+    // In place before its text changes: a later payroll change is announced
+    // while the details stay closed.
     const tags = node("div", "take-home-tags");
+    tags.setAttribute("role", "status");
     const showResult = button("take-home-show-result", "結果を見る");
     const meta = node("div", "take-home-meta");
     meta.append(assumption, tags);
@@ -321,15 +324,21 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
         entry.setAttribute("aria-label", `${label}（計算の前提の説明）`);
       }
       const texts = [
-        ...(payrollStatus === "pending" ? ["給与は暫定"] : []),
+        ...(payrollStatus === "pending"
+          ? ["給与は暫定", "確定済み収支表には未反映"]
+          : []),
         ...(payrollStatus === "stale" ? ["以前の給与", "再読込が必要"] : []),
         ...(context.status === "transient-preview" ? ["家計に未反映"] : []),
         ...(plan?.mode === "legacy-manual" ? ["移行済み手入力"] : []),
       ];
       tags.replaceChildren(
         ...texts.map((text) => node("span", "take-home-tag", text)),
+        // A low screen drops the premises button, the only other place that
+        // tells an unsupported year from a result not yet calculated.
+        ...(context.status === "unsupported-year"
+          ? [node("span", "take-home-tag take-home-low-only", label)]
+          : []),
       );
-      tags.hidden = texts.length === 0;
     };
     refreshStatus();
 

@@ -667,6 +667,10 @@ async function checkTakeHomePayrollSync({
     // TASK-176: the notice is folded; the short state is at the top.
     await badge.waitFor({ state: "attached" });
     await page.locator(".take-home-tag", { hasText: "給与は暫定" }).waitFor();
+    const notice = page
+      .getByRole("status")
+      .filter({ hasText: "確定済み収支表には未反映" });
+    await notice.waitFor();
     assert.equal(await badge.isVisible(), false);
     assert.match(await badge.textContent(), /未同期・暫定表示/);
     assert.match(await source.textContent(), /反映待ちの給与・暫定/);
@@ -674,6 +678,7 @@ async function checkTakeHomePayrollSync({
       const base = readState().revision;
       release();
       await badge.waitFor({ state: "detached" });
+      await notice.waitFor({ state: "detached" });
       await page.unroute(origin + "/api/diff");
       assert.equal(readState().revision, base + 1);
       assert.match(await source.textContent(), /保存済み連携/);
@@ -711,6 +716,32 @@ async function checkTakeHomePayrollSync({
   const finishIdle = await openWhilePending(325000);
   await finishIdle();
   await waitConfirmed();
+
+  // TASK-176: a payroll confirmed while this screen is open is announced by the
+  // region that was already there, with every detail closed.
+  {
+    const region = page.locator(".take-home-summary").getByRole("status");
+    await region.waitFor({ state: "attached" });
+    assert.equal(await region.textContent(), "");
+    await region.evaluate((element) => {
+      element.dataset.kept = "yes";
+    });
+    // Focus in the editor keeps the screen from being redrawn under the user.
+    await page.locator("details.take-home-fold > summary").first().focus();
+    const peer = await page.context().newPage();
+    const base = readState().revision;
+    await peer.goto(origin + "/#/payroll");
+    await peer.locator("#payroll-base").fill("324000");
+    await peer.locator("#payroll-base").blur();
+    await region.getByText("以前の給与").waitFor({ timeout: 20000 });
+    await region.getByText("再読込が必要").waitFor();
+    assert.equal(await region.getAttribute("data-kept"), "yes");
+    assert.equal(await page.locator("details.take-home-fold[open]").count(), 0);
+    assert.equal(readState().revision, base + 1);
+    await peer.close();
+    await page.reload();
+    await waitConfirmed();
+  }
 
   // Changed back while the first send is open, then the screen changes: the
   // last value wins.

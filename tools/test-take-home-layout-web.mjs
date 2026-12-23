@@ -130,14 +130,14 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
     change(state, self);
     return state;
   };
-  const open = async (state, size = [1280, 800]) => {
+  const open = async (state, size = [1280, 800], now = fixed) => {
     writeState(state);
     const context = await browser.newContext({
       viewport: { width: size[0], height: size[1] },
     });
     const page = await context.newPage();
     page.setDefaultTimeout(8000);
-    await page.clock.setFixedTime(fixed);
+    await page.clock.setFixedTime(now);
     const posts = [];
     page.on("request", (request) => {
       if (request.method() === "POST") posts.push(request.url());
@@ -449,6 +449,50 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
     await page.locator("details.take-home-breakdown > summary").click();
     await badge.waitFor();
     await context.close();
+  }
+
+  // TASK-176: a low screen still tells an unsupported year from a result that
+  // is only not calculated yet.
+  for (const size of [
+    [390, 420],
+    [640, 400],
+    [1280, 800],
+  ]) {
+    const low = size[1] <= 520;
+    const unsupported = await open(
+      build(),
+      size,
+      new Date("2027-01-15T03:00:00.000Z"),
+    );
+    const state = unsupported.page
+      .locator(".take-home-summary")
+      .getByRole("status");
+    const tag = state.getByText("2027年・ルール未対応", { exact: true });
+    assert.equal(await tag.isVisible(), low, String(size));
+    assert.equal(
+      await unsupported.page
+        .locator(".take-home-meta > .take-home-assumption")
+        .isVisible(),
+      !low,
+    );
+    await noSideScroll(unsupported.page);
+    if (shots && low)
+      await unsupported.page.screenshot({
+        path: path.join(shots, `unsupported-${size.join("x")}.png`),
+      });
+    await unsupported.context.close();
+    const missing = await open(
+      build((value) => {
+        value.payrollPlans = [];
+      }),
+      size,
+    );
+    assert.ok(
+      !(await missing.page.locator(".take-home-summary").innerText()).includes(
+        "ルール未対応",
+      ),
+    );
+    await missing.context.close();
   }
 
   // Counts and near-field states.
