@@ -1,5 +1,6 @@
 import { pages, editor, openTakeHomeDetails } from "./editor";
 import { LocalFirstController } from "./local-first/controller";
+import { createCanonicalRetry } from "./canonical-retry";
 import "./style.css";
 import "./savings.css";
 import { showSavings } from "./savings-view";
@@ -99,11 +100,13 @@ function setStatus(message: string, alert = false) {
   syncStatusBox.classList.toggle("is-alert", alert);
 }
 
+const haltedMessage = "同期を確認してください。";
+
 const localFirst = new LocalFirstController({
   onEscalation: (event) => {
     if (isAuthRevoked()) return;
     console.error("[local-first escalation]", event);
-    setStatus("同期を確認してください。", true);
+    setStatus(haltedMessage, true);
   },
   onConflicts: (report) => {
     if (isAuthRevoked()) return;
@@ -735,9 +738,6 @@ function followConfirmedPayroll() {
   else watch.listener?.();
 }
 
-let canonicalRetry: number | undefined;
-let canonicalRetryMs = 1500;
-let showAfterRefresh: (() => void) | undefined;
 /** The canonical state still has to be read again. */
 function canonicalOutdated() {
   return (
@@ -746,35 +746,16 @@ function canonicalOutdated() {
   );
 }
 /** Until a lost send result is re-read, keep trying at a widening interval. */
-function retryCanonicalRefresh() {
-  if (!canonicalOutdated() || isAuthRevoked()) {
-    canonicalRetryMs = 1500;
-    const show = showAfterRefresh;
-    showAfterRefresh = undefined;
-    if (!isAuthRevoked()) show?.();
-    return;
-  }
-  if (canonicalRetry !== undefined) return;
-  canonicalRetry = window.setTimeout(() => {
-    canonicalRetry = undefined;
-    if (canonicalOutdated()) void refreshCanonicalInBackground();
-    else retryCanonicalRefresh();
-  }, canonicalRetryMs);
-  canonicalRetryMs = Math.min(canonicalRetryMs * 2, 30000);
-}
-
-/** Settled by a normal screen load: the next lost result starts afresh. */
-function finishCanonicalRetry() {
-  window.clearTimeout(canonicalRetry);
-  canonicalRetry = undefined;
-  canonicalRetryMs = 1500;
-  showAfterRefresh = undefined;
-}
+const canonicalRetry = createCanonicalRetry({
+  outdated: canonicalOutdated,
+  revoked: isAuthRevoked,
+  refresh: () => void refreshCanonicalInBackground(),
+});
 
 async function refreshCanonicalInBackground() {
   if (isAuthRevoked() || refreshingCanonical) return;
   if (pendingWrite) {
-    retryCanonicalRefresh();
+    canonicalRetry.schedule();
     return;
   }
   const startEpoch = epoch;
@@ -816,7 +797,7 @@ async function refreshCanonicalInBackground() {
     // Keep existing UI and unsaved form inputs intact on transient refresh failure.
   } finally {
     refreshingCanonical = false;
-    retryCanonicalRefresh();
+    canonicalRetry.schedule();
   }
 }
 
@@ -827,6 +808,10 @@ localFirst.subscribe(() => {
   const ownSyncedRev = localFirst.ownConfirmedRevision();
   if (localFirst.pendingConflicts()) {
     setStatus("別端末と競合しています。", true);
+    return;
+  }
+  if (localFirst.isOperationCheckHalted()) {
+    setStatus(haltedMessage, true);
     return;
   }
   if (localFirst.needsCanonicalRefresh()) void refreshCanonicalInBackground();
@@ -884,7 +869,7 @@ async function display(
     // The fate of a sent edit is unknown: this copy and the local state do not
     // belong together yet, so offer nothing to edit or save.
     setStatus("送信した内容の結果を確認しています。", true);
-    showAfterRefresh = () => {
+    canonicalRetry.whenSettled(() => {
       if (renderEpoch === epoch)
         void load(
           undefined,
@@ -893,11 +878,11 @@ async function display(
           undefined,
           initialTakeHomeDetails,
         );
-    };
-    retryCanonicalRefresh();
+    });
+    canonicalRetry.schedule();
     return;
   }
-  if (online) finishCanonicalRetry();
+  if (online) canonicalRetry.finish();
   if (online && localFirst.isAheadOf(current.revision)) {
     // Confirmed, here or in another tab, while this copy was on its way: show the newer one instead.
     await load(
@@ -909,9 +894,15 @@ async function display(
     );
     return;
   }
+  // A halted lookup with the server elsewhere: show the confirmed version and
+  // offer no save that would be built on the other one.
+  const stale = online && localFirst.isHaltedBehind(current.revision);
+  const editable = online && !stale;
+  if (localFirst.isOperationCheckHalted()) setStatus(haltedMessage, true);
   const state =
-    localFirst.hasPendingEdits() ||
-    (!online && localFirst.isAheadOf(current.revision))
+    !stale &&
+    (localFirst.hasPendingEdits() ||
+      (!online && localFirst.isAheadOf(current.revision)))
       ? (localFirst.currentState() ?? committedState)
       : committedState;
   updateNavSummaries(state);
@@ -935,7 +926,8 @@ async function display(
     }
     return;
   }
-  const currentSnapshot = () => localFirst.currentState() ?? state;
+  const currentSnapshot = () =>
+    stale ? state : (localFirst.currentState() ?? state);
   const conflictReport = localFirst.pendingConflicts();
   if (conflictReport && online) {
     const box = add("div");
@@ -974,8 +966,13 @@ async function display(
     }
   }
   if (pages.some(([route]) => route === location.hash)) {
-    if (!online) {
-      add("p", "編集にはオンラインでの再認証が必要です。");
+    if (!editable) {
+      add(
+        "p",
+        stale
+          ? "未確定の操作の結果を確認できないため、ここでは編集できません。"
+          : "編集にはオンラインでの再認証が必要です。",
+      );
       return;
     }
     const id = epoch;
@@ -1157,7 +1154,7 @@ async function display(
     showRepaymentPlans(
       details,
       state,
-      online
+      editable
         ? (cashflow) => {
             if (id !== epoch) return;
             if (activeRevision > repaymentBaseRevision) {
@@ -1197,7 +1194,7 @@ async function display(
     showNisaPlans(
       details,
       state,
-      online
+      editable
         ? (next) => {
             if (id !== epoch) return;
             if (activeRevision > nisaBaseRevision) {
@@ -1270,7 +1267,7 @@ async function display(
     showSavings(
       details,
       state,
-      online
+      editable
         ? (scenario) => {
             if (id !== epoch) return;
             if (activeRevision > savingsBaseRevision) {
@@ -1309,7 +1306,7 @@ async function display(
             );
           }
         : null,
-      online
+      editable
         ? (cashflow, scenario) => {
             if (id !== epoch) return;
             const trackLink = !!(
@@ -1366,7 +1363,7 @@ async function display(
   const homeBaseRevision = current.revision;
   for (const member of state.members) {
     add("p", member.displayName);
-    if (online) {
+    if (editable) {
       const name = add("input");
       name.value = member.displayName;
       name.setAttribute("aria-label", member.displayName + "の表示名");
@@ -1426,7 +1423,13 @@ async function display(
   data.textContent = JSON.stringify(state, null, 2);
   summary.append(label, data);
   if (!online) return;
-  button("再読込", load);
+  // The same control as before; on an explicit press it also resumes a halted
+  // result lookup.
+  button("再読込", async () => {
+    await localFirst.resumeOperationCheck();
+    await load();
+  });
+  if (stale) return;
   if (current.history.length) {
     add("p", "復元すると現在の内容も履歴に残ります。");
     const list = add("select");

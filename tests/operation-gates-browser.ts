@@ -1,0 +1,194 @@
+/**
+ * Page side of tools/test-operation-gates-web.mjs: one controller per tab on the
+ * real IndexedDB, BroadcastChannel, Web Locks and localStorage. Synthetic data.
+ */
+import { LocalFirstController } from "../src/app/web/local-first/controller";
+import {
+  createIndexedDbBackend,
+  LOCAL_FIRST_DB_NAME,
+  LOCAL_FIRST_STORE_NAME,
+  type LocalFirstIdbBackend,
+} from "../src/app/web/local-first/idb-store";
+import {
+  createBrowserChannelAdapter,
+  createBrowserLockAdapter,
+} from "../src/app/web/local-first/tab-coordinator";
+import type { PayrollPlan } from "../src/domain/payroll";
+import { syntheticHistory } from "./fixtures/migration";
+
+function plan(baseMonthlyYen: number): PayrollPlan {
+  return {
+    id: "p1",
+    memberId: "member-self",
+    targetYear: 2026,
+    active: true,
+    baseMonthlyYen,
+    taxableAllowanceMonthlyYen: 20000,
+    averageMonthlyOvertimeMinutes: 600,
+    scheduledMonthlyMinutes: 9600,
+    overtimeRateBasisPoints: 12500,
+    monthlyNonTaxableCommutingYen: 0,
+    commutingFuelEstimate: {
+      averageWorkdaysPerMonthTenths: 200,
+      roundTripDistanceKmTenths: 100,
+      fuelEfficiencyKmPerLiterTenths: 150,
+      gasolinePriceYenPerLiter: 170,
+    },
+    commutingAllowanceMode: "none",
+    nonTaxableCommutingAllowanceYenPerWorkday: 0,
+    bonuses: [],
+  };
+}
+
+let controller: LocalFirstController;
+let armed: (() => Promise<void>) | undefined;
+let release: (() => void) | undefined;
+let blocked = false;
+let skipped = 0;
+const running: Promise<unknown>[] = [];
+
+/** Every storage call passes here, so a test can stop the next one. */
+function gated(inner: LocalFirstIdbBackend): LocalFirstIdbBackend {
+  return new Proxy(inner, {
+    get(target, name) {
+      const member = Reflect.get(target, name) as unknown;
+      if (typeof member !== "function") return member;
+      return async (...args: unknown[]) => {
+        if (armed && skipped > 0) skipped -= 1;
+        else {
+          const hold = armed;
+          armed = undefined;
+          await hold?.();
+        }
+        return Reflect.apply(member, target, args) as unknown;
+      };
+    },
+  });
+}
+
+/** Rewrites one stored record around every gate, like a test fault. */
+async function patchRecord(
+  key: string,
+  change: (value: Record<string, unknown>) => unknown,
+): Promise<void> {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open(LOCAL_FIRST_DB_NAME);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(new Error("open failed"));
+  });
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(LOCAL_FIRST_STORE_NAME, "readwrite");
+    const store = tx.objectStore(LOCAL_FIRST_STORE_NAME);
+    const request = store.get(key);
+    request.onsuccess = () => {
+      store.put(change(request.result as Record<string, unknown>), key);
+    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(new Error("patch failed"));
+  });
+  db.close();
+}
+
+const reader = () => createIndexedDbBackend(indexedDB);
+
+const api = {
+  /** `deaf`: notices of other tabs have not arrived yet. */
+  /** `idle`: loads the stored copy only, as before the first server read. */
+  async open(
+    options: { deaf?: boolean; unlocked?: boolean; idle?: boolean } = {},
+  ) {
+    const channel = createBrowserChannelAdapter();
+    controller = new LocalFirstController({
+      backend: gated(createIndexedDbBackend(indexedDB)),
+      channel: options.deaf
+        ? { ...channel, subscribe: () => () => {} }
+        : channel,
+      locks: options.unlocked
+        ? {
+            tryExclusive: async (_name, task) => ({
+              acquired: true,
+              value: await task(),
+            }),
+          }
+        : createBrowserLockAdapter(navigator.locks),
+    });
+    await controller.hydrateFromLocal();
+    if (!options.idle) await api.reconcile(1, 250000);
+  },
+  async reconcile(revision: number, yen: number) {
+    await controller.reconcileServerState(revision, {
+      ...syntheticHistory(),
+      payrollPlans: [plan(yen)],
+    });
+  },
+  edit(yen: number) {
+    controller.applyPayrollEdit(plan(yen), "blur-or-leave");
+  },
+  /** Starts a call without waiting: it may stop at a barrier. */
+  start(name: "flushNow" | "resumeOperationCheck" | "reloadFromLocalStore") {
+    running.push(controller[name]());
+  },
+  async settle() {
+    await Promise.all(running.splice(0));
+  },
+  resumeOperationCheck: () => controller.resumeOperationCheck(),
+  flushNow: () => controller.flushNow(),
+  reloadFromLocalStore: () => controller.reloadFromLocalStore(),
+  /** Stops the storage call that follows after `skip` others. */
+  arm(skip = 0) {
+    blocked = false;
+    skipped = skip;
+    armed = () =>
+      new Promise<void>((resolve) => {
+        blocked = true;
+        release = resolve;
+      });
+  },
+  blocked: () => blocked,
+  release() {
+    release?.();
+  },
+  halted: () => controller.isOperationCheckHalted(),
+  async stored() {
+    return JSON.parse(JSON.stringify(await reader().readAll())) as unknown;
+  },
+  async changeSession(token: string) {
+    await patchRecord("syncMeta", (meta) => ({
+      ...meta,
+      sessionToken: token,
+    }));
+    localStorage.setItem("pfp:local-first:session-token:v1", token);
+  },
+  /** Leaves an open operation on an older version, as a slow tab stored it. */
+  async storeOlderCopy(operationId: string) {
+    await patchRecord("syncMeta", (meta) => ({
+      ...meta,
+      serverRevision: 1,
+      queuedDiffs: [],
+      inFlight: {
+        operationId,
+        baseRevision: 1,
+        diffs: [
+          {
+            domain: "payroll",
+            layer: "actuals",
+            path: "actuals.payroll.p1",
+            op: "set",
+            value: plan(300000),
+          },
+        ],
+        createdAt: "2026-12-22T00:00:00.000Z",
+        status: "in-flight",
+      },
+    }));
+  },
+  async changeOperationId(operationId: string) {
+    await patchRecord("syncMeta", (meta) => ({
+      ...meta,
+      inFlight: { ...(meta.inFlight as object), operationId },
+    }));
+  },
+};
+
+export type GatesApi = typeof api;
+(window as unknown as { gates: GatesApi }).gates = api;
