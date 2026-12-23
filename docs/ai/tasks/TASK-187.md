@@ -3,12 +3,17 @@ schema: 1
 id: TASK-187
 title: "未確定操作の再開・送信・反映を最新保存世代で照合する"
 kind: fix
-status: DRAFT
+status: REVIEW
 mode: strict
 risk: normal
-verification: PENDING
+owner: Claude Code（実装）
+branch: work/TASK-187
+touches_paths: ["src/app/web/**", "tests/local-first-controller.test.ts", "tests/local-first-operation-gates.test.ts", "tests/operation-gates-browser.ts", "tools/test-operation-gates-web.mjs", "tools/test-upstream-web.mjs", "tools/test-web.mjs", "docs/ai/tasks/TASK-187.md", "docs/ai/tasks/evidence/TASK-187-primary-audit.md"]
+verification: SELF_ONLY
 runtime: PENDING
 ci: PENDING_REMOTE_CI
+next_action: "上流の独立実装レビュー。合格の連絡後にPR・CI・Main統合・配備"
+shared:
 ---
 
 # TASK-187｜未確定操作の再開・送信・反映を最新保存世代で照合する
@@ -44,3 +49,27 @@ Main `cb7bab4673750bb82e2fca20f9c3944c18d2fbfb` から実装する。TASK-184 �
 
 ## 次の門
 DRAFT、実装なし。固定版を読取専用で独立設計レビューし、本人GOの後、運航側が発注する。実装後の独立レビュー必須（共有保存・ネットワーク境界で実データが失われ得るため）。
+
+## 実装記録（着手、2026-12-23）
+
+発注で独立設計レビュー合格・READY（固定 be69820fe1e47561000710ec716d9f51a026fb88）と実装・候補枝 `work/TASK-187` への push の許可を受領。PR・Main 統合・配備は対象外。共通 ai-dev-workflow b03d4088c86ee4d37663db0b56e1723fe204de07 の AGENTS.md と RULES.md、Project Main cb7bab4673750bb82e2fca20f9c3944c18d2fbfb を照合。修正の往復は最大1回（発注条件）。
+
+着手解釈（初回変更前）：今回変えるのは、照会の恒久失敗を停止し明示再開できるようにすること（TASK-184 の受入）と、解除・送信直前・応答反映を端末内の共有レコードの条件付き更新で照合すること。守る境界は、別タブの新しい保存・停止・再開を旧い状態で上書きしないことと、停止していない通常の同期の既存動作。合格は「必須CI」3件と既存試験が候補SHAで通ること。
+
+front matter は統治検査の必須形式に合わせて書き換えた。上の設計本文は変えていない。
+
+### 実装
+- 停止／再開の記録を、保存内容と別の端末内レコード `operationGate`（共有保存世代・順序券・操作ごとの halted／resumed／rejected）に置く。通常の保存はこのレコードの停止／再開を書かないため、古いコピーの書戻しで停止は復活しない。保存世代は保存内容が変わる書込みと同じトランザクションで進め、古い版を知るタブの書込みは拒否して読み直す。
+- 解除：セッション世代・保存世代・操作ID・停止券の完全一致を条件付き更新の中で確かめる。
+- 送信直前：同じ条件付き更新の中で最新を確かめ、そのトランザクション内でPOSTを開始する。応答はトランザクションの外で待つ。
+- 反映：応答のキーが最新でなければ適用しない。例外は1つで、最新の保存がもうその操作を持たない場合の「確定」は、保護付きの書込み（先に保存版を取り込んで併合する）へ進める。
+- 409 は元IDを再照会し、found:true なら確定。found:false は「拒否」とし、正規の読取りでサーバー基点の前進を確認するまで元ID・内容・基点を保つ。
+
+設計に合わせて変えた既存試験は1件（tests/local-first-controller.test.ts の、別の書き手が保存を進めた後に届いた成功応答）。直接は反映せず、次の正規読取りで同じ結果になることを確かめる形にした。
+
+### 必須CI
+`tools/test-operation-gates-web.mjs`（`npm run test:web` から実行）。同一プロファイルの2タブと実IndexedDBで、解除競合・送信と反映の競合・古い停止の逆流・409後・持ち置き再送を、保存呼出しと応答のバリアで固定する。
+
+負対照（開発PCで確認）：解除の4比較を1つずつ外すと、対応する解除拒否の対照だけが赤（保存世代は「同一IDで世代だけ前進」と「開始前にBがある」の2件）。解除ゲート全体を外すと解除拒否の5件が赤。送信ゲートを外すと送信直前の2件、反映ゲートを外すと遅着の成功・409の2件が赤。遅着の停止エラーは反映ゲートがなくても保存世代の書込み保護で守られ、赤にならない。不合格候補 6d6e8f8f に同じ試験を当てると24件中18件が赤になる（前任の3指摘の再現を含む）。
+
+ローカルの結果は開発PCのホストで headless 実行したもので、DEV-01 のVM確認には数えない。VMでの確認は候補SHAのCI（使い捨てのWindows VM）で行う。

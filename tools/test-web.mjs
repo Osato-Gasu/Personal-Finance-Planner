@@ -15,6 +15,7 @@ import {
   checkSavings,
 } from "./test-savings-web.mjs";
 import { checkNisaCashflow } from "./test-nisa-web.mjs";
+import { checkOperationGates } from "./test-operation-gates-web.mjs";
 import { checkUpstreamChain } from "./test-upstream-web.mjs";
 import { checkTakeHomeLayout } from "./test-take-home-layout-web.mjs";
 import { chromium } from "playwright-core";
@@ -74,6 +75,7 @@ try {
   // Last and with its own server: it takes long, and the timing of the checks
   // above must not depend on it.
   if (!chainOnly) await check("sync", true);
+  if (!chainOnly && !layoutOnly) await checkOperationGates(browser);
 } finally {
   await browser.close();
 }
