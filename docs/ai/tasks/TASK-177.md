@@ -81,3 +81,4 @@ TASK-176 `ca0452f49706b659a9a5482a41c9d54027e4204d` は手取りタブの既定�
 - 基点を Main `545ec2eef1025fe22ef3152f6c8e3fc6d05c55b3`（TASK-175 統合済み）へ取り込み直した。
 - 今回直していない、Mainに元からある挙動（別TASKを推奨）：既存の給与ヘルプ11個と、入力欄のフォーカスを編集なしで外す操作でも計画が保存される。自動保存の画面で複数明細の合計を変えると、ほかの欄の変更も保存されない。
 - 再実行（隔離VM、合成値のみ）：typecheck、lint、format:check、test（1220件）、test:rules（77件）、test:nisa（68件）、test:ideco（86件）、test:overview（28件）、build、verify:launcher、test:web：合格。伝播の停止を外すと、追加した test:web の確認が失敗する。test:portable、CI、再レビューは未実施。
+- 作業中に Main が `cb7bab43`（TASK-183 統合済み）へ進んだため、続けて取り込んだ。起動HTMLは作り直し、同じゲートを再実行して合格（test は1249件）。TASK-183 は算定状態の決め方の整理で、ヘルプ文の根拠は変わらない。
