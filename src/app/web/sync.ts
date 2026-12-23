@@ -851,6 +851,16 @@ localFirst.subscribe(() => {
   followConfirmedPayroll();
 });
 
+/** Redraws the current candidates, then says the old selection did nothing. */
+async function showOutdatedChoice() {
+  await load();
+  if (isAuthRevoked()) return;
+  setStatus(
+    "競合の内容が更新されたため、前の選択は適用していません。現在の表示を確認して選び直してください。",
+    true,
+  );
+}
+
 async function display(
   copy: Copy,
   online: boolean,
@@ -943,16 +953,21 @@ async function display(
       keepLocal.type = "button";
       keepLocal.textContent = "この端末の値を採用";
       keepLocal.onclick = () => {
-        void localFirst.resolveConflict(conflict, "local").then(async () => {
-          await localFirst.flushNow();
-          await load();
-        });
+        void localFirst
+          .resolveConflict(conflict, "local")
+          .then(async (applied) => {
+            if (!applied) return showOutdatedChoice();
+            await localFirst.flushNow();
+            await load();
+          });
       };
       const keepRemote = document.createElement("button");
       keepRemote.type = "button";
       keepRemote.textContent = "別端末の値を採用";
       keepRemote.onclick = () => {
-        void localFirst.resolveConflict(conflict, "remote").then(() => load());
+        void localFirst
+          .resolveConflict(conflict, "remote")
+          .then((applied) => (applied ? load() : showOutdatedChoice()));
       };
       row.append(detail, keepLocal, keepRemote);
       box.append(row);
