@@ -3,16 +3,16 @@ schema: 1
 id: TASK-185
 title: "給与を触っていない操作で計画を自動作成しない"
 kind: fix
-status: MERGED
+status: DONE
 mode: strict
 risk: normal
 owner: Claude Code（実装）
 branch: work/TASK-185
 touches_paths: ["src/modules/payroll/payroll-view.ts", "Personal-Finance-Planner.html", "tools/test-web.mjs", "tools/test-payroll-noop-web.mjs", "tests/payroll-draft-entry.ts", "docs/ai/tasks/TASK-185.md", "docs/ai/tasks/evidence/TASK-185-primary-audit.md"]
 verification: PASS
-runtime: PENDING
+runtime: PASS
 ci: PASS
-next_action: "本番配備と配備後確認。開発PCはCloudflare未認証のため、ぴぴが配備する端末（ノートPC）を手配する"
+next_action: "Main統合・本番配備・配備後確認まで完了"
 shared:
 ---
 
@@ -82,10 +82,31 @@ Main `cb7bab4673750bb82e2fca20f9c3944c18d2fbfb`。共通規定は `ai-dev-workfl
 - 統合：PR #268 を Main `8f07ea680c7cf77f362c9b4a5edfbe9f456783ed` に統合。CI の後に Main へ入っていたのは TASK-182 の記録文書だけ。
 - 配備前ゲート（統合後の Main）：typecheck・lint・format:check・test 1279件・test:rules 77件・verify:launcher・build:sync・統治検査が合格。
 
-## 本番配備と配備後確認（未実施）
+## 本番配備と配備後確認（2026-12-23 JST、ノートPC PCN-HN2402）
 
-- 停止理由：開発PC（DESKTOP-R3V088N）は `wrangler whoami` が未認証で、非公開の配備設定も作業ルート内に見つからない。T3 の連携端末もない。本番には何も操作していない。
-- 再開地点：配備できる端末（TASK-182 はノートPC）で Main `8f07ea68` 以降を取得し、配備前ゲートの後 `npm run build:sync` の `dist/sync` を非公開の配備設定で配備する。開発PCでのビルドは `index-C9I0Me5Y.js`・`index-D2Xi0wNK.css`。戻し先は配備前に有効な Worker 版（TASK-182 の記録では `745f54c1-a20f-42e9-94fa-0eb1b7f05364`）。
-- 同時に本番へ入る製品変更：記録上は TASK-185 だけ。
-- 残る確認：本番画面で、給与を触らない操作（ヘルプの開閉、未編集欄の移動）で計画が作成・更新されないこと、給与を編集すれば保存されること（試した値は元へ戻す）。本番には認証が要る。
-- 本番確認の限界：修正前の症状が出るのは、計画がない状態の無操作と、編集後の再送信。本番に計画がある場合、編集前の無操作は修正前でも保存内容を変えないため、本番の無変化だけでは修正の証明にならない。計画がない状態は、配備した成果物を合成データのVMで確認する。
+開発PC（DESKTOP-R3V088N）は Cloudflare 未認証で配備できず、認証と非公開の配備設定があるノートPCへ引き継いだ（それまで本番には何も操作していない）。
+
+- 配備元：Main `2e2af84f582fc02eeed4993c0c472b0142f40180`。`8f07ea68` との差はこのTASKファイルだけ。
+- 配備前ゲート（Windows、Node 24）：typecheck、lint、format:check、test 1279件、test:rules 77件、test:nisa 68件、test:ideco 86件、test:overview 28件、verify:launcher、build:sync、統治検査が合格。
+- 戻し先：`745f54c1-a20f-42e9-94fa-0eb1b7f05364`（TASK-182、Main `da51f80c`）。配備前に本番で100%稼働を確認し、`da51f80c` を再ビルドした配布物が TASK-182 の記録ハッシュと一致した。D1 bookmark は `00000045-00000000-0000514a-195afeffed3822299083712eef52e0e6`。
+- 本番配備：Worker 版 `3001f721-5d87-4bbb-8505-320a8c6b5e28`（100%、15:51）。クライアントは `index-C9I0Me5Y.js`・`index-D2Xi0wNK.css`。今回新しく本番に出た製品変更は TASK-185 だけ。バインディング、未認証アクセス（302）、D1 の版（18）と内容ハッシュは配備の前後で一致。
+
+### 計画がない状態（隔離VM・合成データ）
+
+VM でビルドした配布物は、配備した配布物と全ファイルのハッシュが一致した。
+
+- `test:web` 全段合格（このTASKの21件を含む）。
+- 対照（`payroll-view.ts` だけ `cb7bab46`、`--payroll-noop`）：5件が失敗。
+- 配備した配布物と旧版を同じ合成サーバーで比較：計画なしで説明の開閉、または Tab 移動をすると、旧版は計画を1件作成して送信し、新版は作成も送信もしない。新版はその後の基本給の編集を1件として保存し、再読み込み後も残った。
+- 同じ起点で旧版から新版への切り替わり後、給与の編集と元に戻す操作がどちらも保存された。
+
+### 本番画面（このPCの認証済み Chrome）
+
+本番には計画があるため、無操作で変化がないことだけでは修正の証明にならない。修正の確認は上のVMの結果による。
+
+- 新版 `index-C9I0Me5Y.js` が読み込まれた。
+- 触らない操作：給与の6つの説明ボタンの操作と、手当の刻み幅欄の開閉。説明の表示を画面で確認できたのは基本給と手当の2つ。版18と内容ハッシュは変わらず、Worker のログに書込み要求はない。
+- 編集：手当（月）を増やすボタンで0→1、版19。再読み込み後も1。
+- 原状復帰：減らすボタンで1→0、版20。再読み込み後も0。内容は変更前と一致（sha256 先頭 `93e81fa9a65a3fa3`、3503 bytes）。版と履歴は2件分増えたまま。
+- 書込み要求は、上の編集2件の `POST /api/diff` だけ。
+- 本番画面で行っていないこと：未編集欄の Tab 移動・focusout（背面操作ではキー入力を送れないため。VMで確認）。
