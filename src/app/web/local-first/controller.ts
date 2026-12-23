@@ -1147,6 +1147,20 @@ export class LocalFirstController {
       }
       if (!saved) {
         this.#localStoreUnverified = false;
+        // A cleared store starts at generation zero. A clean tab can seed it
+        // again, but only if the next guarded write still finds that generation.
+        // Never rebase a pending operation or unsaved edit across a clear.
+        const meta = this.#outbox.meta();
+        if (
+          this.#heldCopy === null &&
+          this.#pendingConflicts === null &&
+          !meta.pendingConflicts?.length &&
+          !meta.inFlight &&
+          meta.queuedDiffs.length === 0 &&
+          this.#localEditGen === this.#persistedEditGen &&
+          this.#hasActiveSessionOwnership()
+        )
+          this.#adoptGate(undefined);
         return;
       }
       if (this.#purgeStorage) {
