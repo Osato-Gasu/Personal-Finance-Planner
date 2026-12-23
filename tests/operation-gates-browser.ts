@@ -149,6 +149,9 @@ const api = {
     release?.();
   },
   halted: () => controller.isOperationCheckHalted(),
+  shown: () => controller.currentState()?.payrollPlans[0]?.baseMonthlyYen,
+  /** The server copy is still to be read again, so the screen keeps asking. */
+  refreshing: () => controller.needsCanonicalRefresh(),
   async stored() {
     return JSON.parse(JSON.stringify(await reader().readAll())) as unknown;
   },

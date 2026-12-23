@@ -4,7 +4,7 @@ import { classifySyncFailure, computeBackoffMs } from "./error-classifier";
 export type OutboxSendOutcome =
   | { kind: "confirmed"; newRevision: number }
   /** `unresolved`: refused, but not by anything known to be the server. */
-  | { kind: "ambiguous"; unresolved?: true }
+  | { kind: "ambiguous"; unresolved?: true; exhausted?: true }
   /** Refused at the dispatch gate: nothing was sent. */
   | { kind: "superseded" }
   | {
@@ -13,6 +13,8 @@ export type OutboxSendOutcome =
       offline?: boolean;
       timeout?: boolean;
       message: string;
+      /** The one automatic resend is used up: only the user goes on. */
+      exhausted?: true;
     };
 
 /** A result lookup that gave no formal answer. `halt`: retrying cannot help. */
@@ -36,6 +38,8 @@ export interface OutboxStepResult {
   retryAfterMs: number | null;
   /** The POST met 409 and the same id is still not on the server. */
   rejected?: boolean;
+  /** Resent once without a usable end: nothing more goes by itself. */
+  exhausted?: true;
   /** Why the lookup cannot go on. */
   reason?: string;
 }
@@ -211,6 +215,7 @@ export class SingleFlightOutbox {
           state: "retry",
           retryAfterMs: computeBackoffMs(this.#meta.consecutiveFailures),
           rejected: true,
+          ...(outcome.exhausted ? { exhausted: true } : {}),
         };
       }
       if (outcome.kind === "ambiguous") {
@@ -221,6 +226,7 @@ export class SingleFlightOutbox {
         return {
           state: "retry",
           retryAfterMs: computeBackoffMs(this.#meta.consecutiveFailures),
+          ...(outcome.exhausted ? { exhausted: true } : {}),
         };
       }
       const classification = classifySyncFailure({
@@ -237,6 +243,7 @@ export class SingleFlightOutbox {
       return {
         state: "retry",
         retryAfterMs: computeBackoffMs(this.#meta.consecutiveFailures),
+        ...(outcome.exhausted ? { exhausted: true } : {}),
       };
     } catch (error) {
       this.#meta.inFlight = { ...activeOp, status: "ambiguous" };

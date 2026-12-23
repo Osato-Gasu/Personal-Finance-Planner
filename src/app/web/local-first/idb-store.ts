@@ -63,17 +63,24 @@ export interface WriteGuard {
   consume?: PendingConsumption;
 }
 
+/** Records to store together; what is left out stays as it is. */
+export interface GateChange {
+  gate?: OperationGate;
+  rights?: SendRights;
+  series?: PendingSeries[];
+}
+
 /**
  * Judges the latest stored records inside the transaction that serializes all
- * writers. Return a gate or the send rights to store them, true to accept
- * without a change, false to refuse.
+ * writers. Return a change to store it, true to accept without a change, false
+ * to refuse.
  */
 export type GateDecision = (
   saved: LocalFirstSnapshot | null,
   gate: OperationGate,
   pending: PendingRecords,
   rights: SendRights,
-) => OperationGate | { rights: SendRights } | boolean;
+) => GateChange | boolean;
 
 /** Everything that makes one saved version differ from another. */
 function savedContent(snapshot: LocalFirstSnapshot): string {
@@ -106,6 +113,13 @@ function openRights(rights: SendRights, next: LocalFirstSnapshot): SendRights {
   return id !== undefined && right ? { [id]: right } : {};
 }
 
+/**
+ * - edits-changed: another tab added to the series; read it again first.
+ * - exhausted: an earlier resend was cut off, so it may have left.
+ */
+export type PendingResendResult =
+  WriteResult | "multiple-series" | "rejected" | "edits-changed" | "exhausted";
+
 export interface LocalFirstIdbBackend {
   readAll(): Promise<LocalFirstSnapshot | null>;
   writeAtomic(
@@ -126,7 +140,7 @@ export interface LocalFirstIdbBackend {
     series: FrozenSeries,
     attempt: PendingResend,
     isAllowed: () => boolean,
-  ): Promise<WriteResult | "multiple-series" | "rejected">;
+  ): Promise<PendingResendResult>;
   /** Forbids this device any further POST of the operation. */
   recordRejected?(
     operation: Omit<RejectedOperation, "id" | "kind">,
@@ -174,8 +188,8 @@ export class MemoryLocalFirstBackend implements LocalFirstIdbBackend {
       structuredClone(this.#rights),
     );
     if (typeof decision === "object") {
-      if ("rights" in decision) this.#rights = structuredClone(decision.rights);
-      else this.#gate = structuredClone(decision);
+      if (decision.rights) this.#rights = structuredClone(decision.rights);
+      if (decision.gate) this.#gate = structuredClone(decision.gate);
     }
     return Promise.resolve(decision !== false);
   }
@@ -445,9 +459,12 @@ export function createIndexedDbBackend(
         ({ saved, gate, pending, rights }, stores) => {
           const decision = decide(saved, gate, pending, rights);
           if (typeof decision === "object") {
-            if ("rights" in decision)
+            if (decision.rights)
               stores.state.put(decision.rights, SNAPSHOT_KEYS.sendRights);
-            else stores.state.put(decision, SNAPSHOT_KEYS.gate);
+            if (decision.gate)
+              stores.state.put(decision.gate, SNAPSHOT_KEYS.gate);
+            for (const series of decision.series ?? [])
+              stores.pending.put(series);
           }
           return decision !== false;
         },
@@ -479,7 +496,7 @@ export function createIndexedDbBackend(
           }
           stores.pending.put({
             ...(!existing && append.inheritedSend
-              ? { resendState: "attempting" as const }
+              ? { resendState: "attempting" as const, inheritedSend: true }
               : {}),
             ...existing,
             id,
@@ -494,10 +511,10 @@ export function createIndexedDbBackend(
     },
 
     updatePendingResend(series, attempt, isAllowed) {
-      return transact<WriteResult | "multiple-series" | "rejected">(
+      return transact<PendingResendResult>(
         "readwrite",
         "resend update",
-        ({ saved, gate, pending }, stores) => {
+        ({ saved, gate, pending, rights }, stores) => {
           if (
             !isAllowed() ||
             !sameMain(saved && { ...saved, gate }, series.main)
@@ -510,14 +527,7 @@ export function createIndexedDbBackend(
           if (attempt.stage === "start") {
             if (siblings.length > 1 || (siblings.length === 1 && !current))
               return "multiple-series";
-            if (
-              !current ||
-              current.resendState ||
-              current.edits.length !== attempt.editIds.length ||
-              current.edits.some(
-                ({ id }, index) => id !== attempt.editIds[index],
-              )
-            )
+            if (!current || current.resendState === "permanent")
               return "skipped-mismatch";
             const operationId = series.main.syncMeta.inFlight?.operationId;
             const refused = pending.rejected.some(
@@ -525,12 +535,33 @@ export function createIndexedDbBackend(
                 item.sessionToken === series.sessionToken &&
                 item.operationId === operationId,
             );
+            // Only the first POST, which the edits were frozen behind, may be
+            // followed by a resend when its tab vanished.
+            const right = rights[operationId ?? ""]?.state;
+            if (
+              !refused &&
+              current.resendState &&
+              (!current.inheritedSend ||
+                right === "resent" ||
+                right === "unresolved")
+            )
+              return "exhausted";
+            if (
+              !refused &&
+              (current.edits.length !== attempt.editIds.length ||
+                current.edits.some(
+                  ({ id }, index) => id !== attempt.editIds[index],
+                ))
+            )
+              return "edits-changed";
             current.resendState = refused ? "permanent" : "attempting";
+            Reflect.deleteProperty(current, "inheritedSend");
             stores.pending.put(current);
             return refused ? "rejected" : "written";
           }
           if (!current || current.resendState !== "attempting")
             return "skipped-mismatch";
+          Reflect.deleteProperty(current, "inheritedSend");
           if (attempt.permanent) current.resendState = "permanent";
           else Reflect.deleteProperty(current, "resendState");
           stores.pending.put(current);

@@ -120,7 +120,11 @@ export interface OperationGate {
   ticket: number;
   operations: Record<
     string,
-    { ticket: number; state: "halted" | "resumed" | "rejected" }
+    {
+      ticket: number;
+      /** "confirm": resent once without a usable end; only the user goes on. */
+      state: "halted" | "resumed" | "rejected" | "confirm";
+    }
   >;
 }
 
@@ -128,14 +132,17 @@ export interface OperationGate {
  * The one-time right to POST an operation, stored before the request leaves, so
  * that a closed tab cannot leave a second POST to the next one.
  * - sent: the first POST left. If its tab vanished, one takeover is allowed.
- * - resent: a repeated POST left. Until it is answered nobody sends again.
- * - answered: the sending tab outlived it, whatever the end was; one more POST
- *   is allowed.
+ * - answered: the sending tab outlived the first POST, or the user resumed the
+ *   operation explicitly; one more POST is allowed.
+ * - resent: that one more POST left. Nobody sends again before an explicit
+ *   resume, unless the server answered that it is unavailable for now.
  * - unresolved: answered by something that is not known to be the server.
  */
 export interface SendRight {
   attemptId: string;
   state: "sent" | "resent" | "answered" | "unresolved";
+  /** The repeated POST was allowed by an explicit resume. */
+  resumed?: true;
 }
 
 /** By operation id. */

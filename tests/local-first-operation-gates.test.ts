@@ -984,11 +984,13 @@ describe("direct lookup of an outdated stored copy", () => {
       syncMeta: { ...stored.syncMeta, inFlight: other },
     });
     await t.backend.compareAndSet((_saved, gate) => ({
-      ...gate,
-      ticket: gate.ticket + 1,
-      operations: {
-        ...gate.operations,
-        [other.operationId]: { ticket: gate.ticket + 1, state: "halted" },
+      gate: {
+        ...gate,
+        ticket: gate.ticket + 1,
+        operations: {
+          ...gate.operations,
+          [other.operationId]: { ticket: gate.ticket + 1, state: "halted" },
+        },
       },
     }));
     t.api.script.check = [notFound];

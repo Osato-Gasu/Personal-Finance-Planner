@@ -120,6 +120,7 @@ function fakeServer() {
     checks,
     script,
     applied,
+    model,
     handle,
     /** Resolves with the next matching request, which then waits. */
     hold(want) {
@@ -1010,6 +1011,409 @@ const pendingChecks = {
   },
 };
 
+/** Two tabs hold the same kept edit behind A's lost POST; no tab else is open. */
+async function sharedSeries(w) {
+  const { a: first, lookup } = await lostThenLookup(w);
+  const writer = await w.tab({ deaf: true });
+  await writer.save(360000);
+  await lookup.answer("503");
+  await first.call("settle");
+  await first.page.close();
+  await writer.page.close();
+  w.server.script.check = "503";
+  const a = await w.tab({ deaf: true });
+  const b = await w.tab({ deaf: true });
+  for (const tab of [a, b])
+    assert.equal(await tab.call("pendingStatus"), "stored");
+  assert.equal(w.server.posts.length, 1);
+  return { a, b, id: w.server.posts[0].operationId };
+}
+
+const postsOf = (w, id) =>
+  w.server.posts.filter(({ operationId }) => operationId === id).length;
+const series = async (tab) => (await tab.call("pending")).series;
+
+/** A few reads and screen changes, as an open tab makes them by itself. */
+async function busy(tabs, revision, yen) {
+  for (let turn = 0; turn < 3; turn++)
+    for (const tab of tabs) {
+      await tab.call("reconcile", revision, yen);
+      await tab.call("flushNow");
+    }
+  await delay(1500);
+}
+
+/** The next edits go out as one new operation on the version `base`. */
+async function assertRebased(w, tab, { id, base, yen, posts }) {
+  await until("rebased send", () => w.server.posts.length === posts);
+  const last = w.server.posts.at(-1);
+  assert.notEqual(last.operationId, id, "a new operation");
+  assert.equal(last.baseRevision, base);
+  assert.equal(last.diffs[0].value.baseMonthlyYen, yen);
+  assert.deepEqual(await series(tab), []);
+}
+
+/** The kept edits' own resend is under way when its tab is closed. */
+async function resendCutOff(w) {
+  const { a, b, id } = await sharedSeries(w);
+  await b.page.close();
+  w.server.script.check = "notFound";
+  const post = w.server.hold("post");
+  const resend = a.call("reconcile", 1, 250000).catch(() => {});
+  await post;
+  assert.equal(postsOf(w, id), 2);
+  await a.page.close();
+  await resend;
+  // The lock of the closed tab may be released a moment later.
+  await quiet();
+  return id;
+}
+
+/** Nothing goes by itself any more, but all values are still there. */
+async function assertAwaitsUser(w, tab, id, yens) {
+  await until("manual confirmation", () => tab.call("halted"));
+  const before = await tab.stored();
+  const [asked, sent] = [w.server.checks.length, w.server.posts.length];
+  await delay(5000);
+  assert.equal(await tab.call("refreshing"), false, "no more reads");
+  assert.equal(w.server.checks.length, asked, "no more lookups");
+  assert.equal(w.server.posts.length, sent, "no more POSTs");
+  assert.equal(operationId(before), id);
+  await assertKept(tab, before, yens);
+}
+
+const resolvedChecks = {
+  async "1: edits another tab added are read again before the resend"(w) {
+    const { a, b, id } = await sharedSeries(w);
+    await b.save(370000);
+    w.server.script.check = "notFound";
+    w.server.script.post = "ok";
+    await a.call("reconcile", 1, 250000);
+    assert.equal(postsOf(w, id), 2, "judged on the latest edits");
+    assert.deepEqual(w.server.posts[1], w.server.posts[0]);
+    assert.equal(await a.call("shown"), 370000);
+    w.server.script.check = "found";
+    await a.call("reconcile", 2, 300000);
+    await assertRebased(w, a, { id, base: 2, yen: 370000, posts: 3 });
+  },
+  async "1: edits another tab added are settled with the operation"(w) {
+    const { a, b, id } = await sharedSeries(w);
+    await b.save(370000);
+    w.server.script.check = "found";
+    w.server.script.post = "ok";
+    await a.call("reconcile", 2, 300000);
+    assert.notEqual(await a.call("pendingStatus"), "review");
+    await assertRebased(w, a, { id, base: 2, yen: 370000, posts: 2 });
+  },
+  async "2: several tabs see it at once: one resend in all, kept edits"(w) {
+    const { a, b, id } = await sharedSeries(w);
+    const c = await w.tab({ deaf: true });
+    const before = await a.stored();
+    const lookups = [];
+    const calls = [];
+    for (const tab of [a, b, c]) {
+      const lookup = w.server.hold("check");
+      calls.push(tab.call("reconcile", 1, 250000));
+      lookups.push(await lookup);
+    }
+    w.server.script.check = "notFound";
+    await Promise.all(lookups.map((lookup) => lookup.answer("notFound")));
+    await Promise.all(calls);
+    await busy([a, b, c], 1, 250000);
+    assert.equal(postsOf(w, id), 2, "the first POST and one resend");
+    assert.equal(w.server.posts.length, 2);
+    await assertKept(a, before, [360000]);
+    await assertAwaitsUser(w, b, id, [360000]);
+  },
+  async "2: several tabs see it at once: one resend in all, no edits"(w) {
+    const { a, lookup } = await lostThenLookup(w);
+    const id = w.server.posts[0].operationId;
+    const b = await w.tab({ deaf: true, idle: true });
+    const c = await w.tab({ deaf: true, idle: true });
+    await lookup.answer("notFound");
+    await Promise.all([a, b, c].map((tab) => tab.call("flushNow")));
+    await a.call("settle");
+    await busy([a, b, c], 1, 250000);
+    assert.equal(postsOf(w, id), 2, "the first POST and one resend");
+    await assertAwaitsUser(w, a, id, []);
+  },
+  async "2: several tabs resume at once: one POST for the press"(w) {
+    const id = await resendCutOff(w);
+    const a = await w.tab({ deaf: true });
+    const b = await w.tab({ deaf: true });
+    await assertAwaitsUser(w, a, id, [360000]);
+    await b.call("reconcile", 1, 250000);
+    await Promise.all([a, b].map((tab) => tab.call("resumeOperationCheck")));
+    await busy([a, b], 1, 250000);
+    assert.equal(postsOf(w, id), 3);
+  },
+  async "3: after a success the edits go on from the new base"(w) {
+    const { a, id } = await sharedSeries(w);
+    w.server.script.check = "notFound";
+    w.server.script.post = "ok";
+    await a.call("reconcile", 1, 250000);
+    w.server.script.check = "found";
+    await a.call("reconcile", 2, 300000);
+    await assertRebased(w, a, { id, base: 2, yen: 360000, posts: 3 });
+    assert.equal(postsOf(w, id), 2);
+  },
+  async "3: after a lost resend the frozen base stays until it is known"(w) {
+    const { a, id } = await sharedSeries(w);
+    w.server.script.check = "notFound";
+    await a.call("reconcile", 1, 250000);
+    await assertAwaitsUser(w, a, id, [360000]);
+    // Found by a later read: a proof, so nobody has to confirm it.
+    w.server.script.check = "found";
+    w.server.script.post = "ok";
+    await a.call("reconcile", 2, 300000);
+    await assertRebased(w, a, { id, base: 2, yen: 360000, posts: 3 });
+    assert.equal(await a.call("halted"), false);
+  },
+  async "3: after a conflict nothing is issued anew without the user"(w) {
+    const { a, id } = await sharedSeries(w);
+    w.server.script.check = "notFound";
+    w.server.script.post = "409";
+    await a.call("reconcile", 1, 250000);
+    await assertAwaitsUser(w, a, id, [360000]);
+    await busy([a], 2, 250000);
+    assert.equal(w.server.posts.length, 2, "not even on the newer version");
+    await assertAwaitsUser(w, a, id, [360000]);
+    await a.call("resumeOperationCheck");
+    w.server.script.post = "ok";
+    await a.call("reconcile", 2, 250000);
+    await assertRebased(w, a, { id, base: 2, yen: 360000, posts: 3 });
+  },
+  async "4: the tab that kept the edits is closed: an open tab settles"(w) {
+    const { a, lookup } = await lostThenLookup(w);
+    const id = w.server.posts[0].operationId;
+    const b = await w.tab({ deaf: true, idle: true });
+    await lookup.answer("503");
+    await a.call("settle");
+    w.server.script.check = "503";
+    await a.save(360000);
+    w.server.script.check = "notFound";
+    await b.call("flushNow");
+    assert.equal(await b.call("pendingStatus"), "review");
+    await a.page.close();
+    w.server.script.check = "found";
+    w.server.script.post = "ok";
+    await b.call("reconcile", 2, 300000);
+    await assertRebased(w, b, { id, base: 2, yen: 360000, posts: 2 });
+    assert.equal(await b.call("pendingStatus"), "none");
+    assert.equal(postsOf(w, id), 1);
+  },
+  async "4: the first POST is cut off with edits kept behind it: resent once"(
+    w,
+  ) {
+    const { a: first, lookup } = await lostThenLookup(w);
+    await lookup.answer("503");
+    await first.call("settle");
+    // Stored by a tab that was closed before it could send the operation.
+    const id = "44444444-4444-4444-8444-444444444444";
+    await first.call("changeOperationId", id);
+    await first.page.close();
+    const post = w.server.hold("post");
+    const a = await w.tab({ deaf: true });
+    await post;
+    assert.equal(postsOf(w, id), 1);
+    await a.save(360000);
+    assert.equal((await series(a))[0].resendState, "attempting");
+    await a.page.close();
+    await quiet();
+    w.server.script.post = "ok";
+    const b = await w.tab({ deaf: true });
+    assert.equal(postsOf(w, id), 2, "one takeover");
+    w.server.script.check = "found";
+    await b.call("reconcile", 2, 300000);
+    await assertRebased(w, b, { id, base: 2, yen: 360000, posts: 4 });
+  },
+  async "pair: a tab that kept a copy joins the new version, sends nothing"(w) {
+    const { a, b, id } = await sharedSeries(w);
+    w.server.script.check = "found";
+    w.server.script.post = "ok";
+    await a.call("reconcile", 2, 300000);
+    await assertRebased(w, a, { id, base: 2, yen: 360000, posts: 2 });
+    await until("A's end", async () => !operationId(await a.stored()));
+    const before = await a.stored();
+    await b.call("reconcile", 3, 360000);
+    await b.call("flushNow");
+    await quiet();
+    assert.equal(await b.call("pendingStatus"), "none");
+    assert.equal(await b.call("shown"), 360000);
+    assert.equal(w.server.posts.length, 2, "neither operation is sent again");
+    assert.deepEqual((await b.stored()).localState, before.localState);
+  },
+  async "pair: an edit made on the kept copy goes onto the new version"(w) {
+    const { a, b, id } = await sharedSeries(w);
+    w.server.script.check = "record";
+    w.server.script.post = "commit";
+    w.server.model.revision = 2;
+    w.server.model.records.set(id, 2);
+    await a.call("reconcile", 2, 300000);
+    await assertRebased(w, a, { id, base: 2, yen: 360000, posts: 2 });
+    await until("A's end", async () => !operationId(await a.stored()));
+    // B still shows its old copy: its edit cannot be added to the settled one.
+    await b.call("edit", 380000);
+    await until("B's edit", async () => salary(await b.stored(), 380000));
+    await b.call("reconcile", 3, 360000);
+    await assertRebased(w, b, { id, base: 3, yen: 380000, posts: 3 });
+    await quiet();
+    assert.equal(w.server.posts.length, 3);
+    assert.equal(postsOf(w, id), 1);
+    assert.equal(new Set(w.server.posts.map((p) => p.operationId)).size, 3);
+    assert.notEqual(await b.call("pendingStatus"), "failed");
+  },
+  async "pair: an edit is stored although the version moves back and forth"(w) {
+    const { a: first, lookup } = await lostThenLookup(w);
+    const id = w.server.posts[0].operationId;
+    await lookup.answer("503");
+    await first.call("settle");
+    await first.page.close();
+    w.server.script.check = "503";
+    const a = await w.tab({ deaf: true });
+    await quiet();
+    // Refused on another version, which is gone again at the next look.
+    await a.call("changeOperationId", "55555555-5555-4555-8555-555555555555");
+    await a.call("arm", 1);
+    await a.call("edit", 360000);
+    await a.atBarrier();
+    await a.call("changeOperationId", id);
+    await a.call("release");
+    await until("save", async () =>
+      keptSalaries(await a.call("pending")).includes(360000),
+    );
+    assert.equal(await a.call("pendingStatus"), "stored");
+  },
+  async "A: a used-up resend is settled by an explicit resume"(w) {
+    const { a, lookup } = await lostThenLookup(w);
+    const id = w.server.posts[0].operationId;
+    const post = w.server.hold("post");
+    await lookup.answer("notFound");
+    await post;
+    await a.page.close();
+    await quiet();
+    // The next lookup is refused for good, and another device saves.
+    w.server.script.check = "400";
+    const b = await w.tab({ deaf: true });
+    await until("stop", async () => stopped(await b.stored()));
+    w.server.script.check = "notFound";
+    w.server.script.post = "409";
+    await b.call("resumeOperationCheck");
+    await b.call("reconcile", 2, 250000);
+    await until("formal answer", () => postsOf(w, id) === 3);
+    await b.call("settle");
+    await quiet();
+    w.server.script.post = "ok";
+    await b.call("reconcile", 2, 250000);
+    await b.call("flushNow");
+    await assertRebased(w, b, { id, base: 2, yen: 300000, posts: 4 });
+    assert.equal(await b.call("halted"), false);
+    // And it can be edited again.
+    await b.call("edit", 310000);
+    await until("edit", async () => salary(await b.stored(), 310000));
+  },
+  async "A: a used-up resend without a stop asks the user, then settles"(w) {
+    const { a, lookup } = await lostThenLookup(w);
+    const id = w.server.posts[0].operationId;
+    const post = w.server.hold("post");
+    await lookup.answer("notFound");
+    await post;
+    await a.page.close();
+    await quiet();
+    const b = await w.tab({ deaf: true });
+    await b.call("flushNow");
+    await assertAwaitsUser(w, b, id, []);
+    // Edits are kept while it waits, also over a restart.
+    await b.save(360000);
+    await b.page.close();
+    const c = await w.tab({ deaf: true });
+    await assertAwaitsUser(w, c, id, [360000]);
+    w.server.script.post = "ok";
+    await c.call("resumeOperationCheck");
+    await c.call("reconcile", 1, 250000);
+    assert.equal(postsOf(w, id), 3, "the press allows one POST");
+    w.server.script.check = "found";
+    await c.call("reconcile", 2, 300000);
+    await assertRebased(w, c, { id, base: 2, yen: 360000, posts: 4 });
+  },
+  async "B: a cut-off resend for kept edits asks the user, then settles"(w) {
+    const id = await resendCutOff(w);
+    const c = await w.tab({ deaf: true });
+    await assertAwaitsUser(w, c, id, [360000]);
+    // The press is cut off as well: it asks again, and never sends by itself.
+    const post = w.server.hold("post");
+    await c.call("resumeOperationCheck");
+    const resend = c.call("reconcile", 1, 250000).catch(() => {});
+    await post;
+    await c.page.close();
+    await resend;
+    await quiet();
+    const d = await w.tab({ deaf: true });
+    await assertAwaitsUser(w, d, id, [360000]);
+    assert.equal(postsOf(w, id), 3);
+    w.server.script.post = "ok";
+    await d.call("resumeOperationCheck");
+    await d.call("reconcile", 1, 250000);
+    assert.equal(postsOf(w, id), 4);
+    w.server.script.check = "found";
+    await d.call("reconcile", 2, 300000);
+    await assertRebased(w, d, { id, base: 2, yen: 360000, posts: 5 });
+  },
+  async "B: the server is several versions on: the press settles it"(w) {
+    const { a, id } = await sharedSeries(w);
+    w.server.script.check = "notFound";
+    await a.call("reconcile", 4, 250000);
+    await assertAwaitsUser(w, a, id, [360000]);
+    w.server.script.post = "409";
+    await a.call("resumeOperationCheck");
+    await a.call("reconcile", 4, 250000);
+    assert.equal(postsOf(w, id), 2);
+    w.server.script.post = "ok";
+    await a.call("reconcile", 4, 250000);
+    await assertRebased(w, a, { id, base: 4, yen: 360000, posts: 3 });
+  },
+};
+for (const answer of ["ok", "409", "refused", "lost"]) {
+  resolvedChecks["3: a late answer (" + answer + ") of the old operation"] =
+    async (w) => {
+      const a = await w.tab({ deaf: true });
+      const post = w.server.hold("post");
+      await a.call("edit", 300000);
+      const old = await post;
+      const id = w.server.posts[0].operationId;
+      // B passes A's sender lock, so nothing may tell it to take over the POST.
+      w.server.script.check = "503";
+      const b = await w.tab({ deaf: true, unlocked: true });
+      await b.save(360000);
+      w.server.script.check = "found";
+      const next = w.server.hold("post");
+      await b.call("reconcile", 2, 300000);
+      const fresh = await next;
+      await assertRebased(w, b, { id, base: 2, yen: 360000, posts: 2 });
+      // Whether its next step is a lookup may change, the version may not.
+      const version = async () => {
+        const { localState, committedBase, syncMeta } = await b.stored();
+        const { inFlight, queuedDiffs, serverRevision } = syncMeta;
+        const operation = { ...inFlight, status: null };
+        return {
+          localState,
+          committedBase,
+          operation,
+          queuedDiffs,
+          serverRevision,
+        };
+      };
+      const before = await version();
+      await old.answer(answer);
+      await a.call("settle");
+      await delay(1500);
+      assert.deepEqual(await version(), before);
+      await fresh.answer("ok");
+      assert.equal(postsOf(w, id), 1);
+      assert.equal(w.server.posts.length, 2);
+    };
+}
+
 export async function checkOperationGates(browser) {
   const code = await bundle();
   const web = createServer((_request, response) => {
@@ -1031,6 +1435,7 @@ export async function checkOperationGates(browser) {
       "retry dispatch": retryChecks,
       "409 recovery": recheckChecks,
       "pending edits": pendingChecks,
+      "resolved operation": resolvedChecks,
     })) {
       if (only && group !== only) continue;
       for (const [name, check] of Object.entries(checks)) {
