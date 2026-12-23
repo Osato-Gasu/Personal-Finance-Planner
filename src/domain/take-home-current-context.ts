@@ -198,7 +198,8 @@ function linkedIdecoContribution(
     : 0;
 }
 
-function calculatePlanWithResidentTaxEstimate(
+/** Also used by the display-only estimate of the synced screen. */
+export function calculatePlanWithResidentTaxEstimate(
   state: Readonly<AppState>,
   plan: Readonly<CalculatedTakeHomePlan>,
   member: Readonly<HouseholdMember>,

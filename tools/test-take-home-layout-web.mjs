@@ -570,12 +570,26 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
     assert.equal(await backToEntry(), "all");
     return /手取りは未計算です：(.+)/.exec(text)?.[1] ?? "";
   };
-  const target = async (state, key, size) => {
+  const exampleTag = (page) =>
+    page.getByText("入力例：あなたの金額ではありません", { exact: true });
+  const estimateTag = (page) =>
+    page.getByText("手入力は未反映・自動概算", { exact: true });
+  // TASK-188: a shortage shows the labelled input example, an out-of-scope or
+  // stopped plan still shows no figure.
+  const target = async (state, key, size, example = true) => {
     const view = await open(state, size);
     const { page, posts } = view;
-    assert.equal(await annual(page).innerText(), "未計算");
-    assert.ok(
-      !(await page.locator(".take-home-summary").innerText()).includes("0円"),
+    const card = page.getByTestId("take-home-result-annual");
+    if (example) {
+      assert.match(await card.innerText(), /年手取り（入力例）[\s\S]*\d円/);
+      assert.equal(await exampleTag(page).count(), 1);
+    } else {
+      assert.equal(await annual(page).innerText(), "未計算");
+      assert.equal(await exampleTag(page).count(), 0);
+    }
+    assert.doesNotMatch(
+      await page.locator(".take-home-summary").innerText(),
+      /(?<![\d,])0円/,
     );
     // Not on the screen and not read aloud before the help is opened.
     const main = await page.locator("main").innerText();
@@ -617,12 +631,12 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
         }),
         "birth",
       ],
-      [build(undefined, manual), "manual-annualCareInsuranceYen"],
       [
         build(undefined, (plan) => {
           plan.active = false;
         }),
         "toggle-plan",
+        false,
       ],
       [
         build((state) => {
@@ -639,8 +653,8 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
         "bonus-treatment",
       ],
     ];
-    for (const [state, key] of cases) {
-      const { context, page } = await target(state, key, size);
+    for (const [state, key, example] of cases) {
+      const { context, page } = await target(state, key, size, example);
       await noSideScroll(page);
       if (shots)
         await page.screenshot({
@@ -648,6 +662,22 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
         });
       await context.close();
     }
+    // TASK-188: a partly entered manual plan is estimated, with no guidance.
+    const { context, page, posts } = await open(build(undefined, manual), size);
+    await annual(page)
+      .getByText(/^[\d,]+円$/)
+      .waitFor();
+    assert.equal(await estimateTag(page).count(), 1);
+    assert.equal(await exampleTag(page).count(), 0);
+    assert.equal(await guide(page).count(), 0);
+    assert.equal(await readReason(page), "");
+    assert.deepEqual(posts, []);
+    await noSideScroll(page);
+    if (shots)
+      await page.screenshot({
+        path: path.join(shots, `estimate-${size.join("x")}.png`),
+      });
+    await context.close();
   }
   {
     // The profile wins over the plan, and the screen says so without help.
@@ -685,12 +715,13 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
     await context.close();
   }
   // Age is named first, and a move is offered only where one exists.
-  for (const [state, key] of [
+  for (const [state, key, example] of [
     [
       build((_, self) => {
         self.birthDate = "1955-05-10";
       }),
       null,
+      false,
     ],
     [
       build(
@@ -704,9 +735,10 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
         },
       ),
       "insurance-mode",
+      false,
     ],
   ]) {
-    const { context, reason } = await target(state, key);
+    const { context, reason } = await target(state, key, undefined, example);
     assert.match(reason, /年齢/);
     await context.close();
   }
@@ -758,29 +790,34 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
     await context.close();
   }
   {
-    // Calculated, then uncalculated again through real saves.
+    // TASK-188: estimate, the entered amounts once complete, and the estimate
+    // again, through real saves.
     const state = build(undefined, (plan) => {
       manual(plan);
       plan.socialInsurance.manual.annualCareInsuranceYen = 0;
       plan.socialInsurance.manual.annualAdditionalInsuranceYen = 0;
       plan.socialInsurance.manual.annualPensionYen = 0;
     });
-    const { context, page, posts } = await target(
-      state,
-      "manual-annualEmploymentInsuranceYen",
-    );
+    const { context, page, posts } = await open(state);
+    await estimateTag(page).waitFor();
+    const estimated = await annual(page).innerText();
     const before = read().revision;
-    await page.keyboard.type("0");
-    await page.keyboard.press("Tab");
-    await annual(page)
-      .getByText(/^[\d,]+円$/)
-      .waitFor();
+    await page
+      .locator("details.take-home-details")
+      .first()
+      .locator(":scope > summary")
+      .click();
+    const field = page.getByLabel("雇用保険年額", { exact: true });
+    await field.fill("0");
+    await field.press("Tab");
+    await estimateTag(page).waitFor({ state: "detached" });
+    assert.notEqual(await annual(page).innerText(), estimated);
     assert.equal(await guide(page).count(), 0);
     assert.equal(read().revision, before + 1);
     await page.getByLabel("雇用保険年額", { exact: true }).fill("");
     await page.keyboard.press("Tab");
-    await guide(page).waitFor();
-    assert.equal(await annual(page).innerText(), "未計算");
+    await estimateTag(page).waitFor();
+    assert.equal(await annual(page).innerText(), estimated);
     assert.equal(read().revision, before + 2);
     assert.equal(posts.length, 2);
     await context.close();
@@ -855,7 +892,20 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
     await context.close();
   }
   {
-    const { context, page, posts } = await open(build(undefined, manual));
+    // An unconfirmed bonus keeps the input example and its guidance.
+    const { context, page, posts } = await open(
+      build((state) => {
+        state.payrollPlans[0].bonuses = [
+          {
+            id: "one",
+            paymentDate: "2026-06-30",
+            grossYen: 500_000,
+            socialInsuranceEligible: true,
+            employmentInsuranceEligible: true,
+          },
+        ];
+      }, manual),
+    );
     const advanced = page.locator("details.take-home-details").first();
     await advanced.locator(":scope > summary").click();
     await page.getByLabel("厚生年金年額", { exact: true }).fill("5");
@@ -863,10 +913,121 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
     await page.waitForFunction(
       () =>
         document.activeElement?.closest("[data-take-home-control]")?.dataset
-          .takeHomeControl === "manual-annualCareInsuranceYen",
+          .takeHomeControl === "bonus-treatment",
     );
     await page.waitForTimeout(500);
-    assert.equal(await focusedKey(page), "manual-annualCareInsuranceYen");
+    assert.equal(await focusedKey(page), "bonus-treatment");
+    assert.equal(posts.length, 1);
+    await context.close();
+  }
+
+  // TASK-188: viewing, switching and reloading an estimate or the input example
+  // never saves.
+  for (const [state, tag] of [
+    [build(undefined, manual), estimateTag],
+    [
+      build((_, self) => {
+        delete self.birthDate;
+      }),
+      exampleTag,
+    ],
+  ]) {
+    const { context, page, posts } = await open(state);
+    const before = read();
+    await tag(page).waitFor();
+    const shown = await annual(page).innerText();
+    await page.goto(origin + "/#/payroll");
+    await page.locator("#payroll-base").waitFor();
+    await page.goto(origin + "/#/take-home");
+    await tag(page).waitFor();
+    await page.reload();
+    await tag(page).waitFor();
+    assert.equal(await annual(page).innerText(), shown);
+    await page.waitForTimeout(2500);
+    assert.deepEqual(posts, []);
+    assert.equal(read().revision, before.revision);
+    assert.equal(read().payload, before.payload);
+    await context.close();
+  }
+  // TASK-188 R1: the prior bonus total counts only when confirmed here.
+  for (const size of [
+    [1280, 800],
+    [390, 844],
+  ]) {
+    const bonus = (id, paymentDate) => ({
+      id,
+      paymentDate,
+      grossYen: 500_000,
+      socialInsuranceEligible: true,
+      employmentInsuranceEligible: true,
+    });
+    const { context, page, posts } = await open(
+      build((state) => {
+        state.payrollPlans[0].bonuses = [
+          bonus("a", "2026-02-25"),
+          bonus("b", "2026-07-10"),
+        ];
+      }, manual),
+      size,
+    );
+    const before = read();
+    const prior = page.getByLabel(/前年4〜12月の健康保険標準賞与累計（/);
+    const none = page.getByLabel(
+      "前年4〜12月の標準賞与累計なし（0円）を確認済み",
+    );
+    const treatment = page.locator("select.take-home-bonus-insurance");
+    const confirmNeeded = async () => {
+      await exampleTag(page).waitFor();
+      assert.equal(await estimateTag(page).count(), 0);
+      assert.equal(await none.isChecked(), false);
+      assert.equal(await prior.inputValue(), "");
+    };
+    const estimated = async () => {
+      if ((await treatment.inputValue()) === "")
+        await treatment.selectOption("ordinary");
+      await estimateTag(page).waitFor();
+      assert.equal(await exampleTag(page).count(), 0);
+      return annual(page).innerText();
+    };
+    await confirmNeeded();
+    await noSideScroll(page);
+    if (shots)
+      await page.screenshot({
+        path: path.join(shots, `confirm-${size.join("x")}.png`),
+      });
+    await none.check();
+    const withNone = await estimated();
+    await page.reload();
+    await confirmNeeded();
+    await prior.fill("5700000");
+    await prior.press("Tab");
+    assert.notEqual(await estimated(), withNone);
+    assert.equal(await none.isChecked(), false);
+    await noSideScroll(page);
+    if (shots)
+      await page.screenshot({
+        path: path.join(shots, `confirmed-${size.join("x")}.png`),
+      });
+    assert.deepEqual(posts, []);
+    assert.equal(read().revision, before.revision);
+    // An unrelated save redraws the screen and keeps the confirmation.
+    await page
+      .locator("details.take-home-details")
+      .first()
+      .locator(":scope > summary")
+      .click();
+    const pension = page.getByLabel("厚生年金年額", { exact: true });
+    await pension.fill("5");
+    await pension.press("Tab");
+    await page.waitForTimeout(2500);
+    assert.equal(posts.length, 1);
+    assert.equal(await exampleTag(page).count(), 0);
+    await estimateTag(page).waitFor();
+    // Leaving the screen ends the confirmation.
+    await page.goto(origin + "/#/payroll");
+    await page.locator("#payroll-base").waitFor();
+    await page.goto(origin + "/#/take-home");
+    await confirmNeeded();
     assert.equal(posts.length, 1);
     await context.close();
   }

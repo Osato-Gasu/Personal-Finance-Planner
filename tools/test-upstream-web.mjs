@@ -936,11 +936,13 @@ async function checkPriorHealthBonusPreview(browser, origin, saved) {
       /手取りは未計算です：前年4〜12月の標準賞与累計が未確認です/,
     );
     await page.keyboard.press("Escape");
-    assert.doesNotMatch((await annual.textContent()) ?? "", /\d円/);
+    // TASK-188: only the labelled input example is shown until confirmed.
+    assert.match((await annual.textContent()) ?? "", /（入力例）/);
     assert.equal(await persist.isDisabled(), true);
     const confirmed = async () => {
       await treatment.selectOption("ordinary");
       await annual.getByText(/\d円/).waitFor();
+      assert.doesNotMatch((await annual.textContent()) ?? "", /入力例/);
       assert.equal(await persist.isDisabled(), false);
       return annual.textContent();
     };
