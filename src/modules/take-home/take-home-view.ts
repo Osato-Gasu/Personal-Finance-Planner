@@ -1,4 +1,5 @@
 import { createSocialInsuranceRepairForm } from "./social-insurance-repair";
+import { takeHomeResultHeading } from "./take-home-disclosure";
 import {
   exactStorageInteger,
   numericControl,
@@ -255,7 +256,7 @@ function resultTable(
   const section = node(document, "section");
   section.className = `take-home-result status-${result.status}`;
   section.dataset.area = "result";
-  section.append(node(document, "h4", `概算結果: ${result.status}`));
+  section.append(node(document, "h4", takeHomeResultHeading(result.status)));
   const primary = node(document, "div");
   primary.className = "take-home-primary-results";
   for (const [label, value, testid] of [
@@ -754,7 +755,9 @@ export function createTakeHomeRenderer(
       const correction = node(
         document,
         "label",
-        "生年月日を登録（計算に必要・プロフィールに一度だけ保存）",
+        replacement
+          ? "生年月日を登録"
+          : "生年月日を登録（計算に必要・プロフィールに一度だけ保存）",
       );
       correction.className = "take-home-identity-correction";
       const correctionInput = node(document, "input");
@@ -804,12 +807,17 @@ export function createTakeHomeRenderer(
       const bonusLabel = node(
         document,
         "label",
-        "賞与の社会保険区分（勤務先に確認）",
+        replacement
+          ? "賞与の社会保険区分"
+          : "賞与の社会保険区分（勤務先に確認）",
       );
       bonusInsuranceLabel = mark("bonus-treatment", bonusLabel);
       const bonusSelect = node(document, "select");
       bonusSelect.className = "take-home-bonus-insurance";
-      const placeholder = new Option("選択してください（未確認）", "");
+      const placeholder = new Option(
+        replacement ? "選択してください" : "選択してください（未確認）",
+        "",
+      );
       placeholder.disabled = true;
       bonusSelect.append(
         placeholder,
@@ -975,7 +983,7 @@ export function createTakeHomeRenderer(
       const prefectureCorrection = node(
         document,
         "label",
-        "事業所都道府県（計算に必要）",
+        replacement ? "事業所都道府県" : "事業所都道府県（計算に必要）",
       );
       prefectureCorrection.className = "take-home-prefecture-correction";
       const prefectureSelect = node(document, "select");
@@ -1128,16 +1136,16 @@ export function createTakeHomeRenderer(
         });
         const persistence = node(document, "div");
         persistence.className = "take-home-persist";
-        persistence.append(
-          node(
-            document,
-            "p",
-            replacement
-              ? "家計に未反映"
-              : "未保存プレビュー：保存するまで家計の正式な入力元・確定済み収支表に反映されません。",
-          ),
-          persist,
-        );
+        // The synced summary already says "家計に未反映" at the top.
+        if (!replacement)
+          persistence.append(
+            node(
+              document,
+              "p",
+              "未保存プレビュー：保存するまで家計の正式な入力元・確定済み収支表に反映されません。",
+            ),
+          );
+        persistence.append(persist);
         mark("persist", persistence);
         primaryLayer.append(persistence);
       }
