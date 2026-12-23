@@ -11,7 +11,7 @@ branch: work/TASK-185
 touches_paths: ["src/modules/payroll/payroll-view.ts", "Personal-Finance-Planner.html", "tools/test-web.mjs", "tools/test-payroll-noop-web.mjs", "tests/payroll-draft-entry.ts", "docs/ai/tasks/TASK-185.md", "docs/ai/tasks/evidence/TASK-185-primary-audit.md"]
 verification: SELF_ONLY
 runtime: PENDING
-ci: PENDING_REMOTE_CI
+ci: PASS
 next_action: "ぴぴが手配する独立実装レビュー。合格後、指示を受けてPR・統合・配備（統合順は TASK-186 の後）"
 shared:
 ---
@@ -54,12 +54,14 @@ Main `cb7bab4673750bb82e2fca20f9c3944c18d2fbfb`。共通規定は `ai-dev-workfl
 隔離した QEMU の Linux ゲスト（Debian 13、Chromium 156、Node 24）で、合成サーバーに対して実行した。
 
 - 製品の版は `751b714caf5329953da7cf00b74cf519a24ccd2c`。`tools/test-web.mjs --payroll-noop` の21件が合格。全体の `test:web` も合格。
-- 負対照（同じ試験で `payroll-view.ts` だけ基点）：7件が失敗。計画なしの無操作、計画なしの値が動かない増減、イベント単体2件（無操作で案が出る）、編集後の未編集欄とヘルプで再送信（年間賞与の明細IDが作り直される）。残り14件は基点でも合格。
+- 負対照（同じ試験で `payroll-view.ts` だけ基点）：5件が失敗。計画なしの無操作、計画なしの値が動かない増減、イベント単体2件（無操作で案が出る）、編集後の未編集欄とヘルプで再送信（年間賞与の明細IDが作り直される）。残り16件は基点でも合格。
 - 変異対照（増減ボタンの通知だけを外す）：増減ボタンの実編集など5件が失敗。
 - TASK-186（`784e98599404da708278f6810e4f789e2f09aef2`）との統合状態（手元だけの使い捨て統合、push していない）：`test:web` 全段合格。186 の対照と 185 の21件を含む。
 - `typecheck`・`lint`・`format:check`・`npm test`（1232件）・`verify:launcher`・`git diff --check` は合格。
 - 単一HTMLを HTTP で配信した明示作成・更新は動作。`file://` では Linux ゲストで基点と候補の両方が通常編集を停止するため、`file://` の確認は Windows の CI で行う。
 - CI 51232789751（`751b714`）は、この TASK ファイルの front matter の必須項目不足で governance 検査が失敗し、製品の試験まで進んでいない。
+- [CI 51234474856](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/51234474856)（`dfea77e53770723a8031d075b184319187b6d5dd`、製品は `751b714` と同じ）：全段合格。Windows の `test:portable`（`file://`）と、185の21件を含む `test:web`（msedge）が通った。この行以降の追記は文書だけ。
+- 試験後に TASK-186 が Main へ統合された（`452b1fa181da202b0c49b2e28ffc318e52d0ad09`）。`src`・`tools`・`tests`・単一HTMLは上の統合状態で使った `784e985` と同じ。この枝には取り込んでいない。
 
 ### 仕様上の注意
 
