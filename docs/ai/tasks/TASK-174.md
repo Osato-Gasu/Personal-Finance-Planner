@@ -1,10 +1,19 @@
 ---
+schema: 1
 id: TASK-174
 title: "保留編集の再送前に系統を照合し、永久拒否を端末内で共有する"
-status: DRAFT
-registration_base: db5aec01c877cd9dc8ad8d3878856ed292951882
-implementation_base: 45f916cde20d3b734425eb577020b0b5dd13760b
-branch: design/TASK-174-pending-replay-lineage
+kind: fix
+status: REVIEW
+mode: strict
+risk: high
+owner: Claude Code（実装・統合）
+branch: work/TASK-174
+touches_paths: ["docs/ai/tasks/TASK-174.md", "src/app/web/local-first/controller.ts", "src/app/web/local-first/idb-store.ts", "src/app/web/local-first/merge-3way.ts", "src/app/web/local-first/outbox.ts", "src/app/web/local-first/pending-edits.ts", "src/app/web/local-first/types.ts", "src/app/web/sync.ts", "src/sync/diff-api.ts", "src/sync/worker.ts", "tests/local-first-operation-gates.test.ts", "tests/local-first-worker-diff.test.ts", "tests/operation-gates-browser.ts", "tools/build-web.mjs", "tools/test-operation-gates-web.mjs", "tools/test-web.mjs"]
+verification: PASS
+runtime: PENDING
+ci: PENDING_REMOTE_CI
+next_action: "必須CI、Main統合、統合後スモーク、本番配備と配備後確認"
+shared:
 ---
 
 # TASK-174｜保留編集の再送前に系統を照合し、永久拒否を端末内で共有する
@@ -39,6 +48,8 @@ TASK-171は候補5（45f916cd）・候補上限5/5で停止。製品試験全件
 - 本票と171から継承したA1〜A8が全合格し独立実装レビューが通るまで、本人への入力解放は行わない。172は独立して進める。本票はDRAFT、READY化・実装・配備なし。独立実装レビュー要（再送境界、永続終端、中断・別タブでの編集保全）。ぴぴ／むぎが本人GO、機器、実装送出を担当する。
 
 ## 改訂1（2026-12-24、本体実装）
+固定版の front matter にあった登録基点は `db5aec01c877cd9dc8ad8d3878856ed292951882`、設計時の実装基点は `45f916cde20d3b734425eb577020b0b5dd13760b`、設計枝は `design/TASK-174-pending-replay-lineage`。front matter は統治検査の現行形式に合わせた。
+
 実装基点は移植枝 `work/TASK-174-port` の 77d5fe8c（Main c88cdf68 への移植）。「初回POSTの途中でタブが閉じ、照会で未検出なら1回だけ再送可」の裁定と、移植レビューの申し送りを反映する。下表の「本文」は固定版の節を指す。
 
 | 本文 | 改訂 |
