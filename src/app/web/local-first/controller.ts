@@ -358,6 +358,8 @@ export class LocalFirstController {
   #serverTimer: number | undefined;
   #retryTimer: number | undefined;
   #pendingConflicts: ConflictReport | null = null;
+  /** The generation each listed conflict was shown in (see resolveConflict). */
+  readonly #conflictGenerations = new WeakMap<ConflictItem, string>();
   #hydratePromise: Promise<LocalFirstSnapshot | null> | null = null;
   #localEditGen = 0;
   #persistedEditGen = 0;
@@ -866,6 +868,16 @@ export class LocalFirstController {
     return this.#pendingConflicts;
   }
 
+  #setPendingConflicts(report: ConflictReport | null): void {
+    this.#pendingConflicts = report;
+    for (const item of report?.conflicts ?? []) {
+      this.#conflictGenerations.set(
+        item,
+        `${String(this.#revokeEpoch)}:${String(report?.serverRevision)}`,
+      );
+    }
+  }
+
   subscribe(listener: () => void): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
@@ -1016,11 +1028,11 @@ export class LocalFirstController {
         this.#adoptGate(saved.gate);
         this.#outbox = this.#createStoredOutbox(saved.syncMeta);
         if (saved.syncMeta.pendingConflicts?.length) {
-          this.#pendingConflicts = {
+          this.#setPendingConflicts({
             conflicts: structuredClone(saved.syncMeta.pendingConflicts),
             serverRevision: saved.syncMeta.serverRevision,
             remoteDocument: structuredClone(saved.committedBase),
-          };
+          });
         }
         return saved;
       }
@@ -1044,13 +1056,26 @@ export class LocalFirstController {
     newConflicts: readonly ConflictItem[] = [],
   ): ConflictItem[] {
     const conflictMap = new Map<string, ConflictItem>();
+    // Keep a peer-tab unsent conflict in place until it is resolved, so the
+    // peer's value is never silently discarded by a newer server update.
+    const put = (item: ConflictItem): void => {
+      const held = conflictMap.get(item.path);
+      if (held?.source === "peer-tab") return;
+      // Kept beside the peer-tab candidate, whose own base stays as it is.
+      conflictMap.set(
+        item.path,
+        held !== undefined && item.source === "peer-tab"
+          ? { ...item, heldServer: { base: structuredClone(held.base) } }
+          : item,
+      );
+    };
     for (const list of existingLists) {
       for (const prev of list) {
         if (prev.source === "peer-tab") {
           if (JSON.stringify(prev.local) === JSON.stringify(prev.remote)) {
             continue;
           }
-          conflictMap.set(prev.path, structuredClone(prev));
+          put(structuredClone(prev));
           continue;
         }
         const latestLocal = readDocValueAtPath(localDoc, prev.path);
@@ -1058,7 +1083,7 @@ export class LocalFirstController {
         if (JSON.stringify(latestLocal) === JSON.stringify(latestRemote)) {
           continue;
         }
-        conflictMap.set(prev.path, {
+        put({
           ...structuredClone(prev),
           local: structuredClone(latestLocal),
           remote: structuredClone(latestRemote),
@@ -1066,13 +1091,7 @@ export class LocalFirstController {
       }
     }
     for (const nextConflict of newConflicts) {
-      const existing = conflictMap.get(nextConflict.path);
-      if (existing?.source === "peer-tab") {
-        // Keep peer-tab unsent conflict in place until resolved first so the peer's
-        // unsent value is never silently discarded by a newer server update.
-        continue;
-      }
-      conflictMap.set(nextConflict.path, structuredClone(nextConflict));
+      put(structuredClone(nextConflict));
     }
     return Array.from(conflictMap.values());
   }
@@ -1306,23 +1325,23 @@ export class LocalFirstController {
         source: "peer-tab" as const,
       }));
       const allConflicts = this.#reevaluateConflicts(
-        [],
+        [
+          outdated ? (meta.pendingConflicts ?? []) : [],
+          saved.syncMeta.pendingConflicts ?? [],
+        ],
         this.#localDoc,
         this.#committedBase,
-        [
-          ...(outdated ? (meta.pendingConflicts ?? []) : []),
-          ...(saved.syncMeta.pendingConflicts ?? []),
-          ...peerConflicts,
-        ],
+        peerConflicts,
       );
-      this.#pendingConflicts =
+      this.#setPendingConflicts(
         allConflicts.length > 0
           ? {
               conflicts: structuredClone(allConflicts),
               serverRevision: meta.serverRevision,
               remoteDocument: structuredClone(this.#committedBase),
             }
-          : null;
+          : null,
+      );
       this.#outbox = this.#createOutbox({
         ...meta,
         queuedDiffs: diffs,
@@ -1351,14 +1370,15 @@ export class LocalFirstController {
       ...saved.syncMeta,
       pendingConflicts: structuredClone(allConflicts),
     });
-    this.#pendingConflicts =
+    this.#setPendingConflicts(
       allConflicts.length > 0
         ? {
             conflicts: structuredClone(allConflicts),
             serverRevision: saved.syncMeta.serverRevision,
             remoteDocument: structuredClone(saved.committedBase),
           }
-        : null;
+        : null,
+    );
     this.#rebuildCurrentStateFromDoc();
     this.#emit();
   }
@@ -1674,7 +1694,7 @@ export class LocalFirstController {
           remoteDocument: remoteDoc,
         }
       : null;
-    this.#pendingConflicts = report;
+    this.#setPendingConflicts(report);
     await this.#persistAtomic();
     if (this.#isAuthRevoked() || this.#revokeEpoch !== revokeEpochAtStart) {
       return null;
@@ -1724,18 +1744,31 @@ export class LocalFirstController {
   /**
    * Resolves an explicit 2-choice conflict ("local" | "remote") and queues
    * the resulting diff for sync.
+   * Returns false, changing nothing, when `conflict` is no longer the listed
+   * candidate: the same amounts with another origin, base or generation are a
+   * different choice.
    */
   async resolveConflict(
     conflict: ConflictItem,
     choice: ConflictChoice,
-  ): Promise<void> {
+  ): Promise<boolean> {
+    const seen = this.#conflictGenerations.get(conflict);
+    const identity = (c: ConflictItem): string =>
+      JSON.stringify([
+        c.path,
+        c.source ?? "server",
+        c.base,
+        c.local,
+        c.remote,
+        c.heldServer ?? null,
+      ]);
     const active = this.#pendingConflicts?.conflicts.find(
       (c) =>
-        c.path === conflict.path &&
-        JSON.stringify(c.local) === JSON.stringify(conflict.local) &&
-        JSON.stringify(c.remote) === JSON.stringify(conflict.remote),
+        seen !== undefined &&
+        this.#conflictGenerations.get(c) === seen &&
+        identity(c) === identity(conflict),
     );
-    if (!active) return;
+    if (!active) return false;
     this.#localDoc = resolveConflictChoice(this.#localDoc, active, choice);
     const remaining = this.#pendingConflicts
       ? this.#pendingConflicts.conflicts.filter((c) => c.path !== conflict.path)
@@ -1750,24 +1783,27 @@ export class LocalFirstController {
         this.#committedBase,
         active.path,
       );
+      // A held server conflict is asked even if the server now matches the base.
       if (
-        JSON.stringify(latestServerValue) !== JSON.stringify(active.base) &&
+        (active.heldServer !== undefined ||
+          JSON.stringify(latestServerValue) !== JSON.stringify(active.base)) &&
         JSON.stringify(chosenValue) !== JSON.stringify(latestServerValue)
       ) {
         remaining.push({
           layer: active.layer,
           path: active.path,
-          base: structuredClone(active.base),
+          base: structuredClone((active.heldServer ?? active).base),
           local: structuredClone(chosenValue),
           remote: structuredClone(latestServerValue),
           source: "server",
         });
       }
     }
-    this.#pendingConflicts =
+    this.#setPendingConflicts(
       remaining.length > 0 && this.#pendingConflicts
         ? { ...this.#pendingConflicts, conflicts: remaining }
-        : null;
+        : null,
+    );
     const diffs = computeDomainDiffs(this.#committedBase, this.#localDoc);
     const baseServerState = this.#committedServerState ?? this.#currentState;
     if (baseServerState) {
@@ -1806,6 +1842,7 @@ export class LocalFirstController {
     if (remaining.length === 0 && unsent) {
       this.#scheduleServerFlush(SYNC_DEBOUNCE_MS.blurOrLeaveServer);
     }
+    return true;
   }
 
   /**

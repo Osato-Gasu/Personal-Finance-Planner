@@ -65,6 +65,8 @@ export interface ConflictItem {
   local: unknown;
   remote: unknown;
   source?: "server" | "peer-tab";
+  /** The server conflict this peer-tab one took over, still to be asked. */
+  heldServer?: { base: unknown };
 }
 
 export type ConflictChoice = "local" | "remote";

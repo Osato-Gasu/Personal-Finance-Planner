@@ -16,8 +16,10 @@ import {
 } from "./test-savings-web.mjs";
 import { checkNisaCashflow } from "./test-nisa-web.mjs";
 import { checkOperationGates } from "./test-operation-gates-web.mjs";
+import { checkPayrollBonusProtection } from "./test-payroll-bonus-web.mjs";
 import { checkUpstreamChain } from "./test-upstream-web.mjs";
 import { checkTakeHomeLayout } from "./test-take-home-layout-web.mjs";
+import { checkPayrollNoop } from "./test-payroll-noop-web.mjs";
 import { chromium } from "playwright-core";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -68,14 +70,17 @@ function waitNavConfirmed(tab, timeout = 10000) {
 }
 const chainOnly = process.argv.includes("--upstream-chain");
 const layoutOnly = process.argv.includes("--take-home-layout");
+const noopOnly = process.argv.includes("--payroll-noop");
 try {
   if (!layoutOnly)
-    for (const kind of chainOnly ? ["sync"] : ["web", "synthetic", "sync"])
+    for (const kind of chainOnly || noopOnly
+      ? ["sync"]
+      : ["web", "synthetic", "sync"])
       await check(kind);
   // Last and with its own server: it takes long, and the timing of the checks
   // above must not depend on it.
-  if (!chainOnly) await check("sync", true);
-  if (!chainOnly && !layoutOnly) await checkOperationGates(browser);
+  if (!chainOnly && !noopOnly) await check("sync", true);
+  if (!chainOnly && !layoutOnly && !noopOnly) await checkOperationGates(browser);
 } finally {
   await browser.close();
 }
@@ -428,6 +433,33 @@ async function check(kind, takeHomeLayout = false) {
         );
         return;
       }
+      const reset = (next) => {
+        current = next;
+        diffOps.clear();
+        tombstones.clear();
+      };
+      if (!noopOnly) {
+        await checkPayrollBonusProtection(
+          browser,
+          origin,
+          () => current,
+          reset,
+          waitNavConfirmed,
+        );
+        current = initial;
+      }
+      await checkPayrollNoop(
+        browser,
+        origin,
+        () => current,
+        reset,
+        requests,
+        waitNavConfirmed,
+      );
+      if (noopOnly) return;
+      current = initial;
+      diffOps.clear();
+      tombstones.clear();
       await checkUpstreamConfirmation(browser, origin, () => current);
       current = initial;
       await checkUpstreamConfirmation(browser, origin, () => current, true);
@@ -607,7 +639,8 @@ async function check(kind, takeHomeLayout = false) {
           const session = () =>
             tab.evaluate(async () => {
               const db = await new Promise((resolve, reject) => {
-                const open = window.indexedDB.open("pfp-local-first-v1");
+                const open =
+                  window.globalThis.indexedDB.open("pfp-local-first-v1");
                 open.onsuccess = () => resolve(open.result);
                 open.onerror = () => reject(open.error);
               });
@@ -2284,6 +2317,61 @@ async function checkPayrollDiffRecovery(browser, origin, readState, setState) {
       await page.getByRole("link", { name: "給与計算", exact: true }).click();
       await page.locator(".sync-conflict-box").waitFor();
       if (choice === "remote") {
+        // Let the navigation finish drawing, so the old button stays on screen.
+        await page.waitForTimeout(1500);
+        const shownButton = await page
+          .getByRole("button", { name: "別端末の値を採用", exact: true })
+          .elementHandle();
+        // TASK-182: another tab stores the same amounts with another base while
+        // this screen still shows the old candidate; the old button does nothing.
+        await page.evaluate(async () => {
+          const db = await new Promise((resolve, reject) => {
+            const open = globalThis.indexedDB.open("pfp-local-first-v1");
+            open.onsuccess = () => resolve(open.result);
+            open.onerror = () => reject(open.error);
+          });
+          await new Promise((resolve, reject) => {
+            const tx = db.transaction("state", "readwrite");
+            const store = tx.objectStore("state");
+            const read = store.get("syncMeta");
+            read.onsuccess = () => {
+              const meta = read.result;
+              meta.pendingConflicts[0].base += 1;
+              store.put(meta, "syncMeta");
+            };
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+          });
+          db.close();
+          const channel = new globalThis.BroadcastChannel(
+            "pfp-local-first-sync",
+          );
+          channel.postMessage({
+            type: "state-updated",
+            senderTabId: "synthetic-peer",
+            at: new Date().toISOString(),
+          });
+          channel.close();
+          await new Promise((resolve) => globalThis.setTimeout(resolve, 500));
+        });
+        let outdatedSends = 0;
+        const onSend = (req) => {
+          if (
+            req.method() === "POST" &&
+            [origin + "/api/diff", origin + "/api/save"].includes(req.url())
+          )
+            outdatedSends++;
+        };
+        page.on("request", onSend);
+        assert.ok(await shownButton.evaluate((node) => node.isConnected));
+        await shownButton.click();
+        await page
+          .locator("#status")
+          .filter({ hasText: "前の選択は適用していません" })
+          .waitFor();
+        await page.locator(".sync-conflict-box").waitFor();
+        assert.equal(outdatedSends, 0);
+        page.off("request", onSend);
         await page
           .getByRole("button", { name: "別端末の値を採用", exact: true })
           .click();
