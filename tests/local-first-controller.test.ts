@@ -398,18 +398,24 @@ describe("LocalFirstController (Phase 3)", () => {
       release();
       await reloading;
       expect(t.shown()).toBe(320000);
+      // TASK-187: another writer advanced the stored version during the send,
+      // so the late confirmation changes nothing of it.
       const stored = await read();
-      expect(stored?.syncMeta.serverRevision).toBe(2);
-      expect(
-        (stored?.committedBase.actuals.payroll.p1 as PayrollPlan)
-          .baseMonthlyYen,
-      ).toBe(320000);
+      expect(stored?.syncMeta.serverRevision).toBe(1);
+      expect(stored?.syncMeta.inFlight?.operationId).toBe(
+        older?.syncMeta.inFlight?.operationId,
+      );
+      expect(stored?.localState.actuals.payroll.p1).toMatchObject({
+        baseMonthlyYen: 320000,
+        taxableAllowanceMonthlyYen: 25000,
+      });
+      expect(t.transport.sentOps).toHaveLength(1);
+      expect(t.controller.needsCanonicalRefresh()).toBe(true);
+      // The same id is looked up again against the latest version.
+      await t.controller.reconcileServerState(2, t.at(320000));
       await t.sent(2);
       expect(t.transport.sentOps[1]).toMatchObject({ baseRevision: 2 });
-      expect(
-        t.controller.currentState()?.payrollPlans[0]
-          ?.taxableAllowanceMonthlyYen,
-      ).toBe(25000);
+      expect(JSON.stringify(t.transport.sentOps[1])).toContain("25000");
       t.confirms[1]?.({ kind: "confirmed", newRevision: 3 });
       await vi.waitFor(() => {
         expect(t.controller.hasPendingEdits()).toBe(false);
@@ -989,6 +995,7 @@ describe("LocalFirstController (Phase 3)", () => {
         return inner.readAll();
       },
       writeAtomic: inner.writeAtomic.bind(inner),
+      compareAndSet: inner.compareAndSet.bind(inner),
       clear: inner.clear.bind(inner),
     };
 
@@ -1118,6 +1125,7 @@ describe("LocalFirstController (Phase 3)", () => {
         return inner.readAll();
       },
       writeAtomic: inner.writeAtomic.bind(inner),
+      compareAndSet: inner.compareAndSet.bind(inner),
       clear: inner.clear.bind(inner),
     };
 
@@ -1274,7 +1282,8 @@ describe("LocalFirstController (Phase 3)", () => {
       });
       const gatedBackend = {
         readAll: inner.readAll.bind(inner),
-        async writeAtomic(snap: Parameters<typeof inner.writeAtomic>[0]) {
+        compareAndSet: inner.compareAndSet.bind(inner),
+        async writeAtomic(...args: Parameters<typeof inner.writeAtomic>) {
           if (holdNextWrite) {
             holdNextWrite = false;
             writeStarted();
@@ -1282,7 +1291,7 @@ describe("LocalFirstController (Phase 3)", () => {
               releaseWrite = r;
             });
           }
-          return inner.writeAtomic(snap);
+          return inner.writeAtomic(...args);
         },
         clear: inner.clear.bind(inner),
       };
@@ -1813,6 +1822,7 @@ describe("LocalFirstController (Phase 3)", () => {
         return snap;
       },
       writeAtomic: inner.writeAtomic.bind(inner),
+      compareAndSet: inner.compareAndSet.bind(inner),
       clear: inner.clear.bind(inner),
     };
     let sendCalls = 0;
@@ -1977,8 +1987,9 @@ describe("LocalFirstController (Phase 3)", () => {
     let holdTabAWrite = false;
     const tabABackend = {
       readAll: sharedInner.readAll.bind(sharedInner),
-      async writeAtomic(snap: Parameters<typeof sharedInner.writeAtomic>[0]) {
-        const res = await sharedInner.writeAtomic(snap);
+      compareAndSet: sharedInner.compareAndSet.bind(sharedInner),
+      async writeAtomic(...args: Parameters<typeof sharedInner.writeAtomic>) {
+        const res = await sharedInner.writeAtomic(...args);
         if (holdTabAWrite) {
           holdTabAWrite = false;
           notifyTabAWrite();
@@ -2196,6 +2207,7 @@ describe("LocalFirstController (Phase 3)", () => {
           return raceInner.readAll();
         },
         writeAtomic: raceInner.writeAtomic.bind(raceInner),
+        compareAndSet: raceInner.compareAndSet.bind(raceInner),
         clear: raceInner.clear.bind(raceInner),
       };
       const tabA = new LocalFirstController({
@@ -2352,6 +2364,7 @@ describe("LocalFirstController (Phase 3)", () => {
       const racingBackend = {
         readAll: legInner.readAll.bind(legInner),
         writeAtomic: legInner.writeAtomic.bind(legInner),
+        compareAndSet: legInner.compareAndSet.bind(legInner),
         async clear(target?: Parameters<typeof legInner.clear>[0]) {
           if (!injectedTabB) {
             injectedTabB = true;
@@ -2519,6 +2532,7 @@ describe("LocalFirstController (Phase 3)", () => {
       const alwaysMismatchBackend = {
         readAll: inner.readAll.bind(inner),
         writeAtomic: inner.writeAtomic.bind(inner),
+        compareAndSet: inner.compareAndSet.bind(inner),
         clear() {
           clearCalls += 1;
           return Promise.resolve("skipped-mismatch" as const);
@@ -2671,7 +2685,8 @@ describe("LocalFirstController (Phase 3)", () => {
       const delayedBackend = {
         readAll: sharedInner.readAll.bind(sharedInner),
         clear: sharedInner.clear.bind(sharedInner),
-        async writeAtomic(snap: Parameters<typeof sharedInner.writeAtomic>[0]) {
+        compareAndSet: sharedInner.compareAndSet.bind(sharedInner),
+        async writeAtomic(...args: Parameters<typeof sharedInner.writeAtomic>) {
           if (holdNextWrite) {
             holdNextWrite = false;
             notifyWriteEntered();
@@ -2679,7 +2694,7 @@ describe("LocalFirstController (Phase 3)", () => {
               releaseHeldWrite = resolve;
             });
           }
-          return sharedInner.writeAtomic(snap);
+          return sharedInner.writeAtomic(...args);
         },
       };
       const tabA = new LocalFirstController({
@@ -2755,11 +2770,9 @@ describe("LocalFirstController (Phase 3)", () => {
       });
       const delayedBackend = {
         readAll: revInner.readAll.bind(revInner),
+        compareAndSet: revInner.compareAndSet.bind(revInner),
         clear: revInner.clear.bind(revInner),
-        async writeAtomic(
-          snap: Parameters<typeof revInner.writeAtomic>[0],
-          isWriteAllowed?: Parameters<typeof revInner.writeAtomic>[1],
-        ) {
+        async writeAtomic(...args: Parameters<typeof revInner.writeAtomic>) {
           if (holdNextWrite) {
             holdNextWrite = false;
             notifyWriteEntered();
@@ -2767,7 +2780,7 @@ describe("LocalFirstController (Phase 3)", () => {
               releaseHeldWrite = resolve;
             });
           }
-          return revInner.writeAtomic(snap, isWriteAllowed);
+          return revInner.writeAtomic(...args);
         },
       };
       let tabASendCalls = 0;
@@ -2869,6 +2882,7 @@ describe("LocalFirstController (Phase 3)", () => {
           return comboInner.readAll();
         },
         writeAtomic: comboInner.writeAtomic.bind(comboInner),
+        compareAndSet: comboInner.compareAndSet.bind(comboInner),
         async clear(target?: Parameters<typeof comboInner.clear>[0]) {
           if (!injectedTabB) {
             injectedTabB = true;
@@ -2952,6 +2966,7 @@ describe("LocalFirstController (Phase 3)", () => {
           return inner.readAll();
         },
         writeAtomic: inner.writeAtomic.bind(inner),
+        compareAndSet: inner.compareAndSet.bind(inner),
         clear: inner.clear.bind(inner),
       };
       let autoSentValues: number[] = [];
@@ -3435,5 +3450,340 @@ describe("LocalFirstController (Phase 3)", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+// TASK-182: reloading the stored copy re-evaluates the conflicts already in it.
+describe("stored conflicts re-evaluated on reload (TASK-182)", () => {
+  const PATH = "actuals.payroll.p1.baseMonthlyYen";
+  const opened: LocalFirstController[] = [];
+  afterEach(() => {
+    for (const tab of opened.splice(0)) tab.dispose();
+  });
+
+  const at = (yen: number, allowance = 20000) => ({
+    ...syntheticHistory(),
+    payrollPlans: [
+      { ...makeSamplePlan("p1", yen), taxableAllowanceMonthlyYen: allowance },
+    ],
+  });
+
+  // Tabs A and B share one store; tab notices are off so each test orders reads.
+  // Tab A leaves the server conflict 35万 vs 40万 stored. B's last stored value
+  // is `bStored`, and B has not read A's conflict yet.
+  async function twoTabs(bStored: 300000 | 350000 | 400000) {
+    const backend = new MemoryLocalFirstBackend();
+    let online = false;
+    let revision = 2;
+    const transport = makeFakeTransport({
+      send: () =>
+        Promise.resolve(
+          online
+            ? { kind: "confirmed", newRevision: (revision += 1) }
+            : { kind: "failed", offline: true, message: "offline" },
+        ),
+    });
+    const open = () => {
+      const tab = new LocalFirstController({
+        backend,
+        transport,
+        channel: {
+          postMessage: () => undefined,
+          subscribe: () => () => undefined,
+          close: () => undefined,
+        },
+      });
+      opened.push(tab);
+      return tab;
+    };
+    const a = open();
+    const b = open();
+    await a.reconcileServerState(1, at(300000));
+    await b.reconcileServerState(1, at(300000));
+    a.applyPayrollEdit(makeSamplePlan("p1", 350000));
+    await a.flushNow();
+    if (bStored === 350000) await b.reloadFromLocalStore();
+    await a.reconcileServerState(2, at(400000));
+    if (bStored === 400000) {
+      // B saw the server value itself, and A's unresolved copy came after it.
+      const copyOfA = await backend.readAll();
+      if (!copyOfA) throw new Error("nothing stored");
+      await backend.clear({ mode: "all" });
+      await b.reconcileServerState(2, at(400000));
+      await backend.writeAtomic(copyOfA);
+    }
+    const sentBefore = transport.sentOps.length;
+    return {
+      backend,
+      a,
+      b,
+      open,
+      goOnline: () => {
+        online = true;
+      },
+      sent: () => transport.sentOps.length - sentBefore,
+      lastSent: () => JSON.stringify(transport.sentOps.at(-1)),
+    };
+  }
+
+  const listed = (tab: LocalFirstController) =>
+    tab.pendingConflicts()?.conflicts ?? [];
+  const only = (tab: LocalFirstController): ConflictItem => {
+    const [item, ...rest] = listed(tab);
+    if (!item || rest.length > 0) throw new Error("expected one conflict");
+    return item;
+  };
+  const amounts = (tab: LocalFirstController) => {
+    const item = only(tab);
+    return [item.path, item.source ?? "server", item.local, item.remote];
+  };
+  const stored = async (backend: MemoryLocalFirstBackend) =>
+    (await backend.readAll())?.syncMeta.pendingConflicts;
+
+  async function expectKept(t: Awaited<ReturnType<typeof twoTabs>>) {
+    expect(await stored(t.backend)).toEqual(listed(t.b));
+    const restarted = t.open();
+    await restarted.hydrateFromLocal();
+    expect(listed(restarted)).toEqual(listed(t.b));
+    t.goOnline();
+    await t.b.flushNow();
+    await restarted.flushNow();
+    expect(t.sent()).toBe(0);
+  }
+
+  it("A: B stored 35万 and edits 36万 -> the server conflict becomes 36万 vs 40万", async () => {
+    const t = await twoTabs(350000);
+    expect(await stored(t.backend)).toEqual([
+      expect.objectContaining({ local: 350000, remote: 400000 }),
+    ]);
+    t.b.applyPayrollEdit(makeSamplePlan("p1", 360000));
+    await t.b.reloadFromLocalStore();
+    expect(amounts(t.b)).toEqual([PATH, "server", 360000, 400000]);
+    expect(t.b.pendingConflicts()?.remoteDocument).toEqual(
+      t.b.snapshot().committedBase,
+    );
+    await expectKept(t);
+    await t.b.resolveConflict(only(t.b), "local");
+    await t.b.flushNow();
+    expect(t.sent()).toBe(1);
+    expect(t.lastSent()).toContain("360000");
+  });
+
+  it.each([
+    ["local", 360000, "local"],
+    ["local", 360000, "remote"],
+    ["remote", 350000, "local"],
+    ["remote", 350000, "remote"],
+  ] as const)(
+    "B: B stored 30万 -> peer choice %s keeps %i against 40万 (then %s)",
+    async (peerChoice, chosen, serverChoice) => {
+      const t = await twoTabs(300000);
+      t.b.applyPayrollEdit(makeSamplePlan("p1", 360000));
+      await t.b.reloadFromLocalStore();
+      expect(amounts(t.b)).toEqual([PATH, "peer-tab", 360000, 350000]);
+      await expectKept(t);
+
+      expect(await t.b.resolveConflict(only(t.b), peerChoice)).toBe(true);
+      expect(amounts(t.b)).toEqual([PATH, "server", chosen, 400000]);
+      await expectKept(t);
+
+      expect(await t.b.resolveConflict(only(t.b), serverChoice)).toBe(true);
+      await t.b.flushNow();
+      expect(listed(t.b)).toEqual([]);
+      expect(t.sent()).toBe(serverChoice === "local" ? 1 : 0);
+      if (serverChoice === "local") {
+        expect(t.lastSent()).toContain(String(chosen));
+      }
+    },
+  );
+
+  it.each(["local", "remote"] as const)(
+    "still leads back to the server value when the peer base already equals it (%s)",
+    async (choice) => {
+      const t = await twoTabs(400000);
+      t.b.applyPayrollEdit(makeSamplePlan("p1", 360000));
+      await t.b.reloadFromLocalStore();
+      expect(amounts(t.b)).toEqual([PATH, "peer-tab", 360000, 350000]);
+      expect(only(t.b).base).toBe(400000);
+      await expectKept(t);
+      await t.b.resolveConflict(only(t.b), choice);
+      const chosen = choice === "local" ? 360000 : 350000;
+      expect(amounts(t.b)).toEqual([PATH, "server", chosen, 400000]);
+      expect(t.sent()).toBe(0);
+    },
+  );
+
+  // The server moves after the peer candidate was made. 30万 is both the older
+  // base of the server candidate (40万 case) and B's own base (30万 case).
+  it.each([
+    [400000, "local", 360000],
+    [400000, "remote", 350000],
+    [300000, "local", 360000],
+    [300000, "remote", 350000],
+  ] as const)(
+    "asks again when the server moved to 30万 (B stored %i, peer choice %s)",
+    async (bStored, choice, chosen) => {
+      const t = await twoTabs(bStored);
+      t.b.applyPayrollEdit(makeSamplePlan("p1", 360000));
+      await t.b.reloadFromLocalStore();
+      await t.b.reconcileServerState(3, at(300000));
+      expect(amounts(t.b)).toEqual([PATH, "peer-tab", 360000, 350000]);
+      expect(only(t.b).base).toBe(bStored);
+      t.goOnline();
+      await t.b.resolveConflict(only(t.b), choice);
+      await t.b.flushNow();
+      expect(t.sent()).toBe(0);
+      expect(amounts(t.b)).toEqual([PATH, "server", chosen, 300000]);
+    },
+  );
+
+  it("clears the conflict only when both values became the same", async () => {
+    const t = await twoTabs(350000);
+    t.b.applyPayrollEdit(makeSamplePlan("p1", 400000));
+    await t.b.reloadFromLocalStore();
+    expect(t.b.pendingConflicts()).toBeNull();
+    expect(await stored(t.backend)).toEqual([]);
+    t.goOnline();
+    await t.b.flushNow();
+    expect(t.sent()).toBe(0);
+  });
+
+  it("adopts the stored peer candidate unchanged when nothing is unsaved", async () => {
+    const t = await twoTabs(300000);
+    t.b.applyPayrollEdit(makeSamplePlan("p1", 360000));
+    await t.b.reloadFromLocalStore();
+    const kept = structuredClone(listed(t.b));
+    await t.a.reloadFromLocalStore();
+    expect(listed(t.a)).toEqual(kept);
+    expect(await stored(t.backend)).toEqual(kept);
+    // With an unsaved edit of another item it stays as it is, too.
+    const again = t.open();
+    await again.hydrateFromLocal();
+    again.applyStateEdit(at(360000, 25000));
+    await again.reloadFromLocalStore();
+    expect(listed(again)).toEqual(kept);
+    expect(t.sent()).toBe(0);
+  });
+
+  it("does not let an older copy's server conflict replace this tab's peer candidate", async () => {
+    const t = await twoTabs(300000);
+    t.b.applyPayrollEdit(makeSamplePlan("p1", 360000));
+    await t.b.reloadFromLocalStore();
+    const kept = structuredClone(listed(t.b));
+    const copy = await t.backend.readAll();
+    if (!copy) throw new Error("nothing stored");
+    copy.syncMeta.serverRevision = 1;
+    copy.syncMeta.pendingConflicts = [
+      {
+        layer: "actuals",
+        path: PATH,
+        base: 300000,
+        local: 350000,
+        remote: 400000,
+      },
+    ];
+    await t.backend.writeAtomic(copy);
+    await t.b.reloadFromLocalStore();
+    expect(listed(t.b)).toEqual(kept);
+    expect(t.sent()).toBe(0);
+  });
+
+  it("keeps other candidates when one of them is re-evaluated or resolved", async () => {
+    const t = await twoTabs(350000);
+    t.b.applyStateEdit(at(360000, 25000));
+    await t.a.reconcileServerState(3, at(400000, 26000));
+    await t.b.reloadFromLocalStore();
+    expect(listed(t.b).map((c) => c.path)).toContain(PATH);
+    const before = listed(t.b).length;
+    expect(before).toBe(2);
+    const first = listed(t.b)[0];
+    if (!first) throw new Error("expected a conflict");
+    await t.b.resolveConflict(first, "local");
+    expect(listed(t.b)).toHaveLength(before - 1);
+  });
+
+  describe("a selection made on an outdated screen", () => {
+    async function expectRefused(
+      t: Awaited<ReturnType<typeof twoTabs>>,
+      old: ConflictItem,
+    ) {
+      const before = t.b.snapshot();
+      t.goOnline();
+      for (const choice of ["local", "remote"] as const) {
+        expect(await t.b.resolveConflict(old, choice)).toBe(false);
+      }
+      await t.b.flushNow();
+      expect(t.sent()).toBe(0);
+      expect(t.b.snapshot().localState).toEqual(before.localState);
+      expect(t.b.snapshot().syncMeta.queuedDiffs).toEqual(
+        before.syncMeta.queuedDiffs,
+      );
+      expect(listed(t.b)).toEqual(before.syncMeta.pendingConflicts);
+      expect(await t.b.resolveConflict(only(t.b), "local")).toBe(true);
+    }
+
+    // B first shows the stored 35万 vs 40万, then re-evaluates it.
+    async function shownThen(change: Partial<ConflictItem>) {
+      const t = await twoTabs(350000);
+      await t.b.reloadFromLocalStore();
+      const old = only(t.b);
+      const copy = await t.backend.readAll();
+      if (!copy) throw new Error("nothing stored");
+      copy.syncMeta.pendingConflicts = [{ ...old, ...change }];
+      await t.backend.writeAtomic(copy);
+      await t.b.reloadFromLocalStore();
+      return { t, old };
+    }
+
+    it("refuses the same amounts with another base", async () => {
+      const { t, old } = await shownThen({ base: 310000 });
+      await expectRefused(t, old);
+    });
+
+    it("refuses the same amounts with another origin", async () => {
+      const { t, old } = await shownThen({ source: "peer-tab" });
+      await expectRefused(t, old);
+    });
+
+    it("refuses the choice once a server conflict is held beside it", async () => {
+      const { t } = await shownThen({ source: "peer-tab" });
+      const old = only(t.b);
+      const copy = await t.backend.readAll();
+      if (!copy) throw new Error("nothing stored");
+      copy.syncMeta.pendingConflicts = [
+        { ...old, heldServer: { base: 300000 } },
+      ];
+      await t.backend.writeAtomic(copy);
+      await t.b.reloadFromLocalStore();
+      await expectRefused(t, old);
+    });
+
+    it("refuses the same candidate from an earlier server generation", async () => {
+      const t = await twoTabs(350000);
+      await t.b.reloadFromLocalStore();
+      const old = only(t.b);
+      await t.b.reconcileServerState(3, at(400000));
+      expect(only(t.b)).toEqual(old);
+      await expectRefused(t, old);
+    });
+
+    it("refuses the amounts shown before an unsaved edit was re-evaluated", async () => {
+      const t = await twoTabs(350000);
+      await t.b.reloadFromLocalStore();
+      const old = only(t.b);
+      // An edit made before the conflict appeared reaches the document late.
+      t.b.applyStateEdit(at(360000));
+      await t.b.reloadFromLocalStore();
+      expect(amounts(t.b)).toEqual([PATH, "server", 360000, 400000]);
+      await expectRefused(t, old);
+    });
+
+    it("still accepts a candidate that a reload left as it was", async () => {
+      const t = await twoTabs(350000);
+      await t.b.reloadFromLocalStore();
+      const old = only(t.b);
+      await t.b.reloadFromLocalStore();
+      expect(await t.b.resolveConflict(old, "remote")).toBe(true);
+    });
   });
 });

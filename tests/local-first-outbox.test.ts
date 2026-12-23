@@ -35,9 +35,8 @@ describe("local-first Single-Flight Outbox & error classification", () => {
     };
     const outbox = new SingleFlightOutbox({
       initialMeta: createEmptySyncMeta(1),
-      transport,
     });
-    const res = await outbox.step();
+    const res = await outbox.step(transport);
     expect(res.state).toBe("idle");
     expect(calls).toBe(0);
   });
@@ -60,7 +59,6 @@ describe("local-first Single-Flight Outbox & error classification", () => {
     let nextId = 1;
     const outbox = new SingleFlightOutbox({
       initialMeta: createEmptySyncMeta(1),
-      transport,
       createId: () => `op-fixed-${String(nextId++)}`,
     });
 
@@ -73,7 +71,7 @@ describe("local-first Single-Flight Outbox & error classification", () => {
         value: 350000,
       },
     ]);
-    const r1 = await outbox.step();
+    const r1 = await outbox.step(transport);
     expect(r1.state).toBe("retry");
     expect(outbox.meta().inFlight?.status).toBe("ambiguous");
 
@@ -92,7 +90,7 @@ describe("local-first Single-Flight Outbox & error classification", () => {
 
     // Server DID commit op-fixed-1 -> checkOperation confirms without resending op-fixed-1
     foundOnServer = true;
-    const r2 = await outbox.step();
+    const r2 = await outbox.step(transport);
     expect(r2.state).toBe("confirmed");
     expect(r2.retryAfterMs).toBe(0);
     expect(outbox.meta().serverRevision).toBe(2);
@@ -179,7 +177,6 @@ describe("local-first Single-Flight Outbox & error classification", () => {
     };
     const outbox = new SingleFlightOutbox({
       initialMeta: createEmptySyncMeta(1),
-      transport,
     });
     outbox.enqueue([
       {
@@ -190,12 +187,12 @@ describe("local-first Single-Flight Outbox & error classification", () => {
         value: -1,
       },
     ]);
-    const r1 = await outbox.step();
+    const r1 = await outbox.step(transport);
     expect(r1.state).toBe("stopped");
     expect(r1.retryAfterMs).toBeNull();
     expect(outbox.meta().lastErrorKind).toBe("permanent");
 
-    const r2 = await outbox.step();
+    const r2 = await outbox.step(transport);
     expect(r2.state).toBe("stopped");
   });
 });

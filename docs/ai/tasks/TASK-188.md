@@ -3,12 +3,17 @@ schema: 1
 id: TASK-188
 title: "手取りの初回概算を自動で表示し、社会保険の年額手入力を任意にする"
 kind: fix
-status: DRAFT
+status: REVIEW
 mode: strict
 risk: high
-verification: PENDING
+owner: Claude Code（実装・統合）
+branch: work/TASK-188
+touches_paths: ["src/app/web/editor.ts", "src/app/web/sync.ts", "src/domain/take-home-current-context.ts", "src/domain/take-home-display-estimate.ts", "src/modules/take-home/**", "Personal-Finance-Planner.html", "tests/fixtures/**", "tests/task-188-default-take-home-estimate.test.ts", "tools/test-take-home-layout-web.mjs", "tools/test-upstream-web.mjs", "docs/ai/tasks/TASK-188.md", "docs/ai/tasks/evidence/TASK-188-primary-audit.md"]
+verification: PASS
 runtime: PENDING
 ci: PENDING_REMOTE_CI
+next_action: "最新Mainを取り込んだ候補の必須CI、Main統合、本番配備と配備後確認"
+shared:
 ---
 
 # TASK-188｜手取りの初回概算を自動で表示し、社会保険の年額手入力を任意にする

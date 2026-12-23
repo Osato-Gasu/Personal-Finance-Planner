@@ -3,16 +3,16 @@ schema: 1
 id: TASK-186
 title: "賞与明細の保護中も給与の他項目を保存する"
 kind: fix
-status: MERGED
+status: DONE
 mode: strict
 risk: normal
 owner: Claude Code（実装）
 branch: work/TASK-186
 touches_paths: ["src/modules/payroll/payroll-view.ts", "Personal-Finance-Planner.html", "tools/test-web.mjs", "tools/test-payroll-bonus-web.mjs", "tests/payroll-explicit-entry.ts", "docs/ai/tasks/TASK-186.md", "docs/ai/tasks/evidence/TASK-186-primary-audit.md"]
 verification: PASS
-runtime: PENDING
+runtime: PASS
 ci: PASS
-next_action: "本番配備と配備後確認。開発PCはCloudflare未認証のため、ぴぴが配備する環境を手配する"
+next_action: "なし。PR #259 で Main 統合、本番配備（Worker 7452de61）と配備後確認まで完了"
 shared:
 ---
 
@@ -60,9 +60,15 @@ Main `cb7bab4673750bb82e2fca20f9c3944c18d2fbfb`。共通規定は `ai-dev-workfl
 - 統合：PR #259 を Main `52b65943519b187bc648b93baef3c13b0eea3016` に統合。統合コミットと PR 先頭のツリーは一致。統合直前の Main は基点 cb7bab46 のまま。
 - 配備前ゲート（統合後の Main）：typecheck・lint・format:check・test 1232件・test:rules 77件・verify:launcher・build:sync・統治検査が合格。
 
-## 本番配備と配備後確認（未実施）
+## 本番配備と配備後確認（2026-12-23 JST、ノートPC）
 
-- 停止理由：開発PCには Cloudflare の認証（wrangler の認証ファイル・環境変数）と非公開の配備設定がない（2026-12-23 に確認）。T3 の連携環境にも配備できる端末はない。本番には何も操作していない。
-- 再開地点：配備できる環境（TASK-175 はノートPCで配備）で Main `52b65943` 以降を取得し、`npm run build:sync` の `dist/sync` を非公開の配備設定で配備する。開発PCでのビルドは `index-Bx7HliyK.js`・`index-BeNm92Dx.css`。戻し先は配備前に有効な Worker 版（TASK-175 の記録では `3d91610d-aecc-43cc-80fb-6d6f42093fae`）。
-- 同時に本番へ入る変更：記録上、TASK-183 も未配備。TASK-175 の配備以降の製品差分は TASK-183 と TASK-186 の2件。
-- 残る確認（VM内で実行）：旧版（TASK-175 の記録では `index-Cs9mqGfl.js`）から新版への切り替わり（再読み込みと、全て閉じて開き直し）、給与画面の表示と保存・再読込。VM から本番を開くには本人の Access 認証が要る。本番の賞与明細が1件以下なら、読み取り専用表示は本番画面に出ない（合成データの CI で確認済み）。
+開発PCには Cloudflare の認証と非公開の配備設定がなく統合時点では配備できなかったため、ノートPCで実施した。
+
+- 本番配備：Main `452b1fa181da202b0c49b2e28ffc318e52d0ad09` を Worker 版 `7452de61-9ea0-4805-8288-d019c163e433`（100%、12:42）として配備。戻し先は `28441aab-9b66-4817-9628-8888b59b941f`（TASK-183）。TASK-183 は10:36に配備済みで、この配備で新しく本番に出た製品変更は TASK-186 だけ。
+- 配備前ゲート：typecheck、lint、format:check、test 1232件、test:rules 77件、verify:launcher、build:sync が合格。
+- VM内の確認（配備前、合成データ・合成サーバー、配備した成果物とハッシュ一致）：test:web（TASK-186 の15項目を含む）が合格。`index-DMAfbDxZ.js` から `index-Bx7HliyK.js` へ再読み込みと開き直しで切り替わり、給与の保存・再読込で賞与明細2件は不変。
+- 配備後：バインディング、未認証アクセス（302）、本番 D1 の版と内容ハッシュは前後一致。
+- 本番画面の確認（12:45〜12:47、認証済みの Chrome）：端末内キャッシュの旧版 `index-DMAfbDxZ.js` から `index-Bx7HliyK.js` へ切り替わり、給与の手当（月）0→1 の保存と再読込での保持、1→0 の原状復帰と再読込後の 0 を確認した。保存内容は変更前とバイト単位で一致。
+- 本番で未確認：旧版の画面表示からの切り替わり（VM内では確認済み）と、賞与明細の保護による読み取り専用表示（本番の賞与欄は読み取り専用になっておらず、合成データで確認済み）。
+- その後の本番：13:21 に TASK-176（`8b3c166c-b5fe-4dd6-aa23-9055261740e3`）、13:54 に TASK-177（`0cc77be2-7854-4b48-ba9f-b3562a7c7d9f`）を配備。`7452de61` は現在の稼働版ではない。
+- 照合：配備の版と時刻は、この追記時に Cloudflare の配備履歴を読み取りで確認した。VM と本番画面の結果は、配備を担当したセッションの報告と保存された証跡による。

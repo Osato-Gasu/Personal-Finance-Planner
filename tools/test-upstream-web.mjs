@@ -858,7 +858,84 @@ async function checkTakeHomePayrollSync({
   await page.reload();
   await waitConfirmed();
   assert.equal(readState().revision, beforeToggle);
+  await checkHaltedOperationCheck({ page, origin, readState, waitConfirmed });
   console.log("take-home: payroll sync follow-up and input protection OK");
+}
+
+/**
+ * TASK-184: a result lookup that cannot recover stops after one try, survives a
+ * browser reload and adds no step to the entrance. Only the existing 再読込
+ * resumes it: the same id is looked up first and the same request is sent.
+ */
+async function checkHaltedOperationCheck({
+  page,
+  origin,
+  readState,
+  waitConfirmed,
+}) {
+  const status = page.locator("#nav-sync-status .nav-sync-state");
+  const halted = () =>
+    status.filter({ hasText: "同期を確認してください。" }).waitFor();
+  await page.getByRole("link", { name: "給与計算", exact: true }).click();
+  await waitConfirmed();
+  let failing = true;
+  let checks = 0;
+  const posts = [];
+  const countPosts = (request) => {
+    if (request.url() === origin + "/api/diff") posts.push(request.postData());
+  };
+  page.on("request", countPosts);
+  await page.route(origin + "/api/ops/*", (route) => {
+    checks += 1;
+    return failing
+      ? route.fulfill({
+          status: 400,
+          contentType: "application/json",
+          body: "null",
+        })
+      : route.continue();
+  });
+  // The request never reaches the server.
+  await page.route(origin + "/api/diff", (route) => route.abort(), {
+    times: 1,
+  });
+  const before = readState().revision;
+  await page.locator("#payroll-base").fill("328000");
+  await page.locator("#payroll-base").blur();
+  await halted();
+  await page.waitForTimeout(3500);
+  assert.equal(checks, 1);
+  assert.equal(posts.length, 1);
+
+  await page.reload();
+  await halted();
+  await page.waitForTimeout(3500);
+  assert.equal(checks, 1);
+  assert.equal(posts.length, 1);
+  assert.equal(readState().revision, before);
+
+  await page.goto(origin + "/#/");
+  const resume = page
+    .locator("#details")
+    .getByRole("button", { name: "再読込", exact: true });
+  await resume.waitFor();
+  assert.equal(checks, 1);
+  failing = false;
+  await resume.click();
+  await waitConfirmed();
+  assert.equal(checks, 2);
+  assert.equal(posts.length, 2);
+  assert.equal(posts[1], posts[0]);
+  assert.equal(readState().revision, before + 1);
+  assert.equal(
+    JSON.parse(readState().payload).payrollPlans[0].baseMonthlyYen,
+    328000,
+  );
+  page.off("request", countPosts);
+  await page.unroute(origin + "/api/ops/*");
+  console.log(
+    "TASK-184: halted lookup stays quiet until an explicit reload OK",
+  );
 }
 
 /**
