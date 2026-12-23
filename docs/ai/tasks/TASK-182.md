@@ -3,16 +3,16 @@ schema: 1
 id: TASK-182
 title: "端末保存の再読込で既存競合を最新値から再評価する"
 kind: fix
-status: REVIEW
+status: DONE
 mode: strict
 risk: normal
 owner: Claude Code（実装）
 branch: work/TASK-182
 touches_paths: ["src/app/web/local-first/controller.ts", "src/app/web/local-first/types.ts", "src/app/web/sync.ts", "tests/local-first-controller.test.ts", "tools/test-web.mjs", "docs/ai/tasks/TASK-182.md", "docs/ai/tasks/evidence/TASK-182-primary-audit.md"]
-verification: SELF_ONLY
-runtime: PENDING
-ci: PENDING_REMOTE_CI
-next_action: "上流の独立実装レビュー。合格の連絡後にPR・CI・Main統合・配備"
+verification: PASS
+runtime: PENDING_USER_TRIAL_LATER
+ci: PASS
+next_action: "Main統合・本番配備・配備後確認（合成環境）まで完了。本番の認証後の画面は未確認（本人の利用時に確認）。"
 shared:
 ---
 
@@ -51,3 +51,15 @@ shared:
 - 統治検査の訂正: `tools/validate-ai-governance.ps1` と `tools/test-governance-contract.ps1` は、この記録の front matter の項目不足・未認識項目により `dd2442ed` でも修正後でも失敗する（Main `545ec2ee` は合格）。下の行の「governance検査と契約試験が合格」は再現しない。front matter は固定設計のままで未修正。
 - `dd2442ed` 時点の確認（Windows、Node 24）: typecheck・lint・format:check・`npm test`（1218件）・test:rules／nisa／ideco／overview・verify:launcher・test:web・`git diff --check`・governance検査と契約試験が合格。`test:portable` はCIで確認する（未実施）。
 - 独立実装レビューは未実施。PR・Main統合・配備は未実施。
+
+## 統合・本番配備・配備後確認（2026-12-23 JST、ノートPC）
+
+- 上の実装記録のうち「front matter の表示は固定設計のまま」と統治検査の「失敗する」「未修正」は、`1013d2480f686124d876a8be082362cebe1e4ccb`（front matter を現行の TASK 形式へ）で解消済み。
+- レビュー：上流の再レビューは候補 `1013d248` で実害0件（依頼元からの連絡による記録）。
+- CI：[Governance CI](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/51257449593) が候補 `1013d248` で全段合格（`test:portable` を含む。TASK-001 の境界確認は対象外）。
+- 統合：PR #265 を Main `da51f80c335c5f4c09ed12563879a8d96bc355e4` に統合。CI の後に Main が進んでいた分（TASK-176・177・183・186）は手書きソースの競合なしで入った。この取り込み後のツリーは CI を通しておらず、下の配備前ゲートで確認した。
+- 配備前ゲート（統合後の Main）：typecheck、lint、format:check、test 1279件、test:rules、test:nisa、test:ideco、test:overview、verify:launcher、build:sync、統治検査、test:web が合格。
+- 手元の不安定：このノートPCでは `test:web` の `page.goto` が30秒で時間切れになることがあり（取込ツリーで4回中2回、TASK-182 を含まない Main `e3c197d4` でも4回中3回失敗）、`test:portable` は合格できなかった（打ち切り1回、失敗2回：内部の `test:web` の時間切れ、Edge の残留）。合格の根拠は CI。
+- 本番配備：Worker 版 `745f54c1-a20f-42e9-94fa-0eb1b7f05364`（100%、15:04）。戻し先は `0cc77be2-7854-4b48-ba9f-b3562a7c7d9f`（TASK-177、Main `1c3f4bf1`）。今回新しく本番に出た製品変更は TASK-182 だけ。バインディング、未認証アクセス（302）、D1 の版（18）と内容ハッシュは前後一致。クライアントは `index-DkHmBXfV.js`・`index-D2Xi0wNK.css`。
+- 配備後確認（合成データ・合成サーバー、配備した成果物とハッシュ一致）：旧版 `index-Blkp62Vr.js` が保存した未解決の競合（27万円対40万円）は、再読み込みで新版へ切り替わった後も、全タブを閉じて開き直した後も表示され、解決まで送信されず、別端末の値の採用で書込みなしに解消した。続く給与の保存・再読込は保持、ページエラー0件。
+- 未確認：本番の認証後の画面（切り替わりと競合の表示・解決）。実データでの競合の操作。
