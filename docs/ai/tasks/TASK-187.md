@@ -3,16 +3,16 @@ schema: 1
 id: TASK-187
 title: "未確定操作の再開・送信・反映を最新保存世代で照合する"
 kind: fix
-status: REVIEW
+status: DONE
 mode: strict
 risk: normal
 owner: Codex（最終修正）
 branch: work/TASK-187
 touches_paths: ["src/app/web/**", "tests/local-first-controller.test.ts", "tests/local-first-operation-gates.test.ts", "tests/local-first-outbox.test.ts", "tests/operation-gates-browser.ts", "tools/test-operation-gates-web.mjs", "tools/test-upstream-web.mjs", "tools/test-web.mjs", "docs/ai/tasks/TASK-187.md", "docs/ai/tasks/evidence/TASK-187-primary-audit.md"]
-verification: SELF_ONLY
-runtime: PENDING
-ci: PENDING_REMOTE_CI
-next_action: "候補枝への push と必須CIの結果を返し、ぴぴによる独立再レビュー手配を待つ"
+verification: PASS
+runtime: PENDING_USER_TRIAL_LATER
+ci: PASS
+next_action: "統合・配備・合成環境の確認まで完了。認証後の本番画面は本人試用時に確認する"
 shared:
 ---
 
@@ -99,3 +99,13 @@ front matter は統治検査の必須形式に合わせて書き換えた。上�
 - 再照合時の Project Main は 32c3123943635c9e01e9d55e177768d7bd5a833a（着手時から TASK-186 の記録のみ変更）。共通の読取版と両ファイルは上記と同じ。固定設計・基点・許可に変更なし。
 - 最終担当 Codex が通常再試行・直接照会・409回復・POSTを共通入口に集約。試行ごとにキーを固定し、任意の再照会関数と共有の可変キーを廃止。競合の選択肢に必要な読取り専用の照合では、競合中も停止・世代を確認して照会できる。送信は保留。詳細は[全出口監査](evidence/TASK-187-primary-audit.md#最終候補の全出口監査2026-12-23)。
 - 修正前に3経路で停止後のGETを各1件再現。修正後は合成値の全64ファイル・1308件、型検査・Lint・書式、ビルドした起動HTMLのバイト一致、差分の空白検査に合格。ローカルは npm 経由で tsc の検索に失敗したため、導入済みの各 CLI を Node 24 から直接実行。再レビュー用のログは専用領域の evidence/final-187 に保管。同じコミットの隔離VMでの結果は手動起動CIの実行記録で追跡。次の手番はぴぴによる独立再レビュー手配。
+
+## 統合・本番配備（2026-12-23 JST）
+
+- 元候補 6b9a509e は独立レビュー合格。Main 取込み時に TASK-182 の4件が失敗。保存先の消去後に40万円の保存が2度とも世代不一致で拒否され、30万円が競合基点として残った。d6d65f2 で未確定操作・未保存編集・競合がなくセッション所有権が有効なときだけ空の保存先の初期世代を採用する。次の保存も世代を照合する。試験の期待値は変更なし。
+- 修正後の独立レビューは合格（確定・解釈系ともに0件）。初期世代の採用を拒否する条件ごとの追加試験はない。対象4件、全単体1,355件、実IndexedDB 36件（停止競合4件、409回復8件を含む）、型検査に合格。初回CIの書式違反を cbb40c51 で改行と字下げだけ修正。再レビュー不要の指示を受領。
+- [必須CI](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/51272108055) は cbb40c51a91f9386ec7ffb6345b55a389932fd46 で成功。[PR #271](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/271) を Main e010a60a9dd7d199574fde07175a7147f8733951 へ統合。先行差分は TASK-185 の記録のみ。統合後のビルド、起動HTML一致、単体1,355件、型、Lint、書式、同期版の合成起動に合格。
+- Worker 版 fb4a6be9-a0a0-4152-a208-3fced59c0659 を100%配備。戻し先 3001f721-5d87-4bbb-8505-320a8c6b5e28。配備前後でバインディング、D1 の版20と内容ハッシュは一致。入口・認証設定の変更なし。未認証のルート、状態取得、差分状態取得、サービスワーカーは前後とも Access へ302。
+- 配備した同期版のビルド（index-2nkTZWWP.js）を合成データ・合成サーバーで配備後に再確認。ホーム、給与、手取り、家計簿、月末確定の各経路は HTTP 200、ページエラー0。給与差分の応答消失、操作照会、重複送信、409回復、同期状態、2タブと競合表示の試験に合格。
+- 本番の確認用ブラウザーは Access の認証画面まで。認証後の通常画面と実データの同期、ブックマークからPIN1回以内で入れるかは未確認。本人試用時に確認する。
+- 共通規定は既記の適用版を維持。統合時に fb127f51a462c4909def38dc8fd7c11934dfea1f の AGENTS.md・RULES.md を照合。
