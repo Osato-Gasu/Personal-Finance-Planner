@@ -398,18 +398,24 @@ describe("LocalFirstController (Phase 3)", () => {
       release();
       await reloading;
       expect(t.shown()).toBe(320000);
+      // TASK-187: another writer advanced the stored version during the send,
+      // so the late confirmation changes nothing of it.
       const stored = await read();
-      expect(stored?.syncMeta.serverRevision).toBe(2);
-      expect(
-        (stored?.committedBase.actuals.payroll.p1 as PayrollPlan)
-          .baseMonthlyYen,
-      ).toBe(320000);
+      expect(stored?.syncMeta.serverRevision).toBe(1);
+      expect(stored?.syncMeta.inFlight?.operationId).toBe(
+        older?.syncMeta.inFlight?.operationId,
+      );
+      expect(stored?.localState.actuals.payroll.p1).toMatchObject({
+        baseMonthlyYen: 320000,
+        taxableAllowanceMonthlyYen: 25000,
+      });
+      expect(t.transport.sentOps).toHaveLength(1);
+      expect(t.controller.needsCanonicalRefresh()).toBe(true);
+      // The same id is looked up again against the latest version.
+      await t.controller.reconcileServerState(2, t.at(320000));
       await t.sent(2);
       expect(t.transport.sentOps[1]).toMatchObject({ baseRevision: 2 });
-      expect(
-        t.controller.currentState()?.payrollPlans[0]
-          ?.taxableAllowanceMonthlyYen,
-      ).toBe(25000);
+      expect(JSON.stringify(t.transport.sentOps[1])).toContain("25000");
       t.confirms[1]?.({ kind: "confirmed", newRevision: 3 });
       await vi.waitFor(() => {
         expect(t.controller.hasPendingEdits()).toBe(false);
@@ -989,6 +995,7 @@ describe("LocalFirstController (Phase 3)", () => {
         return inner.readAll();
       },
       writeAtomic: inner.writeAtomic.bind(inner),
+      compareAndSet: inner.compareAndSet.bind(inner),
       clear: inner.clear.bind(inner),
     };
 
@@ -1118,6 +1125,7 @@ describe("LocalFirstController (Phase 3)", () => {
         return inner.readAll();
       },
       writeAtomic: inner.writeAtomic.bind(inner),
+      compareAndSet: inner.compareAndSet.bind(inner),
       clear: inner.clear.bind(inner),
     };
 
@@ -1274,7 +1282,8 @@ describe("LocalFirstController (Phase 3)", () => {
       });
       const gatedBackend = {
         readAll: inner.readAll.bind(inner),
-        async writeAtomic(snap: Parameters<typeof inner.writeAtomic>[0]) {
+        compareAndSet: inner.compareAndSet.bind(inner),
+        async writeAtomic(...args: Parameters<typeof inner.writeAtomic>) {
           if (holdNextWrite) {
             holdNextWrite = false;
             writeStarted();
@@ -1282,7 +1291,7 @@ describe("LocalFirstController (Phase 3)", () => {
               releaseWrite = r;
             });
           }
-          return inner.writeAtomic(snap);
+          return inner.writeAtomic(...args);
         },
         clear: inner.clear.bind(inner),
       };
@@ -1813,6 +1822,7 @@ describe("LocalFirstController (Phase 3)", () => {
         return snap;
       },
       writeAtomic: inner.writeAtomic.bind(inner),
+      compareAndSet: inner.compareAndSet.bind(inner),
       clear: inner.clear.bind(inner),
     };
     let sendCalls = 0;
@@ -1977,8 +1987,9 @@ describe("LocalFirstController (Phase 3)", () => {
     let holdTabAWrite = false;
     const tabABackend = {
       readAll: sharedInner.readAll.bind(sharedInner),
-      async writeAtomic(snap: Parameters<typeof sharedInner.writeAtomic>[0]) {
-        const res = await sharedInner.writeAtomic(snap);
+      compareAndSet: sharedInner.compareAndSet.bind(sharedInner),
+      async writeAtomic(...args: Parameters<typeof sharedInner.writeAtomic>) {
+        const res = await sharedInner.writeAtomic(...args);
         if (holdTabAWrite) {
           holdTabAWrite = false;
           notifyTabAWrite();
@@ -2196,6 +2207,7 @@ describe("LocalFirstController (Phase 3)", () => {
           return raceInner.readAll();
         },
         writeAtomic: raceInner.writeAtomic.bind(raceInner),
+        compareAndSet: raceInner.compareAndSet.bind(raceInner),
         clear: raceInner.clear.bind(raceInner),
       };
       const tabA = new LocalFirstController({
@@ -2352,6 +2364,7 @@ describe("LocalFirstController (Phase 3)", () => {
       const racingBackend = {
         readAll: legInner.readAll.bind(legInner),
         writeAtomic: legInner.writeAtomic.bind(legInner),
+        compareAndSet: legInner.compareAndSet.bind(legInner),
         async clear(target?: Parameters<typeof legInner.clear>[0]) {
           if (!injectedTabB) {
             injectedTabB = true;
@@ -2519,6 +2532,7 @@ describe("LocalFirstController (Phase 3)", () => {
       const alwaysMismatchBackend = {
         readAll: inner.readAll.bind(inner),
         writeAtomic: inner.writeAtomic.bind(inner),
+        compareAndSet: inner.compareAndSet.bind(inner),
         clear() {
           clearCalls += 1;
           return Promise.resolve("skipped-mismatch" as const);
@@ -2671,7 +2685,8 @@ describe("LocalFirstController (Phase 3)", () => {
       const delayedBackend = {
         readAll: sharedInner.readAll.bind(sharedInner),
         clear: sharedInner.clear.bind(sharedInner),
-        async writeAtomic(snap: Parameters<typeof sharedInner.writeAtomic>[0]) {
+        compareAndSet: sharedInner.compareAndSet.bind(sharedInner),
+        async writeAtomic(...args: Parameters<typeof sharedInner.writeAtomic>) {
           if (holdNextWrite) {
             holdNextWrite = false;
             notifyWriteEntered();
@@ -2679,7 +2694,7 @@ describe("LocalFirstController (Phase 3)", () => {
               releaseHeldWrite = resolve;
             });
           }
-          return sharedInner.writeAtomic(snap);
+          return sharedInner.writeAtomic(...args);
         },
       };
       const tabA = new LocalFirstController({
@@ -2755,11 +2770,9 @@ describe("LocalFirstController (Phase 3)", () => {
       });
       const delayedBackend = {
         readAll: revInner.readAll.bind(revInner),
+        compareAndSet: revInner.compareAndSet.bind(revInner),
         clear: revInner.clear.bind(revInner),
-        async writeAtomic(
-          snap: Parameters<typeof revInner.writeAtomic>[0],
-          isWriteAllowed?: Parameters<typeof revInner.writeAtomic>[1],
-        ) {
+        async writeAtomic(...args: Parameters<typeof revInner.writeAtomic>) {
           if (holdNextWrite) {
             holdNextWrite = false;
             notifyWriteEntered();
@@ -2767,7 +2780,7 @@ describe("LocalFirstController (Phase 3)", () => {
               releaseHeldWrite = resolve;
             });
           }
-          return revInner.writeAtomic(snap, isWriteAllowed);
+          return revInner.writeAtomic(...args);
         },
       };
       let tabASendCalls = 0;
@@ -2869,6 +2882,7 @@ describe("LocalFirstController (Phase 3)", () => {
           return comboInner.readAll();
         },
         writeAtomic: comboInner.writeAtomic.bind(comboInner),
+        compareAndSet: comboInner.compareAndSet.bind(comboInner),
         async clear(target?: Parameters<typeof comboInner.clear>[0]) {
           if (!injectedTabB) {
             injectedTabB = true;
@@ -2952,6 +2966,7 @@ describe("LocalFirstController (Phase 3)", () => {
           return inner.readAll();
         },
         writeAtomic: inner.writeAtomic.bind(inner),
+        compareAndSet: inner.compareAndSet.bind(inner),
         clear: inner.clear.bind(inner),
       };
       let autoSentValues: number[] = [];

@@ -108,10 +108,32 @@ export interface SyncMeta {
   sessionToken?: string;
 }
 
+/**
+ * Stop/resume order and save generation shared by the tabs of this device. It is
+ * a record of its own: saving a snapshot never writes a stop or a resume, so an
+ * old copy cannot bring one back.
+ */
+export interface OperationGate {
+  /** Advances with every change of the stored content; never goes back. */
+  saveGeneration: number;
+  /** Last issued stop/resume ticket. */
+  ticket: number;
+  operations: Record<
+    string,
+    { ticket: number; state: "halted" | "resumed" | "rejected" }
+  >;
+}
+
+export function createEmptyGate(): OperationGate {
+  return { saveGeneration: 0, ticket: 0, operations: {} };
+}
+
 export interface LocalFirstSnapshot {
   localState: LocalFirstDocument;
   committedBase: LocalFirstDocument;
   syncMeta: SyncMeta;
+  /** Filled on read; ignored on write. */
+  gate?: OperationGate;
 }
 
 export type EditKind = "text-or-number" | "discrete-list" | "blur-or-leave";

@@ -4,6 +4,8 @@ import { classifySyncFailure, computeBackoffMs } from "./error-classifier";
 export type OutboxSendOutcome =
   | { kind: "confirmed"; newRevision: number }
   | { kind: "ambiguous" }
+  /** Refused at the dispatch gate: nothing was sent. */
+  | { kind: "superseded" }
   | {
       kind: "failed";
       status?: number;
@@ -12,11 +14,38 @@ export type OutboxSendOutcome =
       message: string;
     };
 
+/** A result lookup that gave no formal answer. `halt`: retrying cannot help. */
+export class OperationCheckError extends Error {
+  readonly halt: boolean;
+  constructor(message: string, halt: boolean) {
+    super(message);
+    this.halt = halt;
+  }
+}
+
+export interface OutboxStepResult {
+  state:
+    | "idle"
+    | "confirmed"
+    | "retry"
+    | "stopped"
+    | "busy"
+    | "halted"
+    | "superseded";
+  retryAfterMs: number | null;
+  /** The POST met 409 and the same id is still not on the server. */
+  rejected?: boolean;
+  /** Why the lookup cannot go on. */
+  reason?: string;
+}
+
+export type OperationCheckResult =
+  { found: true; newRevision: number } | { found: false };
+
 export interface OutboxTransport {
   send(op: OutboxOperation): Promise<OutboxSendOutcome>;
-  checkOperation(
-    operationId: string,
-  ): Promise<{ found: true; newRevision: number } | { found: false }>;
+  /** null means dispatch was refused, never evidence of non-delivery. */
+  checkOperation(operationId: string): Promise<OperationCheckResult | null>;
 }
 
 /**
@@ -30,19 +59,16 @@ export interface OutboxTransport {
  */
 export class SingleFlightOutbox {
   #meta: SyncMeta;
-  readonly #transport: OutboxTransport;
   readonly #now: () => string;
   readonly #createId: () => string;
   #sending = false;
 
   constructor(options: {
     initialMeta: SyncMeta;
-    transport: OutboxTransport;
     now?: () => string;
     createId?: () => string;
   }) {
     this.#meta = structuredClone(options.initialMeta);
-    this.#transport = options.transport;
     this.#now = options.now ?? (() => new Date().toISOString());
     this.#createId = options.createId ?? (() => crypto.randomUUID());
   }
@@ -92,14 +118,23 @@ export class SingleFlightOutbox {
     return true;
   }
 
+  /** The next step looks the open operation up before any send. */
+  checkFirst(): void {
+    if (this.#meta.inFlight)
+      this.#meta.inFlight = { ...this.#meta.inFlight, status: "ambiguous" };
+  }
+
+  /** An explicit resume starts its backoff afresh. */
+  resume(): void {
+    this.checkFirst();
+    this.#meta.consecutiveFailures = 0;
+  }
+
   /**
    * Executes at most one Single-Flight send step.
    * Returns next recommended retry delay in ms (null when idle or permanent stop).
    */
-  async step(): Promise<{
-    state: "idle" | "confirmed" | "retry" | "stopped" | "busy";
-    retryAfterMs: number | null;
-  }> {
+  async step(transport: OutboxTransport): Promise<OutboxStepResult> {
     if (this.#sending) return { state: "busy", retryAfterMs: null };
     if (this.#meta.lastErrorKind === "permanent") {
       return { state: "stopped", retryAfterMs: null };
@@ -109,9 +144,10 @@ export class SingleFlightOutbox {
     if (this.#meta.inFlight && this.#meta.inFlight.status === "ambiguous") {
       this.#sending = true;
       try {
-        const check = await this.#transport.checkOperation(
+        const check = await transport.checkOperation(
           this.#meta.inFlight.operationId,
         );
+        if (check === null) return { state: "superseded", retryAfterMs: null };
         if (check.found) {
           this.#markConfirmed(check.newRevision);
           return {
@@ -120,13 +156,8 @@ export class SingleFlightOutbox {
           };
         }
         // Not found on server: keep the EXACT same operationId & payload for resend.
-      } catch {
-        this.#meta.consecutiveFailures += 1;
-        this.#meta.lastErrorKind = "transient";
-        return {
-          state: "retry",
-          retryAfterMs: computeBackoffMs(this.#meta.consecutiveFailures),
-        };
+      } catch (error) {
+        return this.#lookupFailed(error);
       } finally {
         this.#sending = false;
       }
@@ -140,12 +171,45 @@ export class SingleFlightOutbox {
     const activeOp = this.#meta.inFlight;
     this.#sending = true;
     try {
-      const outcome = await this.#transport.send(structuredClone(activeOp));
+      const outcome = await transport.send(structuredClone(activeOp));
       if (outcome.kind === "confirmed") {
         this.#markConfirmed(outcome.newRevision);
         return {
           state: "confirmed",
           retryAfterMs: this.#meta.queuedDiffs.length > 0 ? 0 : null,
+        };
+      }
+      if (outcome.kind === "superseded") {
+        this.checkFirst();
+        return { state: "superseded", retryAfterMs: null };
+      }
+      // 409 does not say that this operation was not applied: a concurrent
+      // request with the same id may have been. Ask about the same id again.
+      if (outcome.kind === "failed" && outcome.status === 409) {
+        this.checkFirst();
+        let check: OperationCheckResult | null;
+        try {
+          check = await transport.checkOperation(activeOp.operationId);
+        } catch (error) {
+          return this.#lookupFailed(error);
+        }
+        if (check === null) {
+          return { state: "superseded", retryAfterMs: null };
+        }
+        if (check.found) {
+          this.#markConfirmed(check.newRevision);
+          return {
+            state: "confirmed",
+            retryAfterMs: this.#meta.queuedDiffs.length > 0 ? 0 : null,
+          };
+        }
+        this.#meta.consecutiveFailures += 1;
+        this.#meta.lastErrorKind = "transient";
+        this.#meta.lastErrorMessage = outcome.message;
+        return {
+          state: "retry",
+          retryAfterMs: computeBackoffMs(this.#meta.consecutiveFailures),
+          rejected: true,
         };
       }
       if (outcome.kind === "ambiguous") {
@@ -186,6 +250,18 @@ export class SingleFlightOutbox {
     } finally {
       this.#sending = false;
     }
+  }
+
+  #lookupFailed(error: unknown): OutboxStepResult {
+    if (error instanceof OperationCheckError && error.halt) {
+      return { state: "halted", retryAfterMs: null, reason: error.message };
+    }
+    this.#meta.consecutiveFailures += 1;
+    this.#meta.lastErrorKind = "transient";
+    return {
+      state: "retry",
+      retryAfterMs: computeBackoffMs(this.#meta.consecutiveFailures),
+    };
   }
 
   #markConfirmed(newRevision: number): void {
