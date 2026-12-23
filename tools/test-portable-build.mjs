@@ -2155,7 +2155,7 @@ async function testSocialInsurancePairRepair(browser, url, observe) {
         }
         await page.reload();
         await page
-          .getByRole("heading", { name: "概算結果", exact: true })
+          .getByRole("heading", { name: "概算結果", exact: true, level: 3 })
           .waitFor();
         assert.equal(await pair.count(), 0);
         const repaired = JSON.parse(JSON.parse(await raw()).state);
