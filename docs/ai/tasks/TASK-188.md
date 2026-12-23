@@ -3,16 +3,16 @@ schema: 1
 id: TASK-188
 title: "手取りの初回概算を自動で表示し、社会保険の年額手入力を任意にする"
 kind: fix
-status: REVIEW
+status: DONE
 mode: strict
 risk: high
 owner: Claude Code（実装・統合）
 branch: work/TASK-188
 touches_paths: ["src/app/web/editor.ts", "src/app/web/sync.ts", "src/domain/take-home-current-context.ts", "src/domain/take-home-display-estimate.ts", "src/modules/take-home/**", "Personal-Finance-Planner.html", "tests/fixtures/**", "tests/task-188-default-take-home-estimate.test.ts", "tools/test-take-home-layout-web.mjs", "tools/test-upstream-web.mjs", "docs/ai/tasks/TASK-188.md", "docs/ai/tasks/evidence/TASK-188-primary-audit.md"]
 verification: PASS
-runtime: PENDING
-ci: PENDING_REMOTE_CI
-next_action: "最新Mainを取り込んだ候補の必須CI、Main統合、本番配備と配備後確認"
+runtime: PENDING_USER_TRIAL_LATER
+ci: PASS
+next_action: "統合・本番配備まで完了。本番の手取り画面の表示は本人試用時に確認する。再レビューの残件1件は後継TASKで扱う"
 shared:
 ---
 
@@ -132,3 +132,23 @@ DRAFT。独立設計レビュー後に本人GO・実装発注。保険料・税�
 - 自己検証（隔離VM・合成値）：typecheck、lint、format:check、test（1303件）、test:rules（77件）、test:nisa（68件）、test:ideco（86件）、test:overview（28件）、build、verify:launcher、test:web、git diff --check：合格。
 - 未実施：`test:portable`（Windows の Edge／Chrome 専用で、VM の Linux ゲストでは起動の前提が満たせない）、CI、実機（iPhone Safari の「戻る」を含む）、独立レビュー。
 - 基点は更新していない。Main はその後 `da51f80c` に進み、`src/app/web/sync.ts` と `tools/test-web.mjs` にも変更がある。
+
+## 統合・本番配備（2026-12-23 JST、ノートPC PCN-HN2402）
+
+担当 Claude Code。依頼で統合・本番配備・記録までの許可を受領。適用・読取は ai-dev-workflow `fb127f51a462c4909def38dc8fd7c11934dfea1f` の AGENTS.md・RULES.md。上の「未実施」の記述は各候補の時点のもの。
+
+- 候補：修正済み `b967495c09ff8c0dc3eb502f00c471db1f1d2798` に Main `dce6df27d3b00160fdbafcac1f240aec4735fa45`（TASK-182／185／187）をマージした `7e39ee7993711e8a9019f6537e74cb15882dee63`。競合は生成物の単一HTMLだけで、ビルドで作り直した。候補が基点から加えた差分は全ファイルで保たれ、ほかの変更は統治検査に合わせた本票の front matter だけ。
+- レビュー：前回の実害2件は解消済み。再レビューの残件（解釈系1件）は後継TASKで扱う判断済み（依頼元の連絡による記録）。
+- 統合状態の試験：ホストで typecheck、lint、format:check、test 1400件、test:rules 77件、test:nisa 68件、test:ideco 86件、test:overview 28件、verify:launcher、差分の空白検査、統治検査に合格。隔離VM（Linux・Chromium）で test:web に合格。
+- [必須CI](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/51290285509)：`7e39ee79` で全段合格（`test:portable` を含む）。
+- 統合：[PR #273](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/273) を Main `71ea55c012ef7bfecfe861f794942ec0e756b9b6` に統合。ツリーは `7e39ee79` と一致。
+- 統合後スモーク：`71ea55c0` の型・Lint・書式・test 1400件・verify:launcher・build:sync に合格。配備する配布物（全ファイルのハッシュが一致するもの）を VM に置き、旧版（`e010a60a`）からの切り替わりを合成データで確認した。
+- 本番配備：Worker 版 `e39b4603-f37d-4ead-92b0-e087e3151f27` を100%配備（18:16）。クライアントは `index-DdQ5pCqH.js`・`index-D2Xi0wNK.css`。戻し先は `fb4a6be9-a0a0-4152-a208-3fced59c0659`（TASK-187）。配備前後でバインディング、D1 の版（20）と内容ハッシュ、未認証アクセス（302）は一致。
+
+### 配備後確認
+
+- 旧版→新版の切り替わり（VM、合成データ・合成サーバー）：`index-2nkTZWWP.js` から `index-DdQ5pCqH.js` へ、再読み込み、Service Worker 更新、開き直しで切り替わった。手取りの閲覧では書込み0件。「未計算」だった条件で入力例、条件がそろうと本人概算を表示。給与の編集と原状復帰は保存され、賞与明細は不変。
+- 旧版との比較（VM、保存済み手取りプランがない給与プレビュー）：本人の金額が出る条件と額は旧版と同じ。旧版が「未計算」だった条件は入力例になる。
+- 本番（認証済み Chrome、閲覧のみ）：Access を通ってアプリが読み込まれ、Worker のログで `index-DdQ5pCqH.js` と状態の取得、Service Worker の更新を確認した。書込み要求は0件、D1 の版と内容ハッシュは不変。
+- 本番で未確認：手取り画面の見た目と表示内容。実行時の環境では Chrome の本文が取得できず（内蔵ページでも同じ）、読み取れなかった。本人試用時に確認する。
+- 未実施：実機（iPhone Safari の「戻る」を含む）。
