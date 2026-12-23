@@ -3,16 +3,16 @@ schema: 1
 id: TASK-186
 title: "賞与明細の保護中も給与の他項目を保存する"
 kind: fix
-status: MERGED
+status: DONE
 mode: strict
 risk: normal
 owner: Claude Code（実装）
 branch: work/TASK-186
 touches_paths: ["src/modules/payroll/payroll-view.ts", "Personal-Finance-Planner.html", "tools/test-web.mjs", "tools/test-payroll-bonus-web.mjs", "tests/payroll-explicit-entry.ts", "docs/ai/tasks/TASK-186.md", "docs/ai/tasks/evidence/TASK-186-primary-audit.md"]
 verification: PASS
-runtime: PENDING
+runtime: PASS
 ci: PASS
-next_action: "本番配備と配備後確認。開発PCはCloudflare未認証のため、ぴぴが配備する環境を手配する"
+next_action: "なし。PR #259 で Main 統合、本番配備（Worker 7452de61）と配備後確認まで完了"
 shared:
 ---
 
