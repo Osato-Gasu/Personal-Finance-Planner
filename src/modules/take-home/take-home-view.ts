@@ -21,8 +21,15 @@ import {
 } from "../../domain/take-home-bonus-insurance";
 import { calculateTakeHomeFromState } from "../../domain/take-home-linked-calculator";
 import {
+  resolveTakeHomeDisplay,
+  type DisplayBonusQuestion,
+  type DisplayConfirmations,
+  type TakeHomeDisplayResolution,
+} from "../../domain/take-home-display-estimate";
+import {
   needsSocialInsuranceRepair,
   type BonusInsuranceConfirmation,
+  type BonusInsuranceTreatment,
   type CalculatedTakeHomePlan,
   type TakeHomeResult,
 } from "../../domain/take-home-plan";
@@ -42,6 +49,8 @@ export interface TakeHomeLayoutParts {
   member: Readonly<AppState["members"][number]> | null;
   context: CurrentTakeHomeContextResolution;
   result: TakeHomeResult | null;
+  /** What may be shown while there is no formal result. Never stored. */
+  display: TakeHomeDisplayResolution;
   /** Details and basis of the result, as shown by the standard layout. */
   resultDetails: HTMLElement | null;
   controls: ReadonlyMap<string, HTMLElement>;
@@ -56,6 +65,20 @@ export interface TakeHomeLayout {
   payrollStatus: (status: PayrollSyncStatus | null) => void;
 }
 
+/**
+ * Confirmations of the display-only estimate. The synced screen redraws its
+ * whole editor after each save, so the owner of the screen keeps them. They are
+ * never stored.
+ */
+export interface TakeHomeDisplayMemory {
+  confirmations: DisplayConfirmations;
+  priorZeroChecked: boolean;
+}
+
+export function createTakeHomeDisplayMemory(): TakeHomeDisplayMemory {
+  return { confirmations: {}, priorZeroChecked: false };
+}
+
 interface Options {
   browserWindow: Window;
   document: Document;
@@ -67,6 +90,7 @@ interface Options {
   requiresLegacyTakeHomeRepair?: () => boolean;
   payrollSync?: PayrollSyncSource;
   layout?: TakeHomeLayout;
+  displayMemory?: TakeHomeDisplayMemory;
 }
 
 /** "stale": a different payroll was confirmed after this screen was drawn. */
@@ -246,6 +270,73 @@ function residentTaxStatusLabel(
   )
     return `住民税: ${String(year)}年支払額を概算（前年相当）`;
   return "住民税: 未解決";
+}
+
+function bonusTreatmentSelect(
+  document: Document,
+  value: string,
+  placeholderText: string,
+  onSelect: (value: BonusInsuranceTreatment) => void,
+): HTMLSelectElement {
+  const select = node(document, "select");
+  select.className = "take-home-bonus-insurance";
+  const placeholder = new Option(placeholderText, "");
+  placeholder.disabled = true;
+  select.append(
+    placeholder,
+    new Option("通常の賞与のみ（確認済み）", "ordinary"),
+    new Option("標準報酬月額に入る賞与等がある", "included-in-monthly"),
+    new Option("未確認・混在・年度途中で扱いが異なる", "unknown-or-mixed"),
+  );
+  select.value = value;
+  select.addEventListener("change", () => {
+    const treatment = select.value;
+    if (
+      treatment === "ordinary" ||
+      treatment === "included-in-monthly" ||
+      treatment === "unknown-or-mixed"
+    )
+      onSelect(treatment);
+  });
+  return select;
+}
+
+function priorBonusConfirmation(
+  document: Document,
+  amount: number | null,
+  zeroConfirmed: boolean,
+  onAmount: (value: number | null) => void,
+  onZero: (checked: boolean) => void,
+): HTMLElement {
+  const section = node(document, "div");
+  section.className = "take-home-prior-bonus-confirm";
+  const label = node(
+    document,
+    "label",
+    "前年4〜12月の健康保険標準賞与累計（1〜3月の賞与計算に確認が必要）",
+  );
+  const input = node(document, "input");
+  input.type = "number";
+  input.min = "0";
+  input.step = "1";
+  input.value = amount === null ? "" : String(amount);
+  input.addEventListener("change", () => {
+    const parsed = exactStorageInteger(input.value, 1);
+    onAmount(
+      input.value === "" || parsed === null || parsed < 0 ? null : parsed,
+    );
+  });
+  label.append(input);
+  section.append(
+    label,
+    checkInput(
+      document,
+      "前年4〜12月の標準賞与累計なし（0円）を確認済み",
+      zeroConfirmed,
+      onZero,
+    ),
+  );
+  return section;
 }
 
 function resultTable(
@@ -454,6 +545,105 @@ export function createTakeHomeRenderer(
   let transientPriorHealthBonusConfirmed = false;
   let transientPriorHealthBonusYen: number | null = null;
 
+  // Confirmations for the display-only estimate of a saved plan.
+  const memory = options.displayMemory ?? createTakeHomeDisplayMemory();
+
+  /** A confirmation lasts only while the conditions it was given for do. */
+  function resolveDisplay(
+    state: Readonly<AppState>,
+    context: CurrentTakeHomeContextResolution,
+    referenceDate: string,
+  ): TakeHomeDisplayResolution {
+    const display = resolveTakeHomeDisplay(
+      state,
+      context,
+      referenceDate,
+      memory.confirmations,
+    );
+    const question = "question" in display ? display.question : null;
+    const { prior, treatment } = memory.confirmations;
+    if (
+      (prior && prior.key !== question?.priorKey) ||
+      (treatment && treatment.key !== question?.treatmentKey)
+    ) {
+      memory.confirmations = {
+        ...(prior && prior.key === question?.priorKey ? { prior } : {}),
+      };
+      memory.priorZeroChecked &&= memory.confirmations.prior !== undefined;
+      return resolveDisplay(state, context, referenceDate);
+    }
+    return display;
+  }
+
+  /** Controls of the conditions that only the estimate of a saved plan asks. */
+  function displayControls(
+    question: DisplayBonusQuestion,
+    askTreatment: boolean,
+    mark: <T extends HTMLElement>(key: string, element: T) => T,
+  ): void {
+    if (question.priorRequired) {
+      const amount =
+        memory.confirmations.prior && !memory.priorZeroChecked
+          ? memory.confirmations.prior.yen
+          : null;
+      const confirm = (yenValue: number | null) => {
+        if (yenValue === null) delete memory.confirmations.prior;
+        else
+          memory.confirmations.prior = {
+            key: question.priorKey,
+            yen: yenValue,
+          };
+        options.requestRender();
+      };
+      mark(
+        "prior-bonus",
+        priorBonusConfirmation(
+          document,
+          amount,
+          memory.confirmations.prior !== undefined && memory.priorZeroChecked,
+          (value) => {
+            memory.priorZeroChecked = false;
+            confirm(value);
+          },
+          (checked) => {
+            memory.priorZeroChecked = checked;
+            confirm(checked ? 0 : null);
+          },
+        ),
+      );
+    }
+    if (!askTreatment) return;
+    const label = node(document, "label", "賞与の社会保険区分");
+    label.append(
+      bonusTreatmentSelect(
+        document,
+        question.treatment ?? "",
+        "選択してください",
+        (value) => {
+          memory.confirmations.treatment = {
+            key: question.treatmentKey,
+            value,
+          };
+          options.requestRender();
+        },
+      ),
+    );
+    mark("bonus-treatment", label);
+    const rows = question.bonusInput.bonuses.filter((b) => b.grossYen > 0);
+    if (rows.length === 0) return;
+    const list = node(document, "ul");
+    for (const row of rows)
+      list.append(
+        node(document, "li", `${row.paymentDate} / ${yen(row.grossYen)}`),
+      );
+    // A linked single row may be the annual figure: its date is not a fact.
+    if (question.bonusInput.payrollLinked && rows.length === 1)
+      list.replaceChildren(
+        node(document, "li", `実支給日未確認 / ${yen(rows[0]?.grossYen ?? 0)}`),
+      );
+    mark("bonus-rows", list);
+  }
+
   let refreshPayrollSync: (() => void) | null = null;
   options.payrollSync?.subscribe(() => refreshPayrollSync?.());
 
@@ -539,8 +729,15 @@ export function createTakeHomeRenderer(
   // This Store belongs to the mounted app. Observe committed changes even
   // while another tab within the app is rendered, before an edit can be undone.
   store.subscribe((state) => {
-    if (transientBonusInsuranceConfirmation)
-      resolvePreviewContext(state, options.getReferenceDate());
+    if (
+      transientBonusInsuranceConfirmation ||
+      memory.confirmations.prior ||
+      memory.confirmations.treatment
+    ) {
+      const referenceDate = options.getReferenceDate();
+      const context = resolvePreviewContext(state, referenceDate);
+      resolveDisplay(state, context, referenceDate);
+    }
   });
 
   let pendingWrites = 0;
@@ -675,6 +872,7 @@ export function createTakeHomeRenderer(
           member: null,
           context: resolvePreviewContext(state, referenceDate),
           result: null,
+          display: { kind: "unavailable" },
           resultDetails: null,
           controls,
           payrollLinked: false,
@@ -812,45 +1010,28 @@ export function createTakeHomeRenderer(
           : "賞与の社会保険区分（勤務先に確認）",
       );
       bonusInsuranceLabel = mark("bonus-treatment", bonusLabel);
-      const bonusSelect = node(document, "select");
-      bonusSelect.className = "take-home-bonus-insurance";
-      const placeholder = new Option(
-        replacement ? "選択してください" : "選択してください（未確認）",
-        "",
-      );
-      placeholder.disabled = true;
-      bonusSelect.append(
-        placeholder,
-        new Option("通常の賞与のみ（確認済み）", "ordinary"),
-        new Option("標準報酬月額に入る賞与等がある", "included-in-monthly"),
-        new Option("未確認・混在・年度途中で扱いが異なる", "unknown-or-mixed"),
-      );
-      bonusSelect.value =
+      const bonusSelect = bonusTreatmentSelect(
+        document,
         confirmedBonusInsuranceTreatment(calculatedContextPlan, bonusInput) ??
-        "";
-      bonusSelect.addEventListener("change", () => {
-        const treatment = bonusSelect.value;
-        if (
-          treatment !== "ordinary" &&
-          treatment !== "included-in-monthly" &&
-          treatment !== "unknown-or-mixed"
-        )
-          return;
-        const confirmation: BonusInsuranceConfirmation = {
-          treatment,
-          scope: bonusInput.scope,
-        };
-        if (context.status === "transient-preview") {
-          transientBonusInsuranceConfirmation = confirmation;
-          options.requestRender();
-        } else {
-          dispatch({
-            type: "confirm-bonus-insurance",
-            planId: calculatedContextPlan.id,
-            confirmation,
-          });
-        }
-      });
+          "",
+        replacement ? "選択してください" : "選択してください（未確認）",
+        (treatment) => {
+          const confirmation: BonusInsuranceConfirmation = {
+            treatment,
+            scope: bonusInput.scope,
+          };
+          if (context.status === "transient-preview") {
+            transientBonusInsuranceConfirmation = confirmation;
+            options.requestRender();
+          } else {
+            dispatch({
+              type: "confirm-bonus-insurance",
+              planId: calculatedContextPlan.id,
+              confirmation,
+            });
+          }
+        },
+      );
       bonusLabel.append(bonusSelect);
       // Without a bonus row only an exception needs declaring: keep it folded.
       let bonusLayer: HTMLElement = primaryLayer;
@@ -1046,43 +1227,20 @@ export function createTakeHomeRenderer(
       }
       const needsPriorBonusConfirmation = context.priorHealthBonusUnconfirmed;
       if (context.priorHealthBonusRequired) {
-        const priorSection = node(document, "div");
-        priorSection.className = "take-home-prior-bonus-confirm";
-        const priorLabel = node(
+        const priorSection = priorBonusConfirmation(
           document,
-          "label",
-          "前年4〜12月の健康保険標準賞与累計（1〜3月の賞与計算に確認が必要）",
-        );
-        const priorInput = node(document, "input");
-        priorInput.type = "number";
-        priorInput.min = "0";
-        priorInput.step = "1";
-        priorInput.value =
-          transientPriorHealthBonusYen === null
-            ? ""
-            : String(transientPriorHealthBonusYen);
-        priorInput.addEventListener("change", () => {
-          const parsed = exactStorageInteger(priorInput.value, 1);
-          transientPriorHealthBonusYen =
-            priorInput.value === "" || parsed === null || parsed < 0
-              ? null
-              : parsed;
-          transientPriorHealthBonusConfirmed = false;
-          options.requestRender();
-        });
-        priorLabel.append(priorInput);
-        priorSection.append(
-          priorLabel,
-          checkInput(
-            document,
-            "前年4〜12月の標準賞与累計なし（0円）を確認済み",
-            transientPriorHealthBonusConfirmed,
-            (checked) => {
-              transientPriorHealthBonusConfirmed = checked;
-              if (checked) transientPriorHealthBonusYen = null;
-              options.requestRender();
-            },
-          ),
+          transientPriorHealthBonusYen,
+          transientPriorHealthBonusConfirmed,
+          (value) => {
+            transientPriorHealthBonusYen = value;
+            transientPriorHealthBonusConfirmed = false;
+            options.requestRender();
+          },
+          (checked) => {
+            transientPriorHealthBonusConfirmed = checked;
+            if (checked) transientPriorHealthBonusYen = null;
+            options.requestRender();
+          },
         );
         mark("prior-bonus", priorSection);
         if (needsPriorBonusConfirmation && !replacement) {
@@ -2329,8 +2487,30 @@ export function createTakeHomeRenderer(
       card.append(mark("existing-data", existing));
     }
     if (replacement) {
-      const details = shownResult
-        ? resultTable(document, shownResult).querySelector<HTMLElement>(
+      const display = resolveDisplay(state, context, referenceDate);
+      const stand =
+        display.kind === "estimate" || display.kind === "example"
+          ? display
+          : null;
+      // The preview has its own controls for the same conditions.
+      if (context.status === "persisted" && stand?.question)
+        displayControls(
+          stand.question,
+          calculatedContextPlan?.socialInsurance.mode === "manual",
+          mark,
+        );
+      const residentStatus = controls.get("resident-status");
+      if (display.kind === "estimate" && residentStatus)
+        residentStatus.textContent = residentTaxStatusLabel(
+          calculatedContextPlan,
+          year,
+          display.provenance.residentTax,
+          display.figures,
+          null,
+        );
+      const shown = stand ? stand.figures : shownResult;
+      const details = shown
+        ? resultTable(document, shown).querySelector<HTMLElement>(
             ".take-home-result-details",
           )
         : null;
@@ -2341,6 +2521,7 @@ export function createTakeHomeRenderer(
         member,
         context,
         result: shownResult,
+        display,
         resultDetails: details,
         controls,
         payrollLinked: controls.has("payroll-summary"),

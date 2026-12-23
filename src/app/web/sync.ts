@@ -1,4 +1,5 @@
 import { pages, editor, openTakeHomeDetails } from "./editor";
+import { createTakeHomeDisplayMemory } from "../../modules/take-home/take-home-view";
 import { LocalFirstController } from "./local-first/controller";
 import { createCanonicalRetry } from "./canonical-retry";
 import "./style.css";
@@ -694,6 +695,8 @@ interface TakeHomePayrollWatch {
   listener: (() => void) | null;
 }
 let takeHomePayroll: TakeHomePayrollWatch | null = null;
+/** Kept across the redraws of the take-home screen, until it is left. */
+let takeHomeDisplayMemory = createTakeHomeDisplayMemory();
 for (const event of ["input", "change"])
   details.addEventListener(event, () => {
     if (takeHomePayroll?.epoch === epoch) takeHomePayroll.touched = true;
@@ -1106,6 +1109,7 @@ async function display(
           payrollWatch.listener = listener;
         },
       },
+      takeHomeDisplayMemory,
     );
     const source =
       location.hash === "#/budget"
@@ -1699,6 +1703,10 @@ async function load(
     else report(id, e);
   }
 }
+window.addEventListener("hashchange", () => {
+  if (location.hash !== "#/take-home")
+    takeHomeDisplayMemory = createTakeHomeDisplayMemory();
+});
 for (const event of ["online", "offline", "hashchange", "pageshow"])
   window.addEventListener(event, () => {
     if (event === "online" || event === "hashchange")
@@ -1710,6 +1718,8 @@ document.addEventListener("visibilitychange", () => {
   else void localFirst.flushNow();
 });
 window.addEventListener("pagehide", () => {
+  // Leaving the page ends the confirmations, also when Back restores it.
+  takeHomeDisplayMemory = createTakeHomeDisplayMemory();
   void localFirst.flushNow();
   window.clearTimeout(retry);
   clear("");

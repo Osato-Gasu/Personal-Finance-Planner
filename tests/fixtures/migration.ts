@@ -1,5 +1,17 @@
+import { emptyCashflow } from "../../src/domain/cashflow";
+import { confirmSourceLink } from "../../src/domain/cashflow-projection";
+import {
+  deriveScheduledBudget,
+  deriveScheduledReceipts,
+  saveUpstreamSchedule,
+  takeHomeDepositsBasis,
+} from "../../src/domain/cashflow-sources";
 import { changeMonthEnd, emptyMonthEnd } from "../../src/domain/month-end";
-import { createInitialState } from "../../src/domain/state";
+import {
+  createInitialState,
+  savingsFor,
+  type AppState,
+} from "../../src/domain/state";
 export function syntheticHistory() {
   const state = createInitialState();
   const memberId = "member-self";
@@ -42,4 +54,58 @@ export function upstreamHistory() {
   self.birthDate = "1990-07-01";
   self.residencePrefecture = "JP-13";
   return state;
+}
+
+/**
+ * TASK-188: an approved cashflow sheet built from the take-home result the
+ * given state has at this moment, by the same steps as the screens.
+ */
+export function approveUpstreamCashflow(
+  state: AppState,
+  planId: string,
+): AppState {
+  const next = structuredClone(state);
+  const [scenario] = savingsFor(next);
+  const memberId = scenario.memberId;
+  const opening = { date: "2026-11-30", yen: 50_000 };
+  scenario.opening = { mode: "manual", ...opening };
+  next.savingsScenarios = [scenario];
+  next.budget.mode = "simple";
+  next.budget.simpleMonthlyExpenseYen = 12_000;
+  const salary = deriveScheduledReceipts(
+    next,
+    memberId,
+    planId,
+    [
+      {
+        id: "receipt",
+        label: "給与",
+        date: "2026-12-29",
+        yen: takeHomeDepositsBasis(next, memberId, planId).annual,
+      },
+    ],
+    "salary",
+    "approved",
+  );
+  const living = deriveScheduledBudget(
+    next,
+    memberId,
+    "2026-12",
+    new Map([["simple", "2026-12-23"]]),
+    "living",
+    "approved",
+  );
+  const data = saveUpstreamSchedule(
+    saveUpstreamSchedule(emptyCashflow, salary),
+    living,
+  );
+  next.cashflow = confirmSourceLink(
+    next,
+    scenario,
+    opening,
+    data,
+    [salary, living],
+    "2026-12-21",
+  );
+  return next;
 }
