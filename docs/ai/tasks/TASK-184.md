@@ -8,7 +8,7 @@ mode: strict
 risk: high
 owner: Claude Code（実装）
 branch: work/TASK-184
-touches_paths: ["src/app/web/**", "tests/local-first-operation-check.test.ts", "docs/ai/tasks/TASK-184.md", "docs/ai/tasks/evidence/TASK-184-primary-audit.md"]
+touches_paths: ["src/app/web/**", "tests/local-first-operation-check.test.ts", "tools/test-upstream-web.mjs", "docs/ai/tasks/TASK-184.md", "docs/ai/tasks/evidence/TASK-184-primary-audit.md"]
 verification: SELF_ONLY
 runtime: PENDING
 ci: PENDING_REMOTE_CI
@@ -57,3 +57,16 @@ TASK-179との適用順：対象2APIのHTTP 429・全5xxは応答本文の型だ
 
 ### 確認
 結果と候補SHAは返却報告に記す。ブラウザー試験（`npm run test:web`）と停止画面の一時確認は、DEV-01 が求めるVMではなく開発PCのホストで headless 実行したため、ブラウザー確認の合格には数えない。一時ファイルの一部と npm キャッシュが C: に置かれた（一時ファイルは削除済み）。`test:portable` は CI で確認する。
+
+## 修正1回目・最終（2026-12-23）
+
+上流レビューで候補 b50cc8b303d25ea9135e8033c62efb0697cb13df が不合格。版照合：Project main 545ec2eef1025fe22ef3152f6c8e3fc6d05c55b3、ai-dev-workflow main b03d4088c86ee4d37663db0b56e1723fe204de07（変化なし）。
+
+着手解釈（変更前に記録）：(1) 照会停止が効いている間は、どの経路でも明示再開なしに POST しない。(2) 明示再開は、対象の操作IDと保存世代（セッション世代と保存コピー内の操作ID）が一致する1件だけを解除する。(3) 再開した操作は、正式な結果が出るまで旧ID・旧内容・旧基点のまま扱い、照会が found:false なら同じものを再送する。新しい基点へ積み直すのは、サーバーが旧操作を正式に拒否した後だけ。守る境界は設計の受入と既存の停止していない操作の挙動。合格条件は指摘3件の再現試験、標準ゲート、VM でのブラウザー試験と候補SHAの CI。
+
+### 修正内容
+- 送信：停止の記録（このタブ・送信中の未確定操作・端末保存）がある操作は送信直前に止める。照会を待つ間に停止した場合も送らない。停止を知らない画面の保存は、端末に記録された停止を消さない。POST が拒否されても、停止は明示再開まで解除しない。
+- 再開：1回の操作で解除するのは1件。保存コピーが同じセッション世代で同じ操作IDを持つ場合だけ解除する。
+- 再送：再開した操作は `resendExact` を持ち、正式な結果が出るまで旧ID・旧内容・旧基点を保つ。サーバーが先へ進んでいれば再送は 409 で正式に拒否され、その後に限り従来の拒否経路（3者マージと競合提示）で新しい基点へ移す。
+
+ブラウザー確認は、停止と再開の画面シナリオを `tools/test-upstream-web.mjs` に加え、CI（使い捨てのWindows VM）で実行する。結果と候補SHAは返却報告に記す。

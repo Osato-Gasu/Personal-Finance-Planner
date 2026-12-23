@@ -120,7 +120,7 @@ export class SingleFlightOutbox {
   /** The next step looks the same operation up again before any send. */
   resumeOperationCheck(): void {
     if (!this.#meta.inFlight?.checkHalted) return;
-    const inFlight = { ...this.#meta.inFlight };
+    const inFlight = { ...this.#meta.inFlight, resendExact: true };
     delete inFlight.checkHalted;
     this.#meta.inFlight = inFlight;
     this.#meta.consecutiveFailures = 0;
@@ -176,6 +176,10 @@ export class SingleFlightOutbox {
     // Promote queued diffs to a new immutable in-flight operation if none exists.
     this.prepare();
     if (!this.#meta.inFlight) return { state: "idle", retryAfterMs: null };
+    // Another lookup may have halted it while this one was waiting.
+    if (this.#meta.inFlight.checkHalted) {
+      return { state: "stopped", retryAfterMs: null };
+    }
     this.#meta.inFlight = { ...this.#meta.inFlight, status: "in-flight" };
 
     const activeOp = this.#meta.inFlight;
@@ -208,8 +212,6 @@ export class SingleFlightOutbox {
       this.#meta.lastErrorKind = classification.kind;
       this.#meta.lastErrorMessage = outcome.message;
       if (!classification.retryable) {
-        // The POST itself was rejected: that verdict replaces an unknown lookup.
-        this.resumeOperationCheck();
         return { state: "stopped", retryAfterMs: null };
       }
       return {
@@ -217,6 +219,11 @@ export class SingleFlightOutbox {
         retryAfterMs: computeBackoffMs(this.#meta.consecutiveFailures),
       };
     } catch (error) {
+      // The transport found a halt recorded elsewhere and sent nothing.
+      if (error instanceof OperationCheckError && error.halt) {
+        this.haltOperationCheck(error.message);
+        return { state: "stopped", retryAfterMs: null };
+      }
       this.#markAmbiguous(activeOp);
       this.#meta.consecutiveFailures += 1;
       this.#meta.lastErrorKind = "transient";

@@ -97,6 +97,11 @@ export interface OutboxOperation {
    * look it up or send it again only after an explicit resume.
    */
   checkHalted?: boolean;
+  /**
+   * Resumed after a halt. Until a formal answer, the same id, payload and base
+   * are sent again; the content moves to a newer base only after a rejection.
+   */
+  resendExact?: boolean;
 }
 
 export interface SyncMeta {

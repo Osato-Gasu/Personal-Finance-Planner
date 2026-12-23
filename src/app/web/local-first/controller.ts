@@ -428,47 +428,77 @@ export class LocalFirstController {
   }
 
   /**
-   * While halted, the server copy at `serverRevision` and the local document do
-   * not belong together: saving from either one could undo the other.
+   * While halted or waiting for the resend, the server copy at `serverRevision`
+   * and the local document do not belong together: saving from either one
+   * could undo the other.
    */
   isHaltedBehind(serverRevision: number): boolean {
-    return (
-      this.isOperationCheckHalted() &&
-      (this.#heldCopy !== null ||
-        this.#outbox.meta().serverRevision !== serverRevision)
+    if (this.#heldCopy?.halted) return true;
+    const meta = this.#outbox.meta();
+    return this.#keepsBase(meta) && meta.serverRevision !== serverRevision;
+  }
+
+  /** The open operation must keep its base: it has had no formal answer. */
+  #keepsBase({ inFlight, lastErrorKind }: SyncMeta): boolean {
+    return Boolean(
+      inFlight &&
+      (inFlight.checkHalted ||
+        (inFlight.resendExact && lastErrorKind !== "permanent")),
     );
   }
 
   /**
-   * The explicit resume: the next read or send looks the same operation id up
-   * before anything else. Nothing is sent from here.
+   * The explicit resume of one halted operation: the next read or send looks
+   * the same id up before anything else, and sends only that operation again.
+   * It is released only while the stored copy of this session generation still
+   * holds that id; any other halted operation stays halted.
    */
   async resumeOperationCheck(): Promise<void> {
     await this.hydrateFromLocal();
-    if (this.#isAuthRevoked() || !this.isOperationCheckHalted()) return;
-    this.#haltedChecks.clear();
-    this.#outbox.resumeOperationCheck();
-    const held = this.#heldCopy;
-    if (!held) {
-      await this.#persistAtomic();
-      return;
-    }
+    if (this.#isAuthRevoked()) return;
+    const held = this.#heldCopy?.halted ? this.#heldCopy : null;
+    const own = this.#outbox.meta().inFlight;
+    const target =
+      held?.operationId ?? (own?.checkHalted ? own.operationId : null);
+    if (target === null) return;
     const revokeEpochAtStart = this.#revokeEpoch;
-    await this.#enqueueIdbOp(async () => {
+    const released = await this.#enqueueIdbOp(async () => {
       const saved = await this.#store.load();
-      if (!saved?.syncMeta.inFlight) return;
-      const inFlight = { ...saved.syncMeta.inFlight };
-      delete inFlight.checkHalted;
+      if (saved?.syncMeta.inFlight?.operationId !== target) return false;
       const isAllowed = () =>
         this.#revokeEpoch === revokeEpochAtStart && this.#ownsStoredCopy(saved);
-      if (!isAllowed()) return;
-      await this.#store.commitAtomic(
+      if (!isAllowed()) return false;
+      const inFlight: OutboxOperation = {
+        ...saved.syncMeta.inFlight,
+        status: "ambiguous",
+        resendExact: true,
+      };
+      delete inFlight.checkHalted;
+      return this.#store.commitAtomic(
         { ...saved, syncMeta: { ...saved.syncMeta, inFlight } },
         isAllowed,
       );
     });
-    if (this.#revokeEpoch === revokeEpochAtStart && this.#heldCopy === held)
-      this.#heldCopy = { ...held, halted: false };
+    if (!released || this.#revokeEpoch !== revokeEpochAtStart) return;
+    this.#haltedChecks.delete(target);
+    if (held) {
+      // The next read looks the stored operation up and resends it.
+      if (this.#heldCopy === held) this.#heldCopy = { ...held, halted: false };
+      return;
+    }
+    this.#outbox.resumeOperationCheck();
+    await this.#persistAtomic();
+    await this.#runOutboxStep();
+  }
+
+  /** Whether this tab or any copy on this device halted that operation. */
+  async #haltRecorded(operationId: string): Promise<boolean> {
+    if (this.#haltedChecks.has(operationId)) return true;
+    const own = this.#outbox.meta().inFlight;
+    if (own?.operationId === operationId && own.checkHalted) return true;
+    const stored = (await this.#enqueueIdbOp(() => this.#store.load()))
+      ?.syncMeta.inFlight;
+    return stored?.operationId === operationId && stored.checkHalted === true;
   }
 
   #ownsStoredCopy(saved: LocalFirstSnapshot): boolean {
@@ -1007,6 +1037,29 @@ export class LocalFirstController {
         return;
       }
       openCommitted = found;
+      const { inFlight } = saved.syncMeta;
+      if (!found && inFlight.resendExact) {
+        // Conflicts are answered first. The screen has to offer them, so this
+        // is not an unknown fate that another read could settle.
+        if (this.#pendingConflicts !== null) {
+          this.#sendOutlivedOutbox = false;
+          this.#emit();
+          return;
+        }
+        const answer = await this.#resendHeld(inFlight);
+        if (
+          this.#isAuthRevoked() ||
+          this.#revokeEpoch !== revokeEpochAtStart ||
+          this.#heldCopy !== held
+        )
+          return;
+        if (answer === "unknown") {
+          this.#sendOutlivedOutbox = true;
+          this.#emit();
+          return;
+        }
+        openCommitted = answer === "committed";
+      }
       this.#heldCopy = null;
     }
     if (!outdated) this.#noteAdoptedRevision(saved.syncMeta.serverRevision);
@@ -1230,18 +1283,23 @@ export class LocalFirstController {
       this.#emit();
       return null;
     }
-    // Halted and the server is elsewhere: neither adopt its version as the base
-    // nor step back. Show the local document and keep the operation as it is.
-    const halted = this.#outbox.meta();
+    // Halted, or resumed and not committed, while the server is elsewhere:
+    // neither adopt its version as the base nor step back. Show the local
+    // document and keep the operation as it is.
+    const open = this.#outbox.meta();
     if (
-      halted.inFlight?.checkHalted &&
-      serverRevision !== halted.serverRevision
+      open.inFlight &&
+      this.#keepsBase(open) &&
+      settled.get(open.inFlight.operationId) !== true &&
+      serverRevision !== open.serverRevision
     ) {
       if (!this.#currentState) {
         this.#currentState = serverState;
         this.#rebuildCurrentStateFromDoc();
       }
       if (this.#pendingConflicts) this.#onConflicts?.(this.#pendingConflicts);
+      else if (!open.inFlight.checkHalted && this.#retryTimer === undefined)
+        this.#scheduleServerFlush(0);
       this.#emit();
       return this.#pendingConflicts;
     }
@@ -1798,6 +1856,7 @@ export class LocalFirstController {
       if (!isGenerationStillActive()) {
         return false;
       }
+      await this.#keepStoredHalt(snap);
       return this.#store.commitAtomic(snap, isGenerationStillActive);
     });
     if (this.#isAuthRevoked() || this.#revokeEpoch !== revokeEpochAtStart) {
@@ -1811,6 +1870,23 @@ export class LocalFirstController {
       this.#tabs.broadcastUpdate();
     }
     return ok;
+  }
+
+  /** Only the explicit resume removes a halt that another tab has stored. */
+  async #keepStoredHalt(snap: LocalFirstSnapshot): Promise<void> {
+    const mine = snap.syncMeta.inFlight;
+    if (!mine || mine.checkHalted) return;
+    // Unreadable storage proves nothing; a send reads it again and stops there.
+    const stored = await this.#store.load().catch(() => null);
+    const theirs = stored?.syncMeta.inFlight;
+    if (theirs?.operationId !== mine.operationId || !theirs.checkHalted) return;
+    this.#haltedChecks.add(mine.operationId);
+    if (this.#outbox.meta().inFlight?.operationId === mine.operationId)
+      this.#outbox.haltOperationCheck("operation-check-halted");
+    snap.syncMeta = {
+      ...snap.syncMeta,
+      inFlight: { ...mine, status: "ambiguous", checkHalted: true },
+    };
   }
 
   #scheduleLocalPersist(): void {
@@ -1852,7 +1928,30 @@ export class LocalFirstController {
     this.#onAuthRevoked?.();
   }
 
-  #createBoundTransport(): OutboxTransport {
+  /** Sends a held operation unchanged, and reports only a formal answer. */
+  async #resendHeld(
+    op: OutboxOperation,
+  ): Promise<"committed" | "rejected" | "unknown"> {
+    const { inner, isBound } = this.#createSessionTransport();
+    const locked = await this.#tabs.runAsSender(async () => {
+      if (await this.#haltRecorded(op.operationId)) return null;
+      if (!isBound()) return null;
+      return inner.send(op);
+    });
+    const outcome = locked.acquired ? locked.value : null;
+    if (outcome?.kind === "confirmed") return "committed";
+    if (outcome?.kind !== "failed" || outcome.offline || outcome.timeout)
+      return "unknown";
+    return outcome.status !== undefined &&
+      !classifySyncFailure({ status: outcome.status }).retryable
+      ? "rejected"
+      : "unknown";
+  }
+
+  #createSessionTransport(): {
+    inner: OutboxTransport;
+    isBound: () => boolean;
+  } {
     const boundEpoch = this.#revokeEpoch;
     const isBound = () =>
       this.#revokeEpoch === boundEpoch && this.#hasActiveSessionOwnership();
@@ -1867,14 +1966,29 @@ export class LocalFirstController {
           void this.revokeAndClearLocal();
         }
       });
+    return { inner, isBound };
+  }
+
+  #createBoundTransport(): OutboxTransport {
+    const { inner, isBound } = this.#createSessionTransport();
     return {
-      send: (op) => {
+      send: async (op) => {
         if (!isBound()) {
-          return Promise.resolve({
+          return {
             kind: "failed",
             offline: false,
             message: "Session generation changed",
-          });
+          };
+        }
+        if (await this.#haltRecorded(op.operationId))
+          throw new OperationCheckError("operation-check-halted", true);
+        // The session may have changed meanwhile, or a held copy been halted.
+        if (!isBound() || this.#heldCopy?.halted) {
+          return {
+            kind: "failed",
+            offline: true,
+            message: "Operation superseded",
+          };
         }
         // The queue may have been rebuilt, or a conflict found, while the fate
         // of this operation was being checked.
@@ -1882,11 +1996,11 @@ export class LocalFirstController {
           this.#pendingConflicts !== null ||
           this.#outbox.meta().inFlight?.operationId !== op.operationId
         ) {
-          return Promise.resolve({
+          return {
             kind: "failed",
             offline: true,
             message: "Operation superseded",
-          });
+          };
         }
         return inner.send(op);
       },
