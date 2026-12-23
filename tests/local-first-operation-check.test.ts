@@ -1,0 +1,780 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createCanonicalRetry } from "../src/app/web/canonical-retry";
+import {
+  createHttpDiffTransport,
+  LocalFirstController,
+  type LocalFirstEscalation,
+} from "../src/app/web/local-first/controller";
+import { MemoryLocalFirstBackend } from "../src/app/web/local-first/idb-store";
+import type { PayrollPlan } from "../src/domain/payroll";
+import { syntheticHistory } from "./fixtures/migration";
+
+const PEER_OP = "11111111-1111-4111-8111-111111111111";
+
+function plan(baseMonthlyYen: number, allowance = 20000): PayrollPlan {
+  return {
+    id: "p1",
+    memberId: "member-self",
+    targetYear: 2026,
+    active: true,
+    baseMonthlyYen,
+    taxableAllowanceMonthlyYen: allowance,
+    averageMonthlyOvertimeMinutes: 600,
+    scheduledMonthlyMinutes: 9600,
+    overtimeRateBasisPoints: 12500,
+    monthlyNonTaxableCommutingYen: 0,
+    commutingFuelEstimate: {
+      averageWorkdaysPerMonthTenths: 200,
+      roundTripDistanceKmTenths: 100,
+      fuelEfficiencyKmPerLiterTenths: 150,
+      gasolinePriceYenPerLiter: 170,
+    },
+    commutingAllowanceMode: "none",
+    nonTaxableCommutingAllowanceYenPerWorkday: 0,
+    bonuses: [],
+  };
+}
+const server = (yen: number, allowance?: number) => ({
+  ...syntheticHistory(),
+  payrollPlans: [plan(yen, allowance)],
+});
+
+type Reply = (operationId: string) => Response;
+const json =
+  (status: number, body: unknown = null): Reply =>
+  () =>
+    Response.json(body, { status });
+const html =
+  (status: number): Reply =>
+  () =>
+    new Response("<html>synthetic</html>", {
+      status,
+      headers: { "Content-Type": "text/html" },
+    });
+const notFound: Reply = (operationId) =>
+  Response.json({ found: false, operationId });
+const foundAt =
+  (newRevision: number): Reply =>
+  (operationId) =>
+    Response.json({ found: true, operationId, newRevision });
+const lost: Reply = () => {
+  throw new TypeError("synthetic network loss");
+};
+
+interface Post {
+  operationId: string;
+  baseRevision: number;
+  diffs: unknown[];
+}
+
+/** Scripted /api/diff and /api/ops; the last reply of a script repeats. */
+function fakeServer() {
+  const posts: Post[] = [];
+  const checks: string[] = [];
+  const script = { post: [lost] as Reply[], check: [notFound] as Reply[] };
+  const next = (list: Reply[]) =>
+    (list.length > 1 ? list.shift() : list[0]) as Reply;
+  const fetchImpl = ((url: string, init?: RequestInit) => {
+    try {
+      if (url === "/api/diff") {
+        const body = JSON.parse(init?.body as string) as Post;
+        posts.push(body);
+        return Promise.resolve(next(script.post)(body.operationId));
+      }
+      const operationId = url.slice("/api/ops/".length);
+      checks.push(operationId);
+      return Promise.resolve(next(script.check)(operationId));
+    } catch (error) {
+      return Promise.reject(
+        error instanceof Error ? error : new Error(String(error)),
+      );
+    }
+  }) as unknown as typeof fetch;
+  return { posts, checks, script, fetchImpl };
+}
+
+const opened: LocalFirstController[] = [];
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  for (const controller of opened.splice(0)) controller.dispose();
+  vi.useRealTimers();
+});
+
+function open(
+  api: ReturnType<typeof fakeServer>,
+  backend = new MemoryLocalFirstBackend(),
+) {
+  const escalations: LocalFirstEscalation[] = [];
+  let revoked = 0;
+  const controller = new LocalFirstController({
+    backend,
+    fetchImpl: api.fetchImpl,
+    channel: {
+      postMessage() {},
+      subscribe: () => () => {},
+      close() {},
+    },
+    locks: {
+      tryExclusive: async (_name, task) => ({
+        acquired: true,
+        value: await task(),
+      }),
+    },
+    onEscalation: (event) => escalations.push(event),
+    onAuthRevoked: () => {
+      revoked += 1;
+    },
+  });
+  opened.push(controller);
+  const edit = (yen: number, allowance?: number) => {
+    controller.applyPayrollEdit(plan(yen, allowance), "blur-or-leave");
+  };
+  const shown = () => controller.currentState()?.payrollPlans[0];
+  return {
+    controller,
+    backend,
+    edit,
+    shown,
+    escalations,
+    revoked: () => revoked,
+  };
+}
+
+const pass = (ms = 120_000) => vi.advanceTimersByTimeAsync(ms);
+
+describe("result lookup over HTTP", () => {
+  const check = (reply: Reply, onRevoked = () => {}) =>
+    createHttpDiffTransport(
+      ((url: string) =>
+        Promise.resolve(
+          reply(url.slice("/api/ops/".length)),
+        )) as unknown as typeof fetch,
+      onRevoked,
+    ).checkOperation(PEER_OP);
+
+  it("accepts only a formal answer about the requested operation", async () => {
+    await expect(check(notFound)).resolves.toEqual({ found: false });
+    await expect(check(foundAt(7))).resolves.toEqual({
+      found: true,
+      newRevision: 7,
+    });
+  });
+
+  it.each([
+    ["no found", { operationId: PEER_OP }],
+    ["found as text", { operationId: PEER_OP, found: "false" }],
+    ["no id", { found: false }],
+    [
+      "another id",
+      { operationId: "22222222-2222-4222-8222-222222222222", found: false },
+    ],
+    ["no revision", { operationId: PEER_OP, found: true }],
+    ["revision 0", { operationId: PEER_OP, found: true, newRevision: 0 }],
+    ["fraction", { operationId: PEER_OP, found: true, newRevision: 1.5 }],
+    ["text revision", { operationId: PEER_OP, found: true, newRevision: "2" }],
+    ["null", null],
+  ])("does not read %s as an answer", async (_name, body) => {
+    await expect(check(json(200, body))).rejects.toThrow(
+      "invalid-operation-check-response",
+    );
+  });
+
+  it("does not read a non-JSON body as an answer", async () => {
+    await expect(check(() => new Response("oops"))).rejects.toThrow();
+  });
+
+  it.each([400, 404, 422])("halts on %i", async (status) => {
+    await expect(check(json(status))).rejects.toMatchObject({ halt: true });
+  });
+
+  it.each([429, 500, 502, 503])(
+    "keeps %i transient with a JSON or HTML body and never revokes",
+    async (status) => {
+      const revoked = vi.fn();
+      for (const reply of [json(status), html(status)]) {
+        await expect(check(reply, revoked)).rejects.toMatchObject({
+          halt: false,
+        });
+        const outcome = await createHttpDiffTransport(
+          () => Promise.resolve(reply(PEER_OP)),
+          revoked,
+        ).send({
+          operationId: PEER_OP,
+          baseRevision: 1,
+          diffs: [],
+          createdAt: "2026-12-23T00:00:00.000Z",
+          status: "in-flight",
+        });
+        expect(outcome).toMatchObject({ kind: "failed", status });
+      }
+      expect(revoked).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([json(401), json(403), html(200), html(400)])(
+    "keeps the existing authentication boundary",
+    async (reply) => {
+      const revoked = vi.fn();
+      await expect(check(reply, revoked)).rejects.toThrow("HTTP 403");
+      expect(revoked).toHaveBeenCalledOnce();
+    },
+  );
+});
+
+/** An edit was sent, its response was lost, and the lookup now runs. */
+async function sentAndLost(check: Reply[]) {
+  const api = fakeServer();
+  api.script.check = check;
+  const tab = open(api);
+  await tab.controller.reconcileServerState(1, server(300000));
+  tab.edit(320000);
+  await tab.controller.flushNow();
+  const original = structuredClone(api.posts[0]) as Post;
+  const meta = () => tab.controller.snapshot().syncMeta;
+  return { api, ...tab, original, meta };
+}
+
+describe("a lookup that cannot recover (outbox)", () => {
+  it.each([400, 422])(
+    "stops after one lookup on %i and keeps everything across a restart",
+    async (status) => {
+      const t = await sentAndLost([json(status)]);
+      await pass();
+      expect(t.api.checks).toHaveLength(1);
+      expect(t.api.posts).toHaveLength(1);
+      expect(t.controller.isOperationCheckHalted()).toBe(true);
+      expect(t.meta().inFlight).toMatchObject({
+        operationId: t.original.operationId,
+        diffs: t.original.diffs,
+        checkHalted: true,
+      });
+      // Not a rejected POST.
+      expect(t.meta().lastErrorKind).toBeNull();
+      expect(t.escalations.at(-1)?.reason).toBe("permanent-error");
+
+      t.edit(330000);
+      await t.controller.flushNow();
+      await t.controller.reconcileServerState(1, server(300000));
+      await pass();
+
+      const next = open(t.api, t.backend);
+      await next.controller.reconcileServerState(1, server(300000));
+      next.edit(340000);
+      await next.controller.flushNow();
+      await pass();
+      expect(t.api.checks).toHaveLength(1);
+      expect(t.api.posts).toHaveLength(1);
+      expect(next.shown()?.baseMonthlyYen).toBe(340000);
+      const meta = next.controller.snapshot().syncMeta;
+      expect(meta.inFlight?.operationId).toBe(t.original.operationId);
+      expect(JSON.stringify(meta.queuedDiffs)).toContain("340000");
+
+      // Explicit resume: the same id is looked up first, then sent unchanged.
+      t.api.script.check = [notFound];
+      t.api.script.post = [json(200, { newRevision: 2 }), json(500)];
+      await next.controller.resumeOperationCheck();
+      expect(t.api.checks).toHaveLength(1);
+      expect(t.api.posts).toHaveLength(1);
+      await next.controller.reconcileServerState(1, server(300000));
+      await pass(1);
+      expect(t.api.checks).toEqual([
+        t.original.operationId,
+        t.original.operationId,
+      ]);
+      expect(t.api.posts[1]).toEqual(t.original);
+      expect(next.controller.isOperationCheckHalted()).toBe(false);
+    },
+  );
+
+  it("does not send a committed operation again after the resume", async () => {
+    const t = await sentAndLost([json(400)]);
+    await pass();
+    t.edit(330000);
+    t.api.script.check = [foundAt(2)];
+    t.api.script.post = [json(200, { newRevision: 3 })];
+    await t.controller.resumeOperationCheck();
+    await t.controller.flushNow();
+    await pass();
+    expect(t.api.posts).toHaveLength(2);
+    expect(t.api.posts[1]).toMatchObject({ baseRevision: 2 });
+    expect(t.api.posts[1]?.operationId).not.toBe(t.original.operationId);
+    expect(t.controller.hasPendingEdits()).toBe(false);
+  });
+
+  it("halts again when the resumed lookup still cannot recover", async () => {
+    const t = await sentAndLost([json(400)]);
+    await pass();
+    await t.controller.resumeOperationCheck();
+    await t.controller.flushNow();
+    await pass();
+    expect(t.api.checks).toHaveLength(2);
+    expect(t.api.posts).toHaveLength(1);
+    expect(t.controller.isOperationCheckHalted()).toBe(true);
+  });
+
+  it("neither adopts nor steps back when the server has moved on", async () => {
+    const t = await sentAndLost([json(400)]);
+    await pass();
+    await t.controller.reconcileServerState(2, server(310000));
+    expect(t.controller.snapshot().syncMeta).toMatchObject({
+      serverRevision: 1,
+      inFlight: { operationId: t.original.operationId },
+    });
+    expect(t.shown()?.baseMonthlyYen).toBe(320000);
+    expect(t.api.checks).toHaveLength(1);
+  });
+
+  it.each(["local", "remote"] as const)(
+    "keeps the id through a conflict resolution (%s), a restart and a resume",
+    async (choice) => {
+      const t = await sentAndLost([json(400)]);
+      await pass();
+      const stored = await t.backend.readAll();
+      if (!stored) throw new Error("nothing stored");
+      await t.backend.writeAtomic({
+        ...stored,
+        syncMeta: {
+          ...stored.syncMeta,
+          pendingConflicts: [
+            {
+              layer: "actuals",
+              path: "actuals.payroll.p1.taxableAllowanceMonthlyYen",
+              base: 20000,
+              local: 20000,
+              remote: 25000,
+              source: "peer-tab",
+            },
+          ],
+        },
+      });
+      await t.controller.reloadFromLocalStore();
+      const conflict = t.controller.pendingConflicts()?.conflicts[0];
+      if (!conflict) throw new Error("expected a conflict");
+      await t.controller.resolveConflict(conflict, choice);
+      await pass();
+      expect(t.controller.snapshot().syncMeta.inFlight).toMatchObject({
+        operationId: t.original.operationId,
+        diffs: t.original.diffs,
+        checkHalted: true,
+      });
+
+      const next = open(t.api, t.backend);
+      await next.controller.hydrateFromLocal();
+      await next.controller.flushNow();
+      await pass();
+      expect(t.api.checks).toHaveLength(1);
+      expect(t.api.posts).toHaveLength(1);
+      t.api.script.check = [notFound];
+      t.api.script.post = [json(200, { newRevision: 2 }), json(500)];
+      await next.controller.resumeOperationCheck();
+      await next.controller.reconcileServerState(1, server(300000));
+      await pass(1);
+      expect(t.api.checks).toHaveLength(2);
+      expect(t.api.posts[1]).toEqual(t.original);
+    },
+  );
+
+  it("keeps a rejected POST apart from a halted lookup", async () => {
+    const api = fakeServer();
+    api.script.post = [json(422)];
+    const tab = open(api);
+    await tab.controller.reconcileServerState(1, server(300000));
+    tab.edit(320000);
+    await tab.controller.flushNow();
+    expect(tab.controller.snapshot().syncMeta.lastErrorKind).toBe("permanent");
+    expect(tab.controller.isOperationCheckHalted()).toBe(false);
+  });
+
+  it.each([
+    ["429 JSON", json(429)],
+    ["429 HTML", html(429)],
+    ["500 JSON", json(500)],
+    ["503 HTML", html(503)],
+    ["a wrong id", json(200, { found: false, operationId: PEER_OP })],
+    ["non-JSON", () => new Response("oops")],
+  ] as [string, Reply][])(
+    "keeps retrying the lookup on %s and recovers",
+    async (_name, failure) => {
+      const t = await sentAndLost([failure, failure, foundAt(2)]);
+      await pass();
+      expect(t.api.checks).toHaveLength(3);
+      expect(t.api.posts).toHaveLength(1);
+      expect(t.controller.hasPendingEdits()).toBe(false);
+      expect(t.revoked()).toBe(0);
+      expect(await t.backend.readAll()).not.toBeNull();
+    },
+  );
+
+  it.each([json(429), html(429), json(503), html(503)])(
+    "resends the same operation after a failed POST",
+    async (failure) => {
+      const api = fakeServer();
+      api.script.post = [failure, json(200, { newRevision: 2 })];
+      const tab = open(api);
+      await tab.controller.reconcileServerState(1, server(300000));
+      tab.edit(320000);
+      await tab.controller.flushNow();
+      await pass();
+      expect(api.posts).toHaveLength(2);
+      expect(api.posts[1]).toEqual(api.posts[0]);
+      expect(tab.controller.hasPendingEdits()).toBe(false);
+      expect(tab.revoked()).toBe(0);
+    },
+  );
+
+  it("still revokes on 403 from the lookup", async () => {
+    const t = await sentAndLost([json(403)]);
+    await pass();
+    expect(t.revoked()).toBe(1);
+    expect(await t.backend.readAll()).toBeNull();
+  });
+});
+
+/** The background refresh of sync.ts around reconcileServerState(). */
+function backgroundRefresh(
+  controller: LocalFirstController,
+  revision: () => number,
+) {
+  let reads = 0;
+  const outdated = () =>
+    controller.needsCanonicalRefresh() ||
+    (controller.needsFullStateReload() && !controller.hasPendingEdits());
+  const retry = createCanonicalRetry({
+    outdated,
+    revoked: () => false,
+    refresh: () => void refresh(),
+  });
+  async function refresh() {
+    reads += 1;
+    const readMark = controller.readMark();
+    try {
+      await controller.reconcileServerState(
+        revision(),
+        server(310000),
+        readMark,
+      );
+    } finally {
+      retry.schedule();
+    }
+  }
+  return { refresh, retry, reads: () => reads };
+}
+
+describe("direct lookup when the server moved past an open operation", () => {
+  async function moved(check: Reply[]) {
+    const t = await sentAndLost(check);
+    // Leave no automatic send behind: only the direct lookup is under test.
+    vi.clearAllTimers();
+    const background = backgroundRefresh(t.controller, () => 2);
+    return { ...t, background };
+  }
+
+  it.each([400, 422])(
+    "looks up once on %i and schedules no further read",
+    async (status) => {
+      const t = await moved([json(status)]);
+      await t.background.refresh();
+      await t.background.refresh();
+      await t.controller.reconcileServerState(2, server(310000));
+      await t.controller.flushNow();
+      await pass();
+      expect(t.api.checks).toHaveLength(1);
+      expect(t.api.posts).toHaveLength(1);
+      expect(t.background.reads()).toBe(2);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(t.controller.needsCanonicalRefresh()).toBe(false);
+      expect(t.controller.isHaltedBehind(2)).toBe(true);
+      expect(t.meta()).toMatchObject({
+        serverRevision: 1,
+        inFlight: {
+          operationId: t.original.operationId,
+          diffs: t.original.diffs,
+        },
+      });
+      expect(t.shown()?.baseMonthlyYen).toBe(320000);
+      expect((await t.backend.readAll())?.syncMeta.inFlight).toMatchObject({
+        checkHalted: true,
+      });
+
+      // Restart: the server copy is shown, nothing is looked up or sent.
+      const next = open(t.api, t.backend);
+      await next.controller.reconcileServerState(2, server(310000));
+      await next.controller.flushNow();
+      await pass();
+      expect(t.api.checks).toHaveLength(1);
+      expect(t.api.posts).toHaveLength(1);
+      expect(next.controller.snapshot().syncMeta.serverRevision).toBe(1);
+    },
+  );
+
+  it("lets a read timer that was already waiting end without a lookup", async () => {
+    const t = await moved([json(500), json(400)]);
+    await t.background.refresh();
+    expect(vi.getTimerCount()).toBe(1);
+    await t.controller.reconcileServerState(2, server(310000));
+    expect(t.api.checks).toHaveLength(2);
+    await pass();
+    expect(t.api.checks).toHaveLength(2);
+    expect(t.api.posts).toHaveLength(1);
+    expect(t.background.reads()).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([json(429), html(429), json(503), html(503)])(
+    "reads again after a transient failure and settles",
+    async (failure) => {
+      const t = await moved([failure, foundAt(2)]);
+      await t.background.refresh();
+      await pass();
+      expect(t.api.checks).toHaveLength(2);
+      expect(t.api.posts).toHaveLength(1);
+      expect(t.meta().serverRevision).toBe(2);
+      expect(t.meta().inFlight).toBeNull();
+      expect(t.revoked()).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+});
+
+describe("a lookup that halts while the POST is still unanswered", () => {
+  async function halted() {
+    const api = fakeServer();
+    let answer: (reply: Reply) => void = () => {};
+    const pending = new Promise<Reply>((resolve) => {
+      answer = resolve;
+    });
+    api.script.post = [
+      ((id: string) => pending.then((reply) => reply(id))) as unknown as Reply,
+    ];
+    api.script.check = [json(400)];
+    const tab = open(api);
+    await tab.controller.reconcileServerState(1, server(300000));
+    tab.edit(320000);
+    const flushing = tab.controller.flushNow();
+    await pass(1);
+    await tab.controller.reconcileServerState(2, server(310000));
+    expect(tab.controller.isOperationCheckHalted()).toBe(true);
+    return { api, ...tab, answer, flushing };
+  }
+
+  it.each([
+    ["lost", lost],
+    ["503", json(503)],
+  ] as [string, Reply][])(
+    "keeps the halt when the POST is then %s",
+    async (_name, reply) => {
+      const t = await halted();
+      t.answer(reply);
+      await t.flushing;
+      await pass();
+      expect(t.api.checks).toHaveLength(1);
+      expect(t.api.posts).toHaveLength(1);
+      expect(t.controller.snapshot().syncMeta.inFlight).toMatchObject({
+        checkHalted: true,
+      });
+    },
+  );
+
+  it("takes a formal POST answer as the result", async () => {
+    const t = await halted();
+    t.answer(json(200, { newRevision: 2 }));
+    await t.flushing;
+    expect(t.controller.isOperationCheckHalted()).toBe(false);
+    expect(t.controller.snapshot().syncMeta.inFlight).toBeNull();
+  });
+
+  it("treats a formal POST rejection as a rejection", async () => {
+    const t = await halted();
+    t.answer(json(422));
+    await t.flushing;
+    expect(t.controller.snapshot().syncMeta.lastErrorKind).toBe("permanent");
+    expect(t.controller.isOperationCheckHalted()).toBe(false);
+  });
+});
+
+describe("direct lookup of an outdated stored copy", () => {
+  /** This tab is at version 2; another stored an open edit made on version 1. */
+  async function outdatedCopy(check: Reply[]) {
+    const api = fakeServer();
+    api.script.post = [json(200, { newRevision: 2 })];
+    const tab = open(api);
+    await tab.controller.reconcileServerState(1, server(300000));
+    tab.edit(320000);
+    await tab.controller.flushNow();
+    const stored = await tab.backend.readAll();
+    if (!stored) throw new Error("nothing stored");
+    const doc = (value: PayrollPlan) => {
+      const copy = structuredClone(stored.localState);
+      copy.actuals.payroll.p1 = value;
+      return copy;
+    };
+    const operation = {
+      operationId: PEER_OP,
+      baseRevision: 1,
+      diffs: [
+        {
+          domain: "payroll" as const,
+          layer: "actuals" as const,
+          path: "actuals.payroll.p1",
+          op: "set" as const,
+          value: plan(300000, 25000),
+        },
+      ],
+      createdAt: "2026-12-22T00:00:00.000Z",
+      status: "in-flight" as const,
+    };
+    await tab.backend.writeAtomic({
+      localState: doc(plan(300000, 25000)),
+      committedBase: doc(plan(300000)),
+      syncMeta: {
+        ...stored.syncMeta,
+        serverRevision: 1,
+        inFlight: operation,
+        queuedDiffs: [],
+      },
+    });
+    vi.clearAllTimers();
+    api.script.check = check;
+    const background = backgroundRefresh(tab.controller, () => 2);
+    return { api, ...tab, operation, background };
+  }
+
+  it.each([400, 422])(
+    "looks up once on %i, keeps the copy and adds later edits to it",
+    async (status) => {
+      const t = await outdatedCopy([json(status)]);
+      await t.controller.reloadFromLocalStore();
+      await t.controller.reloadFromLocalStore();
+      await t.background.refresh();
+      t.edit(330000);
+      await t.controller.flushNow();
+      await pass();
+      expect(t.api.checks).toEqual([PEER_OP]);
+      expect(t.api.posts).toHaveLength(1);
+      expect(t.background.reads()).toBe(1);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(t.controller.isHaltedBehind(2)).toBe(true);
+      expect(t.controller.hasPendingEdits()).toBe(true);
+      expect(t.controller.needsCanonicalRefresh()).toBe(false);
+      expect(t.controller.snapshot().syncMeta.serverRevision).toBe(2);
+      expect(t.shown()?.baseMonthlyYen).toBe(330000);
+      const stored = await t.backend.readAll();
+      expect(stored?.syncMeta).toMatchObject({
+        serverRevision: 1,
+        inFlight: {
+          operationId: PEER_OP,
+          diffs: t.operation.diffs,
+          checkHalted: true,
+        },
+      });
+      expect(stored?.localState.actuals.payroll.p1).toMatchObject({
+        baseMonthlyYen: 330000,
+        taxableAllowanceMonthlyYen: 25000,
+      });
+      expect(JSON.stringify(stored?.syncMeta.queuedDiffs)).toContain("330000");
+
+      // Restart: still no lookup and no send, and nothing is lost.
+      const next = open(t.api, t.backend);
+      await next.controller.reconcileServerState(2, server(320000));
+      await next.controller.flushNow();
+      await pass();
+      expect(t.api.checks).toEqual([PEER_OP]);
+      expect(t.api.posts).toHaveLength(1);
+      expect(next.controller.snapshot().syncMeta.inFlight?.operationId).toBe(
+        PEER_OP,
+      );
+      expect(next.shown()?.baseMonthlyYen).toBe(330000);
+
+      // Explicit resume looks the same id up before anything else.
+      t.api.script.check = [notFound];
+      await next.controller.resumeOperationCheck();
+      expect(t.api.posts).toHaveLength(1);
+      await next.controller.reconcileServerState(2, server(320000));
+      expect(t.api.checks).toEqual([PEER_OP, PEER_OP]);
+      expect(next.controller.isOperationCheckHalted()).toBe(false);
+    },
+  );
+
+  it("asks when a later edit meets the other tab's edit of the same item", async () => {
+    const t = await outdatedCopy([json(400)]);
+    await t.controller.reloadFromLocalStore();
+    t.edit(320000, 30000);
+    await pass();
+    const stored = await t.backend.readAll();
+    expect(stored?.syncMeta.pendingConflicts).toMatchObject([
+      {
+        path: "actuals.payroll.p1.taxableAllowanceMonthlyYen",
+        local: 30000,
+        remote: 25000,
+        source: "peer-tab",
+      },
+    ]);
+    expect(stored?.syncMeta.inFlight).toMatchObject({
+      operationId: PEER_OP,
+      diffs: t.operation.diffs,
+    });
+    expect(t.api.checks).toHaveLength(1);
+    expect(t.api.posts).toHaveLength(1);
+  });
+
+  it("stores nothing again when a held copy is re-read without an edit", async () => {
+    const t = await outdatedCopy([json(400)]);
+    await t.controller.reloadFromLocalStore();
+    const write = vi.spyOn(t.backend, "writeAtomic");
+    await t.controller.reloadFromLocalStore();
+    await t.controller.flushNow();
+    await t.controller.reconcileServerState(2, server(320000));
+    await pass();
+    // A write would notify the other tabs, which would answer in kind.
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("does not mark a different operation stored meanwhile", async () => {
+    const t = await outdatedCopy([json(400)]);
+    await t.controller.reloadFromLocalStore();
+    const stored = await t.backend.readAll();
+    if (!stored) throw new Error("nothing stored");
+    const other = {
+      ...t.operation,
+      operationId: "33333333-3333-4333-8333-333333333333",
+    };
+    await t.backend.writeAtomic({
+      ...stored,
+      syncMeta: { ...stored.syncMeta, inFlight: other },
+    });
+    t.edit(330000);
+    await pass();
+    expect((await t.backend.readAll())?.syncMeta.inFlight).toEqual(other);
+  });
+
+  it("resumes from the tab that still holds the copy", async () => {
+    const t = await outdatedCopy([json(400)]);
+    await t.controller.reloadFromLocalStore();
+    t.api.script.check = [notFound];
+    t.api.script.post = [json(200, { newRevision: 3 })];
+    await t.controller.resumeOperationCheck();
+    await t.controller.reconcileServerState(2, server(320000));
+    await pass();
+    expect(t.api.checks).toEqual([PEER_OP, PEER_OP]);
+    expect(t.controller.isOperationCheckHalted()).toBe(false);
+    expect(t.api.posts[1]).toMatchObject({ baseRevision: 2 });
+    expect(JSON.stringify(t.api.posts[1])).toContain("25000");
+  });
+
+  it.each([json(429), html(429), json(503), html(503)])(
+    "looks up again after a transient failure",
+    async (failure) => {
+      const t = await outdatedCopy([failure, notFound]);
+      t.api.script.post = [json(200, { newRevision: 3 })];
+      await t.controller.reloadFromLocalStore();
+      await t.background.refresh();
+      await pass();
+      expect(t.api.checks).toEqual([PEER_OP, PEER_OP]);
+      expect(t.controller.isOperationCheckHalted()).toBe(false);
+      expect(t.revoked()).toBe(0);
+      expect(JSON.stringify(t.api.posts[1])).toContain("25000");
+    },
+  );
+});

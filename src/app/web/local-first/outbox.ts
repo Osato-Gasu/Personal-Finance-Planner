@@ -12,6 +12,15 @@ export type OutboxSendOutcome =
       message: string;
     };
 
+/** A result lookup that gave no formal answer. `halt`: retrying cannot help. */
+export class OperationCheckError extends Error {
+  readonly halt: boolean;
+  constructor(message: string, halt: boolean) {
+    super(message);
+    this.halt = halt;
+  }
+}
+
 export interface OutboxTransport {
   send(op: OutboxOperation): Promise<OutboxSendOutcome>;
   checkOperation(
@@ -79,6 +88,7 @@ export class SingleFlightOutbox {
    */
   prepare(): boolean {
     if (this.#sending || this.#meta.lastErrorKind === "permanent") return false;
+    if (this.#meta.inFlight?.checkHalted) return false;
     if (this.#meta.inFlight) return true;
     if (this.#meta.queuedDiffs.length === 0) return false;
     this.#meta.inFlight = {
@@ -92,6 +102,30 @@ export class SingleFlightOutbox {
     return true;
   }
 
+  /** Stops automatic lookups and sends of the open operation. */
+  haltOperationCheck(reason: string): void {
+    if (!this.#meta.inFlight) return;
+    this.#meta.inFlight = {
+      ...this.#meta.inFlight,
+      status: "ambiguous",
+      checkHalted: true,
+    };
+    // A failed lookup is not a rejected POST: never turn it into "permanent".
+    if (this.#meta.lastErrorKind !== "permanent") {
+      this.#meta.lastErrorKind = null;
+    }
+    this.#meta.lastErrorMessage = reason;
+  }
+
+  /** The next step looks the same operation up again before any send. */
+  resumeOperationCheck(): void {
+    if (!this.#meta.inFlight?.checkHalted) return;
+    const inFlight = { ...this.#meta.inFlight };
+    delete inFlight.checkHalted;
+    this.#meta.inFlight = inFlight;
+    this.#meta.consecutiveFailures = 0;
+  }
+
   /**
    * Executes at most one Single-Flight send step.
    * Returns next recommended retry delay in ms (null when idle or permanent stop).
@@ -101,7 +135,10 @@ export class SingleFlightOutbox {
     retryAfterMs: number | null;
   }> {
     if (this.#sending) return { state: "busy", retryAfterMs: null };
-    if (this.#meta.lastErrorKind === "permanent") {
+    if (
+      this.#meta.lastErrorKind === "permanent" ||
+      this.#meta.inFlight?.checkHalted
+    ) {
       return { state: "stopped", retryAfterMs: null };
     }
 
@@ -120,7 +157,11 @@ export class SingleFlightOutbox {
           };
         }
         // Not found on server: keep the EXACT same operationId & payload for resend.
-      } catch {
+      } catch (error) {
+        if (error instanceof OperationCheckError && error.halt) {
+          this.haltOperationCheck(error.message);
+          return { state: "stopped", retryAfterMs: null };
+        }
         this.#meta.consecutiveFailures += 1;
         this.#meta.lastErrorKind = "transient";
         return {
@@ -149,7 +190,7 @@ export class SingleFlightOutbox {
         };
       }
       if (outcome.kind === "ambiguous") {
-        this.#meta.inFlight = { ...activeOp, status: "ambiguous" };
+        this.#markAmbiguous(activeOp);
         this.#meta.consecutiveFailures += 1;
         this.#meta.lastErrorKind = "transient";
         this.#meta.lastErrorMessage = "response-ambiguous";
@@ -167,6 +208,8 @@ export class SingleFlightOutbox {
       this.#meta.lastErrorKind = classification.kind;
       this.#meta.lastErrorMessage = outcome.message;
       if (!classification.retryable) {
+        // The POST itself was rejected: that verdict replaces an unknown lookup.
+        this.resumeOperationCheck();
         return { state: "stopped", retryAfterMs: null };
       }
       return {
@@ -174,7 +217,7 @@ export class SingleFlightOutbox {
         retryAfterMs: computeBackoffMs(this.#meta.consecutiveFailures),
       };
     } catch (error) {
-      this.#meta.inFlight = { ...activeOp, status: "ambiguous" };
+      this.#markAmbiguous(activeOp);
       this.#meta.consecutiveFailures += 1;
       this.#meta.lastErrorKind = "transient";
       this.#meta.lastErrorMessage =
@@ -186,6 +229,14 @@ export class SingleFlightOutbox {
     } finally {
       this.#sending = false;
     }
+  }
+
+  /** A direct lookup may have halted the operation while it was being sent. */
+  #markAmbiguous(sent: OutboxOperation): void {
+    this.#meta.inFlight = {
+      ...(this.#meta.inFlight ?? sent),
+      status: "ambiguous",
+    };
   }
 
   #markConfirmed(newRevision: number): void {

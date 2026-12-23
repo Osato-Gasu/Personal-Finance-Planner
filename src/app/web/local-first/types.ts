@@ -91,6 +91,12 @@ export interface OutboxOperation {
   diffs: readonly DomainDiff[];
   createdAt: string;
   status: "pending" | "in-flight" | "ambiguous";
+  /**
+   * The result lookup failed in a way that does not recover by itself. The
+   * operation is neither confirmed nor rejected: keep its id and payload, and
+   * look it up or send it again only after an explicit resume.
+   */
+  checkHalted?: boolean;
 }
 
 export interface SyncMeta {
