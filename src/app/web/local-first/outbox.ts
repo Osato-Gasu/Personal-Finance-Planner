@@ -39,11 +39,17 @@ export interface OutboxStepResult {
   reason?: string;
 }
 
+export type OperationCheckResult =
+  { found: true; newRevision: number } | { found: false };
+
 export interface OutboxTransport {
   send(op: OutboxOperation): Promise<OutboxSendOutcome>;
-  checkOperation(
-    operationId: string,
-  ): Promise<{ found: true; newRevision: number } | { found: false }>;
+  checkOperation(operationId: string): Promise<OperationCheckResult>;
+  /**
+   * The lookup that follows a 409, behind the caller's dispatch gate.
+   * `null`: refused, so nothing was asked. Without it the lookup is direct.
+   */
+  recheckOperation?(operationId: string): Promise<OperationCheckResult | null>;
 }
 
 /**
@@ -187,11 +193,16 @@ export class SingleFlightOutbox {
       // request with the same id may have been. Ask about the same id again.
       if (outcome.kind === "failed" && outcome.status === 409) {
         this.checkFirst();
-        let check: Awaited<ReturnType<OutboxTransport["checkOperation"]>>;
+        let check: OperationCheckResult | null;
         try {
-          check = await this.#transport.checkOperation(activeOp.operationId);
+          check = this.#transport.recheckOperation
+            ? await this.#transport.recheckOperation(activeOp.operationId)
+            : await this.#transport.checkOperation(activeOp.operationId);
         } catch (error) {
           return this.#lookupFailed(error);
+        }
+        if (check === null) {
+          return { state: "superseded", retryAfterMs: null };
         }
         if (check.found) {
           this.#markConfirmed(check.newRevision);

@@ -47,15 +47,38 @@ function fakeServer() {
   const checks = [];
   const script = { post: "lost", check: "notFound" };
   const held = [];
+  /** Model of the server's conditional write, for the "commit" reply. */
+  const model = { revision: 1, records: new Map() };
+  const applied = new Map();
+  /** Both requests are past the duplicate check: only the base decides. */
+  const commit = (route, id) => {
+    const { baseRevision } = route.request().postDataJSON();
+    if (baseRevision !== model.revision) return [409, null];
+    model.revision += 1;
+    model.records.set(id, model.revision);
+    applied.set(id, (applied.get(id) ?? 0) + 1);
+    return [200, { newRevision: model.revision }];
+  };
+  const send = (route, status, body) =>
+    route.fulfill({
+      status,
+      contentType: "application/json",
+      body: JSON.stringify(body),
+    });
   const reply = async (route, kind, id) => {
     if (kind === "lost") return route.abort();
-    const json = (status, body) =>
-      route.fulfill({
-        status,
-        contentType: "application/json",
-        body: JSON.stringify(body),
-      });
+    const json = (status, body) => send(route, status, body);
     if (kind === "ok") return json(200, { newRevision: 2 });
+    if (kind === "commit") return json(...commit(route, id));
+    if (kind === "record") {
+      const newRevision = model.records.get(id);
+      return json(
+        200,
+        newRevision === undefined
+          ? { found: false, operationId: id }
+          : { found: true, operationId: id, newRevision },
+      );
+    }
     if (kind === "notFound")
       return json(200, { found: false, operationId: id });
     if (kind === "malformed") return json(200, { found: false });
@@ -74,7 +97,14 @@ function fakeServer() {
     const index = held.findIndex((entry) => entry.want === want);
     if (index >= 0) {
       const [entry] = held.splice(index, 1);
-      entry.arrived({ answer: (kind) => reply(route, kind, id) });
+      entry.arrived({
+        answer: (kind) => reply(route, kind, id),
+        /** Writes now; the answer leaves only when `deliver` is called. */
+        commit() {
+          const result = commit(route, id);
+          return () => send(route, ...result);
+        },
+      });
       return;
     }
     await reply(route, script[want], id);
@@ -83,6 +113,7 @@ function fakeServer() {
     posts,
     checks,
     script,
+    applied,
     handle,
     /** Resolves with the next matching request, which then waits. */
     hold(want) {
@@ -324,16 +355,31 @@ const sendChecks = {
     // B looks the stored operation up, finds nothing yet and sends it too.
     const fromB = await second;
     assert.deepEqual(w.server.posts[1], w.server.posts[0]);
-    // The server commits B's request; A's loses the conditional update.
-    w.server.script.check = "found";
-    await fromA.answer("409");
+    // The server commits B's request, A's then loses the conditional update,
+    // and A learns that before B has heard of its own success.
+    w.server.script.check = "record";
+    w.server.script.post = "commit";
+    const answerB = fromB.commit();
+    await fromA.answer("commit");
     await until(
       "A's confirmation",
       async () => (await a.stored()).syncMeta.inFlight === null,
     );
-    await fromB.answer("ok");
+    await answerB();
     await b.call("settle");
+    // Whatever either tab does next must not apply the edit again.
+    await a.call("flushNow");
+    await b.call("flushNow");
+    const restarted = await w.tab({ idle: true });
+    await restarted.call("reconcile", 2, 300000);
+    await restarted.call("flushNow");
     await quiet();
+    const id = w.server.posts[0].operationId;
+    assert.deepEqual(
+      [...w.server.applied],
+      [[id, 1]],
+      "the operation must be applied exactly once",
+    );
     const stored = await a.stored();
     assert.equal(stored.syncMeta.serverRevision, 2);
     assert.equal(stored.syncMeta.inFlight, null);
@@ -398,6 +444,96 @@ const conflictChecks = {
     2,
   ),
 };
+
+/** Nothing may be asked or sent again, whatever the tab does next. */
+async function assertStaysStopped(w, a) {
+  await until("stop", async () => stopped(await a.stored()));
+  const asked = w.server.checks.length;
+  const sent = w.server.posts.length;
+  await a.call("flushNow");
+  await a.call("reloadFromLocalStore");
+  await a.call("reconcile", 1, 250000);
+  await a.call("reconcile", 2, 250000);
+  const restarted = await w.tab();
+  await restarted.call("reconcile", 2, 250000);
+  await restarted.call("flushNow");
+  // Longer than the first two retry waits.
+  await delay(5000);
+  assert.equal(w.server.checks.length, asked, "no further lookup");
+  assert.equal(w.server.posts.length, sent, "no further POST");
+  assert.equal(stopped(await a.stored()), true);
+}
+
+/** A's POST is under way; `overtake` moves on; only then the 409 arrives. */
+async function lateConflict(w, a, post, overtake) {
+  await overtake(w, a);
+  const before = await a.stored();
+  const asked = w.server.checks.length;
+  await post.answer("409");
+  await a.call("settle");
+  await delay(1000);
+  assert.equal(w.server.checks.length, asked, "the re-check must not start");
+  const after = await a.stored();
+  for (const part of ["localState", "committedBase", "syncMeta", "gate"])
+    assert.deepEqual(after[part], before[part], "changed " + part);
+}
+
+const overtaken = {
+  async "a newer save"(w, a) {
+    const first = await a.stored();
+    const b = await w.tab({ idle: true });
+    await b.call("reconcile", first.syncMeta.serverRevision, 250000);
+    await b.save(360000);
+    assert.ok(
+      (await b.stored()).gate.saveGeneration > first.gate.saveGeneration,
+    );
+  },
+  async "a stop in another tab"(w, a) {
+    const first = await a.stored();
+    const b = await w.tab({ idle: true });
+    w.server.script.check = "400";
+    await b.call("reconcile", 2, 250000);
+    await until("other stop", async () => stopped(await b.stored()));
+    const next = await b.stored();
+    assert.equal(next.gate.saveGeneration, first.gate.saveGeneration);
+    assert.ok(ticket(next) > ticket(first));
+  },
+};
+
+const recheckChecks = {};
+for (const status of ["400", "422"]) {
+  recheckChecks["409 then " + status + ": stops for good"] = async (w) => {
+    const { a } = await conflictedPost(w, status);
+    await assertStaysStopped(w, a);
+  };
+  recheckChecks["held copy, 409 then " + status + ": stops for good"] = async (
+    w,
+  ) => {
+    const { a, lookup } = await heldCopy(w);
+    w.server.script.post = "409";
+    w.server.script.check = status;
+    await lookup.answer("notFound");
+    await a.call("settle");
+    assert.equal(w.server.posts.length, 1);
+    await assertStaysStopped(w, a);
+  };
+}
+for (const [what, overtake] of Object.entries(overtaken)) {
+  recheckChecks[what + " before the re-check: not started"] = async (w) => {
+    const a = await w.tab({ deaf: true });
+    await a.call("reconcile", 1, 250000);
+    const post = w.server.hold("post");
+    await a.call("edit", 300000);
+    await lateConflict(w, a, await post, overtake);
+  };
+  recheckChecks["held copy, " + what + " before the re-check: not started"] =
+    async (w) => {
+      const { a, lookup } = await heldCopy(w);
+      const post = w.server.hold("post");
+      await lookup.answer("notFound");
+      await lateConflict(w, a, await post, overtake);
+    };
+}
 
 const PEER_OP = "22222222-2222-4222-8222-222222222222";
 
@@ -521,6 +657,7 @@ export async function checkOperationGates(browser) {
       "stale stop flowback": staleStopChecks,
       "after a 409": conflictChecks,
       "held copy": heldChecks,
+      "409 recovery": recheckChecks,
     })) {
       for (const [name, check] of Object.entries(checks)) {
         const w = await world(browser, origin, code);

@@ -21,6 +21,7 @@ import {
 import {
   OperationCheckError,
   SingleFlightOutbox,
+  type OperationCheckResult,
   type OutboxSendOutcome,
   type OutboxTransport,
 } from "./outbox";
@@ -592,34 +593,60 @@ export class LocalFirstController {
   }
 
   /**
-   * Dispatch gate: starts the POST inside the transaction that serializes every
-   * writer, so no newer version can be stored between the check and the send.
-   * The answer is awaited outside of it.
+   * Dispatch gate: starts a request about an operation (its POST, or the lookup
+   * after a 409) inside the transaction that serializes every writer, so no
+   * newer version or stop can be stored between the check and the start.
+   * The answer is awaited outside of it. `null`: refused, nothing was started.
    */
-  async #dispatch(
-    op: OutboxOperation,
+  async #startIfLatest<T>(
+    operationId: string,
     key: AnswerKey,
-    send: () => Promise<OutboxSendOutcome>,
-  ): Promise<OutboxSendOutcome> {
+    start: () => Promise<T>,
+  ): Promise<T | null> {
     const epoch = this.#revokeEpoch;
-    let sent: Promise<OutboxSendOutcome> | undefined;
+    let started: Promise<T> | undefined;
     await this.#enqueueIdbOp(() =>
       this.#store.compareAndSet((saved, gate) => {
         if (
           this.#revokeEpoch !== epoch ||
           !this.#hasActiveSessionOwnership() ||
           this.#pendingConflicts !== null ||
-          !this.#isLatest(saved, gate, op.operationId, key) ||
-          gate.operations[op.operationId]?.state === "halted"
+          !this.#isLatest(saved, gate, operationId, key) ||
+          gate.operations[operationId]?.state === "halted"
         )
           return false;
-        sent = send();
+        started = start();
         // Awaited after the transaction; keep a rejection handled until then.
-        sent.catch(() => undefined);
+        started.catch(() => undefined);
         return true;
       }),
     );
+    return started ?? null;
+  }
+
+  async #dispatch(
+    op: OutboxOperation,
+    key: AnswerKey,
+    send: () => Promise<OutboxSendOutcome>,
+  ): Promise<OutboxSendOutcome> {
+    const sent = await this.#startIfLatest(op.operationId, key, send);
     return sent ?? { kind: "superseded" };
+  }
+
+  /**
+   * The one way a lookup that cannot recover stops an operation. False when the
+   * answer is no longer about the latest version: then nothing is recorded.
+   */
+  async #haltLookups(
+    operationId: string,
+    key: AnswerKey,
+    reason: string,
+  ): Promise<boolean> {
+    if ((await this.#reflect(operationId, key, "halted")) !== "latest")
+      return false;
+    this.#tabs.broadcastUpdate();
+    this.#escalateHalt(reason);
+    return true;
   }
 
   /**
@@ -1218,23 +1245,17 @@ export class LocalFirstController {
             failure = error.message;
         }
         if (isSuperseded()) return;
-        if (found !== null || failure !== null) {
-          const mark = failure === null ? undefined : "halted";
-          if ((await this.#reflect(operationId, key(), mark)) !== "latest") {
-            // Not the latest any more: apply nothing and have it read again.
+        // An answer about an older version applies nothing: it is read again.
+        if (failure !== null) {
+          held.halted = await this.#haltLookups(operationId, key(), failure);
+        } else if (found !== null) {
+          if ((await this.#reflect(operationId, key())) !== "latest")
             found = null;
-            failure = null;
-          }
-          if (isSuperseded()) return;
         }
+        if (isSuperseded()) return;
       }
-      if (failure !== null) held.halted = true;
       if (held.halted) {
         await this.#persistHeldCopy();
-        if (failure !== null) {
-          this.#escalateHalt(failure);
-          this.#tabs.broadcastUpdate();
-        }
         this.#emit();
         return;
       }
@@ -1254,6 +1275,12 @@ export class LocalFirstController {
         }
         const answer = await this.#resendHeld(inFlight, key());
         if (isSuperseded()) return;
+        if (answer === "halted") {
+          held.halted = true;
+          await this.#persistHeldCopy();
+          this.#emit();
+          return;
+        }
         if (answer === "unknown") {
           this.#sendOutlivedOutbox = true;
           this.#emit();
@@ -1449,9 +1476,11 @@ export class LocalFirstController {
       if (this.#isAuthRevoked() || this.#revokeEpoch !== revokeEpochAtStart)
         return null;
       const answered = found !== null || failure !== null;
-      const mark = failure === null ? undefined : "halted";
       const current =
-        answered && (await this.#reflect(operationId, key, mark)) === "latest";
+        failure !== null
+          ? await this.#haltLookups(operationId, key, failure)
+          : found !== null &&
+            (await this.#reflect(operationId, key)) === "latest";
       if (this.#isAuthRevoked() || this.#revokeEpoch !== revokeEpochAtStart)
         return null;
       if (!current) {
@@ -1463,11 +1492,7 @@ export class LocalFirstController {
         this.#emit();
         return null;
       }
-      if (failure !== null) {
-        this.#escalateHalt(failure);
-        this.#tabs.broadcastUpdate();
-        break;
-      }
+      if (failure !== null) break;
       settled.set(operationId, found === true);
     }
     // An own edit was confirmed after this copy was read, or a newer copy was
@@ -2156,17 +2181,26 @@ export class LocalFirstController {
   async #resendHeld(
     op: OutboxOperation,
     key: AnswerKey,
-  ): Promise<"committed" | "rejected" | "unknown"> {
+  ): Promise<"committed" | "rejected" | "halted" | "unknown"> {
     const { inner, isBound } = this.#createSessionTransport();
     const locked = await this.#tabs.runAsSender(async () => {
       const outcome = await this.#dispatch(op, key, () => inner.send(op));
-      let check: { found: boolean } | null = null;
-      if (outcome.kind === "failed" && outcome.status === 409 && isBound()) {
+      let check: OperationCheckResult | null = null;
+      if (outcome.kind === "failed" && outcome.status === 409) {
         try {
-          check = await inner.checkOperation(op.operationId);
-        } catch {
-          return "unknown" as const;
+          check = isBound()
+            ? await this.#startIfLatest(op.operationId, key, () =>
+                inner.checkOperation(op.operationId),
+              )
+            : null;
+        } catch (error) {
+          return error instanceof OperationCheckError &&
+            error.halt &&
+            (await this.#haltLookups(op.operationId, key, error.message))
+            ? ("halted" as const)
+            : ("unknown" as const);
         }
+        if (check === null) return "unknown" as const;
       }
       let answer: "committed" | "rejected";
       if (outcome.kind === "confirmed" || check?.found) answer = "committed";
@@ -2235,6 +2269,12 @@ export class LocalFirstController {
         }
         return inner.checkOperation(operationId);
       },
+      recheckOperation: (operationId) =>
+        isBound()
+          ? this.#startIfLatest(operationId, this.#stepKey, () =>
+              inner.checkOperation(operationId),
+            )
+          : Promise.resolve(null),
     };
   }
 
@@ -2322,14 +2362,17 @@ export class LocalFirstController {
         (answered || result.state === "superseded")
       ) {
         const mark =
-          result.state === "halted"
-            ? ("halted" as const)
-            : result.rejected || result.state === "stopped"
-              ? ("rejected" as const)
-              : undefined;
-        const reflected = answered
-          ? await this.#reflect(operationId, key, mark)
-          : "moved";
+          result.rejected || result.state === "stopped"
+            ? ("rejected" as const)
+            : undefined;
+        let reflected: "latest" | "moved" | "replaced" = "moved";
+        if (result.state === "halted") {
+          const reason = result.reason ?? "operation-check-halted";
+          if (await this.#haltLookups(operationId, key, reason))
+            reflected = "latest";
+        } else if (answered) {
+          reflected = await this.#reflect(operationId, key, mark);
+        }
         if (this.#revokeEpoch !== stepEpoch || this.#outbox !== stepOutbox)
           return { state: "idle" as const, retryAfterMs: null };
         // A confirmation of an operation that the stored copy never heard of
@@ -2348,10 +2391,6 @@ export class LocalFirstController {
           await this.reloadFromLocalStore();
           this.#emit();
           return { state: "idle" as const, retryAfterMs: null };
-        }
-        if (result.state === "halted") {
-          this.#tabs.broadcastUpdate();
-          this.#escalateHalt(result.reason ?? "operation-check-halted");
         }
         // Only a canonical read can show whether the base has really moved.
         if (result.rejected) this.#sendOutlivedOutbox = true;
