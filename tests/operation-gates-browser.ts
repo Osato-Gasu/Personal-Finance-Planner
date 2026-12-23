@@ -57,12 +57,24 @@ const failRecord = () => {
   throw new Error("record failed");
 };
 
+/** The browser dies at the next POST, before its transaction is complete. */
+let crashAtPost = false;
+let crashed = false;
+let posted = 0;
+const browserFetch = window.fetch.bind(window);
+window.fetch = (input, init) => {
+  if (init?.method === "POST") posted += 1;
+  return browserFetch(input, init);
+};
+
 function gated(inner: LocalFirstIdbBackend): LocalFirstIdbBackend {
   return new Proxy(inner, {
     get(target, name) {
       const member = Reflect.get(target, name) as unknown;
       if (typeof member !== "function") return member;
       return async (...args: unknown[]) => {
+        // Nothing of a dead browser reaches the storage any more.
+        if (crashed) return new Promise(() => undefined);
         if (armed && skipped > 0) skipped -= 1;
         else {
           const hold = armed;
@@ -73,7 +85,12 @@ function gated(inner: LocalFirstIdbBackend): LocalFirstIdbBackend {
         if (name === "compareAndSet") {
           const decide = args[0] as GateDecision;
           return inner.compareAndSet((...records) => {
+            const before = posted;
             const decision = decide(...records);
+            if (crashAtPost && posted > before) {
+              crashed = true;
+              throw new Error("the browser died");
+            }
             if (
               typeof decision === "object" &&
               Object.values(decision.rights ?? {}).some(
@@ -207,6 +224,10 @@ const api = {
     ) as unknown;
   },
   pendingStatus: () => controller.pendingEditStatus(),
+  crashAtPost() {
+    crashAtPost = true;
+  },
+  crashed: () => crashed,
   failRecords(count: number) {
     failingRecords = count;
   },

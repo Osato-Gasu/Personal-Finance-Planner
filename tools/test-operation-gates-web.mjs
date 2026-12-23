@@ -1097,6 +1097,48 @@ async function assertAwaitsUser(w, tab, id, yens) {
   await assertKept(tab, before, yens);
 }
 
+/** The browser dies right after the resend was handed over. */
+async function diedAtResend(w, tab, id, start) {
+  await tab.call("crashAtPost");
+  start().catch(() => {});
+  await until("resend", () => postsOf(w, id) === 2);
+  assert.equal(await tab.call("crashed"), true);
+  await tab.page.close();
+  await quiet();
+}
+
+/** The press got a 409, but whether the id was applied could not be asked. */
+async function conflictThenUnavailable(w, tab, id) {
+  const sent = postsOf(w, id);
+  w.server.script.check = "notFound";
+  const post = w.server.hold("post");
+  // The press itself may send, and then waits for the answer.
+  const read = tab
+    .call("resumeOperationCheck")
+    .then(() => tab.call("reconcile", 4, 250000));
+  const answer = await post;
+  w.server.script.check = "503";
+  const asked = w.server.checks.length;
+  await answer.answer("409");
+  await read;
+  await until("the failed lookup", () => w.server.checks.length > asked);
+  await quiet();
+  assert.equal(postsOf(w, id), sent + 1);
+}
+
+/** The lookup answers again: the edits go on, without another press. */
+async function assertGoesOn(w, tab, id, yen) {
+  const sent = [w.server.posts.length, postsOf(w, id)];
+  w.server.script.check = "notFound";
+  w.server.script.post = "ok";
+  for (let turn = 0; turn < 5 && w.server.posts.length === sent[0]; turn++) {
+    await busy([tab], 4, 250000);
+    assert.equal(await tab.call("halted"), false, "no second press");
+  }
+  assert.equal(postsOf(w, id), sent[1], "the refused id is not sent again");
+  await assertRebased(w, tab, { id, base: 4, yen, posts: sent[0] + 1 });
+}
+
 /** The answer to the first POST cannot be stored; the tab stays open. */
 async function failedRecord(w, answer) {
   const a = await w.tab({ deaf: true });
@@ -1385,6 +1427,98 @@ const resolvedChecks = {
     await a.call("release");
     await busy([a, c], 1, 250000);
     assert.equal(postsOf(w, id), 2, "one resend in all");
+  },
+  async "handed over: the browser dies at once: no third POST"(w) {
+    const a = await w.tab({ deaf: true });
+    const post = w.server.hold("post");
+    await a.call("edit", 300000);
+    await post;
+    const id = w.server.posts[0].operationId;
+    await a.page.close();
+    await quiet();
+    const b = await w.tab({ deaf: true, idle: true });
+    await diedAtResend(w, b, id, () => b.call("flushNow"));
+    const c = await w.tab({ deaf: true });
+    await busy([c], 1, 250000);
+    assert.equal(postsOf(w, id), 2, "the first POST and one resend");
+    await assertAwaitsUser(w, c, id, []);
+  },
+  async "handed over: the same with edits kept behind the operation"(w) {
+    const { a, b, id } = await sharedSeries(w);
+    await b.page.close();
+    w.server.script.check = "notFound";
+    await diedAtResend(w, a, id, () => a.call("reconcile", 1, 250000));
+    const c = await w.tab({ deaf: true });
+    await busy([c], 1, 250000);
+    assert.equal(postsOf(w, id), 2, "the first POST and one resend");
+    await assertAwaitsUser(w, c, id, [360000]);
+  },
+  async "handed over: a resend the user asked for is not repeated either"(w) {
+    const id = await resendCutOff(w);
+    const c = await w.tab({ deaf: true });
+    await assertAwaitsUser(w, c, id, [360000]);
+    await c.call("crashAtPost");
+    await c.call("resumeOperationCheck");
+    c.call("reconcile", 1, 250000).catch(() => {});
+    await until("the POST of the press", () => postsOf(w, id) === 3);
+    await c.page.close();
+    await quiet();
+    const d = await w.tab({ deaf: true });
+    await busy([d], 1, 250000);
+    assert.equal(postsOf(w, id), 3);
+    await assertAwaitsUser(w, d, id, [360000]);
+  },
+  async "409 after a resume, then 503: goes on once the lookup answers"(w) {
+    const { a, lookup } = await lostThenLookup(w);
+    const id = w.server.posts[0].operationId;
+    const post = w.server.hold("post");
+    await lookup.answer("notFound");
+    await post;
+    await a.page.close();
+    await quiet();
+    const b = await w.tab({ deaf: true });
+    await b.call("flushNow");
+    await assertAwaitsUser(w, b, id, []);
+    await conflictThenUnavailable(w, b, id);
+    await assertGoesOn(w, b, id, 300000);
+  },
+  async "409 after a resume, then 503: the same with kept edits"(w) {
+    const id = await resendCutOff(w);
+    const c = await w.tab({ deaf: true });
+    await assertAwaitsUser(w, c, id, [360000]);
+    await conflictThenUnavailable(w, c, id);
+    await assertGoesOn(w, c, id, 360000);
+  },
+  async "409 after a resume, then 503: the same in the next tab"(w) {
+    const id = await resendCutOff(w);
+    const c = await w.tab({ deaf: true });
+    await assertAwaitsUser(w, c, id, [360000]);
+    await conflictThenUnavailable(w, c, id);
+    await c.page.close();
+    await quiet();
+    const d = await w.tab({ deaf: true });
+    await assertGoesOn(w, d, id, 360000);
+  },
+  async "409 after a resume, then 503: the same for a held copy"(w) {
+    const { a, lookup } = await heldCopy(w);
+    const post = w.server.hold("post");
+    await lookup.answer("notFound");
+    const answer = await post;
+    w.server.script.check = "503";
+    await answer.answer("409");
+    await a.call("settle");
+    await quiet();
+    assert.equal(postsOf(w, PEER_OP), 1);
+    w.server.script.check = "notFound";
+    w.server.script.post = "ok";
+    for (let turn = 0; turn < 3; turn++) {
+      await a.call("reloadFromLocalStore");
+      await a.call("reconcile", 2, 250000);
+      await a.call("flushNow");
+    }
+    await quiet();
+    assert.equal(postsOf(w, PEER_OP), 1, "the refused id is not sent again");
+    assert.equal(await a.call("halted"), false, "no second press");
   },
   "handover 4: a 422 of unknown origin whose record fails is not resent": (w) =>
     failedRecord(w, "422"),

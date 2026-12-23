@@ -182,7 +182,8 @@ interface SendAttempt {
   /** The server did not know the operation when this attempt began. */
   missed: boolean;
   /** Set when another attempt holds the only right; a lookup may free it. */
-  spent?: "for-good" | "until-lookup";
+  /** "conflict": its 409 is on record, and nothing was found since. */
+  spent?: "for-good" | "until-lookup" | "conflict";
   /** The right to restore when nothing is sent after all. */
   previous?: SendRight | undefined;
   /** This one repeats an earlier POST: no other may follow by itself. */
@@ -676,8 +677,10 @@ export class LocalFirstController {
 
   /** Its one resend has left; only a formal refusal of it settles more. */
   #isResendUsed(operationId: string): boolean {
+    const right = this.#rights[operationId];
     return (
-      this.#rights[operationId]?.state === "resent" &&
+      right?.state === "resent" &&
+      !right.conflicted &&
       this.#gate.operations[operationId]?.state !== "rejected"
     );
   }
@@ -797,8 +800,7 @@ export class LocalFirstController {
     let started: Promise<T> | undefined;
     let refusal = null as "peer-pending" | "rejected" | null;
     const isPost = kind === "post";
-    let resent = null as SendRights | null;
-    const stored = await this.#enqueueIdbOp(() =>
+    await this.#enqueueIdbOp(() =>
       this.#store.compareAndSet((saved, gate, pending, rights) => {
         if (
           this.#revokeEpoch !== epoch ||
@@ -861,12 +863,18 @@ export class LocalFirstController {
                 },
               };
             }
+            if (right?.conflicted && attempt.missed) {
+              attempt.spent = "conflict";
+              return false;
+            }
             const isOpen =
-              right?.state === "sent" || right?.state === "reserved";
+              right?.state === "sent" ||
+              right?.state === "reserved" ||
+              right?.conflicted;
             // An unanswered first POST is taken over once, after a lookup.
             if (
               right &&
-              right.state !== "answered" &&
+              (right.state !== "answered" || right.conflicted) &&
               right.attemptId !== this.#lostAttemptId &&
               !(isOpen && attempt.missed)
             ) {
@@ -887,24 +895,20 @@ export class LocalFirstController {
               },
             };
           }
-          if (!right || right.attemptId !== attempt?.id) return false;
-          resent =
-            right.state === "reserved"
-              ? { ...rights, [operationId]: { ...right, state: "resent" } }
-              : null;
+          // Started only when a crash from here on finds the POST on record.
+          if (right?.attemptId !== attempt?.id || right?.state === "reserved")
+            return false;
         }
         started = start();
         // Awaited after the transaction; keep a rejection handled until then.
         started.catch(() => undefined);
-        return resent ? { rights: resent } : true;
+        return true;
       }),
     );
     if (this.#revokeEpoch === epoch) {
       if (refusal === "peer-pending") this.#notePeerPending();
       if (refusal === "rejected") this.#refusedRejectedId = operationId;
     }
-    // The request is under way, but the right does not say so.
-    if (!stored && resent && attempt) this.#unrecordedAttemptId = attempt.id;
     return started ?? null;
   }
 
@@ -917,14 +921,22 @@ export class LocalFirstController {
   async #settleAttempt(
     operationId: string,
     attempt: SendAttempt,
-    state: "answered" | "unresolved" | "unsent",
+    state: "resent" | "answered" | "conflicted" | "unresolved" | "unsent",
   ): Promise<boolean> {
     return this.#enqueueIdbOp(() =>
-      this.#store.compareAndSet((_saved, _gate, _pending, rights) => {
+      this.#store.compareAndSet((_saved, gate, _pending, rights) => {
         const right = rights[operationId];
         if (right?.attemptId !== attempt.id) return false;
         const next = { ...rights };
-        if (state !== "unsent") next[operationId] = { ...right, state };
+        if (state === "conflicted")
+          next[operationId] = {
+            ...right,
+            state: attempt.repeats ? "resent" : "answered",
+            ...(gate.operations[operationId]?.state === "resumed"
+              ? { conflicted: true as const }
+              : {}),
+          };
+        else if (state !== "unsent") next[operationId] = { ...right, state };
         else if (attempt.previous) next[operationId] = attempt.previous;
         else Reflect.deleteProperty(next, operationId);
         return { rights: next };
@@ -3793,9 +3805,18 @@ export class LocalFirstController {
           ? { kind: "confirmed", newRevision: check.newRevision }
           : send(op);
       }
+      if (attempt.spent === "conflict")
+        return { kind: "failed", status: 409, message: "HTTP 409" };
       // Its fate stays open, and nobody sends it again without the user.
       if (attempt.spent) return { kind: "ambiguous", exhausted: true };
       if (!reserved) return { kind: "superseded" };
+      // On record in a transaction of its own: if the browser dies while the
+      // POST leaves, nobody may take it for one that never did.
+      if (
+        attempt.repeats &&
+        !(await this.#settleAttempt(op.operationId, attempt, "resent"))
+      )
+        return { kind: "superseded" };
       attempt.stage = "use";
       const sent = await this.#startIfLatest(
         op.operationId,
@@ -3830,6 +3851,8 @@ export class LocalFirstController {
         }
       } else if (sent === null) {
         await this.#settleAttempt(op.operationId, attempt, "unsent");
+      } else if (sent.kind === "failed" && sent.status === 409) {
+        await this.#settleAttempt(op.operationId, attempt, "conflicted");
       } else if (
         attempt.repeats &&
         !(

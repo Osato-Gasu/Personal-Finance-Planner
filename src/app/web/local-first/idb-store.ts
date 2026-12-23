@@ -554,11 +554,12 @@ export function createIndexedDbBackend(
             );
             // Its tab may have vanished. Whether the resend has left is decided
             // by the send right alone.
-            const right = rights[operationId ?? ""]?.state;
+            const right = rights[operationId ?? ""];
             if (
               !refused &&
               current.resendState &&
-              (right === "resent" || right === "unresolved")
+              !right?.conflicted &&
+              (right?.state === "resent" || right?.state === "unresolved")
             )
               return "exhausted";
             if (
