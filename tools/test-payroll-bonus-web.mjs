@@ -67,11 +67,13 @@ export async function checkPayrollBonusProtection(
   const persisted = async (condition, label) =>
     assert.ok(await until(condition), label + ": 保存されません");
 
-  async function scenario(name, bonuses, run) {
+  async function scenario(name, bonuses, run, overrides = {}) {
     const state = JSON.parse(initial.payload);
     const self = state.members.find(({ role }) => role === "self");
     state.payrollPlans =
-      bonuses === null ? [] : [{ ...payrollPlan(bonuses), memberId: self.id }];
+      bonuses === null
+        ? []
+        : [{ ...payrollPlan(bonuses), ...overrides, memberId: self.id }];
     setState({ ...initial, payload: JSON.stringify(state) });
     const context = await browser.newContext({ serviceWorkers: "block" });
     await context.grantPermissions(["clipboard-read", "clipboard-write"], {
@@ -346,6 +348,13 @@ export async function checkPayrollBonusProtection(
       await reload();
       assert.equal(await at("allowance").inputValue(), "0");
       keptRows("賞与明細");
+    },
+    // 車通勤の保存には平均出勤日数が要る。
+    {
+      commutingFuelEstimate: {
+        ...payrollPlan([]).commutingFuelEstimate,
+        averageWorkdaysPerMonthTenths: 200,
+      },
     },
   );
   await scenario(
