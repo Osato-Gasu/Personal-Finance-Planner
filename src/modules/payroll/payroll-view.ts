@@ -13,6 +13,7 @@ import {
   EMPTY_COMMUTING_FUEL_ESTIMATE,
   requiresAnnualBonusReplacementConfirmation,
   selectPayrollPlanForContext,
+  validatePayrollPlan,
   type CommutingAllowanceMode,
   type CommutingFuelEstimateInput,
   type PayrollPlan,
@@ -264,6 +265,114 @@ function displayYen(value: number | null): string {
   return value === null ? "未計算" : yen(value);
 }
 
+function resultContents(plan: Readonly<PayrollPlan>) {
+  const statutory = calculatePayroll(plan);
+  const practical = calculatePayrollPracticalResult(plan);
+  const cards: {
+    id: string;
+    label: string;
+    value: number | null;
+    description: string;
+    breakdown: [string, string][];
+  }[] = [
+    {
+      id: "monthly-income",
+      label: "月収",
+      value: practical.monthlyIncomeYen,
+      description:
+        "基本給 + 手当 + 残業代 + 通勤手当。賞与、税、社会保険控除前です。手当は残業単価の基礎に含めません。",
+      breakdown: [
+        ["基本給", yen(plan.baseMonthlyYen)],
+        ["手当", yen(plan.taxableAllowanceMonthlyYen)],
+        ["残業代", yen(statutory.overtimeMonthlyYen)],
+        ["通勤手当", yen(statutory.monthlyNonTaxableCommutingYen)],
+      ],
+    },
+    {
+      id: "practical-monthly-income",
+      label: "実質月収",
+      value: practical.practicalMonthlyIncomeYen,
+      description:
+        "月収から推定ガソリン代を差し引いた生活試算です。税引後手取りではなく、税・社会保険計算値も変更しません。",
+      breakdown: [
+        ["月収", yen(practical.monthlyIncomeYen)],
+        ["通勤手当", yen(statutory.monthlyNonTaxableCommutingYen)],
+        ["推定ガソリン代", displayYen(practical.estimatedGasolineYen)],
+        ["通勤収支", displayYen(practical.commutingBalanceYen)],
+        ["実質月収", displayYen(practical.practicalMonthlyIncomeYen)],
+      ],
+    },
+    {
+      id: "practical-annual-income",
+      label: "年収",
+      value: practical.practicalAnnualIncomeYen,
+      description:
+        "実質月収 × 12 + 賞与（年）。ガソリン代見積を差し引く税引前の生活試算で、税務上の年収・年間総支給ではありません。",
+      breakdown: [
+        [
+          "実質月収 × 12",
+          practical.practicalMonthlyIncomeYen === null
+            ? "未計算"
+            : yen(practical.practicalMonthlyIncomeYen * 12),
+        ],
+        ["賞与（年）", yen(practical.annualBonusYen)],
+        ["年収", displayYen(practical.practicalAnnualIncomeYen)],
+      ],
+    },
+  ];
+  return { cards, practical };
+}
+
+/**
+ * Synthetic sample for a synced screen with no plan. It only feeds the result
+ * figures: never the form, the steppers, a draft or a save.
+ */
+function samplePlan(memberId: string, year: number): PayrollPlan {
+  return {
+    id: "payroll-sample",
+    memberId,
+    targetYear: year,
+    active: true,
+    baseMonthlyYen: 240_000,
+    taxableAllowanceMonthlyYen: 10_000,
+    averageMonthlyOvertimeMinutes: 960,
+    scheduledMonthlyMinutes: 9_600,
+    overtimeRateBasisPoints: 12_500,
+    monthlyNonTaxableCommutingYen: 0,
+    commutingFuelEstimate: EMPTY_COMMUTING_FUEL_ESTIMATE,
+    commutingAllowanceMode: "none",
+    nonTaxableCommutingAllowanceYenPerWorkday: 800,
+    bonuses: [
+      {
+        id: "payroll-sample-bonus",
+        paymentDate: `${String(year).padStart(4, "0")}-01-01`,
+        grossYen: 400_000,
+        socialInsuranceEligible: true,
+        employmentInsuranceEligible: true,
+      },
+    ],
+  };
+}
+
+function bonusRows(
+  document: Document,
+  bonuses: PayrollPlan["bonuses"],
+): HTMLElement[] {
+  return bonuses.map((bonus) => {
+    const row = node(document, "dl");
+    row.className = "payroll-legacy-bonus-row";
+    for (const [label, value] of [
+      ["支給日", bonus.paymentDate],
+      ["金額", yen(bonus.grossYen)],
+      ["社会保険", bonus.socialInsuranceEligible ? "対象" : "対象外"],
+      ["雇用保険", bonus.employmentInsuranceEligible ? "対象" : "対象外"],
+    ]) {
+      row.append(node(document, "dt", label), node(document, "dd", value));
+    }
+    return row;
+  });
+}
+
 function resultCard(options: {
   document: Document;
   id: string;
@@ -298,6 +407,25 @@ function fuelInput(
   selected: Readonly<PayrollPlan> | undefined,
 ): Readonly<CommutingFuelEstimateInput> {
   return selected?.commutingFuelEstimate ?? EMPTY_COMMUTING_FUEL_ESTIMATE;
+}
+
+/** Scrolling to a focused field stops below the fixed results, at any size. */
+function keepFocusBelowResults(
+  document: Document,
+  layout: HTMLElement,
+  results: HTMLElement,
+): void {
+  const Observer = document.defaultView?.ResizeObserver;
+  if (!Observer) return;
+  new Observer(() => {
+    if (results.offsetHeight > 0)
+      layout
+        .closest("main")
+        ?.style.setProperty(
+          "--payroll-results-height",
+          `${String(results.offsetHeight)}px`,
+        );
+  }).observe(results);
 }
 
 export function resolveCommutingAllowanceModeForSave(options: {
@@ -359,6 +487,12 @@ export function createPayrollRenderer(
     context.className = "payroll-context";
     context.dataset.testid = "payroll-context";
     inputCard.append(context);
+
+    // The synced screen (it saves as you type) uses the compact arrangement.
+    // The single-HTML screen keeps its own order and controls.
+    const compact = Boolean(options.onPayrollDraft);
+    if (compact) layout.classList.add("payroll-compact");
+    let showFormal: (plan: PayrollPlan) => void = () => {};
 
     const form = node(document, "form");
     form.className = "form-grid payroll-form";
@@ -507,42 +641,84 @@ export function createPayrollRenderer(
       );
       annualBonus.parentElement?.after(lock);
     }
-    form.append(
-      field(
-        document,
-        "payroll-base",
-        "基本給（月）",
-        "1か月の基本給（税引前）。給与明細の「基本給」の額です。残業単価の基礎です。",
-        base,
-        decorate,
-      ),
-      field(
-        document,
-        "payroll-allowance",
-        "手当（月）",
-        "毎月決まって出る課税の手当の合計（役職手当・住宅手当など）。給与明細で確かめます。通勤手当と残業代は入れません。残業単価の基礎には含めません。",
-        allowance,
-        decorate,
-      ),
-      field(
-        document,
-        "payroll-overtime",
-        "残業（月平均）",
-        "1か月あたりの平均残業時間。給与明細や勤怠記録の数か月分をならします。固定残業代を「手当（月）」に入れる場合は、その分の時間を二重に数えないよう勤務先の規定を確認します。",
-        overtime,
-        decorate,
-      ),
-      annualBonusField,
-      commutingToggle,
-      field(
-        document,
-        "payroll-workdays",
-        "出勤日数（月平均）",
-        "車で出勤する日数の月平均（在宅の日は除きます）。勤務予定や勤怠の実績で確かめます。通勤手当（日額×日数）と推定ガソリン代に使います。",
-        workdays,
-        decorate,
-      ),
+    const baseField = field(
+      document,
+      "payroll-base",
+      "基本給（月）",
+      "1か月の基本給（税引前）。給与明細の「基本給」の額です。残業単価の基礎です。",
+      base,
+      decorate,
     );
+    const allowanceField = field(
+      document,
+      "payroll-allowance",
+      "手当（月）",
+      "毎月決まって出る課税の手当の合計（役職手当・住宅手当など）。給与明細で確かめます。通勤手当と残業代は入れません。残業単価の基礎には含めません。",
+      allowance,
+      decorate,
+    );
+    const overtimeField = field(
+      document,
+      "payroll-overtime",
+      "残業（月平均）",
+      "1か月あたりの平均残業時間。給与明細や勤怠記録の数か月分をならします。固定残業代を「手当（月）」に入れる場合は、その分の時間を二重に数えないよう勤務先の規定を確認します。",
+      overtime,
+      decorate,
+    );
+    const workdaysField = field(
+      document,
+      "payroll-workdays",
+      "出勤日数（月平均）",
+      "車で出勤する日数の月平均（在宅の日は除きます）。勤務予定や勤怠の実績で確かめます。通勤手当（日額×日数）と推定ガソリン代に使います。",
+      workdays,
+      decorate,
+    );
+    // Read-only reference of the stored bonus rows, opened from the bonus block.
+    let showBonusRows: (bonuses: PayrollPlan["bonuses"]) => void = () => {};
+    if (compact) {
+      const block = node(document, "div");
+      block.className = "payroll-bonus-block";
+      const toggle = node(document, "button", "明細を表示");
+      toggle.type = "button";
+      toggle.className = "payroll-bonus-toggle";
+      toggle.setAttribute("aria-expanded", "false");
+      toggle.setAttribute("aria-controls", "payroll-bonus-rows");
+      const rows = node(document, "div");
+      rows.id = "payroll-bonus-rows";
+      rows.className = "payroll-legacy-bonus-list";
+      rows.hidden = true;
+      const setOpen = (open: boolean) => {
+        rows.hidden = !open;
+        toggle.setAttribute("aria-expanded", String(open));
+        toggle.textContent = open ? "明細を閉じる" : "明細を表示";
+      };
+      toggle.addEventListener("click", () => setOpen(rows.hidden !== false));
+      showBonusRows = (bonuses) => {
+        toggle.hidden = bonuses.length === 0;
+        if (bonuses.length === 0) setOpen(false);
+        rows.replaceChildren(...bonusRows(document, bonuses));
+      };
+      showBonusRows(selected?.bonuses ?? []);
+      annualBonusField.firstElementChild?.append(toggle);
+      block.append(annualBonusField, rows);
+      form.append(
+        baseField,
+        allowanceField,
+        overtimeField,
+        commutingToggle,
+        workdaysField,
+        block,
+      );
+    } else {
+      form.append(
+        baseField,
+        allowanceField,
+        overtimeField,
+        annualBonusField,
+        commutingToggle,
+        workdaysField,
+      );
+    }
 
     const advanced = node(document, "details");
     advanced.className = "payroll-details";
@@ -642,6 +818,8 @@ export function createPayrollRenderer(
           ? true
           : carCommute.checked;
       for (const control of carOnlyInputs) control.disabled = !enabled;
+      // Hidden only: the value stays in the input and is saved as before.
+      if (compact) workdaysField.hidden = !enabled;
     };
     carCommute.addEventListener("change", () => {
       commutingModeTouched = true;
@@ -674,6 +852,7 @@ export function createPayrollRenderer(
     form.append(advanced);
 
     const showLegacyBonusDetails =
+      !compact &&
       selected !== undefined &&
       (selected.bonuses.length > 1 ||
         selected.bonuses.some(
@@ -687,25 +866,14 @@ export function createPayrollRenderer(
       details.append(node(document, "summary", "賞与明細（既存データ）"));
       const list = node(document, "div");
       list.className = "payroll-legacy-bonus-list";
-      for (const bonus of selected.bonuses) {
-        const row = node(document, "dl");
-        row.className = "payroll-legacy-bonus-row";
-        for (const [label, value] of [
-          ["支給日", bonus.paymentDate],
-          ["金額", yen(bonus.grossYen)],
-          ["社会保険", bonus.socialInsuranceEligible ? "対象" : "対象外"],
-          ["雇用保険", bonus.employmentInsuranceEligible ? "対象" : "対象外"],
-        ]) {
-          row.append(node(document, "dt", label), node(document, "dd", value));
-        }
-        list.append(row);
-      }
+      list.append(...bonusRows(document, selected.bonuses));
       details.append(list);
       form.append(details);
     }
 
     const status = node(document, "p");
     status.className = "operation-status";
+    let planManagement: HTMLDivElement | undefined;
     if (selected && !selected.active) {
       const activate = node(document, "button", "有効化");
       activate.type = "button";
@@ -725,7 +893,13 @@ export function createPayrollRenderer(
           }
         })();
       });
-      form.append(activate);
+      if (compact) {
+        planManagement = node(document, "div");
+        planManagement.className = "payroll-plan-management";
+        planManagement.setAttribute("role", "group");
+        planManagement.setAttribute("aria-label", "給与計画の管理");
+        planManagement.append(activate);
+      } else form.append(activate);
     }
     const draftPlanId = selected?.id ?? options.createId();
     emitDraft = () => {
@@ -794,6 +968,9 @@ export function createPayrollRenderer(
           bonuses,
         };
         options.onPayrollDraft(draftPlan);
+        // Only a plan that can be stored replaces the figures on screen.
+        validatePayrollPlan(draftPlan);
+        showFormal(draftPlan);
       } catch {
         // Incomplete or invalid raw input stays local in the input element;
         // never emit NaN or partial invalid state into the shared Draft.
@@ -926,111 +1103,113 @@ export function createPayrollRenderer(
         }
       })();
     });
-    inputCard.append(form, status);
+    inputCard.append(form);
+    (planManagement ?? inputCard).append(status);
 
     const output = node(document, "section");
     output.className = "dashboard-card result-card";
     output.dataset.area = "result";
     output.append(node(document, "h3", "給与計算結果"));
-    if (!selected) {
+    const linkability = (year: number) => {
+      const supported = isTakeHomeSupportedYear(year);
+      const result = node(
+        document,
+        "p",
+        supported
+          ? `${String(year)}年 手取り連携可`
+          : `この年は給与総支給のみ計算できます。手取り自動連携は${String(DEFAULT_TAKE_HOME_SUPPORTED_YEAR)}年のみ対応しています。`,
+      );
+      result.setAttribute("role", "status");
+      result.dataset.testid = "payroll-take-home-linkability";
+      result.dataset.linkability = supported ? "supported" : "gross-only";
+      return result;
+    };
+    const fuelMissingNote = (
+      fields: Parameters<typeof fuelMissingGuidance>[0],
+    ) => {
+      const result = node(document, "p", fuelMissingGuidance(fields));
+      result.setAttribute("role", "status");
+      result.dataset.testid = "payroll-fuel-missing";
+      return result;
+    };
+    const practicalNote = () => {
+      const result = node(
+        document,
+        "p",
+        "すべて税・社会保険控除前です。実質月収・年収はガソリン代を反映した生活試算です。税・社会保険の計算には使いません。",
+      );
+      result.className = "payroll-practical-note";
+      result.dataset.testid = "payroll-practical-note";
+      return result;
+    };
+    const resultGrid = (contents: ReturnType<typeof resultContents>) => {
+      const grid = node(document, "div");
+      grid.className = "kpi-grid payroll-primary-results";
+      grid.append(
+        ...contents.cards.map((card) => resultCard({ document, ...card })),
+      );
+      return grid;
+    };
+    const calculationError = (error: unknown) => {
+      const alert = node(
+        document,
+        "p",
+        error instanceof Error ? error.message : "計算できません。",
+      );
+      alert.setAttribute("role", "alert");
+      return alert;
+    };
+    if (!selected && !compact) {
       output.append(
         node(document, "p", "給与条件を保存すると結果を表示します。"),
       );
     } else {
-      const supported = isTakeHomeSupportedYear(selected.targetYear);
-      const linkability = node(
-        document,
-        "p",
-        supported
-          ? `${String(selected.targetYear)}年 手取り連携可`
-          : `この年は給与総支給のみ計算できます。手取り自動連携は${String(DEFAULT_TAKE_HOME_SUPPORTED_YEAR)}年のみ対応しています。`,
-      );
-      linkability.setAttribute("role", "status");
-      linkability.dataset.testid = "payroll-take-home-linkability";
-      linkability.dataset.linkability = supported ? "supported" : "gross-only";
-      output.append(linkability);
+      const shown = selected ?? samplePlan(self.id, currentYear);
+      const link = linkability(shown.targetYear);
+      // The sample is not a plan, so it says nothing about linking.
+      link.hidden = !selected;
+      output.append(link);
       try {
-        const statutory = calculatePayroll(selected);
-        const practical = calculatePayrollPracticalResult(selected);
-        const grid = node(document, "div");
-        grid.className = "kpi-grid payroll-primary-results";
-        grid.append(
-          resultCard({
-            document,
-            id: "monthly-income",
-            label: "月収",
-            value: practical.monthlyIncomeYen,
-            description:
-              "基本給 + 手当 + 残業代 + 通勤手当。賞与、税、社会保険控除前です。手当は残業単価の基礎に含めません。",
-            breakdown: [
-              ["基本給", yen(selected.baseMonthlyYen)],
-              ["手当", yen(selected.taxableAllowanceMonthlyYen)],
-              ["残業代", yen(statutory.overtimeMonthlyYen)],
-              ["通勤手当", yen(statutory.monthlyNonTaxableCommutingYen)],
-            ],
-          }),
-          resultCard({
-            document,
-            id: "practical-monthly-income",
-            label: "実質月収",
-            value: practical.practicalMonthlyIncomeYen,
-            description:
-              "月収から推定ガソリン代を差し引いた生活試算です。税引後手取りではなく、税・社会保険計算値も変更しません。",
-            breakdown: [
-              ["月収", yen(practical.monthlyIncomeYen)],
-              ["通勤手当", yen(statutory.monthlyNonTaxableCommutingYen)],
-              ["推定ガソリン代", displayYen(practical.estimatedGasolineYen)],
-              ["通勤収支", displayYen(practical.commutingBalanceYen)],
-              ["実質月収", displayYen(practical.practicalMonthlyIncomeYen)],
-            ],
-          }),
-          resultCard({
-            document,
-            id: "practical-annual-income",
-            label: "年収",
-            value: practical.practicalAnnualIncomeYen,
-            description:
-              "実質月収 × 12 + 賞与（年）。ガソリン代見積を差し引く税引前の生活試算で、税務上の年収・年間総支給ではありません。",
-            breakdown: [
-              [
-                "実質月収 × 12",
-                practical.practicalMonthlyIncomeYen === null
-                  ? "未計算"
-                  : yen(practical.practicalMonthlyIncomeYen * 12),
-              ],
-              ["賞与（年）", yen(practical.annualBonusYen)],
-              ["年収", displayYen(practical.practicalAnnualIncomeYen)],
-            ],
-          }),
-        );
+        const contents = resultContents(shown);
+        const grid = resultGrid(contents);
         output.append(grid);
-        const fuelMissing = practical.fuelEstimateMissingFields ?? [];
-        if (fuelMissing.length > 0) {
-          const guidance = node(
-            document,
-            "p",
-            fuelMissingGuidance(fuelMissing),
-          );
-          guidance.setAttribute("role", "status");
-          guidance.dataset.testid = "payroll-fuel-missing";
-          output.append(guidance);
-        }
-        const note = node(
-          document,
-          "p",
-          "すべて税・社会保険控除前です。実質月収・年収はガソリン代を反映した生活試算です。税・社会保険の計算には使いません。",
-        );
-        note.className = "payroll-practical-note";
-        note.dataset.testid = "payroll-practical-note";
+        const missing = contents.practical.fuelEstimateMissingFields ?? [];
+        let guidance =
+          missing.length > 0 ? fuelMissingNote(missing) : undefined;
+        if (guidance) output.append(guidance);
+        const note = practicalNote();
         output.append(note);
+        if (compact) {
+          const sample = node(document, "p", "入力例・税引前");
+          sample.className = "payroll-sample-label";
+          sample.dataset.testid = "payroll-sample-label";
+          if (!selected) grid.prepend(sample);
+          // Figures are updated in place: replacing the cards would drop a
+          // focus or a click that is on its way to a result's help.
+          showFormal = (plan) => {
+            const next = resultContents(plan);
+            sample.remove();
+            link.hidden = false;
+            next.cards.forEach((card) => {
+              const element = grid.querySelector(
+                `[data-result-kind="${card.id}"]`,
+              );
+              const value = element?.querySelector("strong");
+              if (value) value.textContent = displayYen(card.value);
+              element?.querySelectorAll("dd").forEach((entry, index) => {
+                entry.textContent = card.breakdown[index]?.[1] ?? "";
+              });
+            });
+            const fields = next.practical.fuelEstimateMissingFields ?? [];
+            guidance?.remove();
+            guidance = fields.length > 0 ? fuelMissingNote(fields) : undefined;
+            if (guidance) note.before(guidance);
+            showBonusRows(plan.bonuses);
+          };
+          keepFocusBelowResults(document, layout, grid);
+        }
       } catch (error) {
-        const alert = node(
-          document,
-          "p",
-          error instanceof Error ? error.message : "計算できません。",
-        );
-        alert.setAttribute("role", "alert");
-        output.append(alert);
+        output.append(calculationError(error));
       }
     }
     const disclosure = node(document, "details");
@@ -1048,6 +1227,7 @@ export function createPayrollRenderer(
     disclosure.append(list);
     output.append(disclosure);
     layout.append(output, inputCard);
+    if (planManagement) layout.append(planManagement);
     container.append(layout);
   };
 }

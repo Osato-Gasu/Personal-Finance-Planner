@@ -1116,6 +1116,8 @@ async function display(
         : location.hash === "#/payroll"
           ? "salary"
           : null;
+    // Read before the next section is added: plan management ends the screen.
+    const planManagement = details.querySelector(".payroll-plan-management");
     if (source)
       editCashflowSource(details, state, source, (cashflow) => {
         if (id !== epoch) return;
@@ -1145,6 +1147,7 @@ async function display(
           JSON.stringify({ ...currentSnapshot(), cashflow }),
         );
       });
+    if (planManagement) details.append(planManagement);
     return;
   }
   if (location.hash === "#/repayment-plans") {
