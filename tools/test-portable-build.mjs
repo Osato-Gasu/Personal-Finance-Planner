@@ -2077,7 +2077,8 @@ async function testSocialInsurancePairRepair(browser, url, observe) {
         if (!(file && legacy)) {
           const before = await raw();
           await page
-            .getByRole("heading", { name: "概算結果: incomplete", exact: true })
+            .locator(".take-home-result.status-incomplete")
+            .getByRole("heading", { name: "未計算", exact: true })
             .waitFor();
           await assertContains(
             page.getByTestId("take-home-result-average-monthly"),
@@ -7691,16 +7692,25 @@ try {
       "申告済みの賞与の扱いを勤務先に再確認",
     );
     assert.equal(await bonusTreatment.inputValue(), "");
-    await page.getByRole("heading", { name: "概算結果: incomplete" }).waitFor();
+    await page
+      .locator(".take-home-result.status-incomplete")
+      .getByRole("heading", { name: "未計算", exact: true })
+      .waitFor();
     await bonusTreatment.selectOption("ordinary");
-    await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
+    await page
+      .locator(".take-home-result.status-complete")
+      .getByRole("heading", { name: "概算結果", exact: true })
+      .waitFor();
   }
   await seedPreviewBonuses(null);
   await employerPrefecture.selectOption("JP-13");
   await waitForWrites(page);
   await bonusTreatment.selectOption("ordinary");
   await assertContains(page.locator("main"), "給与連携の賞与が年額1行");
-  await page.getByRole("heading", { name: "概算結果: incomplete" }).waitFor();
+  await page
+    .locator(".take-home-result.status-incomplete")
+    .getByRole("heading", { name: "未計算", exact: true })
+    .waitFor();
   await page
     .getByRole("button", { name: "給与連携を保存して社会保険料を手入力" })
     .waitFor();
@@ -7738,7 +7748,10 @@ try {
   await bonusTreatment.selectOption("ordinary");
   await waitForWrites(page);
   await assertContains(page.locator("main"), "実際の支給日・金額が未確認");
-  await page.getByRole("heading", { name: "概算結果: incomplete" }).waitFor();
+  await page
+    .locator(".take-home-result.status-incomplete")
+    .getByRole("heading", { name: "未計算", exact: true })
+    .waitFor();
   const actualDate = annualDetails.getByLabel("実際の賞与支給日");
   const actualAmount = annualDetails.getByLabel("実際の賞与額", {
     exact: true,
@@ -7778,7 +7791,10 @@ try {
   assert.equal(await bonusTreatment.inputValue(), "");
   await bonusTreatment.selectOption("ordinary");
   await waitForWrites(page);
-  await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
+  await page
+    .locator(".take-home-result.status-complete")
+    .getByRole("heading", { name: "概算結果", exact: true })
+    .waitFor();
 
   // Restore the untouched preview with two actual payment months.
   await seedPreviewBonuses(savedPayroll.bonuses);
@@ -7787,7 +7803,10 @@ try {
   await bonusTreatment.selectOption("included-in-monthly");
   await assertContains(page.locator("main"), "組入れ額・適用月");
   await bonusTreatment.selectOption("ordinary");
-  await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
+  await page
+    .locator(".take-home-result.status-complete")
+    .getByRole("heading", { name: "概算結果", exact: true })
+    .waitFor();
   const payrollNav = page.getByRole("link", { name: "給与計算", exact: true });
   const takeHomeNav = page.getByRole("link", { name: "手取り計算" });
   await payrollNav.click();
@@ -7795,7 +7814,10 @@ try {
   await takeHomeNav.click();
   await waitForWrites(page);
   assert.equal(await bonusTreatment.inputValue(), "ordinary");
-  await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
+  await page
+    .locator(".take-home-result.status-complete")
+    .getByRole("heading", { name: "概算結果", exact: true })
+    .waitFor();
 
   await payrollNav.click();
   await waitForWrites(page);
@@ -7816,9 +7838,15 @@ try {
   await takeHomeNav.click();
   await waitForWrites(page);
   assert.equal(await bonusTreatment.inputValue(), "");
-  await page.getByRole("heading", { name: "概算結果: incomplete" }).waitFor();
+  await page
+    .locator(".take-home-result.status-incomplete")
+    .getByRole("heading", { name: "未計算", exact: true })
+    .waitFor();
   await bonusTreatment.selectOption("ordinary");
-  await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
+  await page
+    .locator(".take-home-result.status-complete")
+    .getByRole("heading", { name: "概算結果", exact: true })
+    .waitFor();
   await assertContains(
     page.locator("main"),
     "住民税: 2026年支払額を概算（前年相当）",
@@ -8247,7 +8275,10 @@ try {
     .textContent();
   assert.match(persistedAverageMonthly ?? "", /^[\d,]+円$/u);
   await page.reload({ waitUntil: "load" });
-  await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
+  await page
+    .locator(".take-home-result.status-complete")
+    .getByRole("heading", { name: "概算結果", exact: true })
+    .waitFor();
   assert.equal(await advanced.getAttribute("open"), null);
   const stateAfterPersistenceReload = await evaluateAfterWrites(
     page,
@@ -8267,14 +8298,20 @@ try {
   assert.equal(await bonusTreatment.inputValue(), "ordinary");
   await bonusTreatment.selectOption("unknown-or-mixed");
   await waitForWrites(page);
-  await page.getByRole("heading", { name: "概算結果: incomplete" }).waitFor();
+  await page
+    .locator(".take-home-result.status-incomplete")
+    .getByRole("heading", { name: "未計算", exact: true })
+    .waitFor();
   await assertContains(
     page.getByTestId("take-home-result-average-monthly"),
     "未計算",
   );
   await bonusTreatment.selectOption("ordinary");
   await waitForWrites(page);
-  await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
+  await page
+    .locator(".take-home-result.status-complete")
+    .getByRole("heading", { name: "概算結果", exact: true })
+    .waitFor();
 
   await page.getByRole("link", { name: "家計簿", exact: true }).click();
   await waitForWrites(page);
@@ -8298,7 +8335,10 @@ try {
   await page.getByRole("link", { name: "手取り計算" }).click();
   await waitForWrites(page);
   await page.waitForURL(`${standaloneUrl}#/take-home`);
-  await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
+  await page
+    .locator(".take-home-result.status-complete")
+    .getByRole("heading", { name: "概算結果", exact: true })
+    .waitFor();
   await page.locator("details.take-home-details > summary").click();
   await waitForWrites(page);
   await page.getByRole("button", { name: "家計の月間手取りへ連携" }).click();
@@ -8330,11 +8370,17 @@ try {
   await page.getByLabel("住民税年額", { exact: true }).fill("1");
   await page.getByLabel("住民税年額", { exact: true }).press("Tab");
   await waitForWrites(page);
-  await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
+  await page
+    .locator(".take-home-result.status-complete")
+    .getByRole("heading", { name: "概算結果", exact: true })
+    .waitFor();
   assert.equal(await advanced.getAttribute("open"), "");
   await page.getByLabel("住民税年額を入力する").uncheck();
   await waitForWrites(page);
-  await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
+  await page
+    .locator(".take-home-result.status-complete")
+    .getByRole("heading", { name: "概算結果", exact: true })
+    .waitFor();
   await assertContains(
     page.locator("main"),
     "住民税: 2026年支払額を概算（前年相当）",
@@ -8596,11 +8642,17 @@ try {
   );
   await page.getByRole("link", { name: "手取り計算" }).click();
   await waitForWrites(page);
-  await page.getByRole("heading", { name: "概算結果: incomplete" }).waitFor();
+  await page
+    .locator(".take-home-result.status-incomplete")
+    .getByRole("heading", { name: "未計算", exact: true })
+    .waitFor();
   assert.equal(await bonusTreatment.inputValue(), "");
   await bonusTreatment.selectOption("ordinary");
   await waitForWrites(page);
-  await page.getByRole("heading", { name: "概算結果: complete" }).waitFor();
+  await page
+    .locator(".take-home-result.status-complete")
+    .getByRole("heading", { name: "概算結果", exact: true })
+    .waitFor();
 
   await page.getByRole("link", { name: "総合サマリ" }).click();
   await waitForWrites(page);

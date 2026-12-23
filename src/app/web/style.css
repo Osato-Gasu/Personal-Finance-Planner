@@ -730,6 +730,21 @@ main:has(.sync-editor) {
 .sync-editor .take-home-link-action:hover {
   background: #d6ece6;
 }
+.sync-editor .take-home-fold {
+  margin: 0.3rem 0;
+  font-size: 0.86rem;
+}
+.sync-editor .take-home-fold > summary {
+  cursor: pointer;
+  color: #154f49;
+}
+.sync-editor .take-home-form > .take-home-primary-resident {
+  grid-column: 1 / -1;
+}
+/* The take-home screen leaves the date and version of the sync to its help. */
+body:has(.take-home-summary) .nav-sync-status .nav-sync-meta {
+  display: none;
+}
 .sync-editor .take-home-primary-resident {
   display: flex;
   flex-wrap: wrap;
@@ -1041,18 +1056,10 @@ main:has(.take-home-summary) {
   font-weight: 600;
 }
 .sync-editor .take-home-guide {
-  box-sizing: border-box;
   margin: 0;
-  padding: 0.4rem 0.7rem;
-  border-radius: 0.5rem;
-  background: #fff4df;
-  border: 1px solid #e6c687;
-  color: #7c4a03;
-  font-size: 0.9rem;
-  font-weight: 600;
 }
 .sync-editor .take-home-guide-action {
-  margin: 0 0 0 0.3rem;
+  margin: 0;
   padding: 0.3rem 0.7rem;
   font-size: 0.85rem;
 }

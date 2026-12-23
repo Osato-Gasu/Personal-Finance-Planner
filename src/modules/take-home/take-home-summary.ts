@@ -142,19 +142,18 @@ export function takeHomeSettingCounts(
   };
 }
 
-/** Year and what differs from the standard conditions, most material first. */
-export function takeHomeAssumptionLabel(
+/**
+ * What differs from the standard conditions, most material first. Null when
+ * there is no calculated result to describe.
+ */
+export function takeHomeAssumptionNotes(
   state: Readonly<AppState>,
   context: CurrentTakeHomeContextResolution,
   payrollStatus: "synced" | "pending" | "stale" | null,
-): string {
-  if (context.currentYear === null) return "計算の前提";
-  const year = `${String(context.currentYear)}年`;
-  if (context.status === "unsupported-year") return `${year}・ルール未対応`;
-  if (context.result?.status !== "complete" || !context.plan)
-    return `${year}・未計算`;
+): string[] | null {
   const plan = context.plan;
-  if (plan.mode !== "calculated") return `${year}・移行済み手入力`;
+  if (context.result?.status !== "complete" || plan?.mode !== "calculated")
+    return null;
   const notes: string[] = [];
   if (payrollStatus === "pending") notes.push("給与は暫定");
   if (payrollStatus === "stale") notes.push("以前の給与");
@@ -181,6 +180,23 @@ export function takeHomeAssumptionLabel(
   }
   if (counts.employment > 0) notes.push("雇用の個別設定");
   if (counts.deductions > 0) notes.push("控除の個別設定");
+  return notes;
+}
+
+/** Year and what differs from the standard conditions, most material first. */
+export function takeHomeAssumptionLabel(
+  state: Readonly<AppState>,
+  context: CurrentTakeHomeContextResolution,
+  payrollStatus: "synced" | "pending" | "stale" | null,
+): string {
+  if (context.currentYear === null) return "計算の前提";
+  const year = `${String(context.currentYear)}年`;
+  if (context.status === "unsupported-year") return `${year}・ルール未対応`;
+  const notes = takeHomeAssumptionNotes(state, context, payrollStatus);
+  if (notes === null)
+    return context.result?.status === "complete" && context.plan
+      ? `${year}・移行済み手入力`
+      : `${year}・未計算`;
   if (notes.length === 0) return `${year}・標準条件`;
   return `${year}・${notes[0] ?? ""}${notes.length > 1 ? ` ほか${String(notes.length - 1)}件` : ""}`;
 }

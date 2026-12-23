@@ -94,7 +94,11 @@ export async function checkUpstreamChain(browser, origin, readState) {
         meta.getBoundingClientRect().height > 0 &&
         window.getComputedStyle(meta).visibility !== "hidden",
       );
-      return Boolean(meta?.textContent?.endsWith("・ v" + expected) && visible);
+      // TASK-176: the take-home screen leaves the date and version hidden.
+      const shown = !document.querySelector(".take-home-summary");
+      return Boolean(
+        meta?.textContent?.endsWith("・ v" + expected) && visible === shown,
+      );
     }, revision);
   const navigate = async (name) => {
     await page.getByRole("link", { name, exact: true }).click();
@@ -660,7 +664,10 @@ async function checkTakeHomePayrollSync({
     await page.locator("#payroll-base").fill(String(baseMonthlyYen));
     await page.locator("#payroll-base").blur();
     await page.getByRole("link", { name: "手取り計算", exact: true }).click();
-    await badge.waitFor();
+    // TASK-176: the notice is folded; the short state is at the top.
+    await badge.waitFor({ state: "attached" });
+    await page.locator(".take-home-tag", { hasText: "給与は暫定" }).waitFor();
+    assert.equal(await badge.isVisible(), false);
     assert.match(await badge.textContent(), /未同期・暫定表示/);
     assert.match(await source.textContent(), /反映待ちの給与・暫定/);
     return async () => {
@@ -692,7 +699,7 @@ async function checkTakeHomePayrollSync({
   await page
     .locator("#nav-sync-status .nav-sync-meta")
     .filter({ hasText: `v${beforeSave + 1}` })
-    .waitFor();
+    .waitFor({ state: "attached" });
   const stored = JSON.parse(readState().payload);
   assert.equal(
     stored.takeHomePlans[0].deductions.annualIdecoContributionYen,
@@ -729,12 +736,12 @@ async function checkTakeHomePayrollSync({
   await page.locator("#payroll-base").fill("325000");
   await page.locator("#payroll-base").blur();
   await page.getByRole("link", { name: "手取り計算", exact: true }).click();
-  await badge.waitFor();
+  await badge.waitFor({ state: "attached" });
   release();
   await page
     .locator("#nav-sync-status .nav-sync-meta")
     .filter({ hasText: `v${beforeReturn + 2}` })
-    .waitFor();
+    .waitFor({ state: "attached" });
   await waitConfirmed();
   assert.equal(
     JSON.parse(readState().payload).payrollPlans[0].baseMonthlyYen,
@@ -778,7 +785,7 @@ async function checkTakeHomePayrollSync({
     .getByText("送信した内容の結果を確認しています。")
     .waitFor();
   assert.equal(await page.locator("#details input").count(), 0);
-  await source.waitFor({ timeout: 20000 });
+  await source.waitFor({ state: "attached", timeout: 20000 });
   const gaps = checks.slice(1).map((at, index) => at - checks[index]);
   const slow = gaps.filter((gap) => gap > 1000);
   assert.ok(slow.length >= 2, "checks must wait: " + gaps.join());
@@ -887,10 +894,17 @@ async function checkPriorHealthBonusPreview(browser, origin, saved) {
     const treatment = page.locator(".take-home-bonus-insurance");
     const prior = page.getByLabel(/前年4〜12月の健康保険標準賞与累計（/);
     await treatment.selectOption("ordinary");
-    await page
-      .getByText(/手取りは未計算です/)
-      .first()
-      .waitFor();
+    // TASK-176: the sentence is read in the help; the move stays on the screen.
+    await page.getByTestId("take-home-guide").waitFor();
+    assert.ok(
+      !(await page.locator("main").innerText()).includes("手取りは未計算です"),
+    );
+    await page.locator('[data-help-topic="all"]:visible').first().click();
+    assert.match(
+      await page.getByRole("dialog").innerText(),
+      /手取りは未計算です：前年4〜12月の標準賞与累計が未確認です/,
+    );
+    await page.keyboard.press("Escape");
     assert.doesNotMatch((await annual.textContent()) ?? "", /\d円/);
     assert.equal(await persist.isDisabled(), true);
     const confirmed = async () => {
