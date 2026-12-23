@@ -7,6 +7,7 @@ import { createMonthEndRenderer } from "../../modules/month-end/month-end-view";
 import {
   createTakeHomeRenderer,
   type PayrollSyncSource,
+  type TakeHomeDisplayMemory,
 } from "../../modules/take-home/take-home-view";
 import { createTakeHomeSyncLayout } from "../../modules/take-home/take-home-sync-layout";
 import "../numeric-fields.css";
@@ -40,6 +41,7 @@ export function editor(
   initialTakeHomeDetails?: ReadonlySet<string>,
   onPayrollDraft?: (plan: PayrollPlan) => void,
   payrollSync?: PayrollSyncSource,
+  takeHomeDisplayMemory?: TakeHomeDisplayMemory,
 ) {
   const now = () => new Date().toISOString();
   const getReferenceDate = () =>
@@ -113,6 +115,9 @@ export function editor(
               browserWindow: window,
               ...(payrollSync ? { payrollSync } : {}),
               layout: createTakeHomeSyncLayout(document),
+              ...(takeHomeDisplayMemory
+                ? { displayMemory: takeHomeDisplayMemory }
+                : {}),
               announceNumeric: (message) => {
                 numericStatus.textContent = message;
               },
