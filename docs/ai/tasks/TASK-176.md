@@ -1,13 +1,19 @@
 ---
+schema: 1
 id: TASK-176
 title: "手取り計算の初期表示を、入力・結果・短い状態に絞る"
 kind: fix
-status: DRAFT
+status: REVIEW
 mode: strict
 risk: high
-branch: design/TASK-176-take-home-minimal-default
-verification: PENDING
+owner: Claude Code（実装）
+branch: work/TASK-176
+touches_paths: ["src/modules/take-home/**", "src/app/web/style.css", "Personal-Finance-Planner.html", "tests/task-176-take-home-display.test.ts", "tools/test-take-home-layout-web.mjs", "tools/test-portable-build.mjs", "tools/test-upstream-web.mjs", "docs/ai/tasks/TASK-176.md", "docs/ai/tasks/evidence/TASK-176-primary-audit.md"]
+verification: NOT_RUN
 runtime: PENDING
+ci: PENDING_REMOTE_CI
+next_action: "test:portable（Windows）の実行と独立レビュー。PR・統合・配備は指示があるまで行わない。"
+shared:
 ---
 # TASK-176｜手取り計算の初期表示を絞る
 
