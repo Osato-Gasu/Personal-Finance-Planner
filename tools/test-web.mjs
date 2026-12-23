@@ -80,7 +80,8 @@ try {
   // Last and with its own server: it takes long, and the timing of the checks
   // above must not depend on it.
   if (!chainOnly && !noopOnly) await check("sync", true);
-  if (!chainOnly && !layoutOnly && !noopOnly) await checkOperationGates(browser);
+  if (!chainOnly && !layoutOnly && !noopOnly)
+    await checkOperationGates(browser);
 } finally {
   await browser.close();
 }
