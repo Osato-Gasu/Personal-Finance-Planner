@@ -47,7 +47,7 @@ Main `cb7bab4673750bb82e2fca20f9c3944c18d2fbfb`。共通規定は `ai-dev-workfl
 
 候補は `9a90fb3c9842a4f2b8d3e55e6e8a0f3bb63e7ba3`。製品の変更は修正コミット `0942268e6c1c736964bfdd933b8b3c1c3118469c`（`payroll-view.ts` と単一HTML）で、その後の差分は試験データだけ。この記録の追記は文書だけで、候補は変えない。
 
-- [CI 51227761756](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/51227761756)（候補）：全段合格。TASK-186 の実ブラウザー試験16項目と既存の `test:portable` を含む。実行環境は GitHub の使い捨て Windows VM、合成データと合成サーバー。
+- [CI 51227761756](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/51227761756)（候補）：全段合格。TASK-186 の実ブラウザー試験15項目と既存の `test:portable` を含む。実行環境は GitHub の使い捨て Windows VM、合成データと合成サーバー。
 - 負対照 [CI 51224069785](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/51224069785)（`6a67456e`、製品は基点のまま）：読み取り専用表示、古い値35万円・0円・空欄、順序逆転、複数項目、不正項目の是正後が失敗。同じ run の「モード変更」の失敗は試験データの欠陥（車通勤に必須の出勤日数がない）で、製品の判定には使わない。そのため、この対照の基点の実ブラウザー結果はない。
 - 手元（基点と修正の両方）：Node＋jsdom で同じレンダラーを実行し、変わるのは複数明細の同期画面だけ。0件・1件、明示保存版、TASK-185 の対照は同じ出力。
 - TASK-185 の既存問題：計画がない状態でヘルプを操作するだけで計画が1件できる。基点（jsdom）と候補（CI）の両方で起きる。本TASKでは直さず、合格扱いにもしない。
