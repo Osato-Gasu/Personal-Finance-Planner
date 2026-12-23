@@ -3,16 +3,16 @@ schema: 1
 id: TASK-185
 title: "給与を触っていない操作で計画を自動作成しない"
 kind: fix
-status: REVIEW
+status: MERGED
 mode: strict
 risk: normal
 owner: Claude Code（実装）
 branch: work/TASK-185
 touches_paths: ["src/modules/payroll/payroll-view.ts", "Personal-Finance-Planner.html", "tools/test-web.mjs", "tools/test-payroll-noop-web.mjs", "tests/payroll-draft-entry.ts", "docs/ai/tasks/TASK-185.md", "docs/ai/tasks/evidence/TASK-185-primary-audit.md"]
-verification: SELF_ONLY
+verification: PASS
 runtime: PENDING
 ci: PASS
-next_action: "ぴぴが手配する独立実装レビュー。合格後、指示を受けてPR・統合・配備（統合順は TASK-186 の後）"
+next_action: "本番配備と配備後確認。開発PCはCloudflare未認証のため、ぴぴが配備する端末（ノートPC）を手配する"
 shared:
 ---
 
@@ -73,3 +73,19 @@ Main `cb7bab4673750bb82e2fca20f9c3944c18d2fbfb`。共通規定は `ai-dev-workfl
 ### TASK-186 と統合する時の衝突
 
 `Personal-Finance-Planner.html`（生成物。統合後に `npm run build` で作り直す）と `tools/test-web.mjs`（双方が同じ位置に試験の呼び出しを追加）。後者は両方の呼び出しを残し、`--payroll-noop` の時は186の試験を飛ばす。`payroll-view.ts` は自動で統合できた。
+
+## 統合（2026-12-23 JST、開発PC）
+
+- レビュー：上流の独立実装レビューは候補 `440930a2cccc7f6b235b37c7a4b668e0a80ba4cc` で実害0件（依頼元からの連絡による記録）。
+- 統合候補：`c738616c0b12492a775964973300a92f6569b8c5`（Main `da51f80c` を取り込み）。競合は `tools/test-web.mjs`（TASK-186 と 185 の試験呼び出しを両方残した）と単一HTML（再生成）。Main との差分はこのTASKの7ファイルだけ。
+- CI：[Governance CI 51263055069](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/51263055069) が `c738616c` で全段合格（`test:portable` と、185の21件を含む `test:web`）。
+- 統合：PR #268 を Main `8f07ea680c7cf77f362c9b4a5edfbe9f456783ed` に統合。CI の後に Main へ入っていたのは TASK-182 の記録文書だけ。
+- 配備前ゲート（統合後の Main）：typecheck・lint・format:check・test 1279件・test:rules 77件・verify:launcher・build:sync・統治検査が合格。
+
+## 本番配備と配備後確認（未実施）
+
+- 停止理由：開発PC（DESKTOP-R3V088N）は `wrangler whoami` が未認証で、非公開の配備設定も作業ルート内に見つからない。T3 の連携端末もない。本番には何も操作していない。
+- 再開地点：配備できる端末（TASK-182 はノートPC）で Main `8f07ea68` 以降を取得し、配備前ゲートの後 `npm run build:sync` の `dist/sync` を非公開の配備設定で配備する。開発PCでのビルドは `index-C9I0Me5Y.js`・`index-D2Xi0wNK.css`。戻し先は配備前に有効な Worker 版（TASK-182 の記録では `745f54c1-a20f-42e9-94fa-0eb1b7f05364`）。
+- 同時に本番へ入る製品変更：記録上は TASK-185 だけ。
+- 残る確認：本番画面で、給与を触らない操作（ヘルプの開閉、未編集欄の移動）で計画が作成・更新されないこと、給与を編集すれば保存されること（試した値は元へ戻す）。本番には認証が要る。
+- 本番確認の限界：修正前の症状が出るのは、計画がない状態の無操作と、編集後の再送信。本番に計画がある場合、編集前の無操作は修正前でも保存内容を変えないため、本番の無変化だけでは修正の証明にならない。計画がない状態は、配備した成果物を合成データのVMで確認する。
