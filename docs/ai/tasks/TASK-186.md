@@ -3,16 +3,16 @@ schema: 1
 id: TASK-186
 title: "賞与明細の保護中も給与の他項目を保存する"
 kind: fix
-status: ACTIVE
+status: REVIEW
 mode: strict
 risk: normal
 owner: Claude Code（実装）
 branch: work/TASK-186
 touches_paths: ["src/modules/payroll/payroll-view.ts", "Personal-Finance-Planner.html", "tools/test-web.mjs", "tools/test-payroll-bonus-web.mjs", "tests/payroll-explicit-entry.ts", "docs/ai/tasks/TASK-186.md", "docs/ai/tasks/evidence/TASK-186-primary-audit.md"]
-verification: NOT_RUN
+verification: SELF_ONLY
 runtime: PENDING
-ci: PENDING_REMOTE_CI
-next_action: "受入試験を変更前の実装で赤にしてから修正する"
+ci: PASS
+next_action: "ぴぴが手配する独立実装レビュー。合格後、指示を受けてPR・統合・配備"
 shared:
 ---
 
@@ -42,3 +42,13 @@ Main `cb7bab4673750bb82e2fca20f9c3944c18d2fbfb`。共通規定は `ai-dev-workfl
 適用: ai-dev-workflow `b03d4088c86ee4d37663db0b56e1723fe204de07` の `AGENTS.md`・`RULES.md`（着手時のリモート main と一致）。基点は Main `cb7bab4673750bb82e2fca20f9c3944c18d2fbfb`（設計時と同じ）、作業枝 `work/TASK-186` は設計 `84f6b18e1a868fb39f56bdd9d1ffd66fe718cf05` から。許可は実装と作業枝への push まで。PR・統合・配備は指示待ち。独立実装レビューは依頼元が手配する。
 
 着手解釈: 同期版で賞与明細が複数あるときは年間合計を読み取り専用にし、保存候補では入力値を整数化せず既存明細を使う。計算式・保存形式・同期の仕組み・明示保存版の確認付き置換・賞与0件と1件の扱いは変えない。合格は、古い入力値（35万円・0円・空欄）が残っても基本給などの編集が再読込後に残り、賞与明細が元のままであること。
+
+### 候補と結果（2026-12-23 JST）
+
+候補は `9a90fb3c9842a4f2b8d3e55e6e8a0f3bb63e7ba3`。製品の変更は修正コミット `0942268e6c1c736964bfdd933b8b3c1c3118469c`（`payroll-view.ts` と単一HTML）で、その後の差分は試験データだけ。この記録の追記は文書だけで、候補は変えない。
+
+- [CI 51227761756](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/51227761756)（候補）：全段合格。TASK-186 の実ブラウザー試験16項目と既存の `test:portable` を含む。実行環境は GitHub の使い捨て Windows VM、合成データと合成サーバー。
+- 負対照 [CI 51224069785](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/51224069785)（`6a67456e`、製品は基点のまま）：読み取り専用表示、古い値35万円・0円・空欄、順序逆転、複数項目、不正項目の是正後が失敗。同じ run の「モード変更」の失敗は試験データの欠陥（車通勤に必須の出勤日数がない）で、製品の判定には使わない。そのため、この対照の基点の実ブラウザー結果はない。
+- 手元（基点と修正の両方）：Node＋jsdom で同じレンダラーを実行し、変わるのは複数明細の同期画面だけ。0件・1件、明示保存版、TASK-185 の対照は同じ出力。
+- TASK-185 の既存問題：計画がない状態でヘルプを操作するだけで計画が1件できる。基点（jsdom）と候補（CI）の両方で起きる。本TASKでは直さず、合格扱いにもしない。
+- 未実施：TASK-185 との統合状態の回帰（185の実装枝がまだない）、QEMU の Linux ゲストでの確認（開発PCに VM がない）、本番同期・実データ・配備。
