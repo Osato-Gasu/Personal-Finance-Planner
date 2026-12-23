@@ -3,16 +3,16 @@ schema: 1
 id: TASK-186
 title: "賞与明細の保護中も給与の他項目を保存する"
 kind: fix
-status: REVIEW
+status: MERGED
 mode: strict
 risk: normal
 owner: Claude Code（実装）
 branch: work/TASK-186
 touches_paths: ["src/modules/payroll/payroll-view.ts", "Personal-Finance-Planner.html", "tools/test-web.mjs", "tools/test-payroll-bonus-web.mjs", "tests/payroll-explicit-entry.ts", "docs/ai/tasks/TASK-186.md", "docs/ai/tasks/evidence/TASK-186-primary-audit.md"]
-verification: SELF_ONLY
+verification: PASS
 runtime: PENDING
 ci: PASS
-next_action: "ぴぴが手配する独立実装レビュー。合格後、指示を受けてPR・統合・配備"
+next_action: "本番配備と配備後確認。開発PCはCloudflare未認証のため、ぴぴが配備する環境を手配する"
 shared:
 ---
 
@@ -52,3 +52,17 @@ Main `cb7bab4673750bb82e2fca20f9c3944c18d2fbfb`。共通規定は `ai-dev-workfl
 - 手元（基点と修正の両方）：Node＋jsdom で同じレンダラーを実行し、変わるのは複数明細の同期画面だけ。0件・1件、明示保存版、TASK-185 の対照は同じ出力。
 - TASK-185 の既存問題：計画がない状態でヘルプを操作するだけで計画が1件できる。基点（jsdom）と候補（CI）の両方で起きる。本TASKでは直さず、合格扱いにもしない。
 - 未実施：TASK-185 との統合状態の回帰（185の実装枝がまだない）、QEMU の Linux ゲストでの確認（開発PCに VM がない）、本番同期・実データ・配備。
+
+## 統合（2026-12-23 JST、開発PC）
+
+- レビュー：上流の独立実装レビューは候補 `9a90fb3c9842a4f2b8d3e55e6e8a0f3bb63e7ba3` で実害0件（依頼元からの連絡による記録）。
+- CI：[Governance CI](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/51232353888) が PR の先頭 `784e98599404da708278f6810e4f789e2f09aef2`（候補との差はこのTASKファイルだけ）で全段合格（`test:portable` を含む）。
+- 統合：PR #259 を Main `52b65943519b187bc648b93baef3c13b0eea3016` に統合。統合コミットと PR 先頭のツリーは一致。統合直前の Main は基点 cb7bab46 のまま。
+- 配備前ゲート（統合後の Main）：typecheck・lint・format:check・test 1232件・test:rules 77件・verify:launcher・build:sync・統治検査が合格。
+
+## 本番配備と配備後確認（未実施）
+
+- 停止理由：開発PCには Cloudflare の認証（wrangler の認証ファイル・環境変数）と非公開の配備設定がない（2026-12-23 に確認）。T3 の連携環境にも配備できる端末はない。本番には何も操作していない。
+- 再開地点：配備できる環境（TASK-175 はノートPCで配備）で Main `52b65943` 以降を取得し、`npm run build:sync` の `dist/sync` を非公開の配備設定で配備する。開発PCでのビルドは `index-Bx7HliyK.js`・`index-BeNm92Dx.css`。戻し先は配備前に有効な Worker 版（TASK-175 の記録では `3d91610d-aecc-43cc-80fb-6d6f42093fae`）。
+- 同時に本番へ入る変更：記録上、TASK-183 も未配備。TASK-175 の配備以降の製品差分は TASK-183 と TASK-186 の2件。
+- 残る確認（VM内で実行）：旧版（TASK-175 の記録では `index-Cs9mqGfl.js`）から新版への切り替わり（再読み込みと、全て閉じて開き直し）、給与画面の表示と保存・再読込。VM から本番を開くには本人の Access 認証が要る。本番の賞与明細が1件以下なら、読み取り専用表示は本番画面に出ない（合成データの CI で確認済み）。
