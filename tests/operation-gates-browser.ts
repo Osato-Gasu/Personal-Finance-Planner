@@ -53,18 +53,80 @@ const running: Promise<unknown>[] = [];
 /** Stops this tab for good once its operation is stored, sender lock in hand. */
 let holdBeforeSend = false;
 /** One clock for every tab and the test server. */
-const lockLog: { kind: "asked" | "denied" | "acquired"; at: number }[] = [];
+const lockLog: {
+  kind: "asked" | "denied" | "acquired" | "released";
+  at: number;
+}[] = [];
 const clock = () => performance.timeOrigin + performance.now();
+/** The next step of this tab stops with the sender lock in hand. */
+let holdGrant = false;
+const barrier = () =>
+  new Promise<void>((resolve) => {
+    blocked = true;
+    release = resolve;
+  });
+
+/** What the controller has booked, by the method that booked it. */
+type Origin = "flush" | "sender" | "backoff";
+const timerLog: {
+  kind: "booked" | "cancelled" | "fired";
+  origin: Origin;
+  /** For a step whose outbox was replaced (TASK-197). */
+  replaced: boolean;
+  delayMs: number;
+  at: number;
+}[] = [];
+const live = new Map<number, (typeof timerLog)[number]>();
+const setTimer = window.setTimeout.bind(window);
+const clearTimer = window.clearTimeout.bind(window);
+window.setTimeout = ((run: () => void, delayMs = 0) => {
+  const stack = new Error().stack ?? "";
+  const by =
+    /#(scheduleServerFlush|scheduleSenderRetry|bookReplacedStep|runOutboxStep)\b/.exec(
+      // Only the frame that called: a step may run below another one.
+      stack.split("\n").find((line) => line.includes("#")) ?? "",
+    )?.[1];
+  if (!by) return setTimer(run, delayMs);
+  const origin: Origin =
+    by === "scheduleServerFlush"
+      ? "flush"
+      : by === "runOutboxStep"
+        ? "backoff"
+        : "sender";
+  const replaced = stack.includes("#bookReplacedStep");
+  const entry = { origin, replaced, delayMs };
+  const id = setTimer(() => {
+    live.delete(id);
+    timerLog.push({ ...entry, kind: "fired", at: clock() });
+    run();
+  }, delayMs);
+  const booked = { ...entry, kind: "booked" as const, at: clock() };
+  timerLog.push(booked);
+  live.set(id, booked);
+  return id;
+}) as typeof window.setTimeout;
+window.clearTimeout = (id) => {
+  const entry = live.get(id as number);
+  if (entry) timerLog.push({ ...entry, kind: "cancelled", at: clock() });
+  live.delete(id as number);
+  clearTimer(id);
+};
+
 /** `denialDelayMs`: a refusal reaches the controller only this much later. */
 function loggedLocks(inner: LockAdapter, denialDelayMs = 0): LockAdapter {
   return {
     async tryExclusive(name, task) {
       lockLog.push({ kind: "asked", at: clock() });
-      const result = await inner.tryExclusive(name, () => {
+      const result = await inner.tryExclusive(name, async () => {
         lockLog.push({ kind: "acquired", at: clock() });
+        if (holdGrant) {
+          holdGrant = false;
+          await barrier();
+        }
         return task();
       });
-      if (!result.acquired) {
+      if (result.acquired) lockLog.push({ kind: "released", at: clock() });
+      else {
         if (denialDelayMs)
           await new Promise((resolve) => setTimeout(resolve, denialDelayMs));
         lockLog.push({ kind: "denied", at: clock() });
@@ -227,6 +289,21 @@ const api = {
       payrollPlans: [plan(yen)],
     });
   },
+  /** The confirmed version with a second plan, which no tab here edits. */
+  async read(revision: number, yen: number, otherYen: number) {
+    await controller.reconcileServerState(revision, {
+      ...syntheticHistory(),
+      payrollPlans: [
+        plan(yen),
+        { ...plan(otherYen), id: "p2", targetYear: 2025 },
+      ],
+    });
+  },
+  /** An edit and a request to send it at once, as when a field is left. */
+  editAndSend(yen: number) {
+    api.edit(yen);
+    api.start("flushNow");
+  },
   edit(yen: number) {
     controller.applyPayrollEdit(plan(yen), "blur-or-leave");
   },
@@ -251,6 +328,27 @@ const api = {
       });
   },
   blocked: () => blocked,
+  /** Stops the next step between the grant of the lock and its start. */
+  holdGrant() {
+    blocked = false;
+    holdGrant = true;
+  },
+  /**
+   * Stops the next step after the read of the gate, with no transaction open
+   * and the queue of storage calls free. Needs the bundle with that hook.
+   */
+  holdAfterGate() {
+    blocked = false;
+    const target = window as unknown as { afterGate?: () => Promise<void> };
+    target.afterGate = () => {
+      delete target.afterGate;
+      return barrier();
+    };
+  },
+  timerLog: () => timerLog,
+  /** Bookings that are still open. */
+  bookings: () => [...live.values()],
+  conflicts: () => controller.pendingConflicts()?.conflicts.length ?? 0,
   holdBeforeSend() {
     holdBeforeSend = true;
   },
