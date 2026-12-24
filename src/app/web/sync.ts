@@ -3,6 +3,7 @@ import { createTakeHomeDisplayMemory } from "../../modules/take-home/take-home-v
 import { LocalFirstController } from "./local-first/controller";
 import { createCanonicalRetry } from "./canonical-retry";
 import "./style.css";
+import "./payroll.css";
 import "./savings.css";
 import { showSavings } from "./savings-view";
 import { showRepaymentPlans } from "./repayment-plans-view";
@@ -1136,7 +1137,22 @@ async function display(
       initialMonth,
       initialTakeHomeDetails,
       (plan) => {
-        if (id !== epoch) return;
+        if (id !== epoch) return null;
+        const held = () =>
+          localFirst
+            .currentState()
+            ?.payrollPlans.find((candidate) => candidate.id === plan.id) ??
+          null;
+        /** The plan now held; null when the edit was refused and changed nothing. */
+        const apply = (next: PayrollPlan) => {
+          const before = JSON.stringify(held());
+          localFirst.applyPayrollEdit(next);
+          const after = held();
+          const shown = JSON.stringify(after);
+          return shown === before && shown !== JSON.stringify(next)
+            ? null
+            : after;
+        };
         const prevEmitted = lastEmittedPayrollPlans.get(plan.id);
         lastEmittedPayrollPlans.set(plan.id, structuredClone(plan));
         const latestPlan = localFirst
@@ -1148,17 +1164,16 @@ async function display(
           JSON.stringify(latestPlan) !== JSON.stringify(prevEmitted)
         ) {
           const newlyChangedPaths = collectChangedLeafPaths(prevEmitted, plan);
-          if (newlyChangedPaths.length === 0) return;
+          if (newlyChangedPaths.length === 0) return held();
           const mergedPlan: Record<string, unknown> = structuredClone(
             latestPlan,
           ) as unknown as Record<string, unknown>;
           for (const path of newlyChangedPaths) {
             writePath(mergedPlan, path, readPath(plan, path));
           }
-          localFirst.applyPayrollEdit(mergedPlan as unknown as PayrollPlan);
-          return;
+          return apply(mergedPlan as unknown as PayrollPlan);
         }
-        localFirst.applyPayrollEdit(plan);
+        return apply(plan);
       },
       {
         status: (planId) =>
@@ -1179,6 +1194,8 @@ async function display(
         : location.hash === "#/payroll"
           ? "salary"
           : null;
+    // Plan management ends the payroll screen, below the section added here.
+    const planManagement = details.querySelector(".payroll-plan-management");
     if (source && online && pendingStatus === "none")
       editCashflowSource(details, state, source, (cashflow) => {
         if (id !== epoch) return;
@@ -1208,6 +1225,7 @@ async function display(
           JSON.stringify({ ...currentSnapshot(), cashflow }),
         );
       });
+    if (planManagement) details.append(planManagement);
     return;
   }
   if (location.hash === "#/repayment-plans") {

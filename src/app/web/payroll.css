@@ -1,0 +1,506 @@
+/* TASK-194: the synced payroll screen. Labels and margins are tight; whatever
+   can be pressed keeps a real box of 44 x 44 CSS px that overlaps no other.
+   A 44px box has corners of 2px at most: a rounded-off corner is not hit. */
+main:has(.payroll-compact) {
+  width: 100%;
+  /* Spoken-only parts stay inside the scroller instead of stretching the page. */
+  position: relative;
+  /* Inputs would show above the fixed results through the padding. */
+  padding-top: 0;
+  scroll-padding-top: calc(var(--payroll-results-height, 4.5rem) + 0.75rem);
+}
+main:has(.payroll-results-flow) {
+  scroll-padding-top: 0.75rem;
+}
+main:has(.payroll-compact) > #details {
+  gap: 0.5rem;
+  padding: 0 0.25rem 1rem;
+  border-radius: 0;
+}
+main:has(.payroll-compact) > #details > * {
+  min-width: 0;
+  max-width: 100%;
+}
+body:has(.payroll-compact) :is(button, summary, select, textarea, a, input) {
+  box-sizing: border-box;
+  min-width: 44px;
+  min-height: 44px;
+}
+main:has(.payroll-compact) summary {
+  padding-block: max(0px, calc((44px - 1lh) / 2));
+  cursor: pointer;
+}
+
+/* Layout: results, state, notes, inputs; plan management comes last. */
+.sync-editor .payroll-compact {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.sync-editor .payroll-compact > .result-card {
+  display: contents;
+}
+.sync-editor .payroll-compact > .result-card > h3 {
+  order: 1;
+  margin: 0.25rem 0 0;
+  font-size: 0.95rem;
+  color: #4a6660;
+}
+.sync-editor
+  .payroll-compact
+  > .result-card
+  > [data-testid="payroll-take-home-linkability"] {
+  order: 2;
+  align-self: flex-start;
+  margin: 0;
+}
+.sync-editor
+  .payroll-compact
+  > .result-card
+  > :is([data-testid="payroll-fuel-missing"], [role="alert"]) {
+  order: 3;
+  margin: 0;
+}
+.sync-editor .payroll-compact > .result-card > .payroll-practical-note {
+  order: 4;
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+.sync-editor .payroll-compact > .result-card > .calculation-disclosure {
+  order: 5;
+  font-size: 0.8rem;
+}
+.sync-editor .payroll-compact > .input-card {
+  order: 6;
+  padding: 0.5rem 0 0;
+  border-top: 1px solid #d9e4e0;
+}
+.sync-editor .payroll-compact > .input-card > h3 {
+  margin: 0;
+}
+.sync-editor .payroll-compact .payroll-context {
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+/* Results: one strip with three figures, side by side while the longest one
+   fits, one below the other otherwise. */
+.sync-editor .payroll-compact .payroll-primary-results {
+  order: 0;
+  position: sticky;
+  top: 0;
+  z-index: 15;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px;
+  background: #d5e2de;
+  border-bottom: 1px solid #cddcd7;
+  box-shadow: 0 3px 10px rgba(21, 79, 73, 0.08);
+}
+.sync-editor .payroll-compact.payroll-results-flow .payroll-primary-results {
+  position: relative;
+}
+.sync-editor .payroll-compact .payroll-sample-label {
+  flex: 0 0 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0.15rem 0.3rem 0;
+  background: white;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #7c4a03;
+}
+.sync-editor .payroll-compact .payroll-primary-result {
+  --figure: calc((var(--digits, 12) - 1) * 0.62em + 1em);
+  box-sizing: border-box;
+  display: flex;
+  flex: 1 1 calc((3 * (var(--figure) + 0.6rem) + 2px - 100%) * 999);
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: center;
+  column-gap: 0.5rem;
+  min-width: 0;
+  padding: 0 0.3rem 0.2rem;
+  background: white;
+  font-size: 0.9375rem;
+}
+.sync-editor .payroll-compact .payroll-primary-result > strong {
+  flex: 1 1 calc((var(--figure) + 4rem - 100%) * 999);
+  min-width: 0;
+  font-weight: 700;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.sync-editor
+  .payroll-compact
+  :is(.payroll-result-heading, .payroll-result-help) {
+  display: contents;
+}
+.sync-editor .payroll-compact .payroll-result-label-trigger {
+  flex: 0 0 auto;
+  justify-content: flex-start;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  font-size: 0.75rem;
+  line-height: 1.3;
+}
+/* The panels hang from the strip, each on its own side. */
+@media (min-width: 48rem) {
+  .sync-editor .payroll-compact .payroll-result-help-panel {
+    inset: calc(100% + 0.35rem) auto auto 0;
+  }
+  .sync-editor
+    .payroll-compact
+    .payroll-primary-result:nth-last-child(2)
+    .payroll-result-help-panel {
+    left: 50%;
+    transform: translateX(-50%);
+  }
+  .sync-editor
+    .payroll-compact
+    .payroll-primary-result:last-child
+    .payroll-result-help-panel {
+    right: 0;
+    left: auto;
+  }
+}
+@media (max-width: 359.98px) {
+  .sync-editor .payroll-compact .payroll-primary-result {
+    font-size: 0.8125rem;
+  }
+}
+
+/* Inputs: two columns, or one in the same order when a column would be too
+   narrow for its label and longest value. Sizes in rem and ch follow the text. */
+.sync-editor .payroll-compact .payroll-form,
+.sync-editor .payroll-compact .payroll-details-grid,
+.sync-editor .payroll-compact .payroll-step-settings {
+  --column: max(9.5rem, calc(var(--digits, 1) * 1ch + 5rem));
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(100%, max((100% - 2rem) / 3 + 1px, var(--column))), 1fr)
+  );
+  gap: 0.55rem 1rem;
+  align-items: start;
+}
+.sync-editor .payroll-compact .payroll-form {
+  max-width: 52.5rem;
+}
+.sync-editor .payroll-compact .payroll-step-settings {
+  --column: 17rem;
+}
+.sync-editor
+  .payroll-compact
+  :is(.payroll-bonus-block, .payroll-details, .payroll-legacy-commuting) {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.sync-editor .payroll-compact .payroll-field {
+  position: relative;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+.sync-editor .payroll-compact .payroll-field[hidden] {
+  display: none;
+}
+.sync-editor .payroll-compact .payroll-field-heading {
+  gap: 0;
+  min-height: 44px;
+  margin: 0 0 8px;
+}
+.sync-editor
+  .payroll-compact
+  :is(.payroll-field-heading, .payroll-commuting-toggle-heading)
+  > label {
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+/* The box is the target; the small circle is only what is drawn in it. */
+.sync-editor .payroll-compact .payroll-field .payroll-help-trigger {
+  position: relative;
+  z-index: 0;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.sync-editor .payroll-compact .payroll-field .payroll-help-trigger::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  box-sizing: border-box;
+  width: 1.3rem;
+  height: 1.3rem;
+  margin: auto;
+  border: 1px solid #8fb2a8;
+  border-radius: 50%;
+  background: #edf5f3;
+}
+.sync-editor
+  .payroll-compact
+  .payroll-field
+  .payroll-help-trigger:is(:hover, :focus-visible)::before {
+  background: #d6ece6;
+  border-color: #154f49;
+}
+@media (min-width: 48rem) {
+  .sync-editor .payroll-compact .payroll-field .payroll-help {
+    position: static;
+  }
+  .sync-editor .payroll-compact .payroll-field .payroll-help-panel {
+    inset: 46px auto auto 0;
+    width: auto;
+    min-width: 0;
+    max-width: min(100%, 24rem);
+  }
+}
+
+/* A quantity: value and unit in one frame, then "−" and "+". Both buttons go
+   below the frame together when they do not fit beside it. */
+.sync-editor .payroll-compact .numeric-control > .numeric-control-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  container-type: inline-size;
+}
+.sync-editor .payroll-compact .payroll-value {
+  box-sizing: border-box;
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  min-height: 44px;
+  border-radius: 0.4rem;
+  box-shadow: inset 0 0 0 1px #9db8b0;
+  background: white;
+  font-size: 0.75rem;
+  color: #4a6660;
+}
+.sync-editor .payroll-compact .payroll-value > input {
+  flex: 1 1 auto;
+  width: calc(var(--digits, 1) * 1ch + 0.75rem);
+  min-width: max(44px, calc(var(--digits, 1) * 1ch + 0.75rem));
+  max-width: none;
+  margin: 0;
+  padding: 0 0.25rem;
+  border: 0;
+  border-radius: 0.4rem;
+  background: transparent;
+  /* Text enlarged beyond the screen: the longest value still shows whole. */
+  font-size: min(1rem, calc((100cqi - 0.75rem) / (var(--digits, 1) * 0.65)));
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  appearance: textfield;
+}
+.sync-editor
+  .payroll-compact
+  .payroll-value
+  > input::-webkit-inner-spin-button {
+  appearance: none;
+  margin: 0;
+}
+.sync-editor .payroll-compact .payroll-value > span {
+  flex: 0 0 auto;
+  padding-inline-end: 0.35rem;
+  white-space: nowrap;
+}
+.sync-editor
+  .payroll-compact
+  .payroll-value:has(> input:is(:disabled, :read-only)) {
+  background: #eef1f0;
+}
+.sync-editor .payroll-compact .payroll-steppers {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+}
+.sync-editor .payroll-compact .numeric-control-row button {
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid #b9d7cf;
+  border-radius: 2px;
+  background: #edf4f2;
+  color: #154f49;
+  font-size: 1.1rem;
+  line-height: 1;
+  touch-action: manipulation;
+}
+.sync-editor
+  .payroll-compact
+  :is(
+    .payroll-value > input,
+    .payroll-steppers > button,
+    .payroll-help-trigger
+  ):focus-visible {
+  outline: 2px solid #154f49;
+  outline-offset: -2px;
+}
+.sync-editor .payroll-compact .numeric-control > small,
+.sync-editor .payroll-compact .payroll-field > div > small {
+  display: block;
+  font-size: 0.72rem;
+  line-height: 1.4;
+  color: #4a6660;
+}
+.sync-editor .payroll-compact small:empty {
+  display: none;
+}
+/* Spoken only: shown, it would move the buttons under the finger. */
+.sync-editor .payroll-compact .numeric-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Car commuting */
+.sync-editor .payroll-compact .payroll-commuting-toggle-heading {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+}
+.sync-editor .payroll-compact .payroll-commuting-toggle label {
+  min-width: 44px;
+  min-height: 44px;
+}
+.sync-editor .payroll-compact .payroll-commuting-mode-status {
+  margin: 0;
+  font-size: 0.72rem;
+  line-height: 1.4;
+}
+.sync-editor .payroll-compact #payroll-car-commute {
+  appearance: none;
+  display: grid;
+  flex: 0 0 44px;
+  place-content: center;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+}
+.sync-editor .payroll-compact #payroll-car-commute::before {
+  content: "";
+  display: grid;
+  place-content: center;
+  box-sizing: border-box;
+  width: 1.25rem;
+  height: 1.25rem;
+  border: 2px solid #4a6660;
+  border-radius: 0.2rem;
+  background: white;
+  color: white;
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1;
+}
+.sync-editor
+  .payroll-compact
+  #payroll-car-commute:is(:checked, :indeterminate)::before {
+  border-color: #154f49;
+  background: #154f49;
+}
+.sync-editor .payroll-compact #payroll-car-commute:checked::before {
+  content: "✓";
+}
+.sync-editor .payroll-compact #payroll-car-commute:indeterminate::before {
+  content: "−";
+}
+@media (forced-colors: active) {
+  .sync-editor .payroll-compact #payroll-car-commute {
+    appearance: auto;
+  }
+}
+
+/* Bonus */
+.sync-editor .payroll-compact .payroll-bonus-toggle {
+  margin: 0 0 0 auto;
+  padding: 0 0.75rem;
+  border: 1px solid #b9d7cf;
+  background: #edf4f2;
+  color: #154f49;
+  font-size: 0.75rem;
+}
+.sync-editor .payroll-compact .payroll-legacy-bonus-list {
+  margin-top: 8px;
+  font-size: 0.8rem;
+}
+.sync-editor .payroll-compact .payroll-legacy-bonus-row {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0 0.75rem;
+  margin: 0 0 0.4rem;
+}
+.sync-editor .payroll-compact .payroll-legacy-bonus-row dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Details and step settings */
+.sync-editor .payroll-compact .payroll-details {
+  border-top: 1px solid #d9e4e0;
+}
+.sync-editor .payroll-compact .payroll-details > summary {
+  font-weight: 700;
+}
+.sync-editor .payroll-compact .payroll-step-settings {
+  margin-top: 0.55rem;
+  row-gap: 0;
+  font-size: 0.8rem;
+}
+.sync-editor .payroll-compact .step-panel {
+  margin: 0;
+}
+.sync-editor .payroll-compact .step-panel-body {
+  gap: 8px;
+}
+.sync-editor .payroll-compact .step-panel-body > * {
+  flex: 0 0 100%;
+  margin: 0;
+}
+.sync-editor .payroll-compact .step-quantity > .numeric-control-row {
+  display: grid;
+  grid-template-columns: 44px 44px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+.sync-editor .payroll-compact .step-quantity > .numeric-control-row > input {
+  grid-column: 1 / 4;
+}
+
+/* Plan management */
+#details > .payroll-plan-management {
+  box-sizing: border-box;
+  flex: 1 1 100%;
+  max-width: 52.5rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #d5e2de;
+  border-radius: 0.6rem;
+}
+#details > .payroll-plan-management > .operation-status {
+  margin: 0;
+}
+
+/* A low screen: the results are read at the top and scroll away. The script
+   does the same when a keyboard, zoom or large text takes the room. */
+@media (max-height: 440px) {
+  main:has(.payroll-compact) {
+    scroll-padding-top: 0.75rem;
+  }
+  .sync-editor .payroll-compact .payroll-primary-results {
+    position: relative;
+  }
+}
