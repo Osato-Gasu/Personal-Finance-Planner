@@ -3,7 +3,7 @@ schema: 1
 id: TASK-194
 title: "給与画面のコンパクト化を誤タップと低い画面に強い配置でやり直す"
 kind: fix
-status: DRAFT
+status: READY
 branch: design/TASK-194-payroll-safe-compact-layout
 mode: strict
 risk: normal
