@@ -6,10 +6,14 @@ kind: feature
 status: REVIEW
 mode: strict
 risk: normal
+owner: Claude Code（実装・統合）
 branch: work/TASK-193
-verification: PENDING
+touches_paths: ["docs/ai/tasks/TASK-193.md", "docs/ai/tasks/evidence/TASK-193-primary-audit.md", "src/app/web/nisa-simulator-view.ts", "src/app/web/nisa-simulator.css", "src/app/web/sync.ts", "src/domain/nisa-scenario.ts", "tests/task-193-nisa-scenario.test.ts", "tools/test-nisa-simulator-web.mjs", "tools/test-nisa-web.mjs", "tools/test-web.mjs"]
+verification: PASS
 runtime: PENDING
 ci: PENDING_REMOTE_CI
+next_action: "必須CI、Main統合、本番配備と配備後確認"
+shared:
 ---
 
 # TASK-193｜NISA計画画面で保存せずに積立額と評価額を試せるようにする
@@ -80,6 +84,11 @@ DEV-01 の VM での確認には数えない（この端末に VM がない）�
 
 - 修正候補 `7f71729550a6857647a5295b6871778e215a62f0` に Main `73fc04d0f5ee97dafb20b5f0f515131c29052a2c`（TASK-174、TASK-190 の記録）をマージした。競合なし。適用・読取の共通規定は `fb127f51` のまま変化なし。
 - `src/app/web/sync.ts` と `tools/test-web.mjs` は TASK-174 も変更しているが、本票の追加箇所（試算枠の呼出しと見出し、試験の呼出し）とは別の箇所。Main との差は本票の追加分だけ。本票の製品コードと専用試験は変えていない。検証結果は返却報告に記す。
+
+### 統治検査の書式（統合担当、2026-12-24）
+
+- 候補 `8748c633ea849964f7df6bae146334ef8cd5dba6` の CI（run 51540552903）は、本票の front matter に必須項目（`owner`・`touches_paths`・`next_action`・`shared`）がなく、`verification` の値も許可外だったため、最初の統治検査で不合格になった。製品の試験には到達していない。
+- 本票の先頭だけを現行形式に合わせた。仕様・受入条件・製品コード・試験は変えていない。
 
 ### 範囲外の別件候補（未変更）
 
