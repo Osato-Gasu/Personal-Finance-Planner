@@ -1,0 +1,5 @@
+# TASK-199 一次監査
+- 第1観点： [要望](https://app.slack.com/archives/C0CMHLCHN8M/p1798138452713559) の転記を照合。既存不具合、値消失の確認なし、TASK-172と分離、送信確定と照合の修正、独立設計・実装レビューは維持。一次監査 GPT-6.2 Sol／Ultra：必須2（実入口再読込が必須、確定と同じ保存で照合）・任意1（元の記録と新規再現を区別）を反映し、再確認で必須0・任意0。
+- [TASK-172固定記録 L131–139](https://github.com/Osato-Gasu/Personal-Finance-Planner/blob/0763ce5b672909acd41b2f2856fc0c532eb24bd4/docs/ai/tasks/TASK-172.md#L131-L139) を照合。VMでの間欠失敗（Main取り込み前後の候補とも6/8）とは別に、TASK-172なしのMain2点を含む1タブで同じ6観測点の順序の再現が報告された。元ログの内訳は未取得、起票時Main `a16a75cbb6c9e21e355a8cdd2dfdef54e9b81b5b` での再現は未実施。受入用の新規決定的対照は元の6観測点の復元ではない。 [PR #290](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/290) は起票時未統合。
+- ソース照合：`src/app/web/local-first/controller.ts:2192–2267,2379–2435,2885–2969`（送信中操作の既存照会・競合の再照合・保留系列）、`src/app/web/sync.ts`（最新版取得→照合）、`tools/test-operation-gates-web.mjs:2621–2744` の実ビルド／実IndexedDBを使う試験入口。元のTASK-172の画面内再読取と、実入口のページ再読込を分ける。後者はサーバー適用後・応答反映前を別バリアで固定し、既存の適用前の待機で代用しない。
+- 判定の境界：同じ保存で所有・版・操作ID・系列・ゲートを再照合し、確かめたPだけを確定扱い。証明されていない場合の既存照会・停止・再送上限、実際の他タブ競合および後続編集は温存。実装・合成試験再実行・正式独立レビューは未実施。共通は `fb127f51a462c4909def38dc8fd7c11934dfea1f`。
