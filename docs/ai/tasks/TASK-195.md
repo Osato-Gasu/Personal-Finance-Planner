@@ -3,16 +3,16 @@ schema: 1
 id: TASK-195
 title: "TASK-174配備前の同期試験3件を分類し、必要箇所だけ直す"
 kind: fix
-status: MERGED
+status: DONE
 mode: strict
 risk: high
 owner: Claude Code（調査・試験修正・統合）
 branch: work/TASK-195
 touches_paths: ["docs/ai/tasks/TASK-195.md","tools/test-web.mjs","tools/test-upstream-web.mjs","tools/test-operation-gates-web.mjs"]
-verification: SELF_ONLY # 統合後の Main で test:portable だけ不合格（統合前の Main でも同じ箇所で不合格）。ほかのゲートは終了コード0。独立レビューの結果は依頼元からの連絡
+verification: SELF_ONLY # 統合後の Main で test:portable だけ終了コード1。統合前の Main でも同じ失敗のため、依頼元の判断で既存の別件として切り離し。ほかの全ゲートは終了コード0。独立レビューの結果は依頼元からの連絡
 runtime: PENDING
-ci: NOT_REQUESTED # GitHub の CI は未実行（0件）
-next_action: "Main統合まで完了。本番配備は未実施。test:portable の不合格の扱いと DONE の可否を依頼元が判断。②③の製品不具合は許可差分を固定してから直す。TASK-174 の配備保留は継続"
+ci: NOT_REQUESTED # GitHub の CI は未実施（未確認）
+next_action: "本票は完了。本番配備は未実施で、TASK-174 の配備保留は継続。②③の製品不具合と test:portable の失敗は別件候補"
 shared:
 ---
 
@@ -57,3 +57,15 @@ shared:
 
 ## 本番配備（未実施）
 本番には何も操作していない。TASK-174 の配備保留は継続し、配備は依頼元が別途判断する。GitHub の CI、実機、本人試用も未実施。
+
+## 完了の判断（2026-12-24 JST）
+依頼元の判断で DONE とした。上の「統合」「本番配備（未実施）」は統合時点の記録。
+
+- 統合：PR #282、統合SHA `0833a5848bc18661401971aca24dd97850f4aeef`。
+- 統合後の全ゲート（上の「統合後の Main での確認」）：`test:portable` だけ終了コード1、ほかはすべて終了コード0。この全ゲートが統合後確認（スモーク）を兼ねる。
+- `test:portable` の失敗は、統合前の Main `8c7c671d78100e88dcc7653938473c17c0b4f4f4` でも同じ行・同じ数値で再現する既存の問題として、本票から切り離した。途中で止まったため、この試験の残りの項目は未確認。
+- 本番配備は未実施。TASK-174 の配備保留は継続する。②③の元の失敗は未説明のまま。
+- 未実施（未確認）：GitHub の CI（実行枠の都合で今回は実行しない）、実機確認、本人試用。
+
+別件候補（本票では直さない）：
+- 単体HTMLの月末入力で、幅320pxのとき16桁の金額が入力欄より約5px長い（`tools/test-portable-build.mjs:3200`）。原因は特定していない。
