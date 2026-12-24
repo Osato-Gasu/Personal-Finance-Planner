@@ -3255,11 +3255,11 @@ async function checkPayrollDiffRecovery(browser, origin, readState, setState) {
               meta.pendingConflicts[0].base += 1;
               store.put(meta, "syncMeta");
             };
-            const readGate = store.get("gate");
+            const readGate = store.get("operationGate");
             readGate.onsuccess = () => {
               const gate = readGate.result;
               gate.saveGeneration += 1;
-              store.put(gate, "gate");
+              store.put(gate, "operationGate");
             };
             tx.oncomplete = () => resolve();
             tx.onerror = () => reject(tx.error);
