@@ -3,7 +3,7 @@ schema: 1
 id: TASK-174
 title: "保留編集の再送前に系統を照合し、永久拒否を端末内で共有する"
 kind: fix
-status: REVIEW
+status: MERGED
 mode: strict
 risk: high
 owner: Claude Code（実装・統合）
@@ -11,8 +11,8 @@ branch: work/TASK-174
 touches_paths: ["docs/ai/tasks/TASK-174.md", "src/app/web/local-first/controller.ts", "src/app/web/local-first/idb-store.ts", "src/app/web/local-first/merge-3way.ts", "src/app/web/local-first/outbox.ts", "src/app/web/local-first/pending-edits.ts", "src/app/web/local-first/types.ts", "src/app/web/sync.ts", "src/sync/diff-api.ts", "src/sync/worker.ts", "tests/local-first-operation-gates.test.ts", "tests/local-first-worker-diff.test.ts", "tests/operation-gates-browser.ts", "tools/build-web.mjs", "tools/test-operation-gates-web.mjs", "tools/test-web.mjs"]
 verification: PASS
 runtime: PENDING
-ci: PENDING_REMOTE_CI
-next_action: "必須CI、Main統合、統合後スモーク、本番配備と配備後確認"
+ci: PASS
+next_action: "Main統合と統合後スモークまで完了。本番配備と配備後確認は、配備設定のあるノートPC（PCN-HN2402）への引継ぎ待ち"
 shared:
 ---
 
@@ -84,3 +84,20 @@ TASK-171は候補5（45f916cd）・候補上限5/5で停止。製品試験全件
 - 保留の持ち主のタブが閉じても、自分の編集を持たない別タブが系列を引き継ぐ。
 - 別タブが解決した後、写しを持つタブは送信せず新しい版へ合流する。未保存の編集だけを新しい基点に載せる。
 - 複数の系列がある場合は本文どおり、合成も送信もしない。
+
+## 統合と統合後の確認（2026-12-24 JST）
+
+担当 Claude Code。依頼で PR 作成、Main 統合、記録、後片付けの許可を受領。統合前に読んだ共通規定は ai-dev-workflow `fb127f51a462c4909def38dc8fd7c11934dfea1f` の AGENTS.md・RULES.md。固定した仕様・合格条件は変えていない。
+
+- 統合：PR #275、統合コミット `fcdd99a16def47605292b986394400a4f219f33a`、tree `978bd1f50f14aa42c099cd15987d0302e774ced4`。候補は `b4b45748ffe7900e05b026e03ff8cba46b7903e3`。
+- 再レビュー合格（実害0件）の `fa83b38a` からの追加は、本票の先頭の書式、再送試験の待ち8行（期待値は同じ）、Main `ef648d8a` の取り込みだけ。TASK-174 の製品コードは変えていない。
+- 必須CI：run 51491718853（候補 `b4b45748`）全段合格。CI 中に Main が `782f8092` へ進んだが、差分は TASK-190 の記録1ファイルだけなので、合体後の統治検査（PowerShell 7／5.1）に合格したうえで統合した。
+- 途中の失敗：run 51466777756 は再送試験が照会失敗の保存前に比較元を読む待ち不足で不合格。保存を遅らせると、移植版 `77d5fe8c` でも同じ失敗が再現した。保存を待つように直し、遅延を入れた条件でも合格した。
+- 統合前の開発PC（Main `af2b9669` との合体）：typecheck、lint、format:check、test 1410件、build、verify:launcher、test:web、実 IndexedDB 試験2種に合格。test:portable は月末画面320pxで16桁の金額の文字幅が欄を超えて不合格。Main `af2b9669` 単体でも同じ値で落ち、CI では合格したため、開発PC側の差と判断した。フォントと Edge の版のどちらによるかは特定していない。
+- 統合後スモーク（統合コミットのビルド、合成データ、Edge）：主要9画面の表示、ページエラー0、閲覧時の書込み0件、認証拒否時の表示に合格（終了コード0）。
+- 配布物：`index-CAS_UnMu.js`・`index-CISrmP9o.css`。
+
+### 未実施・未確認
+- 本番配備、本番の版の一致、配備後確認。開発PCに Cloudflare の認証と配備設定がないため、ノートPCで行う。現在の本番は TASK-190 の記録にある Worker 版 `344ab952-5be2-417a-abc1-e1edd7451a90` で、これが戻し先になる。
+- 実 Worker・D1 での複数タブ動作、固定版が求めた隔離 VM での実行、実機、本人試用。
+- 保存の書込みと編集がちょうど重なる瞬間は、時間差を変えた試験でも観測できていない。
