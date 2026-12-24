@@ -3,16 +3,16 @@ schema: 1
 id: TASK-195
 title: "TASK-174配備前の同期試験3件を分類し、必要箇所だけ直す"
 kind: fix
-status: READY
+status: MERGED
 mode: strict
 risk: high
-owner: 未割当
-branch: design/TASK-195-predeploy-sync-failure-triage
+owner: Claude Code（調査・試験修正・統合）
+branch: work/TASK-195
 touches_paths: ["docs/ai/tasks/TASK-195.md","tools/test-web.mjs","tools/test-upstream-web.mjs","tools/test-operation-gates-web.mjs"]
-verification: SELF_ONLY # 実装担当の自己検証（候補 a11a0ba7）：typecheck・lint・format:check・単体1410件・verify:launcher・test:web（送信制御83項目を含む）が終了コード0。独立レビュー待ち
+verification: SELF_ONLY # 統合後の Main で test:portable だけ不合格（統合前の Main でも同じ箇所で不合格）。ほかのゲートは終了コード0。独立レビューの結果は依頼元からの連絡
 runtime: PENDING
 ci: NOT_REQUESTED # GitHub の CI は未実行（0件）
-next_action: "①の試験修正候補をレビュー。②③で見つかった製品不具合は、許可差分を固定してから直す。配備保留は継続"
+next_action: "Main統合まで完了。本番配備は未実施。test:portable の不合格の扱いと DONE の可否を依頼元が判断。②③の製品不具合は許可差分を固定してから直す。TASK-174 の配備保留は継続"
 shared:
 ---
 
@@ -44,3 +44,16 @@ shared:
 - TASK-196 は別タブがロックを持つ場合を扱う。上の不具合は単一タブで、ロックを取れた側でも起きるため、別に扱う。
 - 製品の修正案は許可差分の固定待ちで、この枝には入れていない。
 - 固定版が求めた隔離VMでは実行していない。Windows の Edge を専用の一時プロファイルで使った。
+
+## 統合（2026-12-24 JST、開発PC）
+適用・読取は ai-dev-workflow `fb127f51a462c4909def38dc8fd7c11934dfea1f` の AGENTS.md・RULES.md。上の「調査の記録」は統合前の時点のもの。
+
+- レビュー：依頼元が手配した再レビューで、実害ありは受入条件3の負対照の証跡形式1件。依頼元の判断で受け入れて統合した（依頼元からの連絡による記録）。
+- 統合：[PR #282](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/282)。候補 `6a7ff6ebbd77620f5300495e8727d6c957c7f957` を Main `0833a5848bc18661401971aca24dd97850f4aeef` に統合。統合直前の Main は `8c7c671d78100e88dcc7653938473c17c0b4f4f4`。差分は本票と `tools/test-operation-gates-web.mjs` の2件で、製品差分は0件。
+- 統合後の Main での確認（合成データ、各1回）：typecheck、lint、format:check、test 1469件、test:rules 77件・nisa 68件・ideco 86件・overview 28件、build:app、verify:launcher、統治検査と統治契約試験441件（PowerShell 7・5.1）、git diff --check、test:web（送信制御83項目を含む）が終了コード0。
+- **不合格：`test:portable` が終了コード1。** 単体HTMLの月末入力で、幅320pxのとき金額 `9007199254740991` の文字幅151.73pxが入力欄146.4pxを超える（`tools/test-portable-build.mjs:3200`）。統合前の Main でも同じ箇所・同じ数値で不合格で、本票の差分による退行ではない。原因は特定していない。
+- 候補の `test:web`：1回目は `tools/test-web.mjs:1332` のページ読み込みが30秒で時間切れ、その後の単独実行2回は終了コード0。原因は未説明で、環境由来とは分類しない。
+- ②③の元の失敗は未説明のまま。
+
+## 本番配備（未実施）
+本番には何も操作していない。TASK-174 の配備保留は継続し、配備は依頼元が別途判断する。GitHub の CI、実機、本人試用も未実施。
