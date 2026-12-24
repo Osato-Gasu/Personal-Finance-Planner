@@ -327,7 +327,7 @@ export function resolveConflictChoice(
 ): LocalFirstDocument {
   const next = structuredClone(doc);
   const chosenValue = choice === "local" ? conflict.local : conflict.remote;
-  const bracketMatch = /^([^.]+)\.([^[]+)\[([^\]]+)\]\.(.+)$/.exec(
+  const bracketMatch = /^([^.]+)\.([^[]+)\[([^\]]+)\](?:\.(.+))?$/.exec(
     conflict.path,
   );
   if (bracketMatch) {
@@ -335,8 +335,7 @@ export function resolveConflictChoice(
     if (
       (layerKey === "actuals" || layerKey === "assumptions") &&
       listKey &&
-      rowId &&
-      fieldKey
+      rowId
     ) {
       const container = next[layerKey] as unknown as Record<
         string,
@@ -344,7 +343,15 @@ export function resolveConflictChoice(
       >;
       const list = container[listKey];
       const row = list?.find((item) => item.id === rowId);
-      if (row) {
+      if (!fieldKey && list) {
+        const index = list.findIndex((item) => item.id === rowId);
+        if (chosenValue === undefined && index !== -1) list.splice(index, 1);
+        else if (isPlainRecord(chosenValue) && chosenValue.id === rowId) {
+          const chosenRow = structuredClone(chosenValue) as IdentifiableRow;
+          if (index === -1) list.push(chosenRow);
+          else list[index] = chosenRow;
+        }
+      } else if (fieldKey && row) {
         if (chosenValue === undefined) {
           Reflect.deleteProperty(row, fieldKey);
         } else {

@@ -259,7 +259,8 @@ export function parseAndValidateDiffRequest(
   ifMatchHeader: string | null,
 ):
   | { ok: true; data: DiffRequestBody }
-  | { ok: false; error: DiffValidationError } {
+  /** `operationId`: the valid id of a request that is refused otherwise. */
+  | { ok: false; error: DiffValidationError; operationId?: string } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawBody);
@@ -310,12 +311,13 @@ export function parseAndValidateDiffRequest(
   if (!Array.isArray(diffs)) {
     return {
       ok: false,
+      operationId,
       error: { status: 422, error: "diffs must be an array" },
     };
   }
   for (let i = 0; i < diffs.length; i++) {
     const err = validateDiffItem(diffs[i], i);
-    if (err) return { ok: false, error: err };
+    if (err) return { ok: false, operationId, error: err };
   }
   return {
     ok: true,

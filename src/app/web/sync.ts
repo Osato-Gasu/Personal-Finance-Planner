@@ -65,6 +65,9 @@ const syncStateNode = document.createElement("span");
 syncStateNode.className = "nav-sync-state";
 const syncMetaNode = document.createElement("span");
 syncMetaNode.className = "nav-sync-meta";
+const retryPendingButton = document.createElement("button");
+retryPendingButton.type = "button";
+retryPendingButton.textContent = "端末への保存を再試行";
 syncStatusBox.append(syncStateNode, syncMetaNode);
 
 const navFooter = document.createElement("div");
@@ -92,6 +95,7 @@ function placeHeaderChrome() {
 desktopQuery.addEventListener("change", placeHeaderChrome);
 
 function setStatus(message: string, alert = false) {
+  retryPendingButton.remove();
   const calm =
     message === "" ||
     message === "接続を確認しています。" ||
@@ -136,6 +140,7 @@ const localFirst = new LocalFirstController({
       });
   },
 });
+retryPendingButton.onclick = () => void localFirst.retryPendingEdits();
 void localFirst.hydrateFromLocal();
 
 const nav = element("nav");
@@ -480,6 +485,10 @@ async function submitWrite(
   trackLink = false,
 ) {
   if (pendingWrite) throw Error(unconfirmed);
+  if (localFirst.pendingEditStatus() !== "none") {
+    showPendingEditStatus();
+    throw Error("同期の結果を確認してから保存してください。");
+  }
   if (localFirst.pendingConflicts()) {
     setStatus("別端末と競合しています。解決してから保存してください。", true);
     throw Error("別端末との競合を解決してください。");
@@ -770,13 +779,20 @@ async function refreshCanonicalInBackground() {
     const latest = await exchange(localStorage);
     if (!latest || isAuthRevoked() || epoch !== startEpoch) return;
     const committed = businessState(latest.payload);
-    await localFirst.reconcileServerState(latest.revision, committed, readMark);
+    await localFirst.reconcileServerState(
+      latest.revision,
+      committed,
+      readMark,
+      false,
+      latest.operation,
+    );
     if (
       localFirst.isAheadOf(latest.revision) ||
       isAuthRevoked() ||
       epoch !== startEpoch ||
       localFirst.pendingConflicts() ||
-      localFirst.hasPendingEdits()
+      localFirst.hasPendingEdits() ||
+      localFirst.needsCanonicalRefresh()
     )
       return;
     activeRevision = latest.revision;
@@ -806,11 +822,39 @@ async function refreshCanonicalInBackground() {
   }
 }
 
+function showPendingEditStatus(): boolean {
+  const pending = localFirst.pendingEditStatus();
+  if (pending === "none") return false;
+  if (pending === "failed") {
+    setStatus(
+      "端末に編集を保持できませんでした。画面を閉じる前に再試行してください。",
+      true,
+    );
+    syncStatusBox.append(retryPendingButton);
+  } else if (localFirst.isOperationCheckHalted()) {
+    setStatus(haltedMessage, true);
+  } else if (pending === "writing") {
+    setStatus("未同期の編集を端末に保存しています。", true);
+  } else if (pending === "stored") {
+    setStatus("未同期の編集を端末に保持しました。", true);
+  } else if (pending === "stopped") {
+    setStatus("再送を停止しました。未同期の編集は端末に保持しています。", true);
+  } else {
+    setStatus("端末の未同期の編集を確認してください。", true);
+  }
+  return true;
+}
+
 localFirst.subscribe(() => {
   if (authRevoked) return;
   const current = localFirst.currentState();
   if (current) updateNavSummaries(current);
   const ownSyncedRev = localFirst.ownConfirmedRevision();
+  if (showPendingEditStatus()) {
+    if (localFirst.needsCanonicalRefresh() && !viewingOffline)
+      canonicalRetry.schedule();
+    return;
+  }
   if (localFirst.pendingConflicts()) {
     setStatus("別端末と競合しています。", true);
     return;
@@ -834,9 +878,11 @@ localFirst.subscribe(() => {
     renderSyncMeta(activeSyncedAt, activeRevision);
     syncStateNode.textContent = "確定済み";
     syncStatusBox.classList.remove("is-alert");
-  } else if (syncStateNode.textContent === "同期中...") {
-    syncStateNode.textContent = "確定済み";
-    syncStatusBox.classList.remove("is-alert");
+  } else if (
+    syncStateNode.textContent === "同期中..." ||
+    syncStateNode.textContent.startsWith("未同期の編集")
+  ) {
+    setStatus("確定済み");
   }
   followConfirmedPayroll();
 });
@@ -868,9 +914,15 @@ async function display(
     committedState,
     readMark,
     !online,
+    online ? current.operation : undefined,
   );
   if (renderEpoch !== epoch) return;
-  if (online && localFirst.needsCanonicalRefresh()) {
+  if (
+    online &&
+    localFirst.needsCanonicalRefresh() &&
+    !localFirst.canContinueDuringLookup() &&
+    localFirst.pendingEditStatus() === "none"
+  ) {
     // The fate of a sent edit is unknown: this copy and the local state do not
     // belong together yet, so offer nothing to edit or save.
     setStatus("送信した内容の結果を確認しています。", true);
@@ -887,7 +939,7 @@ async function display(
     canonicalRetry.schedule();
     return;
   }
-  if (online) canonicalRetry.finish();
+  if (online && !localFirst.needsCanonicalRefresh()) canonicalRetry.finish();
   if (online && localFirst.isAheadOf(current.revision)) {
     // Confirmed, here or in another tab, while this copy was on its way: show the newer one instead.
     await load(
@@ -933,6 +985,8 @@ async function display(
   }
   const currentSnapshot = () =>
     stale ? state : (localFirst.currentState() ?? state);
+  const pendingStatus = localFirst.pendingEditStatus();
+  showPendingEditStatus();
   const conflictReport = localFirst.pendingConflicts();
   if (conflictReport && online) {
     const box = add("div");
@@ -971,7 +1025,12 @@ async function display(
     }
   }
   if (pages.some(([route]) => route === location.hash)) {
-    if (!editable) {
+    const editingPendingPayroll =
+      !online &&
+      location.hash === "#/payroll" &&
+      pendingStatus !== "none" &&
+      pendingStatus !== "review";
+    if (!editable && !editingPendingPayroll) {
       add(
         "p",
         stale
@@ -1015,6 +1074,9 @@ async function display(
       () => id === epoch,
       async (body) => {
         if (id !== epoch) throw Error("再読込してください。");
+        if (!online || localFirst.pendingEditStatus() !== "none") {
+          throw Error("同期の結果を確認してから保存してください。");
+        }
         const selectedMonth = details.querySelector<HTMLInputElement>(
           'input[type="month"]',
         )?.value;
@@ -1119,7 +1181,7 @@ async function display(
         : location.hash === "#/payroll"
           ? "salary"
           : null;
-    if (source)
+    if (source && online && pendingStatus === "none")
       editCashflowSource(details, state, source, (cashflow) => {
         if (id !== epoch) return;
         if (activeRevision > editorBaseRevision) {
@@ -1684,6 +1746,8 @@ async function load(
         current.revision,
         businessState(current.payload),
         readMark,
+        false,
+        current.operation,
       );
     setStatus(
       resumed

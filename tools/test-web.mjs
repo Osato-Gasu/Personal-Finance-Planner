@@ -1,4 +1,4 @@
-/* global navigator, localStorage, caches, fetch, document, window, MutationObserver, Event */
+/* global navigator, localStorage, sessionStorage, caches, fetch, document, window, MutationObserver, Event */
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { createServer } from "node:http";
@@ -69,19 +69,23 @@ function waitNavConfirmed(tab, timeout = 10000) {
     { timeout },
   );
 }
+const recoveryPayrollPlanId = "payroll-self-recovery-2026";
 const chainOnly = process.argv.includes("--upstream-chain");
 const layoutOnly = process.argv.includes("--take-home-layout");
 const noopOnly = process.argv.includes("--payroll-noop");
+const pendingOnly = process.argv.includes("--pending-edits");
+const outdatedOnly = process.argv.includes("--outdated-pending");
 try {
+  const pendingEditsOnly = pendingOnly || outdatedOnly;
   if (!layoutOnly)
-    for (const kind of chainOnly || noopOnly
+    for (const kind of chainOnly || noopOnly || pendingEditsOnly
       ? ["sync"]
       : ["web", "synthetic", "sync"])
       await check(kind);
   // Last and with its own server: it takes long, and the timing of the checks
   // above must not depend on it.
-  if (!chainOnly && !noopOnly) await check("sync", true);
-  if (!chainOnly && !layoutOnly && !noopOnly)
+  if (!chainOnly && !noopOnly && !pendingEditsOnly) await check("sync", true);
+  if (!chainOnly && !layoutOnly && !noopOnly && !pendingEditsOnly)
     await checkOperationGates(browser);
 } finally {
   await browser.close();
@@ -250,9 +254,12 @@ async function check(kind, takeHomeLayout = false) {
             req.headers["if-match"] ?? null,
           );
           if (!parsed.ok) {
-            res
-              .writeHead(parsed.error.status)
-              .end(JSON.stringify({ error: parsed.error.error }));
+            res.writeHead(parsed.error.status).end(
+              JSON.stringify({
+                error: parsed.error.error,
+                operationId: parsed.operationId,
+              }),
+            );
             return;
           }
           const { operationId, baseRevision, diffs } = parsed.data;
@@ -296,7 +303,7 @@ async function check(kind, takeHomeLayout = false) {
           if (!applied.ok) {
             res
               .writeHead(applied.error.status)
-              .end(JSON.stringify({ error: applied.error.error }));
+              .end(JSON.stringify({ error: applied.error.error, operationId }));
             return;
           }
           if (
@@ -459,6 +466,43 @@ async function check(kind, takeHomeLayout = false) {
         waitNavConfirmed,
       );
       if (noopOnly) return;
+      current = initial;
+      diffOps.clear();
+      tombstones.clear();
+      await checkOutdatedPending(
+        browser,
+        origin,
+        () => current,
+        (next) => {
+          current = next;
+        },
+      );
+      if (outdatedOnly) return;
+      current = initial;
+      diffOps.clear();
+      tombstones.clear();
+      await checkOutdatedPending(
+        browser,
+        origin,
+        () => current,
+        (next) => {
+          current = next;
+        },
+        true,
+      );
+      current = initial;
+      diffOps.clear();
+      tombstones.clear();
+      await checkPendingEdits(
+        browser,
+        origin,
+        () => current,
+        (next) => {
+          current = next;
+        },
+      );
+      await checkPendingBudgetRows(browser, origin, initial);
+      if (pendingOnly) return;
       current = initial;
       diffOps.clear();
       tombstones.clear();
@@ -1621,38 +1665,901 @@ async function checkSupersededUpstreamConflict(browser, origin, readState) {
   }
 }
 
+function payrollRecoverySeed(readState) {
+  // Seed a valid payroll plan on canonical app_state (rev 1).
+  const seeded = JSON.parse(readState().payload);
+  seeded.payrollPlans = [
+    {
+      id: recoveryPayrollPlanId,
+      memberId: "member-self",
+      targetYear: 2026,
+      active: true,
+      baseMonthlyYen: 310000,
+      taxableAllowanceMonthlyYen: 15000,
+      averageMonthlyOvertimeMinutes: 0,
+      scheduledMonthlyMinutes: 9600,
+      overtimeRateBasisPoints: 12500,
+      monthlyNonTaxableCommutingYen: 5000,
+      commutingFuelEstimate: {
+        averageWorkdaysPerMonthTenths: null,
+        roundTripDistanceKmTenths: null,
+        fuelEfficiencyKmPerLiterTenths: null,
+        gasolinePriceYenPerLiter: null,
+      },
+      commutingAllowanceMode: "legacy-monthly",
+      nonTaxableCommutingAllowanceYenPerWorkday: 800,
+      bonuses: [],
+    },
+  ];
+  return { ...readState(), payload: JSON.stringify(seeded) };
+}
+
+async function openLocalSnapshot(page) {
+  return page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const request = window.indexedDB.open("pfp-local-first-v1");
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result;
+          const tx = db.transaction(["state", "pendingEdits"], "readonly");
+          const main = tx.objectStore("state");
+          const meta = main.get("syncMeta");
+          const local = main.get("localState");
+          const base = main.get("committedBase");
+          const pending = tx.objectStore("pendingEdits").getAll();
+          tx.onabort = () => reject(tx.error);
+          tx.oncomplete = () => {
+            db.close();
+            resolve({
+              main: {
+                local: local.result,
+                base: base.result,
+                meta: meta.result,
+              },
+              pending: pending.result,
+            });
+          };
+        };
+      }),
+  );
+}
+
+async function putParallelSeries(page, duplicate) {
+  await page.evaluate(
+    ({ duplicate, id }) =>
+      new Promise((resolve, reject) => {
+        const request = window.indexedDB.open("pfp-local-first-v1");
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result;
+          const tx = db.transaction("pendingEdits", "readwrite");
+          const store = tx.objectStore("pendingEdits");
+          if (duplicate) {
+            const existing = store.getAll();
+            existing.onsuccess = () => {
+              const original = existing.result[0];
+              const edits = original.edits.map((edit) => ({
+                ...edit,
+                id: window.crypto.randomUUID(),
+              }));
+              store.put({ ...original, id, edits });
+            };
+          } else {
+            store.delete(id);
+          }
+          tx.onabort = () => {
+            db.close();
+            reject(tx.error);
+          };
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+        };
+      }),
+    { duplicate, id: "test-only-parallel-series" },
+  );
+}
+
+function interruptPendingCommit(injectedEdit) {
+  const cut = injectedEdit
+    ? "edit-arrived"
+    : sessionStorage.getItem("task171-cut");
+  if (!cut) return;
+  sessionStorage.removeItem("task171-cut");
+  const prototype = window.IDBObjectStore.prototype;
+  const originalDelete = prototype.delete;
+  prototype.delete = function (id) {
+    if (this.name !== "pendingEdits") return originalDelete.call(this, id);
+    if (cut === "committed") {
+      const tx = this.transaction;
+      const complete = tx.oncomplete;
+      tx.oncomplete = () => {
+        window.__pendingInterrupted = true;
+      };
+      tx.onabort = complete;
+      return originalDelete.call(this, id);
+    }
+    const request =
+      cut === "main-written" ? this.get(id) : originalDelete.call(this, id);
+    const tx = this.transaction;
+    tx.addEventListener("abort", () => {
+      window.__pendingInterrupted = true;
+    });
+    request.onsuccess = () => {
+      if (!injectedEdit) {
+        tx.abort();
+        return;
+      }
+      prototype.delete = originalDelete;
+      const field = document.querySelector("#payroll-allowance");
+      field.value = String(injectedEdit);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    return request;
+  };
+}
+
+async function checkOutdatedPending(
+  browser,
+  origin,
+  readState,
+  setState,
+  conflicting = false,
+) {
+  setState(payrollRecoverySeed(readState));
+  const context = await browser.newContext({ serviceWorkers: "block" });
+  try {
+    let page = await context.newPage();
+    page.setDefaultTimeout(10000);
+    await page.goto(origin + "/#/payroll");
+    await waitNavConfirmed(page);
+    const older = (await openLocalSnapshot(page)).main;
+    await page.locator("#payroll-base").fill("320000");
+    await page.locator("#payroll-base").blur();
+    const ownRevision = older.meta.serverRevision + 1;
+    await waitNavVersion(page, ownRevision);
+    await waitNavConfirmed(page);
+    const peerId = globalThis.crypto.randomUUID();
+    const held = { blocked: true };
+    const peerUrl = origin + "/api/ops/" + peerId;
+    await context.route(peerUrl, (route) =>
+      held.blocked
+        ? route.fulfill({ status: 503, json: null })
+        : route.continue(),
+    );
+    const lookup = page.waitForResponse(peerUrl);
+    await page.evaluate(
+      ({ older, peerId, id, conflicting }) =>
+        new Promise((resolve, reject) => {
+          const request = window.indexedDB.open("pfp-local-first-v1");
+          request.onerror = () => reject(request.error);
+          request.onsuccess = () => {
+            const db = request.result;
+            const tx = db.transaction("state", "readwrite");
+            const store = tx.objectStore("state");
+            const plan = older.local.actuals.payroll[id];
+            plan.taxableAllowanceMonthlyYen = 25000;
+            if (conflicting) plan.baseMonthlyYen = 340000;
+            older.meta.inFlight = {
+              operationId: peerId,
+              baseRevision: older.meta.serverRevision,
+              diffs: [
+                {
+                  domain: "payroll",
+                  layer: "actuals",
+                  path: "actuals.payroll." + id,
+                  op: "set",
+                  value: plan,
+                },
+              ],
+              status: "ambiguous",
+              createdAt: new Date().toISOString(),
+            };
+            store.put(older.local, "localState");
+            store.put(older.base, "committedBase");
+            store.put(older.meta, "syncMeta");
+            tx.onabort = () => reject(tx.error);
+            tx.oncomplete = () => {
+              db.close();
+              const channel = new window.BroadcastChannel(
+                "pfp-local-first-sync",
+              );
+              channel.postMessage({
+                type: "state-updated",
+                senderTabId: "synthetic-peer",
+              });
+              channel.close();
+              resolve();
+            };
+          };
+        }),
+      { older, peerId, id: recoveryPayrollPlanId, conflicting },
+    );
+    await lookup;
+    const frozen = (await openLocalSnapshot(page)).main;
+    await page.locator("#payroll-base").fill("330000");
+    await page.locator("#payroll-base").blur();
+    await page
+      .locator(".nav-sync-state")
+      .filter({ hasText: "端末に保持" })
+      .waitFor();
+    const pending = await openLocalSnapshot(page);
+    assert.deepEqual(pending.main, frozen);
+    assert.equal(
+      pending.pending[0].edits[0].baseDisplayValue.baseMonthlyYen,
+      320000,
+    );
+    assert.equal(pending.pending[0].edits[0].newValue.baseMonthlyYen, 330000);
+
+    if (conflicting) {
+      await page.locator("#payroll-base").fill("350000");
+      await page.locator("#payroll-base").blur();
+      await page
+        .locator(".nav-sync-state")
+        .filter({ hasText: "端末に保持" })
+        .waitFor();
+    }
+    await page.close();
+    page = await context.newPage();
+    await page.goto(origin + "/#/payroll");
+    await page.locator("#payroll-base").waitFor();
+    const expected = conflicting ? 350000 : 330000;
+    assert.equal(
+      await page.locator("#payroll-base").inputValue(),
+      String(expected),
+    );
+    assert.equal(readState().revision, ownRevision);
+    held.blocked = false;
+    await page.reload();
+    if (conflicting) {
+      const conflict = page
+        .locator(".sync-conflict-item")
+        .filter({ hasText: "baseMonthlyYen" });
+      await conflict.waitFor();
+      const values = await conflict.textContent();
+      assert.ok(values.includes("350000"));
+      assert.ok(values.includes("340000"));
+      assert.equal(values.includes("330000"), false);
+      assert.equal(readState().revision, ownRevision);
+      await conflict
+        .getByRole("button", { name: "この端末の値を採用" })
+        .click();
+    }
+    await waitNavVersion(page, ownRevision + 1);
+    await waitNavConfirmed(page);
+    const saved = JSON.parse(readState().payload).payrollPlans[0];
+    assert.equal(saved.baseMonthlyYen, expected);
+    assert.equal(saved.taxableAllowanceMonthlyYen, 25000);
+    assert.equal((await openLocalSnapshot(page)).pending.length, 0);
+  } finally {
+    await context.close();
+  }
+  console.log(
+    "TASK-171: restored an edit made while the outdated copy's operation could not be checked",
+  );
+}
+
+async function checkPendingBudgetRows(browser, origin, initial) {
+  const base = JSON.parse(payrollRecoverySeed(() => initial).payload);
+  const category = {
+    id: "pending-budget-category",
+    name: "合成の費目",
+    description: "",
+    shareMode: "inherit",
+    sortOrder: 0,
+    active: true,
+  };
+  base.budget.categories.push(category);
+  const item = {
+    id: "pending-budget-first",
+    categoryId: category.id,
+    purpose: "同じ表示名",
+    kind: "living-expense",
+    scope: "shared",
+    amountYen: 80000,
+    cycleValue: 1,
+    cycleUnit: "month",
+    occurrencesPerCycle: 1,
+    shareMode: "inherit",
+    source: { type: "manual" },
+    memo: "旧メモ",
+    active: true,
+  };
+  base.budget.items.push(item, { ...item, id: "pending-budget-second" });
+  const context = await browser.newContext({ serviceWorkers: "block" });
+  try {
+    const testPage = origin + "/pending-rows-fixture";
+    const moduleUrl = origin + "/test-only-local-first.mjs";
+    await context.route(testPage, (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: "<!doctype html><title>TASK-171</title>",
+      }),
+    );
+    const module = await readFile("dist/test-only/local-first-controller.mjs");
+    await context.route(moduleUrl, (route) =>
+      route.fulfill({ contentType: "text/javascript", body: module }),
+    );
+    let page = await context.newPage();
+    await page.goto(testPage);
+    const committed = globalThis.structuredClone(base);
+    committed.payrollPlans[0].baseMonthlyYen += 1000;
+    const originalOperationId = await page.evaluate(
+      async ({ moduleUrl, base, committed }) => {
+        const { LocalFirstController } = await import(moduleUrl);
+        let operationId;
+        const controller = new LocalFirstController({
+          transport: {
+            async send(operation) {
+              operationId = operation.operationId;
+              return { kind: "ambiguous" };
+            },
+            async checkOperation() {
+              throw new Error("Synthetic unavailable receipt");
+            },
+          },
+        });
+        try {
+          await controller.reconcileServerState(1, base);
+          controller.applyStateEdit(committed);
+          await controller.flushNow();
+          const pending = window.structuredClone(committed);
+          const [first, second] = pending.budget.items;
+          first.deletedAt = "2026-12-22T00:00:00.000Z";
+          second.memo = "";
+          pending.budget.items.push({
+            ...second,
+            id: "pending-budget-recreated",
+            amountYen: 90000,
+          });
+          controller.applyStateEdit(pending);
+          await controller.retryPendingEdits();
+          if (controller.pendingEditStatus() !== "stored")
+            throw new Error(
+              "The row changes were not durably stored: " +
+                controller.pendingEditStatus(),
+            );
+          return operationId;
+        } finally {
+          controller.dispose();
+        }
+      },
+      { moduleUrl, base, committed },
+    );
+    const stored = (await openLocalSnapshot(page)).pending[0].edits;
+    assert.deepEqual(
+      stored.map(({ fieldPath, isDeleted, newValue }) => [
+        fieldPath,
+        isDeleted,
+        newValue?.memo,
+      ]),
+      [
+        ["actuals.budgetItems[pending-budget-first]", true, undefined],
+        ["actuals.budgetItems[pending-budget-second]", false, ""],
+        ["actuals.budgetItems[pending-budget-recreated]", false, ""],
+      ],
+    );
+    assert.equal(new Set(stored.map(({ group }) => group)).size, 1);
+    assert.deepEqual(
+      stored.map(({ seq }) => seq),
+      [1, 2, 3],
+    );
+
+    await page.close();
+    page = await context.newPage();
+    await page.goto(testPage);
+    const restored = await page.evaluate(
+      async ({ moduleUrl, committed, originalOperationId }) => {
+        const { LocalFirstController } = await import(moduleUrl);
+        const transmissions = [];
+        const controller = new LocalFirstController({
+          transport: {
+            async send(operation) {
+              transmissions.push(operation);
+              return { kind: "confirmed", newRevision: 3 };
+            },
+            async checkOperation() {
+              return { found: true, newRevision: 2 };
+            },
+          },
+        });
+        try {
+          await controller.reconcileServerState(2, committed, undefined, true);
+          const rows = controller.currentState().budget.items;
+          await controller.reconcileServerState(
+            2,
+            committed,
+            undefined,
+            false,
+            {
+              id: originalOperationId,
+              revision: 2,
+            },
+          );
+          await controller.flushNow();
+          return { rows, transmissions };
+        } finally {
+          controller.dispose();
+        }
+      },
+      { moduleUrl, committed, originalOperationId },
+    );
+    assert.deepEqual(
+      restored.rows.map(({ id, deletedAt, purpose, memo }) => [
+        id,
+        Boolean(deletedAt),
+        purpose,
+        memo,
+      ]),
+      [
+        ["pending-budget-second", false, "同じ表示名", ""],
+        ["pending-budget-recreated", false, "同じ表示名", ""],
+      ],
+    );
+    assert.equal(restored.transmissions.length, 1);
+    assert.notEqual(restored.transmissions[0].operationId, originalOperationId);
+    assert.deepEqual(
+      restored.transmissions[0].diffs.map(({ op, rowId }) => [op, rowId]),
+      [
+        ["tombstone", "pending-budget-first"],
+        ["set", "pending-budget-second"],
+        ["set", "pending-budget-recreated"],
+      ],
+    );
+    assert.equal((await openLocalSnapshot(page)).pending.length, 0);
+  } finally {
+    await context.close();
+  }
+  console.log(
+    "TASK-171: atomic row edits preserve stable IDs, empty values and tombstones",
+  );
+}
+
+async function checkPendingEdits(browser, origin, readState, setState) {
+  setState(payrollRecoverySeed(readState));
+  for (const [outcome, cut] of [
+    ["committed", "main-written"],
+    ["not-applied", "delete-queued"],
+    ["committed", "committed"],
+    ["committed", "edit-arrived"],
+    ["conflict", null],
+    ["revoke", null],
+    ["permanent", null],
+    ["late-permanent", null],
+    ["normal-race", null],
+  ]) {
+    const baseline = readState();
+    const baselinePlan = JSON.parse(baseline.payload).payrollPlans[0];
+    const baselineAmount = baselinePlan.baseMonthlyYen;
+    const offlineRestart = cut === "main-written";
+    const context = await browser.newContext({
+      serviceWorkers: offlineRestart ? "allow" : "block",
+    });
+    let held = true;
+    let lookupMissing = outcome === "late-permanent";
+    const raceLookupArrived = Promise.withResolvers();
+    const raceLookupAnswer = Promise.withResolvers();
+    const attempts = [];
+    try {
+      await context.route(origin + "/api/state", (route) =>
+        held ? route.fulfill({ json: baseline }) : route.continue(),
+      );
+      await context.route(origin + "/api/ops/*", async (route) => {
+        if (!held) return route.continue();
+        if (outcome === "normal-race") {
+          raceLookupArrived.resolve();
+          await raceLookupAnswer.promise;
+        }
+        if (!lookupMissing) return route.fulfill({ status: 503, json: null });
+        return route.fulfill({
+          json: {
+            found: false,
+            operationId: route.request().url().split("/").at(-1),
+          },
+        });
+      });
+      await context.route(origin + "/api/diff", async (route) => {
+        attempts.push(route.request().postDataJSON());
+        if (attempts.length === 1) {
+          if (outcome === "committed") await route.fetch();
+          await route.abort("failed");
+        } else if (outcome === "permanent" || outcome === "late-permanent") {
+          if (outcome === "late-permanent") {
+            raceLookupArrived.resolve();
+            await raceLookupAnswer.promise;
+          }
+          await route.fulfill({
+            status: 422,
+            json: {
+              error: "Synthetic permanent rejection",
+              operationId: route.request().postDataJSON().operationId,
+            },
+          });
+        } else {
+          await route.continue();
+        }
+      });
+
+      let page = await context.newPage();
+      page.setDefaultTimeout(10000);
+      await page.goto(origin + "/#/payroll");
+      const salary = () => page.locator("#payroll-base");
+      await salary().waitFor();
+      if (offlineRestart) {
+        await page.getByRole("link", { name: "端末設定" }).click();
+        await page.getByRole("button", { name: "この端末で有効化" }).click();
+        await page.getByText("オフライン閲覧 オン").waitFor();
+        await page.waitForFunction(() =>
+          Boolean(navigator.serviceWorker.controller),
+        );
+        await page.getByRole("link", { name: "給与計算", exact: true }).click();
+        await salary().waitFor();
+      }
+      const send = page.waitForRequest(origin + "/api/diff");
+      const failed = page.waitForEvent("requestfailed", {
+        predicate: (req) => req.url() === origin + "/api/diff",
+      });
+      await salary().fill(String(baselineAmount + 1000));
+      await salary().blur();
+      await send;
+      await failed;
+      if (outcome === "normal-race" || outcome === "late-permanent") {
+        await Promise.race([
+          raceLookupArrived.promise,
+          delay(10000, undefined, { ref: false }).then(() => {
+            throw new Error("The normal outbox did not start its lookup");
+          }),
+        ]);
+      } else {
+        await page.waitForResponse(
+          (res) => res.url().includes("/api/ops/") && res.status() === 503,
+        );
+        // The page stores the failed lookup after the response has arrived.
+        const deadline = Date.now() + 10000;
+        while (
+          (await openLocalSnapshot(page)).main.meta.consecutiveFailures < 2
+        ) {
+          assert.ok(Date.now() < deadline, "The failed lookup was not stored");
+          await delay(20);
+        }
+      }
+      const before = await openLocalSnapshot(page);
+
+      if (cut === "main-written") {
+        await page.evaluate(() => {
+          const prototype = window.IDBObjectStore.prototype;
+          const put = prototype.put;
+          prototype.put = function (...args) {
+            if (this.name === "pendingEdits") {
+              prototype.put = put;
+              throw new window.DOMException(
+                "Synthetic capacity failure",
+                "QuotaExceededError",
+              );
+            }
+            return put.apply(this, args);
+          };
+        });
+      }
+      // A3: preserve an explicit return to the original value despite equality.
+      await salary().fill(String(baselineAmount));
+      await salary().blur();
+      if (cut === "main-written") {
+        const retry = page.getByRole("button", {
+          name: "端末への保存を再試行",
+        });
+        await retry.waitFor();
+        assert.equal(await salary().inputValue(), String(baselineAmount));
+        assert.deepEqual(await openLocalSnapshot(page), before);
+        await retry.click();
+      }
+      const kept = () =>
+        page
+          .locator(".nav-sync-state")
+          .filter({ hasText: "端末に保持" })
+          .waitFor();
+      await kept();
+      const after = await openLocalSnapshot(page);
+      assert.deepEqual(after.main, before.main);
+      assert.equal(after.pending.length, 1);
+      assert.equal(
+        after.pending[0].edits[0].newValue.baseMonthlyYen,
+        baselineAmount,
+      );
+      assert.equal(
+        after.pending[0].edits[0].afterOpId,
+        attempts[0].operationId,
+      );
+      assert.equal(attempts.length, outcome === "late-permanent" ? 2 : 1);
+
+      if (outcome === "normal-race") {
+        await putParallelSeries(page, true);
+        lookupMissing = true;
+        raceLookupAnswer.resolve();
+        await page
+          .locator(".nav-sync-state")
+          .filter({ hasText: "未同期の編集を確認" })
+          .waitFor();
+        const snapshot = await openLocalSnapshot(page);
+        assert.deepEqual(snapshot.main, before.main);
+        assert.equal(snapshot.pending.length, 2);
+        assert.equal(attempts.length, 1);
+        continue;
+      }
+
+      if (outcome === "permanent" || outcome === "late-permanent") {
+        if (outcome === "late-permanent") {
+          const reservation = await openLocalSnapshot(page);
+          assert.equal(reservation.pending[0].resendState, "attempting");
+        }
+        const rejected = page.waitForResponse(
+          (res) => res.url() === origin + "/api/diff" && res.status() === 422,
+        );
+        lookupMissing = true;
+        if (outcome === "late-permanent") raceLookupAnswer.resolve();
+        await rejected;
+        const stopped = () =>
+          page
+            .locator(".nav-sync-state")
+            .filter({ hasText: "再送を停止" })
+            .waitFor();
+        await stopped();
+        const snapshot = await openLocalSnapshot(page);
+        assert.deepEqual(snapshot.main, before.main);
+        assert.equal(snapshot.pending[0].resendState, "permanent");
+        const expectedAttempts = attempts.length;
+        assert.equal(expectedAttempts, 2);
+        await page.close();
+        page = await context.newPage();
+        await page.goto(origin + "/#/payroll");
+        await stopped();
+        await page.waitForResponse(
+          (res) => res.url().includes("/api/ops/") && res.ok(),
+        );
+        assert.equal(attempts.length, expectedAttempts);
+        assert.deepEqual(await openLocalSnapshot(page), snapshot);
+        continue;
+      }
+
+      if (outcome === "revoke") {
+        await page.route(origin + "/api/state", (route) =>
+          route.fulfill({ status: 403, json: null }),
+        );
+        await page.reload();
+        await page
+          .locator("#status")
+          .filter({ hasText: "認証を確認できない" })
+          .waitFor();
+        const revoked = await openLocalSnapshot(page);
+        assert.equal(revoked.main.meta, undefined);
+        assert.equal(revoked.pending.length, 0);
+        assert.equal(attempts.length, 1);
+        continue;
+      }
+
+      if (cut === "delete-queued") {
+        await putParallelSeries(page, true);
+        lookupMissing = true;
+        await page
+          .locator(".nav-sync-state")
+          .filter({ hasText: "未同期の編集を確認" })
+          .waitFor();
+        const ambiguous = await openLocalSnapshot(page);
+        assert.deepEqual(ambiguous.main, before.main);
+        assert.equal(ambiguous.pending.length, 2);
+        assert.equal(attempts.length, 1);
+        lookupMissing = false;
+        await putParallelSeries(page, false);
+      }
+
+      await page.close();
+      if (offlineRestart) await context.setOffline(true);
+      page = await context.newPage();
+      page.setDefaultTimeout(10000);
+      await page.goto(origin + "/#/payroll");
+      await salary().waitFor();
+      if (offlineRestart) {
+        assert.ok(
+          await page.evaluate(() =>
+            document.documentElement.hasAttribute("data-offline-shell"),
+          ),
+        );
+      }
+      assert.equal(await salary().inputValue(), String(baselineAmount));
+      const final =
+        outcome === "committed" || outcome === "conflict"
+          ? baselineAmount
+          : baselineAmount + 2000;
+      const allowance = page.locator("#payroll-allowance");
+      if (outcome === "not-applied") {
+        await salary().fill(String(final));
+      } else {
+        await allowance.fill(
+          String(baselinePlan.taxableAllowanceMonthlyYen + 1000),
+        );
+        await allowance.blur();
+      }
+      await kept();
+      if (cut === "main-written") {
+        await page.clock.setFixedTime(new Date("2025-01-01T00:00:00.000Z"));
+        const distance = page.locator("#payroll-distance");
+        await page
+          .locator("details")
+          .filter({ has: distance })
+          .evaluate((node) => {
+            node.open = true;
+          });
+        await distance.fill("30");
+        await distance.blur();
+        await kept();
+        await distance.fill("");
+        await distance.blur();
+        await kept();
+      }
+      const resumed = await openLocalSnapshot(page);
+      assert.deepEqual(resumed.main, before.main);
+      assert.equal(
+        resumed.pending[0].edits.length,
+        cut === "main-written" ? 4 : 2,
+      );
+      assert.ok(
+        resumed.pending[0].edits[1].seq > after.pending[0].edits[0].seq,
+      );
+      if (cut === "main-written") {
+        const [, , entered, cleared] = resumed.pending[0].edits;
+        assert.equal(
+          entered.newValue.commutingFuelEstimate.roundTripDistanceKmTenths,
+          300,
+        );
+        assert.equal(
+          cleared.newValue.commutingFuelEstimate.roundTripDistanceKmTenths,
+          null,
+        );
+        assert.equal(cleared.isDeleted, false);
+        assert.ok(cleared.seq > entered.seq);
+        assert.ok(cleared.editedAt < after.pending[0].edits[0].editedAt);
+      }
+      assert.equal(attempts.length, 1);
+
+      if (outcome !== "committed") {
+        const other = JSON.parse(baseline.payload);
+        other.members[0].displayName = "合成の別操作";
+        if (outcome === "conflict") {
+          other.payrollPlans[0].baseMonthlyYen = baselineAmount + 3000;
+        }
+        setState({
+          ...baseline,
+          payload: JSON.stringify(other),
+          revision: baseline.revision + 1,
+          history: [baseline.revision, ...baseline.history],
+          operation: {
+            id: globalThis.crypto.randomUUID(),
+            revision: baseline.revision + 1,
+          },
+        });
+      }
+      if (offlineRestart) await context.setOffline(false);
+      let nextSend;
+      if (cut) {
+        if (cut === "edit-arrived") {
+          await page.evaluate(
+            interruptPendingCommit,
+            baselinePlan.taxableAllowanceMonthlyYen + 3000,
+          );
+          held = false;
+          await page.waitForFunction(
+            () => window.__pendingInterrupted === true,
+          );
+          await kept();
+          const late = await openLocalSnapshot(page);
+          assert.deepEqual(late.main, before.main);
+          assert.equal(
+            late.pending[0].edits.length,
+            resumed.pending[0].edits.length + 1,
+          );
+        } else {
+          await context.addInitScript(interruptPendingCommit);
+          await page.evaluate(
+            (phase) => sessionStorage.setItem("task171-cut", phase),
+            cut,
+          );
+          held = false;
+          await page.reload();
+          await page.waitForFunction(
+            () => window.__pendingInterrupted === true,
+          );
+        }
+        assert.equal(attempts.length, 1);
+        await page.close();
+        page = await context.newPage();
+        page.setDefaultTimeout(10000);
+        nextSend = page.waitForRequest(origin + "/api/diff");
+        await page.goto(origin + "/#/payroll");
+      } else {
+        held = false;
+        await page.reload();
+        const box = page.locator(".sync-conflict-box");
+        await box.waitFor();
+        const text = await box.textContent();
+        assert.ok(text.includes(String(final)));
+        assert.ok(text.includes(String(baselineAmount + 3000)));
+        assert.equal((await openLocalSnapshot(page)).pending.length, 0);
+        await page.reload();
+        await box.waitFor();
+        assert.ok((await box.textContent()).includes(String(final)));
+        const newAllowance = baselinePlan.taxableAllowanceMonthlyYen + 2000;
+        await page.locator("#payroll-allowance").fill(String(newAllowance));
+        await page.locator("#payroll-allowance").blur();
+        await page.waitForFunction(
+          ({ id, value }) =>
+            new Promise((resolve) => {
+              const req = window.indexedDB.open("pfp-local-first-v1");
+              req.onerror = () => resolve(false);
+              req.onsuccess = () => {
+                const db = req.result;
+                const tx = db.transaction("state");
+                const local = tx.objectStore("state").get("localState");
+                tx.oncomplete = () => {
+                  db.close();
+                  resolve(
+                    local.result?.actuals.payroll[id]
+                      ?.taxableAllowanceMonthlyYen === value,
+                  );
+                };
+              };
+            }),
+          { id: recoveryPayrollPlanId, value: newAllowance },
+        );
+        assert.equal(attempts.length, 1);
+        nextSend = page.waitForRequest(origin + "/api/diff");
+        await box.getByRole("button", { name: "この端末の値を採用" }).click();
+      }
+      let transmitted;
+      try {
+        transmitted = (await nextSend).postDataJSON();
+      } catch (error) {
+        const snapshot = await openLocalSnapshot(page);
+        throw new Error(
+          `[${outcome}/${cut}] pending=${snapshot.pending.length} main=${snapshot.main.meta.serverRevision} queued=${snapshot.main.meta.queuedDiffs.length} status=${await page.locator(".nav-sync-state").textContent()}`,
+          { cause: error },
+        );
+      }
+      assert.notEqual(transmitted.operationId, attempts[0].operationId);
+      assert.equal(transmitted.baseRevision, baseline.revision + 1);
+      await waitNavConfirmed(page);
+      const finalState = readState();
+      assert.equal(finalState.revision, baseline.revision + 2);
+      assert.equal(
+        JSON.parse(finalState.payload).payrollPlans[0].baseMonthlyYen,
+        final,
+      );
+      assert.equal((await openLocalSnapshot(page)).pending.length, 0);
+      assert.equal(attempts.length, 2);
+      if (cut === "edit-arrived") {
+        assert.equal(
+          JSON.parse(finalState.payload).payrollPlans[0]
+            .taxableAllowanceMonthlyYen,
+          baselinePlan.taxableAllowanceMonthlyYen + 3000,
+        );
+      }
+    } finally {
+      raceLookupAnswer.resolve();
+      await context.close();
+    }
+  }
+  console.log(
+    "TASK-171: pending edit restart, same-value return and witnessed retirement",
+  );
+}
+
 async function checkPayrollDiffRecovery(browser, origin, readState, setState) {
   const context = await browser.newContext({ serviceWorkers: "block" });
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
   try {
-    // Seed a valid payroll plan on canonical app_state (rev 1).
-    const seeded = JSON.parse(readState().payload);
-    const planId = "payroll-self-recovery-2026";
-    seeded.payrollPlans = [
-      {
-        id: planId,
-        memberId: "member-self",
-        targetYear: 2026,
-        active: true,
-        baseMonthlyYen: 310000,
-        taxableAllowanceMonthlyYen: 15000,
-        averageMonthlyOvertimeMinutes: 0,
-        scheduledMonthlyMinutes: 9600,
-        overtimeRateBasisPoints: 12500,
-        monthlyNonTaxableCommutingYen: 5000,
-        commutingFuelEstimate: {
-          averageWorkdaysPerMonthTenths: null,
-          roundTripDistanceKmTenths: null,
-          fuelEfficiencyKmPerLiterTenths: null,
-          gasolinePriceYenPerLiter: null,
-        },
-        commutingAllowanceMode: "legacy-monthly",
-        nonTaxableCommutingAllowanceYenPerWorkday: 800,
-        bonuses: [],
-      },
-    ];
-    setState({ ...readState(), payload: JSON.stringify(seeded) });
+    setState(payrollRecoverySeed(readState));
 
     // 1. Response loss after commit -> GET /api/ops/:id reconciliation without double-apply.
     await page.goto(origin + "/#/payroll");
@@ -1785,7 +2692,7 @@ async function checkPayrollDiffRecovery(browser, origin, readState, setState) {
     const conflictJson = await conflictRes.json();
     assert.equal(conflictJson.serverRevision, peerRev);
     assert.equal(
-      conflictJson.serverState.actuals.payroll[planId]
+      conflictJson.serverState.actuals.payroll[recoveryPayrollPlanId]
         .taxableAllowanceMonthlyYen,
       25000,
     );
@@ -2292,7 +3199,7 @@ async function checkPayrollDiffRecovery(browser, origin, readState, setState) {
       await page.locator(".sync-conflict-box").waitFor();
       assert.ok(
         (await page.locator(".sync-conflict-box").textContent())?.includes(
-          `actuals.payroll.${planId}.baseMonthlyYen`,
+          `actuals.payroll.${recoveryPayrollPlanId}.baseMonthlyYen`,
         ),
       );
 
@@ -2572,7 +3479,7 @@ async function checkPayrollDiffRecovery(browser, origin, readState, setState) {
       await racePage.waitForFunction(
         () =>
           new Promise((resolve) => {
-            const req = window.indexedDB.open("pfp-local-first-v1", 1);
+            const req = window.indexedDB.open("pfp-local-first-v1");
             req.onerror = () => resolve(false);
             req.onsuccess = () => {
               const db = req.result;
@@ -2794,7 +3701,7 @@ async function checkPayrollDiffRecovery(browser, origin, readState, setState) {
       const idbKeysAfter403 = await page.evaluate(
         () =>
           new Promise((resolve, reject) => {
-            const req = window.indexedDB.open("pfp-local-first-v1", 1);
+            const req = window.indexedDB.open("pfp-local-first-v1");
             req.onerror = () => reject(req.error);
             req.onsuccess = () => {
               const db = req.result;

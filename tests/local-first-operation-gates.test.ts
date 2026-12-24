@@ -439,9 +439,40 @@ describe("a lookup that cannot recover (outbox)", () => {
     },
   );
 
+  it.each([
+    ["no body", json(422)],
+    ["HTML", html(422)],
+    ["JSON without the operation", json(422, { error: "synthetic" })],
+    [
+      "JSON about another operation",
+      json(422, { error: "synthetic", operationId: PEER_OP }),
+    ],
+  ] as [string, Reply][])(
+    "only looks the operation up after a 422 of unknown origin: %s",
+    async (_name, reply) => {
+      const api = fakeServer();
+      api.script.post = [reply, json(200, { newRevision: 2 })];
+      const tab = open(api);
+      await tab.controller.reconcileServerState(1, server(300000));
+      tab.edit(320000);
+      await tab.controller.flushNow();
+      for (let turn = 0; turn < 3; turn++) await tab.controller.flushNow();
+      expect(api.posts).toHaveLength(1);
+      expect(api.checks.length).toBeGreaterThan(1);
+      const { syncMeta } = tab.controller.snapshot();
+      expect(syncMeta.lastErrorKind).toBe("transient");
+      expect(syncMeta.inFlight?.operationId).toBe(api.posts[0]?.operationId);
+      api.script.check = [foundAt(2)];
+      await tab.controller.flushNow();
+      expect(tab.controller.hasPendingEdits()).toBe(false);
+    },
+  );
+
   it("keeps a rejected POST apart from a halted lookup", async () => {
     const api = fakeServer();
-    api.script.post = [json(422)];
+    api.script.post = [
+      (id) => json(422, { error: "synthetic", operationId: id })(id),
+    ];
     const tab = open(api);
     await tab.controller.reconcileServerState(1, server(300000));
     tab.edit(320000);
@@ -953,11 +984,13 @@ describe("direct lookup of an outdated stored copy", () => {
       syncMeta: { ...stored.syncMeta, inFlight: other },
     });
     await t.backend.compareAndSet((_saved, gate) => ({
-      ...gate,
-      ticket: gate.ticket + 1,
-      operations: {
-        ...gate.operations,
-        [other.operationId]: { ticket: gate.ticket + 1, state: "halted" },
+      gate: {
+        ...gate,
+        ticket: gate.ticket + 1,
+        operations: {
+          ...gate.operations,
+          [other.operationId]: { ticket: gate.ticket + 1, state: "halted" },
+        },
       },
     }));
     t.api.script.check = [notFound];
