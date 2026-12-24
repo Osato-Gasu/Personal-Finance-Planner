@@ -72,6 +72,7 @@ if (fixture) {
     ["src/sync/diff-api.ts", "diff-api.mjs"],
     ["src/sync/local-first-projection.ts", "local-first-projection.mjs"],
     ["src/sync/state.ts", "sync-state.mjs"],
+    ["src/app/web/local-first/controller.ts", "local-first-controller.mjs"],
   ]) {
     await build({
       configFile: false,
