@@ -129,7 +129,7 @@ function annualSalaryYen(plan: Readonly<CalculatedTakeHomePlan>): number {
 }
 
 /** Reaches the age of the first care-insurance category by the target year. */
-function outOfScopeAge(targetYear: number, birthDate: string): boolean {
+export function outOfScopeAge(targetYear: number, birthDate: string): boolean {
   const preset = getTakeHomeYearPreset(targetYear);
   if (!preset) return true;
   const care = preset.socialInsurance.careEligibility.value;
