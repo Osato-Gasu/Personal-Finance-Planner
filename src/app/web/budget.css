@@ -1,0 +1,551 @@
+/* TASK-192: household screen of the synced version only. Columns follow the
+   width and the text size, so they need no breakpoints of their own. */
+main:has(.budget-page) {
+  /* Inputs would show above the fixed summary through the padding. */
+  padding-top: 0;
+  scroll-padding: calc(var(--budget-bar-height, 5rem) + 1rem) 0 2rem;
+}
+#details:has(> .budget-page) {
+  display: block;
+  box-sizing: border-box;
+  max-width: 49.25rem;
+  padding: 0 1.5rem 1rem;
+  line-height: 1.45;
+}
+/* The fixed summary also stays over the cashflow dates below the editor. */
+.sync-editor.budget-page,
+.budget-page > .budget-summary {
+  display: contents;
+}
+#details:has(> .budget-page) > .savings {
+  margin-top: 0.5rem;
+  padding: 0.35rem 0;
+  border: 0;
+  border-top: 1px solid #d9e4e0;
+}
+#details:has(> .budget-page) > .savings input {
+  display: block;
+  width: 11rem;
+}
+
+/* Fixed summary */
+.budget-page .budget-bar {
+  position: sticky;
+  top: 0;
+  z-index: 15;
+  margin: 0 -0.5rem;
+  padding: 0.4rem 0.5rem;
+  background: white;
+  border-bottom: 1px solid #cddcd7;
+  box-shadow: 0 3px 10px rgba(21, 79, 73, 0.08);
+}
+.budget-page .budget-figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 1rem;
+}
+.budget-page .budget-figures > .budget-figure {
+  display: flex;
+  flex: 1 1 5.5rem;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.budget-page .budget-figure > span {
+  font-size: 0.76rem;
+  line-height: 1.25;
+  color: #4a6660;
+}
+/* The figure is never cut: a longer one takes a row of its own. */
+.budget-page .budget-figure > strong {
+  font-size: 1.08rem;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.budget-page .budget-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  margin-top: 0.25rem;
+  font-size: 0.76rem;
+}
+.budget-page .budget-tag {
+  display: inline-block;
+  padding: 0 0.5rem;
+  border-radius: 999px;
+  background: #edf4f2;
+  color: #2f5b53;
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+.budget-page .budget-tag.is-alert {
+  background: #fff4df;
+  color: #7c4a03;
+}
+.budget-page .operation-status {
+  color: #4a6660;
+}
+.budget-page .operation-status[role="alert"] {
+  flex-basis: 100%;
+  padding: 0.3rem 0.6rem;
+  border-radius: 0.4rem;
+  background: #fdecec;
+  color: #8b1e1e;
+  font-size: 0.85rem;
+}
+
+/* Large text on a phone: name and figure share a line, so that the fixed
+   summary leaves room for the control being used. */
+.budget-page .budget-bar {
+  container-type: inline-size;
+}
+@container (max-width: 17rem) {
+  .budget-page .budget-figures {
+    gap: 0;
+  }
+  .budget-page .budget-figures > .budget-figure {
+    flex: 1 1 100%;
+    flex-flow: row wrap;
+    align-items: baseline;
+    gap: 0 0.5rem;
+  }
+  .budget-page .budget-figure > span {
+    font-size: 0.7rem;
+  }
+  .budget-page .budget-figure > strong {
+    margin-left: auto;
+    /* 16 digits with a sign still fit one line. */
+    font-size: min(0.95rem, 8.4cqi);
+  }
+}
+
+/* Sections and headings */
+.sync-editor.budget-page .budget-section {
+  padding: 0.6rem 0 0.25rem;
+  border-radius: 0;
+}
+.sync-editor.budget-page .budget-section + .budget-section {
+  border-top: 1px solid #d9e4e0;
+}
+.budget-page :is(h3, h4, h5) {
+  margin: 0;
+  color: #154f49;
+}
+.budget-page h3 {
+  font-size: 1rem;
+}
+.budget-page :is(h4, h5) {
+  font-size: 0.9rem;
+}
+.budget-page .budget-note {
+  margin: 0.25rem 0;
+  font-size: 0.82rem;
+  color: #4a6660;
+}
+
+/* Controls */
+.sync-editor.budget-page :is(input, select, textarea) {
+  min-height: 2.1rem;
+  padding: 0.2rem 0.45rem;
+  border: 1px solid #79938a;
+  border-radius: 0.4rem;
+  background: white;
+  color: inherit;
+  font-size: 0.88rem;
+}
+.sync-editor.budget-page input[readonly] {
+  background: #edf4f2;
+}
+.sync-editor.budget-page :is(input[type="checkbox"], input[type="radio"]) {
+  min-height: 0;
+  margin: 0;
+}
+.sync-editor.budget-page textarea {
+  field-sizing: content;
+  display: block;
+  max-height: 6rem;
+  font-family: inherit;
+  line-height: 1.6;
+}
+.sync-editor.budget-page button {
+  margin: 0;
+  padding: 0.35rem 0.75rem;
+  border-radius: 0.4rem;
+  font-size: 0.85rem;
+  line-height: 1.4;
+}
+.sync-editor.budget-page :is(.button-row, .budget-links) button,
+.sync-editor.budget-page .budget-manage > button {
+  border: 1px solid #b9d7cf;
+  background: #edf4f2;
+  color: #154f49;
+}
+.budget-page .button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.4rem 0;
+}
+.budget-page summary {
+  cursor: pointer;
+}
+
+/* Amounts: as wide as the largest amount needs, not as wide as the page */
+.budget-page .numeric-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.budget-page .numeric-control-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.15rem;
+}
+.sync-editor.budget-page .numeric-control-row > input {
+  flex: 0 1 auto;
+  width: 8.6rem;
+  padding-inline: 0.35rem;
+  appearance: textfield;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.budget-page input::-webkit-inner-spin-button {
+  appearance: none;
+  margin: 0;
+}
+.sync-editor.budget-page
+  :is(
+    [data-numeric-key$="-share"],
+    [data-numeric-key="budget-expense-cycle"],
+    [data-numeric-key="budget-expense-occurrences"]
+  )
+  > .numeric-control-row
+  > input {
+  width: 5.25rem;
+}
+.sync-editor.budget-page .numeric-control-row > button {
+  min-width: 1.6rem;
+  min-height: 1.9rem;
+  padding: 0;
+  border: 1px solid #b9d7cf;
+  background: #edf4f2;
+  color: #154f49;
+}
+.budget-page .numeric-control-row > span {
+  font-size: 0.75rem;
+}
+.budget-page .numeric-control > small {
+  flex-basis: 100%;
+  color: #7c4a03;
+}
+/* Empty: takes no line, still there to announce. */
+.budget-page .numeric-control > small:empty {
+  position: absolute;
+}
+.budget-page .numeric-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* The step setting keeps its full accessible name on the summary. */
+.budget-page .step-panel {
+  margin: 0 0 0 0.2rem;
+  font-size: 0.82rem;
+}
+.budget-page .step-panel > summary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 1.9rem;
+  color: #4a6660;
+  font-size: 0;
+}
+.budget-page .step-panel > summary::after {
+  content: "刻み";
+  font-size: 0.75rem;
+  text-decoration: underline dotted;
+  text-underline-offset: 0.2rem;
+}
+.budget-page .step-panel[open] {
+  flex-basis: 100%;
+  margin: 0.25rem 0;
+  padding: 0.25rem 0.5rem;
+  border-left: 3px solid #b9d7cf;
+}
+
+/* Forms: a label beside its control, in as many columns as fit */
+.budget-page .budget-people,
+.budget-page :is(.form-grid, .filter-grid) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20.5rem), 1fr));
+  gap: 0.5rem 1rem;
+  align-items: start;
+}
+.budget-page .budget-person {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.budget-page details.budget-person {
+  display: block;
+}
+.budget-page details.budget-person > :not(summary) {
+  margin-top: 0.5rem;
+}
+.budget-page details.budget-person > summary {
+  color: #154f49;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+.sync-editor.budget-page :is(.form-grid, .filter-grid, .budget-person) > label,
+.sync-editor.budget-page
+  :is(.form-grid, .budget-person, .budget-simple)
+  > .numeric-field {
+  display: grid;
+  grid-template-columns: 5.5rem minmax(0, 1fr);
+  gap: 0 0.4rem;
+  align-items: center;
+  margin-bottom: 0;
+  padding: 0;
+  border: 0;
+}
+.sync-editor.budget-page
+  :is(.form-grid, .filter-grid, .budget-person:not(details))
+  > label {
+  margin-top: 0;
+  padding-top: 0;
+}
+.sync-editor.budget-page .numeric-field > label {
+  margin: 0;
+}
+.sync-editor.budget-page
+  :is(.form-grid, .filter-grid, .budget-person)
+  > label
+  > :is(input, select, textarea) {
+  width: 100%;
+}
+.budget-page :is(label, .budget-links) {
+  font-size: 0.82rem;
+  line-height: 1.35;
+}
+.budget-page .budget-links:empty {
+  display: none;
+}
+.budget-page .budget-links > p {
+  margin: 0 0 0.25rem;
+  color: #4a6660;
+}
+.budget-page .form-grid {
+  margin: 0.4rem 0;
+}
+.budget-page .form-grid > button {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+.budget-page .budget-household {
+  display: grid;
+  gap: 0.5rem;
+  justify-items: start;
+}
+.budget-page .budget-people {
+  width: 100%;
+}
+.budget-page .budget-household-common {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 1.5rem;
+}
+.sync-editor.budget-page :is(.budget-household-common, .budget-mode) > label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 0.88rem;
+}
+.budget-page .budget-household-common > .numeric-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.5rem;
+}
+.budget-page .budget-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1.25rem;
+}
+.sync-editor.budget-page .budget-mode {
+  display: flex;
+  gap: 1rem;
+  padding: 0;
+  border: 0;
+}
+.budget-page .budget-mode > legend {
+  position: absolute;
+  clip-path: inset(50%);
+}
+.budget-page .budget-simple {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin: 0.4rem 0;
+}
+.sync-editor.budget-page .budget-simple > .numeric-field {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+/* Folds and rows */
+.budget-page .budget-fold > summary {
+  padding: 0.3rem 0;
+  color: #154f49;
+  font-size: 0.85rem;
+}
+.budget-page .budget-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.25rem;
+}
+.budget-page .budget-tools > [open] {
+  flex-basis: 100%;
+}
+.budget-page .budget-matches {
+  margin-bottom: 0.5rem;
+  padding-left: 0.5rem;
+  border-left: 3px solid #b9d7cf;
+}
+.budget-page .budget-row {
+  border-top: 1px solid #e4ece9;
+}
+.budget-page .budget-row > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.75rem;
+  padding: 0.35rem 0.25rem;
+}
+.budget-page .budget-row > summary::before {
+  content: "▶";
+  color: #6d837d;
+  font-size: 0.6rem;
+}
+.budget-page .budget-row[open] > summary::before {
+  content: "▼";
+}
+.budget-page .budget-row > summary:hover {
+  background: #f0f6f4;
+}
+.budget-page .budget-row > summary > :is(h4, h5) {
+  min-width: 0;
+}
+.budget-page .budget-row-note {
+  font-size: 0.8rem;
+  color: #4a6660;
+}
+.budget-page .budget-row-amount {
+  margin-left: auto;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.budget-page .budget-expense .budget-row-amount {
+  font-weight: 500;
+}
+.budget-page .budget-category > :not(summary) {
+  margin-left: 0.6rem;
+}
+.budget-page .budget-category[open] {
+  padding-bottom: 0.35rem;
+}
+
+/* Breakdown tables */
+.budget-page .budget-table-scroll {
+  overflow-x: auto;
+  margin: 0.35rem 0;
+}
+.sync-editor.budget-page .budget-table {
+  display: table;
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+.budget-page .budget-table caption {
+  text-align: start;
+  font-weight: 700;
+}
+.budget-page .budget-table :is(th, td) {
+  padding: 0.2rem 0.4rem;
+  border-top: 1px solid #e4ece9;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.budget-page .budget-table th:first-child {
+  text-align: start;
+  white-space: normal;
+  min-width: 6rem;
+}
+
+/* Fingers: 16px text, 44px targets */
+@media (max-width: 47.99rem), (max-height: 520px), (pointer: coarse) {
+  #details:has(> .budget-page) {
+    padding-inline: 0.85rem;
+  }
+  .sync-editor.budget-page :is(input, select, textarea) {
+    min-height: 44px;
+    font-size: max(16px, 1rem);
+  }
+  .sync-editor.budget-page textarea {
+    padding-block: 0.55rem;
+  }
+  .sync-editor.budget-page :is(input[type="checkbox"], input[type="radio"]) {
+    width: 1.25rem;
+    height: 1.25rem;
+    min-height: 0;
+  }
+  .sync-editor.budget-page :is(button, .numeric-control-row > button),
+  .budget-page summary,
+  .budget-page .step-panel > summary,
+  .sync-editor.budget-page :is(.budget-household-common, .budget-mode) > label {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .budget-page summary:not(.step-panel > summary, .budget-row > summary) {
+    align-content: center;
+  }
+  .budget-page .budget-row > summary {
+    align-items: center;
+  }
+  .sync-editor.budget-page .numeric-control-row > input {
+    width: 10rem;
+  }
+  #details:has(> .budget-page) > .savings :is(input, button, summary) {
+    min-height: 44px;
+  }
+}
+@media (max-width: 47.99rem) {
+  .sync-editor.budget-page
+    :is(.form-grid, .filter-grid, .budget-person)
+    > label,
+  .sync-editor.budget-page
+    :is(.form-grid, .budget-person, .budget-simple)
+    > .numeric-field {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-height: 520px) {
+  .budget-page .budget-bar {
+    padding-block: 0.2rem;
+  }
+  .budget-page .budget-figure > strong {
+    font-size: 0.95rem;
+  }
+}
