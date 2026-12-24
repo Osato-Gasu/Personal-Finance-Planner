@@ -19,6 +19,7 @@ import { checkOperationGates } from "./test-operation-gates-web.mjs";
 import { checkPayrollBonusProtection } from "./test-payroll-bonus-web.mjs";
 import { checkUpstreamChain } from "./test-upstream-web.mjs";
 import { checkTakeHomeLayout } from "./test-take-home-layout-web.mjs";
+import { checkBudgetLayout } from "./test-budget-layout-web.mjs";
 import { checkPayrollNoop } from "./test-payroll-noop-web.mjs";
 import { chromium } from "playwright-core";
 import { setTimeout as delay } from "node:timers/promises";
@@ -70,7 +71,9 @@ function waitNavConfirmed(tab, timeout = 10000) {
 }
 const recoveryPayrollPlanId = "payroll-self-recovery-2026";
 const chainOnly = process.argv.includes("--upstream-chain");
-const layoutOnly = process.argv.includes("--take-home-layout");
+const budgetLayoutOnly = process.argv.includes("--budget-layout");
+const layoutOnly =
+  budgetLayoutOnly || process.argv.includes("--take-home-layout");
 const noopOnly = process.argv.includes("--payroll-noop");
 const pendingOnly = process.argv.includes("--pending-edits");
 const outdatedOnly = process.argv.includes("--outdated-pending");
@@ -90,7 +93,7 @@ try {
   await browser.close();
 }
 
-async function check(kind, takeHomeLayout = false) {
+async function check(kind, layouts = false) {
   const root = "dist/" + kind;
   const files = new Map();
   for (const file of await readdir(root, { recursive: true })) {
@@ -430,15 +433,13 @@ async function check(kind, takeHomeLayout = false) {
         return;
       }
       const initial = current;
-      if (takeHomeLayout) {
-        await checkTakeHomeLayout(
-          browser,
-          origin,
-          (state) => {
-            current = { ...initial, payload: JSON.stringify(state) };
-          },
-          () => current,
-        );
+      if (layouts) {
+        const write = (state) => {
+          current = { ...initial, payload: JSON.stringify(state) };
+        };
+        await checkBudgetLayout(browser, origin, write, () => current);
+        if (!budgetLayoutOnly)
+          await checkTakeHomeLayout(browser, origin, write, () => current);
         return;
       }
       const reset = (next) => {
