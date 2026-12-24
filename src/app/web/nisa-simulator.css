@@ -1,0 +1,246 @@
+/* TASK-193: the NISA scratch pad. DOM order is visual order. */
+main:has(.nisa-simulator) {
+  width: 100%;
+  /* Fields would show above the fixed band through the padding. */
+  padding-top: 0;
+  scroll-padding-top: calc(var(--nisa-simulator-band, 6rem) + 2rem);
+}
+.nisa-simulator {
+  container-type: inline-size;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.nisa-simulator * {
+  box-sizing: border-box;
+}
+.nisa-simulator [hidden] {
+  display: none;
+}
+.nisa-simulator-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 0.75rem;
+}
+.nisa-simulator-heading h2,
+.nisa-formal-heading {
+  margin: 0;
+  font-size: 1.15rem;
+}
+.nisa-formal-heading {
+  width: 100%;
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 2px solid #cdded8;
+}
+.nisa-formal-heading:focus {
+  outline: none;
+}
+.nisa-simulator .quiet {
+  min-height: 2.125rem;
+  padding: 0.25rem 0.75rem;
+  background: #e8f3ee;
+  color: #164f47;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+.nisa-simulator-note {
+  margin: 0.25rem 0 0.4rem;
+  color: #4a6660;
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+.nisa-simulator-band {
+  position: sticky;
+  top: 0;
+  z-index: 15;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  padding: 0.3rem 0;
+  background: white;
+  border-bottom: 1px solid #cddcd7;
+}
+/* Amounts are never cut: a long one takes a row of its own. */
+.nisa-simulator-figure {
+  flex: 1 1 auto;
+  padding: 0.2rem 0.4rem;
+  border: 1px solid #d5e2de;
+  border-radius: 0.5rem;
+  background: #fbfdfb;
+  line-height: 1.3;
+}
+.nisa-simulator-figure > span {
+  display: block;
+  color: #4a6660;
+  font-size: 0.75rem;
+}
+.nisa-simulator-figure > strong {
+  display: block;
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+.nisa-simulator-band.is-previous .nisa-simulator-figure {
+  border-style: dashed;
+  background: #f1f3f2;
+  color: #536f69;
+}
+.nisa-simulator-chart.is-previous {
+  opacity: 0.55;
+}
+.nisa-simulator-notice {
+  margin: 0;
+  color: #7c4a03;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.nisa-simulator-notice:empty {
+  display: none;
+}
+.nisa-simulator-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1rem;
+  margin: 0.4rem 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.8rem;
+}
+.nisa-simulator-legend li {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+.nisa-simulator-legend svg {
+  flex: none;
+}
+.nisa-simulator-plot {
+  display: grid;
+  grid-template: 10rem auto / max-content minmax(0, 1fr);
+  gap: 0.2rem 0.4rem;
+  padding: 0.7rem 0 0.4rem;
+  color: #4a6660;
+  font-size: 0.72rem;
+  line-height: 1.2;
+}
+.nisa-simulator-y {
+  display: grid;
+  align-items: start;
+}
+.nisa-simulator-y > span {
+  position: relative;
+  grid-area: 1 / 1;
+  transform: translateY(-50%);
+  text-align: right;
+  white-space: nowrap;
+}
+.nisa-simulator-plot > svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.nisa-simulator-x {
+  position: relative;
+  grid-column: 2;
+  height: 1.3em;
+}
+.nisa-simulator-x > span {
+  position: absolute;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.nisa-simulator-x > span:first-child {
+  transform: none;
+}
+.nisa-simulator-x > span:last-child {
+  transform: translateX(-100%);
+}
+.nisa-simulator path {
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+.nisa-simulator-grid {
+  stroke: #dbe6e1;
+}
+.nisa-simulator-value {
+  stroke: #154f49;
+  stroke-width: 3;
+}
+.nisa-simulator-principal {
+  stroke: #c0681a;
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+}
+.nisa-simulator-inputs {
+  display: grid;
+  gap: 0.4rem 1.25rem;
+  margin: 0.3rem 0 0.6rem;
+}
+/* In rem, so enlarged text falls back to one column. */
+@container (min-width: 30rem) {
+  .nisa-simulator-inputs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .nisa-simulator-figure {
+    flex-basis: 0;
+    padding: 0.25rem 0.7rem;
+  }
+  .nisa-simulator-figure > strong {
+    font-size: 1.1rem;
+  }
+}
+.nisa-simulator-field > label {
+  display: block;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.nisa-simulator-field > input {
+  width: 100%;
+  height: 2.125rem;
+  padding: 0.2rem 0.55rem;
+  border: 1px solid #79938a;
+  border-radius: 0.5rem;
+  background: white;
+  color: inherit;
+}
+.nisa-simulator-field > input[aria-invalid="true"] {
+  border-color: #a23420;
+}
+.nisa-simulator-error {
+  margin: 0.15rem 0 0;
+  color: #a23420;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+.nisa-simulator summary {
+  padding: 0.3rem 0;
+  color: #285d52;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+.nisa-simulator details ul {
+  margin: 0.2rem 0;
+  padding-inline-start: 1.2rem;
+  font-size: 0.85rem;
+}
+@media (pointer: coarse), (max-width: 47.99rem) {
+  .nisa-simulator-field > input,
+  .nisa-simulator .quiet {
+    min-height: 44px;
+  }
+  .nisa-simulator-field > input {
+    font-size: max(16px, 1rem);
+  }
+  .nisa-simulator summary {
+    min-height: 44px;
+    padding-block: 0.65rem;
+  }
+}
+@media (max-height: 520px) {
+  .nisa-simulator-plot {
+    grid-template-rows: 7.5rem auto;
+  }
+}

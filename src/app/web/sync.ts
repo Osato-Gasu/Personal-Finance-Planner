@@ -4,9 +4,11 @@ import { LocalFirstController } from "./local-first/controller";
 import { createCanonicalRetry } from "./canonical-retry";
 import "./style.css";
 import "./savings.css";
+import "./nisa-simulator.css";
 import { showSavings } from "./savings-view";
 import { showRepaymentPlans } from "./repayment-plans-view";
 import { showNisaPlans } from "./nisa-plans-view";
+import { showNisaSimulator } from "./nisa-simulator-view";
 import { editCashflowSource } from "./cashflow-sources-view";
 import { emptyCashflow } from "../../domain/cashflow";
 import { linkedPlan } from "../../domain/cashflow-projection";
@@ -1192,6 +1194,13 @@ async function display(
     const id = epoch;
     const nisaBaseRevision = current.revision;
     const nisaBaseState = state;
+    showNisaSimulator(details, () => {
+      formalHeading.focus({ preventScroll: true });
+      formalHeading.scrollIntoView({ block: "start" });
+    });
+    const formalHeading = add("h2", "正式なNISA計画");
+    formalHeading.className = "nisa-formal-heading";
+    formalHeading.tabIndex = -1;
     showNisaPlans(
       details,
       state,
