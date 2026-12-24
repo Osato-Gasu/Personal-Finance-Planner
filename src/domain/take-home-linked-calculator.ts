@@ -121,6 +121,12 @@ export function calculateTakeHomeFromState(
       plan,
       "賞与の給与連携元が確認できません。",
     );
+  // The confirmation of a single payroll bonus (TASK-191) ends with its year.
+  const referenceYear = Number(referenceDate?.slice(0, 4) ?? NaN);
+  bonusInput = {
+    ...bonusInput,
+    referenceYear: Number.isSafeInteger(referenceYear) ? referenceYear : null,
+  };
   if (effectivePlan.deductions.idecoContributionMode !== "linked")
     return calculateTakeHome(effectivePlan, member, undefined, bonusInput);
   const idecoPlan = state.idecoPlans.find(

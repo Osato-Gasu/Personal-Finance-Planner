@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 const fixed = new Date("2026-12-21T03:00:00.000Z");
 const views = [
@@ -925,6 +926,335 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
     assert.equal(await focusedKey(page), "bonus-treatment");
     assert.equal(posts.length, 1);
     await context.close();
+  }
+
+  // TASK-191: one bonus of the linked payroll counts only after its own two
+  // confirmations, which stand right after the bonus rows in the details.
+  {
+    const paid = (paymentDate, grossYen = 500_000) => ({
+      id: paymentDate,
+      paymentDate,
+      grossYen,
+      socialInsuranceEligible: true,
+      employmentInsuranceEligible: true,
+    });
+    const settled = (plan) => {
+      plan.residentTax = {
+        ...plan.residentTax,
+        mode: "manual-annual",
+        annualResidentTaxYen: 100_000,
+      };
+    };
+    const linked = (...bonuses) =>
+      build((state) => {
+        state.payrollPlans[0].bonuses = bonuses;
+      }, settled);
+    const typed = (...bonuses) => {
+      const state = build(undefined, (plan) => {
+        settled(plan);
+        plan.compensation.monthlyTaxableSalaryYen = 312_345;
+        plan.compensation.monthlyNonTaxableCommutingYen = 10_000;
+        plan.compensation.bonuses = bonuses.map((bonus) => ({
+          ...bonus,
+          paymentDetails: "entered",
+        }));
+      });
+      state.payrollPlans = [];
+      state.takeHomeCompensationBindings = [];
+      return state;
+    };
+    const treatment = (page) =>
+      page.locator("select.take-home-bonus-insurance");
+    const box = (page) => page.locator("fieldset.take-home-single-bonus");
+    const payment = (page) =>
+      page.getByLabel("この明細の実際の支給日と金額を確認した", {
+        exact: true,
+      });
+    const year = (page) =>
+      page.getByLabel(
+        "2026年の社保対象の賞与は、この実支給1件だけで揃っていると確認した",
+        { exact: true },
+      );
+    const needed = "賞与1件の実支給・年内分の確認が必要";
+    const single = () => {
+      const saved = JSON.parse(read().payload).takeHomePlans[0]
+        .bonusInsuranceConfirmation?.scope;
+      const record = saved?.split("\nsingle-payment:")[1];
+      return record && JSON.parse(record);
+    };
+    const until = async (check, label) => {
+      for (let step = 0; step < 80; step += 1) {
+        if (check()) return;
+        await delay(100);
+      }
+      assert.fail(label);
+    };
+    /** Answers and waits until the answer is saved. */
+    const answer = async (act) => {
+      const { revision } = read();
+      await act();
+      await until(() => read().revision > revision, "answer not saved");
+    };
+    const settle = (page) =>
+      page.waitForFunction(
+        () =>
+          document.querySelector("#nav-sync-status .nav-sync-state")
+            ?.textContent === "確定済み",
+      );
+    const amounts = async (page) => {
+      const values = [];
+      for (const key of ["annual", "average-monthly", "tax-insurance-total"])
+        values.push(
+          await page
+            .getByTestId("take-home-result-" + key)
+            .locator("strong")
+            .textContent(),
+        );
+      return values;
+    };
+    const formal = async (page) => {
+      await page.waitForFunction(
+        () => !document.querySelector('[data-testid="take-home-guide"]'),
+      );
+      assert.equal(await exampleTag(page).count(), 0);
+      assert.equal(await estimateTag(page).count(), 0);
+      assert.match(await annual(page).innerText(), /^[\d,]+円$/);
+    };
+    const notFormal = async (page, reason) => {
+      await guide(page).getByText(reason).first().waitFor();
+      await exampleTag(page).waitFor();
+      assert.equal(await estimateTag(page).count(), 0);
+    };
+    const advanced = (page) =>
+      page.locator("details.take-home-details").first();
+    /** The control before the confirmations and where the two old ones stand. */
+    const places = (page) =>
+      page.evaluate(() => {
+        const at = (key) =>
+          document.querySelector(`[data-take-home-control="${key}"]`);
+        const layer = (element) =>
+          element?.closest("[data-take-home-layer], details.take-home-details")
+            ?.dataset.takeHomeLayer ??
+          (element?.closest("details.take-home-details") ? "details" : null);
+        const box = at("bonus-actual");
+        return {
+          treatment: layer(at("bonus-treatment")),
+          bonuses: layer(at("bonuses")),
+          previous:
+            box?.previousElementSibling?.dataset.takeHomeControl ?? null,
+          sameFold: box
+            ? box.closest("details") === at("bonuses").closest("details")
+            : null,
+        };
+      });
+
+    // The same bonus typed into the plan gives the amounts to compare with.
+    let expected;
+    {
+      const { context, page } = await open(typed(paid("2026-06-30")));
+      await answer(() => treatment(page).selectOption("ordinary"));
+      await formal(page);
+      expected = await amounts(page);
+      assert.equal(await box(page).count(), 0, "direct entry");
+      await context.close();
+    }
+
+    for (const size of [
+      [1280, 800],
+      [390, 844],
+    ]) {
+      const { context, page, posts } = await open(
+        linked(paid("2026-06-30")),
+        size,
+      );
+      const shot = (name) =>
+        shots
+          ? page.screenshot({
+              path: path.join(shots, `single-${name}-${size.join("x")}.png`),
+            })
+          : undefined;
+      // Closed details: the treatment is answered in the main part, first.
+      await exampleTag(page).waitFor();
+      assert.equal(await advanced(page).getAttribute("open"), null);
+      assert.equal(await treatment(page).isVisible(), true);
+      assert.equal(await box(page).count(), 0, "before the treatment");
+      assert.ok(!(await guide(page).innerText()).includes(needed));
+      const before = await places(page);
+      await answer(() => treatment(page).selectOption("ordinary"));
+      await notFormal(page, needed);
+      assert.equal(await advanced(page).getAttribute("open"), null);
+      assert.equal(await treatment(page).isVisible(), true);
+      assert.equal(await box(page).isVisible(), false);
+      assert.deepEqual(await places(page), {
+        treatment: before.treatment,
+        bonuses: before.bonuses,
+        previous: "bonuses",
+        sameFold: true,
+      });
+      assert.equal(before.treatment, "primary");
+      await shot("needed");
+      // The guidance leads there; going there and looking saves nothing.
+      await settle(page);
+      const looked = posts.length;
+      await guide(page).getByRole("button").first().click();
+      await page.waitForFunction(
+        () =>
+          document.activeElement?.closest("[data-take-home-control]")?.dataset
+            .takeHomeControl === "bonus-actual",
+      );
+      await box(page).waitFor();
+      assert.equal(await focusVisible(page), true);
+      assert.equal(await payment(page).isChecked(), false);
+      assert.equal(await year(page).isChecked(), false);
+      await noSideScroll(page);
+      await shot("open");
+      await advanced(page).locator(":scope > summary").click();
+      await advanced(page).locator(":scope > summary").click();
+      await page.waitForTimeout(1500);
+      assert.equal(posts.length, looked, "viewing saved");
+      assert.equal(single(), undefined);
+
+      // One of the two is not enough, whichever it is.
+      await answer(() => payment(page).check());
+      await notFormal(page, needed + "（年内分が未確認）");
+      await answer(() => payment(page).uncheck());
+      await notFormal(page, needed);
+      await answer(() => year(page).check());
+      await notFormal(page, needed + "（実支給が未確認）");
+      await page.reload();
+      await notFormal(page, needed + "（実支給が未確認）");
+      await guide(page).getByRole("button").first().click();
+      assert.equal(await payment(page).isChecked(), false);
+      assert.equal(await year(page).isChecked(), true);
+      await answer(() => payment(page).check());
+      await formal(page);
+      assert.deepEqual(await amounts(page), expected);
+      assert.deepEqual(single(), {
+        paymentConfirmed: true,
+        yearConfirmed: true,
+      });
+      await noSideScroll(page);
+      await shot("confirmed");
+
+      // A plain reload keeps it: calculated at once, nothing asked or saved.
+      await settle(page);
+      const kept = posts.length;
+      await page.reload();
+      await page.locator(".take-home-summary").waitFor();
+      await formal(page);
+      assert.deepEqual(await amounts(page), expected);
+      assert.equal(await advanced(page).getAttribute("open"), null);
+      await page.waitForTimeout(1500);
+      assert.equal(posts.length, kept, "reload saved");
+
+      // Another amount in the payroll and back: confirmed anew.
+      await page.goto(origin + "/#/payroll");
+      const gross = page.locator("#payroll-annual-bonus");
+      for (const value of ["500001", "500000"])
+        await answer(async () => {
+          await gross.fill(value);
+          await gross.press("Tab");
+        });
+      assert.equal(
+        JSON.parse(read().payload).payrollPlans[0].bonuses[0].grossYen,
+        500_000,
+      );
+      assert.equal(single(), undefined);
+      await settle(page);
+      await page.goto(origin + "/#/take-home");
+      await notFormal(page, needed);
+      await context.close();
+    }
+
+    // January to March: the prior-year total is asked on its own and saved.
+    {
+      const { context, page } = await open(linked(paid("2026-02-25")));
+      const none = page.getByLabel(
+        "前年4〜12月の標準賞与累計なし（0円）を確認済み",
+      );
+      await answer(() => treatment(page).selectOption("ordinary"));
+      await exampleTag(page).waitFor();
+      await advanced(page).locator(":scope > summary").click();
+      await answer(() => payment(page).check());
+      await answer(() => year(page).check());
+      await exampleTag(page).waitFor();
+      assert.equal(await none.isChecked(), false);
+      // The box disappears with the answer, so check() could not verify it.
+      await answer(() => none.click());
+      await formal(page);
+      const confirmed = read().payload;
+      await settle(page);
+      await page.reload();
+      await formal(page);
+      // As for other bonuses, a settled total is no longer asked.
+      assert.equal(await none.count(), 0);
+
+      // Restored by the server: the same version without the confirmations.
+      const restored = JSON.parse(confirmed);
+      const answered = restored.takeHomePlans[0].bonusInsuranceConfirmation;
+      answered.scope = answered.scope.split("\n")[0];
+      writeState(restored);
+      await page.reload();
+      await exampleTag(page).waitFor();
+      assert.equal(await none.isChecked(), false);
+      await context.close();
+
+      // In the next year the confirmed figure is not shown as this year's.
+      const later = await open(
+        JSON.parse(confirmed),
+        undefined,
+        new Date("2027-01-05T03:00:00.000Z"),
+      );
+      await later.page.waitForTimeout(1500);
+      assert.equal(await annual(later.page).innerText(), "未計算");
+      assert.deepEqual(later.posts, []);
+      await later.context.close();
+    }
+
+    // Not one confirmable bonus: nothing is added and nothing moves.
+    for (const [name, bonuses, choice, complete] of [
+      ["none", [], null, true],
+      ["zero", [paid("2026-06-30", 0)], null, true],
+      ["unanswered", [paid("2026-06-30")], null, false],
+      ["included", [paid("2026-06-30")], "included-in-monthly", false],
+      ["mixed", [paid("2026-06-30")], "unknown-or-mixed", false],
+      ["two", [paid("2026-06-30"), paid("2026-12-10")], "ordinary", true],
+      [
+        "same month",
+        [paid("2026-06-10"), paid("2026-06-30")],
+        "ordinary",
+        false,
+      ],
+    ]) {
+      const { context, page, posts } = await open(linked(...bonuses));
+      if (choice) {
+        await answer(() => treatment(page).selectOption(choice));
+        // The saved answer redraws the screen: look at it only after that.
+        await settle(page);
+        await page.waitForFunction(
+          (value) =>
+            document.querySelector("select.take-home-bonus-insurance")
+              ?.value === value &&
+            document.querySelector('[data-take-home-control="bonuses"]'),
+          choice,
+        );
+      }
+      if (complete) await formal(page);
+      else await exampleTag(page).waitFor();
+      assert.equal(await box(page).count(), 0, name);
+      assert.ok(
+        !(await page.locator("main").innerText()).includes(needed),
+        name,
+      );
+      const at = await places(page);
+      assert.equal(at.bonuses, "details", name);
+      if (bonuses.some(({ grossYen }) => grossYen > 0))
+        assert.equal(at.treatment, "primary", name);
+      await page.waitForTimeout(500);
+      assert.equal(posts.length, choice ? 1 : 0, name);
+      await context.close();
+    }
+    console.log("TASK-191 single payroll bonus: PASS");
   }
 
   // TASK-188: viewing, switching and reloading an estimate or the input example

@@ -1,4 +1,5 @@
 import type { PayrollPlan } from "../../../domain/payroll";
+import { endOutdatedSinglePayments } from "../../../domain/take-home-bonus-insurance";
 import type { SyncOperation } from "../../../sync/state";
 import type { AppState } from "../../../domain/state";
 import { appStateToLocalFirstDocument } from "../../../sync/local-first-projection";
@@ -108,7 +109,9 @@ export function applyPayrollPlanToState(
   const payrollPlans = exists
     ? state.payrollPlans.map((p) => (p.id === plan.id ? plan : p))
     : [...state.payrollPlans, plan];
-  return { ...state, payrollPlans };
+  // Ended here too, not only on the server: an amount changed and changed back
+  // before it is sent must not keep a confirmation (TASK-191).
+  return endOutdatedSinglePayments(state, { ...state, payrollPlans });
 }
 
 export interface ConflictReport {

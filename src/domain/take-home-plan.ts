@@ -159,8 +159,23 @@ export interface DeductionSettings {
 export type BonusInsuranceTreatment =
   "ordinary" | "included-in-monthly" | "unknown-or-mixed";
 
+/**
+ * TASK-191: what the person confirmed about the only bonus of a linked payroll.
+ * Part of the treatment confirmation, so it is bound to the same scope and ends
+ * with it.
+ */
+export interface SinglePayrollBonusConfirmation {
+  /** The payment date and the amount are those really paid. */
+  paymentConfirmed: boolean;
+  /** This payment is the only insured bonus of the target year. */
+  yearConfirmed: boolean;
+  /** Confirmed Apr-Dec total of the prior year. Only Jan-Mar payments need it. */
+  priorTotalYen?: number;
+}
+
 export interface BonusInsuranceConfirmation {
   treatment: BonusInsuranceTreatment;
+  /** The conditions it was given for, and after them the TASK-191 record. */
   scope: string;
 }
 
@@ -173,6 +188,65 @@ export function invalidateBonusInsuranceConfirmation(
   // Keep a negative declaration blocking automatic calculation even with no bonus rows.
   else if (confirmation)
     plan.bonusInsuranceConfirmation = { ...confirmation, scope: "invalidated" };
+}
+
+/*
+ * TASK-191: the record of a single payroll bonus is kept at the end of the
+ * scope text. Every version of the app keeps that text as it is, so a version
+ * that does not know the record still accepts the whole saved state; there the
+ * scope matches nothing and the treatment is simply asked again. The conditions
+ * are JSON text and never contain a line break themselves.
+ */
+const SINGLE_PAYMENT_MARK = "\nsingle-payment:";
+
+export function scopeWithSinglePayment(
+  scope: string,
+  record: SinglePayrollBonusConfirmation | null | undefined,
+): string {
+  return record ? scope + SINGLE_PAYMENT_MARK + JSON.stringify(record) : scope;
+}
+
+/** The conditions alone, and the record unless there is none or it is broken. */
+export function readConfirmationScope(saved: string): {
+  scope: string;
+  singlePayment: SinglePayrollBonusConfirmation | null;
+} {
+  const end = saved.indexOf("\n");
+  if (end < 0) return { scope: saved, singlePayment: null };
+  let record: unknown = null;
+  if (saved.startsWith(SINGLE_PAYMENT_MARK, end))
+    try {
+      record = JSON.parse(saved.slice(end + SINGLE_PAYMENT_MARK.length));
+    } catch {
+      // Not readable: not confirmed.
+    }
+  return {
+    scope: saved.slice(0, end),
+    singlePayment: parseSinglePayment(record),
+  };
+}
+
+/** An unreadable record is no confirmation; it must not stop the saved plan. */
+function parseSinglePayment(
+  value: unknown,
+): SinglePayrollBonusConfirmation | null {
+  if (
+    !isRecord(value) ||
+    typeof value.paymentConfirmed !== "boolean" ||
+    typeof value.yearConfirmed !== "boolean"
+  )
+    return null;
+  const prior = value.priorTotalYen;
+  if (
+    prior !== undefined &&
+    (typeof prior !== "number" || !Number.isSafeInteger(prior) || prior < 0)
+  )
+    return null;
+  return {
+    paymentConfirmed: value.paymentConfirmed,
+    yearConfirmed: value.yearConfirmed,
+    ...(prior === undefined ? {} : { priorTotalYen: prior }),
+  };
 }
 
 function parseBonusInsuranceConfirmation(

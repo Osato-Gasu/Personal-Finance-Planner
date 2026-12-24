@@ -1,4 +1,5 @@
 import type { AppState } from "../domain/state";
+import { endOutdatedSinglePayments } from "../domain/take-home-bonus-insurance";
 import {
   createEmptyDocument,
   type DataLayer,
@@ -621,7 +622,11 @@ export function applyDomainDiffsToAppState(
     }
   }
 
-  const nextPayload = JSON.stringify(nextState);
+  // A diff changes the payroll without the reducer: the single-bonus
+  // confirmation (TASK-191) ends in the same version as what it was given for.
+  const nextPayload = JSON.stringify(
+    endOutdatedSinglePayments(currentState, nextState),
+  );
   let validated: AppState;
   try {
     validated = businessState(nextPayload);

@@ -7,7 +7,7 @@ import {
   type NumericKey,
 } from "../../app/numeric-input";
 import type { Store } from "../../app/store";
-import type { AppState } from "../../domain/state";
+import type { AppAction, AppState } from "../../domain/state";
 import {
   createTakeHomePreviewPersistenceAction,
   resolveCurrentTakeHomeContext,
@@ -18,6 +18,7 @@ import {
   bonusInsuranceInputFromState,
   confirmedBonusInsuranceTreatment,
   needsActualBonusPayment,
+  singleBonusState,
 } from "../../domain/take-home-bonus-insurance";
 import { calculateTakeHomeFromState } from "../../domain/take-home-linked-calculator";
 import {
@@ -152,6 +153,7 @@ function payrollSourceSummary(
   document: Document,
   payrollPlan: Readonly<PayrollPlan>,
   inheritedOnly = false,
+  singleConfirmed = false,
 ): HTMLElement {
   const payroll = calculatePayroll(payrollPlan);
   const positiveBonuses = payrollPlan.bonuses.filter((b) => b.grossYen > 0);
@@ -160,7 +162,7 @@ function payrollSourceSummary(
     positiveBonuses.length === 0
       ? "なし"
       : positiveBonuses.some((b) => b.paymentDetails === "unverified") ||
-          positiveBonuses.length === 1
+          (positiveBonuses.length === 1 && !singleConfirmed)
         ? `${yen(bonusTotal)}（明細確認が必要）`
         : `${yen(bonusTotal)}（${String(positiveBonuses.length)}回）`;
   const summary = node(document, "dl");
@@ -580,8 +582,21 @@ export function createTakeHomeRenderer(
     question: DisplayBonusQuestion,
     askTreatment: boolean,
     mark: <T extends HTMLElement>(key: string, element: T) => T,
+    savePrior: (yen: number | null) => void,
   ): void {
-    if (question.priorRequired) {
+    if (question.priorRequired && question.savedPrior) {
+      const { yen: saved } = question.savedPrior;
+      mark(
+        "prior-bonus",
+        priorBonusConfirmation(
+          document,
+          saved === 0 ? null : saved,
+          saved === 0,
+          savePrior,
+          (checked) => savePrior(checked ? 0 : null),
+        ),
+      );
+    } else if (question.priorRequired) {
       const amount =
         memory.confirmations.prior && !memory.priorZeroChecked
           ? memory.confirmations.prior.yen
@@ -997,6 +1012,25 @@ export function createTakeHomeRenderer(
         : null;
     const positiveContextBonuses =
       bonusInput?.bonuses.filter((item) => item.grossYen > 0) ?? [];
+    // TASK-191: only a saved plan can hold these confirmations.
+    const singleBonus =
+      context.status === "persisted" && calculatedContextPlan && bonusInput
+        ? singleBonusState(calculatedContextPlan, bonusInput)
+        : null;
+    const confirmSingleBonus = (
+      change: Pick<
+        Extract<AppAction, { type: "confirm-single-payroll-bonus" }>,
+        "paymentConfirmed" | "yearConfirmed" | "priorTotalYen"
+      >,
+    ) => {
+      if (calculatedContextPlan && bonusInput)
+        dispatch({
+          type: "confirm-single-payroll-bonus",
+          planId: calculatedContextPlan.id,
+          scope: bonusInput.scope,
+          ...change,
+        });
+    };
     let bonusInsuranceLabel: HTMLElement | null = null;
     if (
       calculatedContextPlan?.socialInsurance.mode === "kyokai-auto" &&
@@ -1059,7 +1093,8 @@ export function createTakeHomeRenderer(
         const statedRows = node(document, "ul");
         for (const row of positiveContextBonuses) {
           const missingDetails = bonusInput.payrollLinked
-            ? positiveContextBonuses.length === 1
+            ? positiveContextBonuses.length === 1 &&
+              !singleBonus?.paymentConfirmed
             : needsActualBonusPayment(row, positiveContextBonuses);
           statedRows.append(
             node(
@@ -2285,6 +2320,37 @@ export function createTakeHomeRenderer(
       });
       bonuses.append(addBonus);
       advanced.append(mark("bonuses", bonuses));
+      const linkedBonus = positiveContextBonuses[0];
+      if (
+        replacement &&
+        singleBonus &&
+        linkedBonus &&
+        plan.id === calculatedContextPlan?.id
+      ) {
+        const confirm = node(document, "fieldset");
+        confirm.className = "take-home-single-bonus";
+        confirm.append(
+          node(document, "legend", "給与連携の賞与1件の確認"),
+          node(
+            document,
+            "p",
+            `給与計算の賞与：支給日 ${linkedBonus.paymentDate} / ${yen(linkedBonus.grossYen)}`,
+          ),
+          checkInput(
+            document,
+            "この明細の実際の支給日と金額を確認した",
+            singleBonus.paymentConfirmed,
+            (paymentConfirmed) => confirmSingleBonus({ paymentConfirmed }),
+          ),
+          checkInput(
+            document,
+            `${String(plan.targetYear)}年の社保対象の賞与は、この実支給1件だけで揃っていると確認した`,
+            singleBonus.yearConfirmed,
+            (yearConfirmed) => confirmSingleBonus({ yearConfirmed }),
+          ),
+        );
+        advanced.append(mark("bonus-actual", confirm));
+      }
       const result =
         context.plan?.id === plan.id && context.result
           ? context.result
@@ -2337,7 +2403,12 @@ export function createTakeHomeRenderer(
         inheritedLayer.append(
           mark(
             "payroll-summary",
-            payrollSourceSummary(document, sourcePayroll, Boolean(replacement)),
+            payrollSourceSummary(
+              document,
+              sourcePayroll,
+              Boolean(replacement),
+              singleBonus?.complete,
+            ),
           ),
         );
         const editPayroll = node(document, "a", "給与計算で変更");
@@ -2498,6 +2569,7 @@ export function createTakeHomeRenderer(
           stand.question,
           calculatedContextPlan?.socialInsurance.mode === "manual",
           mark,
+          (priorTotalYen) => confirmSingleBonus({ priorTotalYen }),
         );
       const residentStatus = controls.get("resident-status");
       if (display.kind === "estimate" && residentStatus)
