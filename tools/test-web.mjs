@@ -71,9 +71,10 @@ function waitNavConfirmed(tab, timeout = 10000) {
 }
 const recoveryPayrollPlanId = "payroll-self-recovery-2026";
 const chainOnly = process.argv.includes("--upstream-chain");
-const budgetLayoutOnly = process.argv.includes("--budget-layout");
-const layoutOnly =
-  budgetLayoutOnly || process.argv.includes("--take-home-layout");
+const takeHomeLayoutOnly = process.argv.includes("--take-home-layout");
+const budgetLayoutOnly =
+  !takeHomeLayoutOnly && process.argv.includes("--budget-layout");
+const layoutOnly = budgetLayoutOnly || takeHomeLayoutOnly;
 const noopOnly = process.argv.includes("--payroll-noop");
 const pendingOnly = process.argv.includes("--pending-edits");
 const outdatedOnly = process.argv.includes("--outdated-pending");
@@ -437,7 +438,8 @@ async function check(kind, layouts = false) {
         const write = (state) => {
           current = { ...initial, payload: JSON.stringify(state) };
         };
-        await checkBudgetLayout(browser, origin, write, () => current);
+        if (!takeHomeLayoutOnly)
+          await checkBudgetLayout(browser, origin, write, () => current);
         if (!budgetLayoutOnly)
           await checkTakeHomeLayout(browser, origin, write, () => current);
         return;
