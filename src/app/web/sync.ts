@@ -1,6 +1,13 @@
 import { pages, editor, openTakeHomeDetails } from "./editor";
 import { createTakeHomeDisplayMemory } from "../../modules/take-home/take-home-view";
-import { LocalFirstController } from "./local-first/controller";
+import {
+  LocalFirstController,
+  type ConflictReport,
+} from "./local-first/controller";
+import { readDocValueAtPath } from "./local-first/document-path";
+import type { OlderVersionHold } from "./local-first/idb-store";
+import { isBlockedByInner } from "./local-first/tab-edits";
+import type { ConflictChoice, ConflictItem } from "./local-first/types";
 import { createCanonicalRetry } from "./canonical-retry";
 import "./style.css";
 import "./savings.css";
@@ -109,7 +116,37 @@ function setStatus(message: string, alert = false) {
 
 const haltedMessage = "同期を確認してください。";
 
+const holdBox = document.createElement("section");
+holdBox.className = "sync-conflict-box";
+holdBox.setAttribute("role", "alert");
+/** Nothing can be edited until pages of an earlier version are out of the way. */
+function showOlderVersionHold(hold: OlderVersionHold | null) {
+  if (!hold) {
+    holdBox.remove();
+    if (!isAuthRevoked()) void load();
+    return;
+  }
+  const message = document.createElement("p");
+  message.textContent =
+    hold.state === "blocked"
+      ? "以前の版の画面が、別のタブかウィンドウで開いたままです。その画面の入力内容を確認してから、閉じるか再読込してください。終わると、この画面で編集を始められます。"
+      : "アプリが新しい版になりました。以前の版の画面を別のタブかウィンドウで開いている場合は、入力内容を確認してから、閉じるか再読込してください。残っていないことを確認したら「続ける」を押してください。";
+  holdBox.replaceChildren(message);
+  if (hold.state === "possible") {
+    const proceed = document.createElement("button");
+    proceed.type = "button";
+    proceed.textContent = "続ける";
+    proceed.onclick = () => {
+      proceed.disabled = true;
+      hold.proceed();
+    };
+    holdBox.append(proceed);
+  }
+  details.before(holdBox);
+}
+
 const localFirst = new LocalFirstController({
+  onOlderVersion: showOlderVersionHold,
   onEscalation: (event) => {
     if (isAuthRevoked()) return;
     console.error("[local-first escalation]", event);
@@ -849,6 +886,7 @@ localFirst.subscribe(() => {
   if (authRevoked) return;
   const current = localFirst.currentState();
   if (current) updateNavSummaries(current);
+  redrawConflicts();
   const ownSyncedRev = localFirst.ownConfirmedRevision();
   if (showPendingEditStatus()) {
     if (localFirst.needsCanonicalRefresh() && !viewingOffline)
@@ -895,6 +933,99 @@ async function showOutdatedChoice() {
     "競合の内容が更新されたため、前の選択は適用していません。現在の表示を確認して選び直してください。",
     true,
   );
+}
+
+/** A deletion, an empty entry and zero are different choices. */
+function describeCandidate(value: unknown) {
+  if (value === undefined) return "削除";
+  if (typeof value === "object" && value !== null && "deletedAt" in value)
+    return value.deletedAt ? "削除" : JSON.stringify(value);
+  return value === "" || value === null ? "空欄" : JSON.stringify(value);
+}
+
+function conflictRow(
+  conflict: ConflictItem,
+  listed: readonly ConflictItem[],
+  confirmed: unknown,
+) {
+  const row = document.createElement("div");
+  row.className = "sync-conflict-item";
+  const detail = document.createElement("p");
+  row.append(detail);
+  const isBlocked = isBlockedByInner(conflict, listed);
+  const choose = (label: string, choice: ConflictChoice) => {
+    const select = document.createElement("button");
+    select.type = "button";
+    select.textContent = label;
+    select.disabled = isBlocked;
+    select.onclick = () => {
+      void localFirst
+        .resolveConflict(conflict, choice)
+        .then(async (applied) => {
+          if (!applied) return showOutdatedChoice();
+          if (choice !== "remote") await localFirst.flushNow();
+          await load();
+        });
+    };
+    row.append(select);
+  };
+  const local = describeCandidate(conflict.local);
+  const remote = describeCandidate(conflict.remote);
+  choose("この端末の値を採用", "local");
+  if (conflict.source === "peer-tab") {
+    const others = (conflict.others ?? []).map(({ value }) =>
+      describeCandidate(value),
+    );
+    const values = [local, remote, ...others].map(
+      (value, index) => `候補${String(index + 1)}: ${value}`,
+    );
+    detail.textContent = `${conflict.path}（別のタブと競合。この端末の値は候補1です。${values.join(" ／ ")}）`;
+    choose(`候補2の値（${remote}）を採用`, "remote");
+    others.forEach((value, other) =>
+      choose(`候補${String(other + 3)}の値（${value}）を採用`, { other }),
+    );
+    const server = describeCandidate(confirmed);
+    if (![local, remote, ...others].includes(server))
+      choose(`確定済みの値（${server}）を採用`, "server");
+  } else {
+    detail.textContent = `${conflict.path}（この端末: ${local} ／ 別端末: ${remote}）`;
+    choose("別端末の値を採用", "remote");
+  }
+  if (isBlocked) {
+    const note = document.createElement("p");
+    note.textContent = "先に、この中の項目の値を選んでください。";
+    row.append(note);
+  }
+  return row;
+}
+
+/** The choices on screen, and the report that they were drawn from. */
+let shownConflicts: { box: HTMLElement; report: ConflictReport } | undefined;
+
+function drawConflicts(box: HTMLElement, report: ConflictReport) {
+  shownConflicts = { box, report };
+  const msg = document.createElement("p");
+  msg.textContent =
+    "別端末または別のタブと同じ項目が競合しています。採用する値を選んでください。";
+  box.replaceChildren(
+    msg,
+    ...report.conflicts.map((conflict) =>
+      conflictRow(
+        conflict,
+        report.conflicts,
+        readDocValueAtPath(report.remoteDocument, conflict.path),
+      ),
+    ),
+  );
+}
+
+/** Another tab stored a newer version: the old buttons must not stay. */
+function redrawConflicts() {
+  if (!shownConflicts?.box.isConnected) return;
+  const report = localFirst.pendingConflicts();
+  if (report === shownConflicts.report) return;
+  if (report) drawConflicts(shownConflicts.box, report);
+  else shownConflicts.box.remove();
 }
 
 async function display(
@@ -991,38 +1122,7 @@ async function display(
   if (conflictReport && online) {
     const box = add("div");
     box.className = "sync-conflict-box";
-    const msg = document.createElement("p");
-    msg.textContent =
-      "別端末と同じ項目が競合しています。採用する値を選んでください。";
-    box.append(msg);
-    for (const conflict of conflictReport.conflicts) {
-      const row = document.createElement("div");
-      row.className = "sync-conflict-item";
-      const detail = document.createElement("p");
-      detail.textContent = `${conflict.path}（この端末: ${JSON.stringify(conflict.local)} ／ 別端末: ${JSON.stringify(conflict.remote)}）`;
-      const keepLocal = document.createElement("button");
-      keepLocal.type = "button";
-      keepLocal.textContent = "この端末の値を採用";
-      keepLocal.onclick = () => {
-        void localFirst
-          .resolveConflict(conflict, "local")
-          .then(async (applied) => {
-            if (!applied) return showOutdatedChoice();
-            await localFirst.flushNow();
-            await load();
-          });
-      };
-      const keepRemote = document.createElement("button");
-      keepRemote.type = "button";
-      keepRemote.textContent = "別端末の値を採用";
-      keepRemote.onclick = () => {
-        void localFirst
-          .resolveConflict(conflict, "remote")
-          .then((applied) => (applied ? load() : showOutdatedChoice()));
-      };
-      row.append(detail, keepLocal, keepRemote);
-      box.append(row);
-    }
+    drawConflicts(box, conflictReport);
   }
   if (pages.some(([route]) => route === location.hash)) {
     const editingPendingPayroll =
@@ -1157,7 +1257,12 @@ async function display(
           for (const path of newlyChangedPaths) {
             writePath(mergedPlan, path, readPath(plan, path));
           }
-          localFirst.applyPayrollEdit(mergedPlan as unknown as PayrollPlan);
+          // Typed over what this screen showed, which is not the latest value.
+          localFirst.applyPayrollEdit(
+            mergedPlan as unknown as PayrollPlan,
+            undefined,
+            prevEmitted,
+          );
           return;
         }
         localFirst.applyPayrollEdit(plan);

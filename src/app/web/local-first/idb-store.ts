@@ -21,7 +21,11 @@ import {
 } from "./pending-edits";
 
 export const LOCAL_FIRST_DB_NAME = "pfp-local-first-v1";
-export const LOCAL_FIRST_DB_VERSION = 2;
+/**
+ * 3: conflicts with more than two values, and stamps of the stored edits. A page
+ * of an earlier version would drop both, so it must not be able to write.
+ */
+export const LOCAL_FIRST_DB_VERSION = 3;
 export const LOCAL_FIRST_STORE_NAME = "state";
 /** Edits behind an unresolved operation, and rejected operations. */
 export const LOCAL_FIRST_PENDING_STORE_NAME = "pendingEdits";
@@ -71,6 +75,18 @@ export interface GateChange {
 }
 
 /**
+ * The device copy still has the form of an earlier app version, and a page of
+ * that version may be open. Nothing is converted, read or stored until then.
+ * - blocked: such a page is open for certain. It goes on by itself once closed.
+ * - possible: such a page cannot be told from here, only the user can. Once
+ *   converted, it cannot store anything any more.
+ */
+export interface OlderVersionHold {
+  state: "blocked" | "possible";
+  proceed: () => void;
+}
+
+/**
  * Judges the latest stored records inside the transaction that serializes all
  * writers. Return a change to store it, true to accept without a change, false
  * to refuse.
@@ -84,8 +100,13 @@ export type GateDecision = (
 
 /** Everything that makes one saved version differ from another. */
 function savedContent(snapshot: LocalFirstSnapshot): string {
-  const { inFlight, queuedDiffs, pendingConflicts, serverRevision } =
-    snapshot.syncMeta;
+  const {
+    inFlight,
+    queuedDiffs,
+    pendingConflicts,
+    editStamps,
+    serverRevision,
+  } = snapshot.syncMeta;
   return JSON.stringify([
     snapshot.localState,
     snapshot.committedBase,
@@ -93,6 +114,7 @@ function savedContent(snapshot: LocalFirstSnapshot): string {
     inFlight && [inFlight.operationId, inFlight.baseRevision, inFlight.diffs],
     queuedDiffs,
     pendingConflicts ?? [],
+    editStamps ?? {},
   ]);
 }
 
@@ -146,6 +168,8 @@ export interface LocalFirstIdbBackend {
   /** Atomic check-and-update of the gate; resolves to whether it was accepted. */
   compareAndSet(decide: GateDecision): Promise<boolean>;
   clear(target?: ClearMode): Promise<"cleared" | "skipped-mismatch">;
+  /** The copy is to be erased: that does not wait for pages of older versions. */
+  endHold?(): void;
   /** The snapshot and the pending records of one consistent read. */
   readPending?(): Promise<{ main: LocalFirstSnapshot | null } & PendingRecords>;
   appendPending?(
@@ -163,6 +187,9 @@ export interface LocalFirstIdbBackend {
     isAllowed: () => boolean,
   ): Promise<WriteResult>;
 }
+
+/** `null`: the hold is over. */
+export type OlderVersionListener = (hold: OlderVersionHold | null) => void;
 
 export interface WriteFailureEvent {
   error: unknown;
@@ -288,8 +315,13 @@ export class MemoryLocalFirstBackend implements LocalFirstIdbBackend {
 export function createIndexedDbBackend(
   factory: IDBFactory,
   dbName = LOCAL_FIRST_DB_NAME,
+  onOlderVersion?: OlderVersionListener,
 ): LocalFirstIdbBackend {
   let opened: Promise<IDBDatabase> | null = null;
+  /** Without a listener nobody could answer, so nothing waits. */
+  let mayConvert = onOlderVersion === undefined;
+  let mayWait = !mayConvert;
+  let endHold: (() => void) | undefined;
 
   const openDb = (): Promise<IDBDatabase> => {
     if (opened) return opened;
@@ -301,9 +333,17 @@ export function createIndexedDbBackend(
         err instanceof Error ? err : new Error("IndexedDB open failed"),
       );
     }
+    let isHeld = false;
     const pending = new Promise<IDBDatabase>((resolve, reject) => {
       request.onupgradeneeded = ({ oldVersion }) => {
         const db = request.result;
+        // Pages of version 1 keep their connection, so none is open here. Those
+        // of version 2 make way silently: only the user knows about them.
+        if (oldVersion === 2 && !mayConvert) {
+          isHeld = true;
+          request.transaction?.abort();
+          return;
+        }
         if (oldVersion === 1) countOlderSend(request.transaction);
         if (!db.objectStoreNames.contains(LOCAL_FIRST_STORE_NAME)) {
           db.createObjectStore(LOCAL_FIRST_STORE_NAME);
@@ -324,15 +364,38 @@ export function createIndexedDbBackend(
           db.close();
           if (opened === pending) opened = null;
         };
+        if (endHold) {
+          endHold = undefined;
+          onOlderVersion?.(null);
+        }
         resolve(db);
       };
-      request.onerror = () => {
+      request.onerror = (event?: Event) => {
+        if (isHeld) {
+          // The aborted conversion left everything as it was.
+          event?.preventDefault();
+          const proceed = () => {
+            if (endHold !== proceed) return;
+            mayConvert = true;
+            if (opened === pending) opened = null;
+            openDb().then(resolve, reject);
+          };
+          endHold = proceed;
+          onOlderVersion?.({ state: "possible", proceed });
+          return;
+        }
         if (opened === pending) opened = null;
         reject(request.error ?? new Error("IndexedDB open failed"));
       };
       request.onblocked = () => {
-        if (opened === pending) opened = null;
-        reject(new Error("IndexedDB open blocked"));
+        const giveUp = () => {
+          if (opened === pending) opened = null;
+          reject(new Error("IndexedDB open blocked"));
+        };
+        if (!mayWait) return giveUp();
+        // Succeeds by itself as soon as the last older page is closed.
+        endHold = giveUp;
+        onOlderVersion?.({ state: "blocked", proceed: () => undefined });
       };
     });
     opened = pending;
@@ -468,6 +531,15 @@ export function createIndexedDbBackend(
       });
     },
     readPending,
+
+    endHold() {
+      if (!endHold) return;
+      mayWait = false;
+      const end = endHold;
+      end();
+      endHold = undefined;
+      onOlderVersion?.(null);
+    },
 
     compareAndSet(decide: GateDecision): Promise<boolean> {
       return transact(
@@ -724,6 +796,10 @@ export class AtomicLocalStore {
     this.#backend = options.backend;
     this.#onWriteFailure = options.onWriteFailure;
     this.#now = options.now ?? (() => new Date().toISOString());
+  }
+
+  endHold(): void {
+    this.#backend.endHold?.();
   }
 
   load(): Promise<LocalFirstSnapshot | null> {

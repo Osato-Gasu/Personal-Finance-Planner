@@ -18,6 +18,8 @@ import { checkNisaCashflow } from "./test-nisa-web.mjs";
 import { checkNisaSimulator } from "./test-nisa-simulator-web.mjs";
 import { checkOperationGates } from "./test-operation-gates-web.mjs";
 import { checkPayrollBonusProtection } from "./test-payroll-bonus-web.mjs";
+import { checkTabEdits } from "./test-tab-edits-web.mjs";
+import { checkTabEditsScreen } from "./test-tab-edits-screen-web.mjs";
 import { checkUpstreamChain } from "./test-upstream-web.mjs";
 import { checkTakeHomeLayout } from "./test-take-home-layout-web.mjs";
 import { checkBudgetLayout } from "./test-budget-layout-web.mjs";
@@ -89,8 +91,11 @@ try {
   // Last and with its own server: it takes long, and the timing of the checks
   // above must not depend on it.
   if (!chainOnly && !noopOnly && !pendingEditsOnly) await check("sync", true);
-  if (!chainOnly && !layoutOnly && !noopOnly && !pendingEditsOnly)
+  if (!chainOnly && !layoutOnly && !noopOnly && !pendingEditsOnly) {
     await checkOperationGates(browser);
+    await checkTabEdits(browser);
+    await checkTabEditsScreen(browser);
+  }
 } finally {
   await browser.close();
 }
@@ -3236,7 +3241,8 @@ async function checkPayrollDiffRecovery(browser, origin, readState, setState) {
           .getByRole("button", { name: "別端末の値を採用", exact: true })
           .elementHandle();
         // TASK-182: another tab stores the same amounts with another base while
-        // this screen still shows the old candidate; the old button does nothing.
+        // this screen still shows the old candidate, because no notice arrives;
+        // the old button does nothing.
         await page.evaluate(async () => {
           const db = await new Promise((resolve, reject) => {
             const open = globalThis.indexedDB.open("pfp-local-first-v1");
@@ -3252,20 +3258,16 @@ async function checkPayrollDiffRecovery(browser, origin, readState, setState) {
               meta.pendingConflicts[0].base += 1;
               store.put(meta, "syncMeta");
             };
+            const readGate = store.get("operationGate");
+            readGate.onsuccess = () => {
+              const gate = readGate.result;
+              gate.saveGeneration += 1;
+              store.put(gate, "operationGate");
+            };
             tx.oncomplete = () => resolve();
             tx.onerror = () => reject(tx.error);
           });
           db.close();
-          const channel = new globalThis.BroadcastChannel(
-            "pfp-local-first-sync",
-          );
-          channel.postMessage({
-            type: "state-updated",
-            senderTabId: "synthetic-peer",
-            at: new Date().toISOString(),
-          });
-          channel.close();
-          await new Promise((resolve) => globalThis.setTimeout(resolve, 500));
         });
         let outdatedSends = 0;
         const onSend = (req) => {
