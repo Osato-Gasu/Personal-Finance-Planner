@@ -3,16 +3,16 @@ schema: 1
 id: TASK-191
 title: "実支給を確認した給与連携の賞与1件を手取り自動算定に使えるようにする"
 kind: fix
-status: REVIEW
+status: DONE
 mode: strict
 risk: high
-owner: Claude Code（実装）
+owner: Claude Code（実装・統合）
 branch: work/TASK-191
 touches_paths: ["src/app/web/local-first/controller.ts", "src/data/storage-repository.ts", "src/domain/state.ts", "src/domain/take-home-bonus-insurance.ts", "src/domain/take-home-display-estimate.ts", "src/domain/take-home-linked-calculator.ts", "src/domain/take-home-plan.ts", "src/modules/take-home/take-home-guidance.ts", "src/modules/take-home/take-home-help.ts", "src/modules/take-home/take-home-sync-layout.ts", "src/modules/take-home/take-home-view.ts", "src/sync/diff-api.ts", "src/sync/worker.ts", "Personal-Finance-Planner.html", "tests/task-191-single-payroll-bonus.test.ts", "tests/task-191-worker.test.ts", "tests/task-173-take-home-layout.test.ts", "tests/task-177-decision-help.test.ts", "tests/fixtures/task-175-take-home-help.snapshot.json", "tools/test-take-home-layout-web.mjs", "docs/product/CALCULATIONS.md", "docs/product/DATA_MODEL.md", "docs/ai/PRODUCT_IDENTITIES.yml", "docs/ai/tasks/TASK-191.md"]
 verification: SELF_ONLY
 runtime: PENDING
 ci: NOT_REQUESTED
-next_action: "PR を作成して Main へ統合し、統合後の組合せ試験を行う。本番配備は TASK-174 で扱う"
+next_action: "本票は完了。本番配備は未実施で、TASK-174 の判断と合わせて別に行う。配備条件：戻し試行で確認記録の残存も検証すること"
 shared:
 ---
 
@@ -95,3 +95,25 @@ shared:
 - 配備条件：戻し試行で確認記録の残存も検証すること（TASK-174 の配備前の戻し試行に含める）。
 - 配備時は、開いたままの古い画面を再読込する。
 - `npm run test:portable`：終了コード1。月末確定画面の幅320pxで、16桁の金額 9007199254740991 が欄に収まらない（`tools/test-portable-build.mjs:3200`、文字幅151.73px、欄の内幅146.4px）。Main `e7f8a28f61c20b51f746db9eec4731dc400dd1d3` 単体でも同じ行・同じ数値で失敗する。この金額の幅の判定だけを外した写しでは、Main と候補のどちらも最後まで通った。依頼元が既存の不合格として受け入れ、別件とした。本票では直していない。
+
+## 統合と統合後の確認（2026-12-25 JST、開発PC）
+
+担当 Claude Code。依頼元から Main の取込み、push、PR、Main 統合、統合後の試験、DONE 記録、片付けの許可を受領した。**本番配備は未実施**で、本票は配備完了を意味しない。適用・読取は ai-dev-workflow `fb127f51a462c4909def38dc8fd7c11934dfea1f` の AGENTS.md・RULES.md。上の各節は、それぞれの時点の記録。
+
+- 統合：[PR #293](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/293)、統合コミット `a16a75cbb6c9e21e355a8cdd2dfdef54e9b81b5b`。候補は `804e75b8b78f1bbe743f3ca7e101fc72a46b9749`（`4c0767b9ddb746003954898f40cb887f770ad150` に Main `b0f2f0d96fcb5502356ba9e1f224e07d10617ada` までを取り込んだもの）。ツリー `f76333c8ca16288848d84e6720230bbd9e56101c` は候補と一致。
+- 独立実装レビュー：依頼元が手配した。残った指摘（旧 Worker での復元で確認が戻る件と、`/api/save` に失効処理がない件）は、依頼元が受け入れて統合を決めた。
+- 統合前（候補）と統合後（統合コミット）のどちらも、typecheck、lint、format:check、test 1546件、test:rules 77件・nisa 68件・ideco 86件・overview 28件、verify:launcher、統治検査（PowerShell 7）、git diff --check、test:web、新旧版の対照は終了コード0。
+- 送信処理の実ブラウザー試験（`tools/test-operation-gates-web.mjs`、127件）：統合後は終了コード0。統合前は1回目が終了コード1、同じ SHA での再実行が終了コード0。不合格は `sender lock: edits behind an open operation still ask to be read again` の1件で、POST の件数が期待2に対して1。CPU負荷をかけた反復では、Main `b0f2f0d9` 単体でも40回中31回、候補は37回中32回失敗した。負荷なしはどちらも40回中0回。本票の変更によるものではなく、負荷に弱い既存の試験と判断した。
+- `npm run test:portable`：統合前後とも終了コード1。既存の不合格1件（`tools/test-portable-build.mjs:3200`、幅320pxで16桁の金額が欄に収まらない）を記録して通過とした。合格ではない。
+
+配備への申し送り（TASK-174）：
+- 配備条件：戻し試行で確認記録の残存も検証すること。
+- 旧版へ戻す前に、新版で賞与の区分を選び直して保存し、確認の記録を消す。旧版に戻した間は、確認を含む版へ復元しない。
+- 配備時は、開いたままの古い画面を再読込する。
+
+別件候補（本票では直さない）：
+- `/api/save` でも確認を失効させる。
+- 月末確定画面の幅320pxで、16桁の金額が欄に収まらない。
+- 上の送信処理の試験1件が、CPU負荷で失敗する。
+
+未確認：CI、VM、実機、本人試用、本番配備と配備後確認。
