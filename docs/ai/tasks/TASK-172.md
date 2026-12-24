@@ -2,12 +2,18 @@
 schema: 1
 id: TASK-172
 title: "複数タブの未送信編集・競合候補を保全する"
-kind: bugfix
-status: READY
+kind: fix
+status: REVIEW
 mode: strict
 risk: high
-priority: high
-branch: design/TASK-172-multi-tab-edit-protection
+owner: Claude Code（実装）
+branch: work/TASK-172
+touches_paths: ["docs/ai/tasks/TASK-172.md","docs/ai/tasks/evidence/TASK-172-browser-2tab-measurement.md","docs/ai/tasks/evidence/TASK-172-primary-audit.md","src/app/web/local-first/controller.ts","src/app/web/local-first/document-path.ts","src/app/web/local-first/idb-store.ts","src/app/web/local-first/merge-3way.ts","src/app/web/local-first/tab-edits.ts","src/app/web/local-first/types.ts","src/app/web/sync.ts","tests/local-first-tab-edits.test.ts","tests/tab-edits-browser.ts","tools/test-tab-edits-screen-web.mjs","tools/test-tab-edits-web.mjs","tools/test-web.mjs"]
+verification: SELF_ONLY # 実装担当の自己検証だけ。独立レビュー待ち
+runtime: PENDING
+ci: NOT_REQUESTED
+next_action: "独立実装レビューと専用VMでの2タブ実行（手配はぴぴ）。PR・統合・配備は未許可"
+shared:
 ---
 
 ## 目的・前提
@@ -51,3 +57,42 @@ Mainの読取・観測基点 db5aec01c877cd9dc8ad8d3878856ed292951882（TASK-164
 - `ea38a607` は不具合の観測基点であり、実装基点ではない。実装開始時にTASK-174統合を含むMainの完全SHAと、確定版・保留系列・再送権・応答照合の実コード／必須試験を再照合して記録する。特定候補SHA・内部関数名の存続は本設計の前提にしない。TASK-174の保留追記が共有保存世代を進めない契約を維持し、更新境界で主状態と保留を区別する。異なる経路が同じ保存境界を迂回する場合は着手せず設計へ戻す。
 - 既存受入1の合成2タブでは、証跡の「同時満了」と「両commit後まで通知保留」の両順序を基点・候補の比較に再利用（通知処理を待つ逐次系も対照）。着手時Mainですでに再現しない枝があっても、元の実測記録と合格条件を変えず、現在の結果を別記する。M2の候補表示後の消失は別の受入経路で、今回の再現済みに合算しない。
 - 今回の読取：資産管理Main `c88cdf6866b72dd00167d23263829dd4226a2105`、共通 `fb127f51a462c4909def38dc8fd7c11934dfea1f` のAGENTS.md・RULES.md。固定済み適用版は変更しない。DRAFTで、独立レビュー・READY化・製品実装は未実施。
+
+## 実装の記録（2026-12-24 JST）
+
+担当 Claude Code。適用版・読取版とも共通規定 `fb127f51a462c4909def38dc8fd7c11934dfea1f` の AGENTS.md・RULES.md。設計の固定版は `03132b76063d1378ecd39c9c70c3a93ab3deeae9`。許可は実装と `work/TASK-172` への push まで。
+
+着手時の Main は `0833a5848bc18661401971aca24dd97850f4aeef`（TASK-174 統合済み）。作業中に TASK-196 が統合されたため、候補の基点は Main `f88ae531ec008bdb09b6f4ade4e20d437aaaa626` とした。保存の入口（全体保存・照合・保留の追加と更新・拒否の記録・消去）は、どれも同じ2ストアの1取引を通る。境界を迂回する経路はなかった。
+
+着手解釈：守るのは、受理した編集と、表示済みの候補。保留系列（TASK-171／174）の規則、API、サーバーの保存形式は変えない。
+
+### 変えたこと
+- 編集ごとに安定ID・比較元の保存世代・比較元の値を持つ。保存の直前に版が進んでいれば、自分が触った項目だけを新しい版へ載せ直して保存し直す。
+- 相手の値を見ずに同じ項目を変えたときは、全部の値を候補として残す。元の額へ戻す編集、削除、空欄も候補になる。同じ値は1件にまとめ、編集IDは両方残す。
+- 別々の項目でも、合わせると無効になる組合せ（通勤手当の方式と出勤日数など）は、記録ごと候補にする。
+- 競合の選択は、候補と保存世代を照合して1取引で保存する。版が違えば何も変えずに表示し直す。
+- 画面は候補を全部並べ、どれも1回で選べる。確定済みの値も選べる。
+- 端末内DBの版を3に上げた。版1の画面が開いている間は入力を受け付けず、閉じるか再読込するよう案内する。版2の画面は開いているか検出できないため、「続ける」を押すまで移行しない。移行後、旧版の保存は拒否される。
+
+### 基点との比較
+同じ試験を3つの版で実行した（合成データ、Windows の Edge、実 IndexedDB）。
+
+| 版 | 同時編集 72試行で消失 | 表示済み候補 18試行で消失 |
+|---|---|---|
+| `ea38a607`（実測時の版） | 48 | 6（別タブの保存で消える） |
+| `f88ae531`（候補の基点） | 0 | 0 |
+
+基点で単純な消失が起きないのは、TASK-187・174 の保存世代の照合が先に入ったため。元の実測記録と合格条件は変えていない。基点には、3タブで1つの値が消える、同時選択が両方成立する、元の額へ戻す編集が候補にならない、旧版の混在を止めない、という不足が残っていた。候補はこれらを直した。
+
+### 試験
+- 単体：`tests/local-first-tab-edits.test.ts`（無作為な順序の編集・保存・再読込 150通りを含む）。
+- 実 IndexedDB の複数タブ：`tools/test-tab-edits-web.mjs`。画面：`tools/test-tab-edits-screen-web.mjs`。どちらも `test:web` に含む。
+- 画面の試験は、`ea38a607` と `0833a584` から実際にビルドした旧版の画面との混在でも実行した。
+
+### 既知の限界
+- 結果不明の操作の後ろに2つ以上のタブの編集が保留された場合、値は全部残るが、合成も送信もせず、選択画面も出ない。TASK-174 の規定どおりで、基点と同じ動き。
+- 削除と編集の競合で「残す」を選ぶと、先に保存された削除が送信済みの扱いになり、行が一覧の末尾へ移ることがある。値は失われない。
+- 版2の画面を開いたまま「続ける」を押すと、その画面の以後の入力は保存されない。入力は画面に残り、保存済みとは表示されない。
+
+### 未確認
+専用VMでの2タブ実行（試験仕様5）、実 Worker・D1、Windows の日常利用とモバイルの実機、Service Worker による版更新を挟んだ混在、独立実装レビュー。

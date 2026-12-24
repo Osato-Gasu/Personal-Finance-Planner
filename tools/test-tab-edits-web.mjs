@@ -172,12 +172,12 @@ async function world(browser, origin, code) {
     /** Reconnects until the server has everything and nothing waits here. */
     async settle(tab) {
       server.online = true;
-      for (let round = 0; round < 8; round++) {
+      // A step that the tab booked itself may hold the sender lock meanwhile.
+      await until("everything to be confirmed", async () => {
         await tab.reconcile();
         await tab.call("flushNow");
-        if (!(await tab.call("hasPending"))) break;
-      }
-      assert.equal(await tab.call("hasPending"), false, "all confirmed");
+        return !(await tab.call("hasPending"));
+      });
       const { localState } = await tab.stored();
       const document = await server.document();
       assert.deepEqual(localState.actuals.payroll, document.actuals.payroll);
