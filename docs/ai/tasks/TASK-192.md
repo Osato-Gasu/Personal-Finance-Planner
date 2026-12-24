@@ -3,7 +3,7 @@ schema: 1
 id: TASK-192
 title: "家計簿の世帯設定と生活費入力をコンパクトにする"
 kind: fix
-status: DRAFT
+status: READY
 branch: design/TASK-192-budget-compact-layout
 mode: strict
 risk: normal
