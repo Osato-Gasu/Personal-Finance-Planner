@@ -3,7 +3,7 @@ schema: 1
 id: TASK-191
 title: "実支給を確認した給与連携の賞与1件を手取り自動算定に使えるようにする"
 kind: fix
-status: DRAFT
+status: READY
 mode: strict
 risk: high
 branch: design/TASK-191-confirmed-single-payroll-bonus
