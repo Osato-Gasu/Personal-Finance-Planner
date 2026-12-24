@@ -13,6 +13,8 @@ import {
 import {
   createBrowserChannelAdapter,
   createBrowserLockAdapter,
+  SENDER_LOCK_NAME,
+  type LockAdapter,
 } from "../src/app/web/local-first/tab-coordinator";
 import type { PayrollPlan } from "../src/domain/payroll";
 import { syntheticHistory } from "./fixtures/migration";
@@ -48,6 +50,30 @@ let blocked = false;
 let skipped = 0;
 const running: Promise<unknown>[] = [];
 
+/** Stops this tab for good once its operation is stored, sender lock in hand. */
+let holdBeforeSend = false;
+/** One clock for every tab and the test server. */
+const lockLog: { kind: "asked" | "denied" | "acquired"; at: number }[] = [];
+const clock = () => performance.timeOrigin + performance.now();
+/** `denialDelayMs`: a refusal reaches the controller only this much later. */
+function loggedLocks(inner: LockAdapter, denialDelayMs = 0): LockAdapter {
+  return {
+    async tryExclusive(name, task) {
+      lockLog.push({ kind: "asked", at: clock() });
+      const result = await inner.tryExclusive(name, () => {
+        lockLog.push({ kind: "acquired", at: clock() });
+        return task();
+      });
+      if (!result.acquired) {
+        if (denialDelayMs)
+          await new Promise((resolve) => setTimeout(resolve, denialDelayMs));
+        lockLog.push({ kind: "denied", at: clock() });
+      }
+      return result;
+    },
+  };
+}
+
 /** Every storage call passes here, so a test can stop the next one. */
 /** How many transactions that record the end of a POST still fail. */
 let failingRecords = 0;
@@ -82,6 +108,17 @@ function gated(inner: LocalFirstIdbBackend): LocalFirstIdbBackend {
           await hold?.();
         }
         if (name === "recordRejected") failRecord();
+        if (
+          holdBeforeSend &&
+          name === "compareAndSet" &&
+          (await inner.readAll())?.syncMeta.inFlight
+        ) {
+          holdBeforeSend = false;
+          await new Promise<void>((resolve) => {
+            blocked = true;
+            release = resolve;
+          });
+        }
         if (name === "compareAndSet") {
           const decide = args[0] as GateDecision;
           return inner.compareAndSet((...records) => {
@@ -156,7 +193,12 @@ const api = {
   /** `deaf`: notices of other tabs have not arrived yet. */
   /** `idle`: loads the stored copy only, as before the first server read. */
   async open(
-    options: { deaf?: boolean; unlocked?: boolean; idle?: boolean } = {},
+    options: {
+      deaf?: boolean;
+      unlocked?: boolean;
+      idle?: boolean;
+      denialDelayMs?: number;
+    } = {},
   ) {
     const channel = createBrowserChannelAdapter();
     controller = new LocalFirstController({
@@ -171,7 +213,10 @@ const api = {
               value: await task(),
             }),
           }
-        : createBrowserLockAdapter(navigator.locks),
+        : loggedLocks(
+            createBrowserLockAdapter(navigator.locks),
+            options.denialDelayMs,
+          ),
     });
     await controller.hydrateFromLocal();
     if (!options.idle) await api.reconcile(1, 250000);
@@ -206,6 +251,37 @@ const api = {
       });
   },
   blocked: () => blocked,
+  holdBeforeSend() {
+    holdBeforeSend = true;
+  },
+  lockLog: () => lockLog,
+  dispose() {
+    controller.dispose();
+  },
+  /** The page that holds the sender lock now. */
+  async lockHolder() {
+    const { held } = await navigator.locks.query();
+    return held?.find(({ name }) => name === SENDER_LOCK_NAME)?.clientId;
+  },
+  /** When this page first saw that `clientId` no longer holds the lock. */
+  async releasedBy(clientId: string) {
+    while ((await api.lockHolder()) === clientId)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    return clock();
+  },
+  /** Whether any tab holds the sender lock now. */
+  async lockHeld() {
+    const { held } = await navigator.locks.query();
+    return held?.some(({ name }) => name === SENDER_LOCK_NAME) ?? false;
+  },
+  /** Holds the sender lock without a controller until the page is closed. */
+  takeLock: () =>
+    new Promise<void>((resolve) => {
+      void navigator.locks.request(SENDER_LOCK_NAME, () => {
+        resolve();
+        return new Promise(() => undefined);
+      });
+    }),
   release() {
     release?.();
   },
