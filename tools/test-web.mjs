@@ -15,6 +15,7 @@ import {
   checkSavings,
 } from "./test-savings-web.mjs";
 import { checkNisaCashflow } from "./test-nisa-web.mjs";
+import { checkNisaSimulator } from "./test-nisa-simulator-web.mjs";
 import { checkOperationGates } from "./test-operation-gates-web.mjs";
 import { checkPayrollBonusProtection } from "./test-payroll-bonus-web.mjs";
 import { checkUpstreamChain } from "./test-upstream-web.mjs";
@@ -580,6 +581,7 @@ async function check(kind, takeHomeLayout = false) {
           interruptedCashflow = phase;
         },
       );
+      await checkNisaSimulator(browser, origin, () => current, reset, requests);
       await chain();
       current = initial;
       diffOps.clear();

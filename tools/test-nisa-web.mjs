@@ -1,5 +1,6 @@
 /* global document, window */
 import assert from "node:assert/strict";
+import { fillScratch, scratchAmounts } from "./test-nisa-simulator-web.mjs";
 
 export async function checkNisaCashflow(browser, origin, readState, interrupt) {
   const context = await browser.newContext({
@@ -44,6 +45,7 @@ export async function checkNisaCashflow(browser, origin, readState, interrupt) {
     assert.equal(entry?.status(), 200);
     assert.equal(entry.request().redirectedFrom(), null);
     const initial = readState().revision;
+    await fillScratch(page);
     await button("NISA案を作る").click();
     await label("NISA計画名").fill("合成NISA");
     const birth = label("対象メンバーの生年月日");
@@ -106,6 +108,7 @@ export async function checkNisaCashflow(browser, origin, readState, interrupt) {
     await waitConfirmed();
     const plan = current().cashflow.nisaPlans[0];
     assert.ok(plan.id && plan.version);
+    assert.doesNotMatch(readState().payload, scratchAmounts);
 
     await link("貯金表").click();
     await page.getByText("NISAと純資産", { exact: true }).click();
