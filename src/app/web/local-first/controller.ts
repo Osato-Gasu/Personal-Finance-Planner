@@ -808,6 +808,7 @@ export class LocalFirstController {
     await this.#enqueueIdbOp(() =>
       this.#store.compareAndSet((saved, gate, pending, rights) => {
         if (
+          this.#disposed ||
           this.#revokeEpoch !== epoch ||
           !this.#hasActiveSessionOwnership() ||
           // Read-only reconciliation needs the operation's fate to show
