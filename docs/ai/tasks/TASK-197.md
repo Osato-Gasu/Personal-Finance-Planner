@@ -3,16 +3,16 @@ schema: 1
 id: TASK-197
 title: "送信者ロック取得前後のOutbox差替えで送信が滞留する事象を直す"
 kind: fix
-status: REVIEW
+status: DONE
 mode: strict
 risk: high
 owner: Claude Code（実装）
 branch: work/TASK-197
 touches_paths: ["docs/ai/tasks/TASK-197.md","src/app/web/local-first/controller.ts","tests/local-first-operation-gates.test.ts","tests/operation-gates-browser.ts","tools/test-operation-gates-web.mjs"]
-verification: NOT_RUN
+verification: PASS
 runtime: PENDING
-ci: PENDING_REMOTE_CI
-next_action: "試験・証拠だけの是正候補の再レビュー（手配はぴぴ）。PR・統合・配備は未許可"
+ci: PASS
+next_action: "本票は完了。本番配備は別途判定。TASK-174 の配備保留と TASK-195 の②③の未説明は継続"
 shared:
 ---
 
@@ -59,3 +59,14 @@ shared:
 
 - 余分な予約：これまでの負対照はロック要求の増加で見分けており、実ブラウザーの検査は予約だけが増える候補を見逃した。送信手順の再開後に入った予約を、発火時に何もしないものも含めて全件数え、発生元の並びごと期待値と照合する。負対照は、確定後に予約を1件だけ足し、ロック要求・照会・POST・確定は増えない候補。正常な候補が通る同じ検査が、件数だけを理由に落ちることを確かめる。単体でも予約の件数を検査する。
 - 停止の終点：実ブラウザーで35秒の観測を加えた。対象は、恒久拒否、照会の停止、再送1回で結果が得られず本人の確認を待つ状態の3つ。それぞれ合成時計と実時間の両方で、ロック要求・予約・POST・照会が0件、編集と永続状態が不変であることを確かめる。
+## 統合と完了（2026-12-25 JST、開発PC）
+
+依頼元から候補の Main 統合、統合後スモーク、開発PCの Main バッジ更新、DONE 記録、作業領域の撤収の許可を受領した。適用・読取は ai-dev-workflow のリモート Main `fb127f51a462c4909def38dc8fd7c11934dfea1f` の AGENTS.md・RULES.md。上の各節は当時の記録。
+
+- 独立再レビューは候補 `6bdcef54ad6d3f90e3415cf2c14c72c332645d47` で合格、実害0件（依頼元からの報告）。Main `e7f8a28f61c20b51f746db9eec4731dc400dd1d3` を取り込んだ候補 `65fed333d1af6a360de808b6e32f4e713f2fb3b7` と比較し、本票の差分5ファイルが同一であることを確認した。
+- 統合前の必須ゲート27件は正確な候補 SHA で全件終了コード0。単体は68ファイル、1,519件。合成データを使用し、操作ゲートにおける差替え2か所、409・復帰、TASK-196との合流、停止後35秒の観測、負対照を確認した。実行ID `2026-12-24T163543212Z-0834c4ff` の結果とログの SHA-256 を照合した。
+- CI 初回は [job 159551873220](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/51619603598/job/159551873220) の `test:portable` で終了コード1。既存の `sent with the lock` 判定は、別プロセスのタイムスタンプで取得2006 ms、POST受信2000 msと記録した。一方、POSTと確定は各1件。手元で Main と候補の同じケースが終了コード0。同じ候補 SHA のまま再実行した [job 159572546115](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/51619603598/job/159572546115) は同ケースと `test:portable` を含めて合格（終了コード0）。試験ジョブの起動と実行を確認した。
+- [PR #291](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/291) を、検証済みの候補 SHA を条件に Main `936dbd8d7a7b099a9db396350cf9d7daa749f1f8` に統合した。統合ツリー `1dbc2facbb3e9e4ca128f8a53353b844b872058e` は候補と一致した。
+- 統合後は同期版と合成データをビルドし、主要8画面で HTTP 200 と各画面固有の表示、ページエラー0件、閲覧時の書込み0件、認証拒否の表示を確認した。差替え2か所のブラウザー試験とランチャー鮮度検査も終了コード0。初回スモークはランチャー鮮度検査が生成フォルダーを削除したため、アプリ起動前に終了コード1。検査順を変えて再ビルドした後に合格した。
+- 開発PCの Main バッジは `936dbd8d7a7b099a9db396350cf9d7daa749f1f8` に更新した。構成済みランナーの隔離スモークは終了コード0、HTTP 200。配置HTMLの SHA-256 `c4f34596d869769eb0f5f6e7f1dd827d68616ed7c53dbfd368b1f3fe66ba2947` は統合コミットのランチャーと一致した。
+- 本番配備は別途判定。TASK-174 の配備保留と TASK-195 の②③の未説明は継続する。実際の Worker・D1、実機、本人試用は未確認。
