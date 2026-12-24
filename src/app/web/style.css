@@ -1061,6 +1061,10 @@ main:has(.take-home-summary) {
 .sync-editor .take-home-guide {
   margin: 0;
 }
+.sync-editor .take-home-guide-reason {
+  margin-right: 0.75rem;
+  font-weight: 600;
+}
 .sync-editor .take-home-guide-action {
   margin: 0;
   padding: 0.3rem 0.7rem;

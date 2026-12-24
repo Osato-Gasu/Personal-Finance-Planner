@@ -723,7 +723,7 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
     }
 
     // Only the way to what is missing, placed right below the summary. Why it
-    // is missing is read in the help panel.
+    // is missing is read in the help panel, unless that way cannot lift it.
     layout.append(summary);
     let goToMissing: ((key?: string) => void) | null = null;
     const located = locate();
@@ -731,6 +731,8 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
     if (first) {
       const line = node("p", "take-home-guide");
       line.dataset.testid = "take-home-guide";
+      if (guidance?.reasonFirst)
+        line.append(node("span", "take-home-guide-reason", guidance.reason));
       if (first.target.href) {
         const link = node("a", "take-home-link-action", first.target.action);
         link.href = first.target.href;
