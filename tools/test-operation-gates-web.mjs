@@ -1,39 +1,41 @@
-/* global window, performance */
+/* global window, document, performance */
 /**
  * TASK-187 required checks: release, dispatch and reflection gates with two tabs
  * of one profile on the real IndexedDB. Every race is placed with a barrier on a
  * storage call or on a server reply, never with a sleep.
  */
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { pathToFileURL, URL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { build } from "vite";
 
-/** `change`: the candidate that a negative control must tell from this one. */
-async function bundle(change) {
+/** Changes one place of the controller for each of `changes`. */
+const changing = (changes, done) => ({
+  name: "changed-controller",
+  enforce: "pre",
+  transform(code, id) {
+    if (!id.endsWith("/local-first/controller.ts")) return;
+    for (const [from, to] of changes) {
+      assert.equal(code.split(from).length, 2, "one place to change");
+      done();
+      code = code.replace(from, () => to);
+    }
+    return code;
+  },
+});
+
+/** `changes`: the candidate that a negative control must tell from this one. */
+async function bundle(...changes) {
   let changed = 0;
   const result = await build({
     configFile: false,
     logLevel: "error",
-    plugins: change
-      ? [
-          {
-            name: "changed-controller",
-            enforce: "pre",
-            transform(code, id) {
-              if (!id.endsWith("/local-first/controller.ts")) return;
-              const [from, to] = change;
-              assert.equal(code.split(from).length, 2, "one place to change");
-              changed += 1;
-              return code.replace(from, () => to);
-            },
-          },
-        ]
-      : [],
+    plugins: [changing(changes, () => (changed += 1))],
     build: {
       write: false,
       minify: false,
@@ -45,7 +47,7 @@ async function bundle(change) {
       },
     },
   });
-  assert.equal(changed, change ? 1 : 0);
+  assert.equal(changed, changes.length);
   return [result].flat()[0].output[0].code;
 }
 
@@ -71,8 +73,8 @@ function fakeServer() {
   /** Model of the server's conditional write, for the "commit" reply. */
   const model = { revision: 1, records: new Map() };
   const applied = new Map();
-  /** When each POST came in and when each operation was applied. */
-  const times = { posts: [], confirmed: [] };
+  /** When each POST came in, was answered, and each operation was applied. */
+  const times = { posts: [], answers: [], confirmed: [] };
   /** Both requests are past the duplicate check: only the base decides. */
   const commit = (route, id) => {
     const { baseRevision } = route.request().postDataJSON();
@@ -83,12 +85,20 @@ function fakeServer() {
     times.confirmed.push({ id, at: clock() });
     return [200, { newRevision: model.revision }];
   };
-  const send = (route, status, body) =>
-    route.fulfill({
+  const send = (route, status, body) => {
+    const request = route.request();
+    if (request.method() === "POST")
+      times.answers.push({
+        id: request.postDataJSON().operationId,
+        status,
+        at: clock(),
+      });
+    return route.fulfill({
       status,
       contentType: "application/json",
       body: JSON.stringify(body),
     });
+  };
   const reply = async (route, kind, id) => {
     if (kind === "lost") return route.abort();
     const json = (status, body) => send(route, status, body);
@@ -162,6 +172,7 @@ async function world(browser, origin, code) {
   const tab = async (options) => {
     const page = await context.newPage();
     page.setDefaultTimeout(10000);
+    if (options?.clock) await page.clock.install({ time: new Date() });
     if (options?.freeze) {
       await page.clock.install({ time: new Date("2026-12-22T00:00:00Z") });
       await page.clock.pauseAt(new Date("2026-12-22T00:01:00Z"));
@@ -1973,13 +1984,990 @@ const noRequestChecks = {
   },
 };
 
+/**
+ * TASK-197. A step has the sender lock, but its outbox is replaced before it
+ * sends. Fixed before the run; never raised to make a run pass.
+ */
+const REPLACED_LIMIT_MS = 5000;
+/** Longer than the longest backoff. */
+const WATCH_MS = 35000;
+const EDIT = 300000;
+const reportReplaced = (name, measured) =>
+  console.log("TASK-197 measured " + JSON.stringify({ name, ...measured }));
+
+/** The value that a POST sets for the plan edited here, and nothing else. */
+const sentYen = (post) => {
+  assert.deepEqual(
+    post.diffs.map((diff) => diff.path),
+    ["actuals.payroll.p1"],
+  );
+  return post.diffs[0].value.baseMonthlyYen;
+};
+/** How often the edit was applied, under whatever operation id. */
+const appliedEdits = (w) =>
+  w.server.times.confirmed.filter(
+    ({ id }) =>
+      sentYen(w.server.posts.find((post) => post.operationId === id)) === EDIT,
+  ).length;
+const repeatedIds = (w) =>
+  w.server.posts.length -
+  new Set(w.server.posts.map((post) => post.operationId)).size;
+
+function commits(w) {
+  w.server.script.post = "commit";
+  w.server.script.check = "record";
+}
+/** Another device changed the other plan (or, with `yen`, the edited one). */
+async function replaceOutbox(w, tab, revision, otherYen, yen = 250000) {
+  w.server.model.revision = revision;
+  await tab.call("read", revision, yen, otherYen);
+}
+
+/** B asked to send the stored edit and has the lock; nothing is booked. */
+async function grantedStep(w, options = { deaf: true }) {
+  commits(w);
+  const b = await w.tab(options);
+  await b.page.bringToFront();
+  await b.call("holdGrant");
+  await b.call("editAndSend", EDIT);
+  await b.atBarrier();
+  const before = await b.stored();
+  assert.equal(salary(before, EDIT), true, "the edit is stored");
+  assert.equal(before.syncMeta.inFlight, null);
+  assert.equal(before.syncMeta.queuedDiffs.length, 1);
+  assert.equal(await b.call("lockHeld"), true);
+  assert.deepEqual(await b.call("bookings"), []);
+  return b;
+}
+
+/** Lets the step go on; from here on nobody touches the tab. */
+async function letGo(b) {
+  b.timersBefore = (await b.call("timerLog")).length;
+  const releasedAt = clock();
+  await b.call("release");
+  return releasedAt;
+}
+
+/**
+ * Every booking since the step went on, also one that asks for nothing when it
+ * fires: a request too many is another matter than a booking too many.
+ */
+async function assertBookings(b, expected) {
+  const booked = (await b.call("timerLog"))
+    .slice(b.timersBefore)
+    .filter(({ kind }) => kind === "booked")
+    .map(({ origin, replaced }) => (replaced ? "replaced step" : origin));
+  assert.deepEqual(booked, expected, "bookings since the step went on");
+}
+
+async function summary(w, b, from) {
+  const at = (entry) => Math.round(entry.at - from);
+  const { posts, answers, confirmed } = w.server.times;
+  return {
+    limitMs: REPLACED_LIMIT_MS,
+    lock: (await b.call("lockLog")).map((entry) => [entry.kind, at(entry)]),
+    timers: (await b.call("timerLog")).map((entry) => [
+      entry.kind,
+      entry.replaced ? "replaced step" : entry.origin,
+      Math.round(entry.delayMs),
+      at(entry),
+    ]),
+    posts: posts.map((entry, index) => ({
+      id: entry.id,
+      base: w.server.posts[index].baseRevision,
+      at: at(entry),
+    })),
+    answers: answers.map((entry) => ({ ...entry, at: at(entry) })),
+    confirmed: confirmed.map((entry) => ({ ...entry, at: at(entry) })),
+  };
+}
+
+/** Never more than one step to come, whoever booked it. */
+async function assertOneBooking(b) {
+  let open = 0;
+  for (const { kind } of await b.call("timerLog")) {
+    open += kind === "booked" ? 1 : -1;
+    assert.ok(open <= 1, "two steps booked at once");
+  }
+}
+
+async function assertEditConfirmed(w, b, { revision, otherYen }) {
+  assert.equal(appliedEdits(w), 1, "the edit is applied once");
+  assert.equal(w.server.times.confirmed.length, 1);
+  const { syncMeta, localState } = await b.stored();
+  assert.equal(syncMeta.inFlight, null);
+  assert.deepEqual(syncMeta.queuedDiffs, []);
+  assert.equal(syncMeta.serverRevision, revision);
+  const { p1, p2 } = localState.actuals.payroll;
+  assert.equal(p1.baseMonthlyYen, EDIT);
+  assert.equal(p2?.baseMonthlyYen, otherYen);
+  assert.equal(await b.call("shown"), EDIT);
+}
+
+/** What still leaves the tab, or is booked, once everything has ended. */
+async function followUps(w, b, watch = () => delay(REPLACED_LIMIT_MS)) {
+  const count = async () => [
+    (await b.call("lockLog")).filter(({ kind }) => kind === "asked").length,
+    (await b.call("timerLog")).filter(({ kind }) => kind === "booked").length,
+    w.server.posts.length,
+    w.server.checks.length,
+  ];
+  const before = await count();
+  await watch();
+  const after = await count();
+  const [requests, booked, posts, checks] = after.map(
+    (value, index) => value - before[index],
+  );
+  return { requests, booked, posts, checks };
+}
+const NOTHING = { requests: 0, booked: 0, posts: 0, checks: 0 };
+
+/** The edit is stored, not sent, and nothing would ever send it. */
+async function assertStuck(w, b) {
+  await delay(REPLACED_LIMIT_MS);
+  assert.equal(w.server.posts.length, 0);
+  assert.deepEqual(await b.call("bookings"), []);
+  assert.equal(await b.call("lockHeld"), false);
+  const { syncMeta, localState } = await b.stored();
+  assert.equal(localState.actuals.payroll.p1.baseMonthlyYen, EDIT);
+  assert.equal(syncMeta.inFlight, null);
+  assert.equal(syncMeta.queuedDiffs.length, 1);
+}
+
+async function replacedAtGrant(w) {
+  const b = await grantedStep(w);
+  await replaceOutbox(w, b, 2, 210000);
+  assert.equal((await b.stored()).syncMeta.serverRevision, 2);
+  assert.equal(w.server.posts.length, 0);
+  assert.deepEqual(await b.call("bookings"), []);
+  return { b, releasedAt: await letGo(b) };
+}
+
+/** The operation is stored; its step stops before it looks at the outbox. */
+async function replacedAfterGate(w) {
+  commits(w);
+  const b = await w.tab({ deaf: true });
+  await b.page.bringToFront();
+  await b.call("holdAfterGate");
+  await b.call("editAndSend", EDIT);
+  await b.atBarrier();
+  const old = operationId(await b.stored());
+  assert.ok(old, "the operation is stored");
+  assert.equal(await b.call("lockHeld"), true);
+  await replaceOutbox(w, b, 2, 210000);
+  const stored = await b.stored();
+  assert.equal(stored.syncMeta.inFlight, null);
+  assert.equal(stored.syncMeta.serverRevision, 2);
+  assert.equal(w.server.posts.length, 0);
+  assert.deepEqual((await b.call("rights")) ?? {}, {}, "no send right used");
+  // The canonical read asked for the fate of the stored id: allowed.
+  assert.deepEqual(w.server.checks, [old]);
+  assert.deepEqual(await b.call("bookings"), []);
+  return { b, old, releasedAt: await letGo(b) };
+}
+
+async function assertRecovered(
+  w,
+  name,
+  { b, releasedAt, old, bookings = ["replaced step"] },
+) {
+  await until("the POST", () => w.server.times.confirmed.length > 0);
+  await quiet();
+  reportReplaced(name, await summary(w, b, releasedAt));
+  assert.equal(w.server.posts.length, 1);
+  assert.equal(w.server.posts[0].baseRevision, 2);
+  assert.notEqual(w.server.posts[0].operationId, old);
+  assert.ok(
+    w.server.times.confirmed[0].at - releasedAt <= REPLACED_LIMIT_MS,
+    "within the limit",
+  );
+  await assertOneBooking(b);
+  await assertEditConfirmed(w, b, { revision: 3, otherYen: 210000 });
+  await assertBookings(b, bookings);
+  assert.deepEqual(await followUps(w, b), NOTHING);
+  await assertBookings(b, bookings);
+}
+
+/** B waits behind another holder; its repeated request is booked. */
+async function waitingBehind(w) {
+  commits(w);
+  const a = await w.tab({ deaf: true, idle: true });
+  await a.call("takeLock");
+  const b = await w.tab({ deaf: true });
+  await b.page.bringToFront();
+  await b.call("editAndSend", EDIT);
+  await b.call("settle");
+  await until("the stored edit", async () => salary(await b.stored(), EDIT));
+  const seen = (await denied(b)).length;
+  await until("the next refusal", async () => (await denied(b)).length > seen);
+  await until("its booking", async () => (await b.call("bookings")).length > 0);
+  const [booking, ...more] = await b.call("bookings");
+  assert.equal(booking.origin, "sender");
+  assert.equal(booking.replaced, false);
+  assert.deepEqual(more, []);
+  assert.equal(w.server.posts.length, 0, "nothing sent while it is held");
+  await b.call("holdGrant");
+  const seenFree = b.call("releasedBy", await b.call("lockHolder"));
+  const closingAt = clock();
+  await a.page.close();
+  return { b, freeAt: await seenFree, closingAt };
+}
+
+const replacedChecks = {
+  async "between the grant and the step: sent once by itself"(w) {
+    await assertRecovered(w, "at the grant", await replacedAtGrant(w));
+  },
+  async "control: not replaced, the step itself sends"(w) {
+    const b = await grantedStep(w);
+    await letGo(b);
+    await until("the POST", () => w.server.times.confirmed.length > 0);
+    await quiet();
+    assert.equal(w.server.posts.length, 1);
+    await assertEditConfirmed(w, b, { revision: 2 });
+    const timers = await b.call("timerLog");
+    assert.ok(!timers.some(({ replaced }) => replaced));
+  },
+  async "the repeated request has fired, a usual one is refused behind it"(w) {
+    const { b, freeAt, closingAt } = await waitingBehind(w);
+    await b.atBarrier();
+    const last = (await b.call("timerLog")).at(-1);
+    assert.equal(last.kind, "fired");
+    assert.equal(last.origin, "sender");
+    const refused = (await denied(b)).length;
+    await b.call("flushNow");
+    assert.equal((await denied(b)).length, refused + 1);
+    const [booking, ...more] = await b.call("bookings");
+    assert.equal(booking.origin, "sender");
+    assert.deepEqual(more, []);
+    await replaceOutbox(w, b, 2, 210000);
+    assert.equal(w.server.posts.length, 0);
+    const releasedAt = await letGo(b);
+    await assertRecovered(w, "joined", { b, releasedAt, bookings: [] });
+    const timers = await b.call("timerLog");
+    assert.ok(!timers.some(({ replaced }) => replaced), "joins that request");
+    reportReplaced("joined: the other holder", {
+      closingToSeenMs: Math.round(freeAt - closingAt),
+      refusalToRequestMs: requestGaps(await b.call("lockLog")).map(Math.round),
+    });
+  },
+  async "a usual request takes the repeated one over before it fires"(w) {
+    const { b } = await waitingBehind(w);
+    await b.call("start", "flushNow");
+    await b.atBarrier();
+    const last = (await b.call("timerLog")).at(-1);
+    assert.equal(last.kind, "cancelled");
+    assert.equal(last.origin, "sender");
+    assert.deepEqual(await b.call("bookings"), []);
+    await replaceOutbox(w, b, 2, 210000);
+    const releasedAt = await letGo(b);
+    await assertRecovered(w, "taken over", { b, releasedAt });
+  },
+  async "another tab confirmed the edit: nothing is sent"(w) {
+    const { a, before, id } = await heldBeforeSend(w);
+    const b = await w.tab({ deaf: true });
+    await until("a refusal", async () => (await denied(b)).length >= 1);
+    await b.call("holdGrant");
+    await a.call("release");
+    await until("the POST of A", () => w.server.times.confirmed.length > 0);
+    await b.atBarrier();
+    await b.call("reloadFromLocalStore");
+    await letGo(b);
+    await delay(REPLACED_LIMIT_MS);
+    await assertSentOnce(w, b, { id, before });
+    assert.deepEqual(await b.call("bookings"), []);
+  },
+  async "a conflict: waits for the choice through the longest backoff"(w) {
+    const b = await grantedStep(w, { deaf: true, clock: true });
+    await replaceOutbox(w, b, 2, 210000, 260000);
+    assert.equal(await b.call("conflicts"), 1);
+    await letGo(b);
+    await until("release", async () => !(await b.call("lockHeld")));
+    const after = await followUps(w, b, () => b.page.clock.runFor(WATCH_MS));
+    assert.deepEqual(after, NOTHING);
+    await assertBookings(b, []);
+    assert.equal(w.server.posts.length, 0);
+    assert.equal(salary(await b.stored(), EDIT), true);
+  },
+  async "offline: used up nothing, and goes on with the connection"(w) {
+    const b = await grantedStep(w);
+    await replaceOutbox(w, b, 2, 210000);
+    await w.context.setOffline(true);
+    await letGo(b);
+    assert.deepEqual(await followUps(w, b, () => delay(3000)), NOTHING);
+    assert.deepEqual((await b.call("rights")) ?? {}, {});
+    await w.context.setOffline(false);
+    const releasedAt = clock();
+    // What the page does on the `online` event.
+    await b.call("flushNow");
+    await assertRecovered(w, "online again", { b, releasedAt, bookings: [] });
+  },
+  async "a booked backoff stays the next step, at its own time"(w) {
+    commits(w);
+    w.server.script.post = "503";
+    const b = await w.tab({ deaf: true });
+    await b.call("editAndSend", EDIT);
+    const backoff = async () =>
+      (await b.call("bookings")).filter(({ origin }) => origin === "backoff");
+    await until("the backoff", async () => (await backoff()).length === 1);
+    w.server.script.post = "commit";
+    await b.call("holdGrant");
+    await b.call("edit", EDIT + 1000);
+    await b.atBarrier();
+    await b.call("reloadFromLocalStore");
+    await letGo(b);
+    await until("release", async () => !(await b.call("lockHeld")));
+    assert.equal((await b.call("bookings")).length, 1);
+    assert.equal((await backoff()).length, 1);
+    assert.equal(w.server.posts.length, 1);
+    await until("both", () => w.server.times.confirmed.length === 2);
+    await quiet();
+    const [first, second] = w.server.times.posts;
+    assert.ok(second.at - first.at >= 1950, "after the backoff");
+    assert.equal(second.id, first.id);
+    assert.equal(w.server.posts.length, 3);
+    assert.equal(appliedEdits(w), 1);
+    const timers = await b.call("timerLog");
+    assert.ok(!timers.some(({ replaced }) => replaced));
+  },
+  async "nothing follows the confirmation through the longest backoff"(w) {
+    const b = await grantedStep(w, { deaf: true, clock: true });
+    await replaceOutbox(w, b, 2, 210000);
+    await letGo(b);
+    await until(
+      "the stored result",
+      async () => (await b.stored()).syncMeta.serverRevision === 3,
+    );
+    await quiet();
+    const after = await followUps(w, b, () => b.page.clock.runFor(WATCH_MS));
+    assert.deepEqual(after, NOTHING);
+    await assertBookings(b, ["replaced step"]);
+    await assertEditConfirmed(w, b, { revision: 3, otherYen: 210000 });
+  },
+};
+
+/**
+ * How the recovered send can end for good. `isAt`: its stored state. The
+ * bookings on the way there are those of the send, not of the stop.
+ */
+const stops = {
+  "refused for good": {
+    post: "refused",
+    check: "record",
+    bookings: [],
+    isAt: ({ syncMeta }) => syncMeta.lastErrorKind === "permanent",
+  },
+  "its lookup refused": {
+    post: "lost",
+    check: "400",
+    bookings: ["backoff"],
+    isAt: (stored) => stopped(stored),
+  },
+  "resent once without an answer": {
+    post: "lost",
+    check: "notFound",
+    bookings: ["backoff"],
+    isAt: (stored) =>
+      stored.gate?.operations[operationId(stored)]?.state === "confirm",
+  },
+};
+/** On the clock of the page, and once more in real time. */
+const watches = {
+  "synthetic clock": {
+    options: { deaf: true, clock: true },
+    watch: (b) => b.page.clock.runFor(WATCH_MS),
+  },
+  "real time": { options: { deaf: true }, watch: () => delay(WATCH_MS) },
+};
+const stoppedChecks = {};
+for (const [end, { post, check, bookings, isAt }] of Object.entries(stops))
+  for (const [kind, { options, watch }] of Object.entries(watches))
+    stoppedChecks[end + ": nothing follows for 35 seconds, " + kind] = async (
+      w,
+    ) => {
+      const b = await grantedStep(w, options);
+      await replaceOutbox(w, b, 2, 210000);
+      w.server.script.post = post;
+      w.server.script.check = check;
+      await letGo(b);
+      await until("the stop", async () => isAt(await b.stored()));
+      await quiet();
+      assert.deepEqual(await b.call("bookings"), []);
+      assert.equal(await b.call("lockHeld"), false);
+      const before = await b.stored();
+      const pageAt = () => b.page.evaluate(() => performance.now());
+      const [from, startedAt] = [await pageAt(), clock()];
+      const after = await followUps(w, b, () => watch(b));
+      const pageMs = Math.round((await pageAt()) - from);
+      const realMs = Math.round(clock() - startedAt);
+      reportReplaced("stopped, " + end + ", " + kind, {
+        watchMs: WATCH_MS,
+        pageMs,
+        realMs,
+        after,
+        openBookings: (await b.call("bookings")).length,
+        posts: w.server.posts.length,
+        confirmed: w.server.times.confirmed.length,
+      });
+      assert.ok(pageMs >= WATCH_MS, "the whole window has passed");
+      if (kind === "real time") assert.ok(realMs >= WATCH_MS);
+      assert.deepEqual(after, NOTHING);
+      assert.deepEqual(await b.call("bookings"), []);
+      await assertBookings(b, ["replaced step", ...bookings]);
+      // Stopped, not lost: the same edit is still on the device.
+      assert.deepEqual(await b.stored(), before);
+      assert.equal(salary(before, EDIT), true);
+      assert.equal(repeatedIds(w), w.server.posts.length - 1);
+      assert.equal(w.server.times.confirmed.length, 0);
+    };
+
+/** The recovered POST has reached the server and holds the lock. */
+async function recoveredPost(w) {
+  const arrived = w.server.hold("post");
+  const { b } = await replacedAtGrant(w);
+  const post = await arrived;
+  const first = w.server.posts[0].operationId;
+  assert.equal(await b.call("lockHeld"), true, "the POST holds the lock");
+  assert.deepEqual(await b.call("bookings"), []);
+  return { b, post, first };
+}
+/** A tab that shares the open operation asks for the lock and is refused. */
+async function secondTab(w) {
+  const c = await w.tab({ deaf: true, idle: true });
+  await c.call("start", "flushNow");
+  await until("its booking", async () => (await c.call("bookings")).length > 0);
+  assert.equal((await denied(c)).length, 1);
+  const [booking] = await c.call("bookings");
+  assert.equal(booking.origin, "sender");
+  assert.equal(booking.replaced, false);
+  return c;
+}
+
+const replacedConflictChecks = {
+  async "a second tab with the same edit: one successor"(w) {
+    const { b, post, first } = await recoveredPost(w);
+    const c = await secondTab(w);
+    w.server.model.revision = 3;
+    await post.answer("commit");
+    await until("the lookup", () => w.server.checks.length > 0);
+    await until(
+      "the stored refusal",
+      async () => (await b.stored()).syncMeta.consecutiveFailures === 1,
+    );
+    await b.call("read", 3, 250000, 220000);
+    await c.call("read", 3, 250000, 220000);
+    await until("the successor", () => w.server.times.confirmed.length > 0);
+    await delay(REPLACED_LIMIT_MS);
+    reportReplaced("409, second tab", await summary(w, c, clock()));
+    assert.equal(w.server.posts.length, 2);
+    assert.equal(repeatedIds(w), 0);
+    assert.notEqual(w.server.posts[1].operationId, first);
+    assert.equal(w.server.posts[1].baseRevision, 3);
+    const ended = (await c.call("timerLog")).filter(
+      ({ kind }) => kind !== "booked",
+    );
+    assert.ok(ended.length > 0, "the booked request fired or was taken over");
+    await assertEditConfirmed(w, c, { revision: 4, otherYen: 220000 });
+    assert.deepEqual(await followUps(w, c), NOTHING);
+  },
+  async "the fate of the first stays unknown: nothing overtakes it"(w) {
+    const { b, post, first } = await recoveredPost(w);
+    const c = await secondTab(w);
+    w.server.model.revision = 3;
+    w.server.script.check = "503";
+    await post.answer("commit");
+    await until("the lookup", () => w.server.checks.length > 0);
+    for (const tab of [b, c]) await tab.call("read", 3, 250000, 220000);
+    await delay(REPLACED_LIMIT_MS);
+    assert.deepEqual(
+      w.server.posts.map((entry) => entry.operationId),
+      [first],
+    );
+    assert.equal(w.server.times.confirmed.length, 0);
+    const stored = await c.stored();
+    assert.equal(operationId(stored), first);
+    assert.equal(salary(stored, EDIT), true);
+  },
+  async "the first was applied after all: no successor"(w) {
+    const { b, post, first } = await recoveredPost(w);
+    const c = await secondTab(w);
+    post.commit();
+    await post.answer("409");
+    await delay(REPLACED_LIMIT_MS);
+    for (const tab of [b, c])
+      assert.equal((await tab.stored()).syncMeta.inFlight, null);
+    assert.deepEqual(
+      w.server.posts.map((entry) => entry.operationId),
+      [first],
+    );
+    await assertEditConfirmed(w, b, { revision: 3, otherYen: 210000 });
+  },
+};
+
+/** The page as built for sync, with its own listeners and requests. */
+async function bundleApp(...changes) {
+  let changed = 0;
+  const result = await build({
+    configFile: false,
+    logLevel: "error",
+    root: path.resolve("src/app/web"),
+    publicDir: false,
+    plugins: [
+      {
+        name: "private-sync",
+        transformIndexHtml: {
+          order: "pre",
+          handler: (html) => html.replace("./main.ts", "./sync.ts"),
+        },
+      },
+      changing(changes, () => (changed += 1)),
+    ],
+    build: { write: false, minify: false, target: "es2022" },
+  });
+  assert.equal(changed, changes.length);
+  return new Map(
+    [result]
+      .flat()[0]
+      .output.map((file) => ["/" + file.fileName, file.code ?? file.source]),
+  );
+}
+
+/** The rules by which the real server applies changes to its document. */
+async function serverRules() {
+  const id = "virtual:server-rules";
+  const files = [
+    "src/sync/diff-api.ts",
+    "src/app/web/local-first/idb-store.ts",
+    "tests/fixtures/migration.ts",
+  ];
+  const result = await build({
+    configFile: false,
+    logLevel: "error",
+    plugins: [
+      {
+        name: "server-rules",
+        resolveId: (source) => (source.endsWith(id) ? id : null),
+        load: (source) =>
+          source === id
+            ? files
+                .map((file) => path.resolve(file).replaceAll("\\", "/"))
+                .map((file) => "export * from " + JSON.stringify(file) + ";")
+                .join("\n")
+            : null,
+      },
+    ],
+    build: { write: false, ssr: true, rollupOptions: { input: id } },
+  });
+  const [chunk] = [result].flat()[0].output;
+  return import(
+    "data:text/javascript;base64," + Buffer.from(chunk.code).toString("base64")
+  );
+}
+
+/** Runs before the page: logs the sender lock and can stop a granted step. */
+function watchLock() {
+  const log = [];
+  let hold = false;
+  let blocked = false;
+  let release;
+  const request = window.LockManager.prototype.request;
+  window.LockManager.prototype.request = function (...args) {
+    const [name, options, task] = args;
+    if (!options.ifAvailable) return request.apply(this, args);
+    log.push("asked");
+    return request.call(this, name, options, async (lock) => {
+      log.push(lock ? "acquired" : "denied");
+      if (lock && hold) {
+        hold = false;
+        await new Promise((resolve) => {
+          blocked = true;
+          release = resolve;
+        });
+      }
+      return task(lock);
+    });
+  };
+  window.senderLock = {
+    log: () => log,
+    blocked: () => blocked,
+    holdGrant() {
+      hold = true;
+    },
+    release: () => release(),
+  };
+}
+
+const APP_PLAN = {
+  id: "p1",
+  memberId: "member-self",
+  targetYear: 2026,
+  active: true,
+  baseMonthlyYen: 250000,
+  taxableAllowanceMonthlyYen: 20000,
+  averageMonthlyOvertimeMinutes: 0,
+  scheduledMonthlyMinutes: 9600,
+  overtimeRateBasisPoints: 12500,
+  monthlyNonTaxableCommutingYen: 0,
+  commutingFuelEstimate: {
+    averageWorkdaysPerMonthTenths: null,
+    roundTripDistanceKmTenths: null,
+    fuelEfficiencyKmPerLiterTenths: null,
+    gasolinePriceYenPerLiter: null,
+  },
+  commutingAllowanceMode: "none",
+  nonTaxableCommutingAllowanceYenPerWorkday: 0,
+  bonuses: [],
+};
+
+/**
+ * The app at #/payroll. Its edit is stored, the step has the lock, and the
+ * screen has read a version in which another device changed the other plan.
+ */
+async function appWorld(browser, origin, files, rules) {
+  const context = await browser.newContext({ serviceWorkers: "block" });
+  let state = {
+    ...rules.syntheticHistory(),
+    payrollPlans: [APP_PLAN, { ...APP_PLAN, id: "p2", targetYear: 2025 }],
+  };
+  let revision = 1;
+  const records = new Map();
+  const posts = [];
+  const confirmed = [];
+  let holding;
+  const json = (route, status, body) =>
+    route.fulfill({
+      status,
+      contentType: "application/json",
+      body: JSON.stringify(body),
+    });
+  await context.route(origin + "**", async (route) => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    if (pathname === "/api/state")
+      return json(route, 200, {
+        revision,
+        savedAt: new Date().toISOString(),
+        history: [],
+        payload: JSON.stringify(state),
+      });
+    if (pathname.startsWith("/api/ops/")) {
+      const id = pathname.slice("/api/ops/".length);
+      const newRevision = records.get(id);
+      return json(
+        route,
+        200,
+        newRevision === undefined
+          ? { found: false, operationId: id }
+          : { found: true, operationId: id, newRevision },
+      );
+    }
+    if (pathname === "/api/diff") {
+      const body = request.postDataJSON();
+      const post = { id: body.operationId, yen: sentYen(body) };
+      posts.push(post);
+      const held = holding;
+      holding = undefined;
+      held?.arrived();
+      await held?.go;
+      if (body.baseRevision !== revision) return json(route, 409, null);
+      const applied = rules.applyDomainDiffsToAppState(state, body.diffs, []);
+      if (!applied.ok) return json(route, 422, null);
+      state = applied.nextState;
+      revision += 1;
+      records.set(post.id, revision);
+      confirmed.push({ ...post, at: clock() });
+      return json(route, 200, { newRevision: revision });
+    }
+    const name = pathname === "/" ? "/index.html" : pathname;
+    const body = files.get(name);
+    if (body === undefined) return route.fulfill({ status: 404, body: "" });
+    const type = { html: "text/html", css: "text/css" }[name.split(".").pop()];
+    return route.fulfill({
+      contentType: (type ?? "text/javascript") + "; charset=utf-8",
+      body: typeof body === "string" ? body : Buffer.from(body),
+    });
+  });
+  await context.addInitScript(watchLock);
+  const page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  await page.goto(origin + "#/payroll");
+  const field = page.locator("#payroll-base");
+  await field.waitFor();
+  const lock = (name) =>
+    page.evaluate((call) => window.senderLock[call](), name);
+  const app = {
+    context,
+    page,
+    lock,
+    denied: async () =>
+      (await lock("log")).filter((kind) => kind === "denied").length,
+    posts,
+    confirmed,
+    plans: () => state.payrollPlans.map((item) => item.baseMonthlyYen),
+    /** Another device changes a plan. */
+    advance(id, yen) {
+      state = {
+        ...state,
+        payrollPlans: state.payrollPlans.map((item) =>
+          item.id === id ? { ...item, baseMonthlyYen: yen } : item,
+        ),
+      };
+      revision += 1;
+    },
+    /** The next POST waits before the server looks at it. */
+    holdPost() {
+      const arrived = Promise.withResolvers();
+      const go = Promise.withResolvers();
+      holding = { arrived: arrived.resolve, go: go.promise };
+      return { arrived: arrived.promise, answer: go.resolve };
+    },
+    /** The stored queue, read past the app. */
+    stored: () =>
+      page.evaluate(
+        async ([name, store]) => {
+          const done = (request) =>
+            new Promise((resolve, reject) => {
+              request.onsuccess = () => resolve(request.result);
+              request.onerror = () => reject(request.error);
+            });
+          const db = await done(window.indexedDB.open(name));
+          const read = db.transaction(store).objectStore(store).get("syncMeta");
+          const meta = await done(read);
+          db.close();
+          return JSON.parse(JSON.stringify(meta));
+        },
+        [rules.LOCAL_FIRST_DB_NAME, rules.LOCAL_FIRST_STORE_NAME],
+      ),
+    storedRevision: (expected) =>
+      until(
+        "stored revision " + expected,
+        async () => (await app.stored()).serverRevision === expected,
+      ),
+    /** The screen is hidden and shown again, for the app's own listener. */
+    async leaveAndReturn() {
+      for (const next of ["hidden", "visible"])
+        await page.evaluate((value) => {
+          Object.defineProperty(document, "visibilityState", {
+            configurable: true,
+            get: () => value,
+          });
+          document.dispatchEvent(new window.Event("visibilitychange"));
+        }, next);
+    },
+  };
+  await lock("holdGrant");
+  await field.fill(String(EDIT));
+  await field.blur();
+  await until("the barrier", () => lock("blocked"));
+  await until(
+    "the stored edit",
+    async () => (await app.stored()).queuedDiffs.length === 1,
+  );
+  app.advance("p2", 210000);
+  // The screen reads the confirmed version again; that asks for no send.
+  await page.evaluate(() => window.dispatchEvent(new window.Event("pageshow")));
+  await app.storedRevision(2);
+  assert.equal(posts.length, 0);
+  return app;
+}
+
+async function assertAppConfirmed(app, { posts, otherYen }) {
+  await until("the confirmation", () => app.confirmed.length > 0);
+  await delay(REPLACED_LIMIT_MS);
+  assert.equal(app.posts.length, posts);
+  assert.equal(new Set(app.posts.map(({ id }) => id)).size, posts);
+  assert.equal(app.confirmed.length, 1);
+  assert.equal(app.confirmed[0].yen, EDIT);
+  assert.deepEqual(app.plans(), [EDIT, otherYen]);
+  const { inFlight, queuedDiffs } = await app.stored();
+  assert.equal(inFlight, null);
+  assert.deepEqual(queuedDiffs, []);
+}
+async function firstPostHeld(app) {
+  const post = app.holdPost();
+  await app.lock("release");
+  await post.arrived;
+  assert.equal(app.posts.length, 1);
+  return post;
+}
+
+const appChecks = {
+  async "replaced between the grant and the step: sent once"(app) {
+    const releasedAt = clock();
+    await app.lock("release");
+    await assertAppConfirmed(app, { posts: 1, otherYen: 210000 });
+    const tookMs = Math.round(app.confirmed[0].at - releasedAt);
+    reportReplaced("app", { limitMs: REPLACED_LIMIT_MS, tookMs });
+    assert.ok(tookMs <= REPLACED_LIMIT_MS);
+  },
+  async "409, left and returned before the answer: one successor"(app) {
+    const post = await firstPostHeld(app);
+    const refused = await app.denied();
+    await app.leaveAndReturn();
+    await until("a refusal", async () => (await app.denied()) > refused);
+    app.advance("p2", 220000);
+    post.answer();
+    await assertAppConfirmed(app, { posts: 2, otherYen: 220000 });
+  },
+  async "409, left and returned after the answer: one successor"(app) {
+    const post = await firstPostHeld(app);
+    app.advance("p2", 220000);
+    post.answer();
+    await app.storedRevision(3);
+    await app.leaveAndReturn();
+    await assertAppConfirmed(app, { posts: 2, otherYen: 220000 });
+  },
+  async "409 on the same item: waits for the choice"(app) {
+    const post = await firstPostHeld(app);
+    await app.leaveAndReturn();
+    app.advance("p1", 260000);
+    post.answer();
+    await until(
+      "the conflict",
+      async () => (await app.stored()).pendingConflicts?.length === 1,
+    );
+    await app.leaveAndReturn();
+    await delay(REPLACED_LIMIT_MS);
+    assert.equal(app.posts.length, 1);
+    assert.equal(app.confirmed.length, 0);
+    const [kept] = (await app.stored()).pendingConflicts;
+    assert.equal(kept.local, EDIT);
+  },
+};
+const appWithoutChecks = {
+  async "left unsent until the screen is left"(app) {
+    await app.lock("release");
+    await delay(REPLACED_LIMIT_MS);
+    assert.equal(app.posts.length, 0);
+    assert.equal((await app.stored()).queuedDiffs.length, 1);
+    await app.leaveAndReturn();
+    await assertAppConfirmed(app, { posts: 1, otherYen: 210000 });
+  },
+};
+
+/** Stops a step where no transaction is open and the queue is free. */
+const gateHook = [
+  "      await this.#readGate();\n      const operationId = stepOutbox",
+  "      await this.#readGate();\n" +
+    "      await (globalThis as any).afterGate?.();\n" +
+    "      const operationId = stepOutbox",
+];
+/** The same place with and without its note that nothing was sent. */
+const withoutNote = (next) => {
+  const end =
+    '        return { state: "idle" as const, retryAfterMs: null };\n      }\n' +
+    next;
+  return ["        replacedUnsent = this.#outbox !== stepOutbox;\n" + end, end];
+};
+const withoutGrant = withoutNote("      // Store the operation id");
+const withoutGate = withoutNote("      if (this.#gate.operations[");
+const extraRequest = [
+  '    if (state === "confirmed") {\n',
+  '    if (state === "confirmed") {\n' +
+    "      setTimeout(() => void this.#runOutboxStep(), 1500);\n",
+];
+/** Books once more after the confirmation; when it fires it asks for nothing. */
+const extraBooking = [
+  [
+    "      this.#retryTimer !== undefined ||\n      !this.#hasStepToSend()\n",
+    "      this.#retryTimer !== undefined\n",
+  ],
+  [
+    '    if (state === "confirmed") {\n',
+    '    if (state === "confirmed") {\n      this.#scheduleSenderRetry(300);\n',
+  ],
+];
+const afterGateChecks = {
+  async "between the stored operation and the POST: sent once by itself"(w) {
+    await assertRecovered(w, "after the gate", await replacedAfterGate(w));
+  },
+};
+/** Stuck, and only an explicit request sends it. */
+const stuckChecks = (reach) => ({
+  async "the edit stays until it is sent by hand"(w) {
+    const { b, releasedAt } = await reach(w);
+    await assertStuck(w, b);
+    reportReplaced(
+      "no wake-up: " + reach.name,
+      await summary(w, b, releasedAt),
+    );
+    await b.call("flushNow");
+    await until("the POST", () => w.server.times.confirmed.length > 0);
+    await quiet();
+    assert.equal(w.server.posts.length, 1);
+    await assertEditConfirmed(w, b, { revision: 3, otherYen: 210000 });
+  },
+});
+const withoutGrantChecks = stuckChecks(replacedAtGrant);
+const withoutGateChecks = stuckChecks(replacedAfterGate);
+const extraRequestChecks = {
+  async "is found although nothing is sent twice"(w) {
+    const { b } = await replacedAtGrant(w);
+    await until("the POST", () => w.server.times.confirmed.length > 0);
+    await quiet();
+    const after = await followUps(w, b);
+    assert.ok(after.requests > 0);
+    assert.equal(after.posts, 0);
+    await assertEditConfirmed(w, b, { revision: 3, otherYen: 210000 });
+  },
+};
+const extraBookingChecks = {
+  async "fails the check that the candidate passes, by the count alone"(w) {
+    const run = await replacedAtGrant(w);
+    // The very check of the candidate, "at the grant".
+    const error = await assertRecovered(w, "one booking too many", run).then(
+      () => assert.fail("the booking too many was not found"),
+      (reason) => reason,
+    );
+    assert.match(error.message, /^bookings since the step went on/);
+    assert.deepEqual(error.expected, ["replaced step"]);
+    assert.deepEqual(error.actual, ["replaced step", "sender"]);
+    // Nothing else tells this candidate from the right one.
+    assert.deepEqual(await followUps(w, run.b), NOTHING);
+    const requests = (await run.b.call("lockLog")).filter(
+      ({ kind }) => kind === "asked",
+    );
+    assert.equal(requests.length, 2, "the replaced step and its successor");
+    assert.equal(w.server.posts.length, 1);
+    await assertEditConfirmed(w, run.b, { revision: 3, otherYen: 210000 });
+  },
+};
+/** A fault of the server, not of the candidate: the checks must see it. */
+const twiceChecks = {
+  async "is found although no operation id repeats"(w) {
+    const { b, post } = await recoveredPost(w);
+    post.commit();
+    w.server.script.check = "notFound";
+    await post.answer("409");
+    await until(
+      "the stored refusal",
+      async () => (await b.stored()).syncMeta.consecutiveFailures === 1,
+    );
+    await replaceOutbox(w, b, 4, 220000);
+    await b.call("flushNow");
+    await until("the second", () => w.server.times.confirmed.length > 1);
+    assert.equal(repeatedIds(w), 0);
+    assert.ok([...w.server.applied.values()].every((times) => times === 1));
+    assert.equal(appliedEdits(w), 2);
+  },
+};
+
 export async function checkOperationGates(browser) {
   const code = await bundle();
   const changes = new Map([
-    [tooSoonChecks, tooSoon],
-    [oneRequestChecks, oneRequest],
-    [noRequestChecks, noRequest],
+    [tooSoonChecks, [tooSoon]],
+    [oneRequestChecks, [oneRequest]],
+    [noRequestChecks, [noRequest]],
+    [afterGateChecks, [gateHook]],
+    [withoutGrantChecks, [withoutGrant]],
+    [withoutGateChecks, [gateHook, withoutGate]],
+    [extraRequestChecks, [extraRequest]],
+    [extraBookingChecks, extraBooking],
   ]);
+  const apps = new Map([
+    [appChecks, []],
+    [appWithoutChecks, [withoutGrant]],
+  ]);
+  let rules;
   const web = createServer((_request, response) => {
     response.setHeader("Content-Type", "text/html; charset=utf-8");
     response.end("<!doctype html><title>operation gates</title>");
@@ -2004,13 +2992,30 @@ export async function checkOperationGates(browser) {
       "sender lock, too soon": tooSoonChecks,
       "sender lock, one request": oneRequestChecks,
       "sender lock, no request": noRequestChecks,
+      "replaced outbox": replacedChecks,
+      "replaced outbox, stopped": stoppedChecks,
+      "replaced outbox, after the gate": afterGateChecks,
+      "replaced outbox, 409": replacedConflictChecks,
+      "replaced outbox, app": appChecks,
+      "replaced outbox, no wake-up after the grant": withoutGrantChecks,
+      "replaced outbox, no wake-up after the gate": withoutGateChecks,
+      "replaced outbox, app without the wake-up": appWithoutChecks,
+      "replaced outbox, one request too many": extraRequestChecks,
+      "replaced outbox, one booking too many": extraBookingChecks,
+      "replaced outbox, applied twice": twiceChecks,
     })) {
       if (only && group !== only) continue;
       const change = changes.get(checks);
-      const groupCode = change ? await bundle(change) : code;
+      const groupCode = change ? await bundle(...change) : code;
+      const app = apps.get(checks);
+      const files = app && (await bundleApp(...app));
+      if (app) rules ??= await serverRules();
       for (const [name, check] of Object.entries(checks)) {
-        const w = await world(browser, origin, groupCode);
+        let w;
         try {
+          w = files
+            ? await appWorld(browser, origin, files, rules)
+            : await world(browser, origin, groupCode);
           // A barrier that is never reached must fail, not hang the run.
           await Promise.race([
             check(w),
@@ -2024,7 +3029,7 @@ export async function checkOperationGates(browser) {
           console.log("TASK-187 " + group + ": " + name + " FAILED");
           console.log(String(error?.message ?? error).slice(0, 600));
         } finally {
-          await w.context.close();
+          await w?.context.close();
         }
       }
     }

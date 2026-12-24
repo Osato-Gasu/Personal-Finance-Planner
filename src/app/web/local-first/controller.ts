@@ -3991,20 +3991,34 @@ export class LocalFirstController {
     return current.ok && current.token === this.#activeSessionToken;
   }
 
-  /** `isSenderRetry`: booked by #scheduleSenderRetry(), nobody asked for it. */
-  async #runOutboxStep(isSenderRetry = false): Promise<void> {
-    if (
+  #isStepBarred(): boolean {
+    return (
       this.#isAuthRevoked() ||
       this.#pendingConflicts !== null ||
-      this.#heldCopy?.halted ||
+      this.#heldCopy?.halted === true ||
       this.#pendingBlocked ||
       (this.#pendingSeries !== null && this.#pendingEdits.length > 0) ||
       this.#peerPending ||
       !this.#hasActiveSessionOwnership()
-    )
-      return;
+    );
+  }
+
+  /**
+   * A step ended before it sent anything, because its outbox was replaced: the
+   * edits in the new one still need the wake-up that this step was. Any step
+   * booked already is that wake-up, and keeps its time. Offline nothing is
+   * booked: the return of the connection starts a step by itself.
+   */
+  #bookReplacedStep(): void {
+    if (!this.#isStepBarred() && !isOffline()) this.#scheduleSenderRetry(0);
+  }
+
+  /** `isSenderRetry`: booked by #scheduleSenderRetry(), nobody asked for it. */
+  async #runOutboxStep(isSenderRetry = false): Promise<void> {
+    if (this.#isStepBarred()) return;
     const stepEpoch = this.#revokeEpoch;
     const stepOutbox = this.#outbox;
+    let replacedUnsent = false as boolean;
     let retryDelayMs = null as number | null;
     // A POST without a connection would use up a send right for nothing.
     const mayStart = () => {
@@ -4025,6 +4039,7 @@ export class LocalFirstController {
         this.pendingConflicts() !== null ||
         !this.#hasActiveSessionOwnership()
       ) {
+        replacedUnsent = this.#outbox !== stepOutbox;
         return { state: "idle" as const, retryAfterMs: null };
       }
       // Store the operation id before the request leaves: after a crash it is the
@@ -4054,8 +4069,10 @@ export class LocalFirstController {
         this.#revokeEpoch !== stepEpoch ||
         this.#outbox !== stepOutbox ||
         this.#isHalted(operationId)
-      )
+      ) {
+        replacedUnsent = this.#outbox !== stepOutbox;
         return { state: "idle" as const, retryAfterMs: null };
+      }
       if (this.#gate.operations[operationId ?? ""]?.state === "resumed")
         stepOutbox.checkFirst();
       const key: AnswerKey = {
@@ -4188,6 +4205,7 @@ export class LocalFirstController {
     }
     if (retryDelayMs !== null) this.#scheduleSenderRetry(retryDelayMs);
     if (this.#outbox !== stepOutbox) {
+      if (replacedUnsent) this.#bookReplacedStep();
       if (this.#sendOutlivedOutbox) this.#emit();
       return;
     }
