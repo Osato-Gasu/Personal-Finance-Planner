@@ -61,6 +61,7 @@ import {
 import {
   changedItems,
   chosenCandidate,
+  creditEdits,
   isBlockedByInner,
   isOwnCandidate,
   isSame,
@@ -68,6 +69,7 @@ import {
   joinStamps,
   keepAskedRecords,
   rebaseEdits,
+  retypeCandidate,
   stampEdits,
   unseenReturns,
   writeIntoCandidates,
@@ -431,6 +433,11 @@ export class LocalFirstController {
   #pendingConflicts: ConflictReport | null = null;
   /** The generation each listed conflict was shown in (see resolveConflict). */
   readonly #conflictGenerations = new WeakMap<ConflictItem, string>();
+  /**
+   * Counts the shared versions of others that this tab came across. Its own
+   * saves do not count: the screen already shows what they stored.
+   */
+  #foreignVersions = 0;
   #hydratePromise: Promise<LocalFirstSnapshot | null> | null = null;
   #localEditGen = 0;
   #persistedEditGen = 0;
@@ -598,8 +605,10 @@ export class LocalFirstController {
   ): void {
     this.#stamps = stamps ?? {};
     this.#gate = gate ?? createEmptyGate();
-    if (this.#gate.saveGeneration !== this.#knownGeneration)
+    if (this.#gate.saveGeneration !== this.#knownGeneration) {
       this.#foreignAdvances += 1;
+      this.#foreignVersions += 1;
+    }
     this.#knownGeneration = this.#gate.saveGeneration;
   }
 
@@ -1108,6 +1117,8 @@ export class LocalFirstController {
     );
     this.#localDoc = merged.merged;
     const conflicts = later.length ? merged.conflicts : structuredClone(kept);
+    this.#noteLaterEdits(later, seenGeneration);
+    creditEdits(conflicts, this.#ownEdits, this.#localDoc);
     this.#setPendingConflicts(
       conflicts.length
         ? {
@@ -1135,7 +1146,6 @@ export class LocalFirstController {
     this.#rebuildCurrentStateFromDoc();
     this.#sendOutlivedOutbox = true;
     if (later.length) {
-      this.#noteLaterEdits(later, seenGeneration);
       this.#localEditGen += 1;
       await this.#persistAtomic();
       this.#scheduleServerFlush(SYNC_DEBOUNCE_MS.blurOrLeaveServer);
@@ -1502,7 +1512,9 @@ export class LocalFirstController {
     for (const item of report?.conflicts ?? []) {
       this.#conflictGenerations.set(
         item,
-        `${String(this.#revokeEpoch)}:${String(report?.serverRevision)}`,
+        [this.#revokeEpoch, report?.serverRevision, this.#foreignVersions].join(
+          ":",
+        ),
       );
     }
   }
@@ -1923,6 +1935,7 @@ export class LocalFirstController {
     // Written by a tab that has not seen the version this tab already synced:
     // take only that tab's edits and conflicts from it, never its older base.
     const outdated = this.isAheadOf(saved.syncMeta.serverRevision);
+    const seenShared = this.#heldCopy?.saveGeneration ?? this.#knownGeneration;
     this.#heldCopy = null;
     this.#heldSnapshot = null;
     let openCommitted = false;
@@ -1939,6 +1952,11 @@ export class LocalFirstController {
       };
       this.#heldCopy = held;
       this.#heldSnapshot = saved;
+      if (held.saveGeneration !== seenShared && this.#pendingConflicts) {
+        // Not adopted, but the choices were offered before it: show them anew.
+        this.#foreignVersions += 1;
+        this.#setPendingConflicts(structuredClone(this.#pendingConflicts));
+      }
       const foreign = this.#foreignAdvances;
       const ticket = this.#ticketOf(operationId);
       const key = (): AnswerKey => ({
@@ -2072,6 +2090,7 @@ export class LocalFirstController {
         this.#committedBase,
         newConflicts,
       );
+      if (outdated) creditEdits(allConflicts, this.#ownEdits, this.#localDoc);
       this.#setPendingConflicts(
         allConflicts.length > 0
           ? {
@@ -2941,7 +2960,9 @@ export class LocalFirstController {
       const record = recordPathOf(path);
       const present = readDocValueAtPath(before, path);
       const value = readDocValueAtPath(this.#localDoc, path);
-      const ids = [...(known?.ids ?? []), id];
+      // The same value of another tab stays with that value.
+      const earlier = known?.ids.filter((each) => this.#ownIds.has(each)) ?? [];
+      const ids = [...earlier, id];
       const item = open.find((c) => c.source === "peer-tab" && c.path === path);
       const shown = displayed ? readDocValueAtPath(displayed, path) : present;
       // Another tab's value arrived, but the user typed over an older one.
@@ -2965,8 +2986,13 @@ export class LocalFirstController {
       });
       const localOrigin = { ids, generation };
       if (item) {
-        item.local = structuredClone(value);
-        item.localOrigin = localOrigin;
+        const retyped = retypeCandidate(
+          item,
+          structuredClone(value),
+          localOrigin,
+          this.#ownIds,
+        );
+        open.splice(open.indexOf(item), 1, ...(retyped ? [retyped] : []));
         followed = true;
       } else if (isBlind) {
         const stamp = this.#stamps[path];
@@ -3516,6 +3542,8 @@ export class LocalFirstController {
         this.#abortPendingCommit = undefined;
         if (!savedOk || !current()) return;
         this.#gate = guard.gate ?? createEmptyGate();
+        if (saveGeneration !== this.#knownGeneration)
+          this.#foreignVersions += 1;
         this.#knownGeneration = this.#gate.saveGeneration;
         this.#stamps = meta.editStamps ?? {};
         this.#ownEdits = new Map();

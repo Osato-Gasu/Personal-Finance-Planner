@@ -1,6 +1,9 @@
 import { pages, editor, openTakeHomeDetails } from "./editor";
 import { createTakeHomeDisplayMemory } from "../../modules/take-home/take-home-view";
-import { LocalFirstController } from "./local-first/controller";
+import {
+  LocalFirstController,
+  type ConflictReport,
+} from "./local-first/controller";
 import { readDocValueAtPath } from "./local-first/document-path";
 import type { OlderVersionHold } from "./local-first/idb-store";
 import { isBlockedByInner } from "./local-first/tab-edits";
@@ -883,6 +886,7 @@ localFirst.subscribe(() => {
   if (authRevoked) return;
   const current = localFirst.currentState();
   if (current) updateNavSummaries(current);
+  redrawConflicts();
   const ownSyncedRev = localFirst.ownConfirmedRevision();
   if (showPendingEditStatus()) {
     if (localFirst.needsCanonicalRefresh() && !viewingOffline)
@@ -995,6 +999,35 @@ function conflictRow(
   return row;
 }
 
+/** The choices on screen, and the report that they were drawn from. */
+let shownConflicts: { box: HTMLElement; report: ConflictReport } | undefined;
+
+function drawConflicts(box: HTMLElement, report: ConflictReport) {
+  shownConflicts = { box, report };
+  const msg = document.createElement("p");
+  msg.textContent =
+    "別端末または別のタブと同じ項目が競合しています。採用する値を選んでください。";
+  box.replaceChildren(
+    msg,
+    ...report.conflicts.map((conflict) =>
+      conflictRow(
+        conflict,
+        report.conflicts,
+        readDocValueAtPath(report.remoteDocument, conflict.path),
+      ),
+    ),
+  );
+}
+
+/** Another tab stored a newer version: the old buttons must not stay. */
+function redrawConflicts() {
+  if (!shownConflicts?.box.isConnected) return;
+  const report = localFirst.pendingConflicts();
+  if (report === shownConflicts.report) return;
+  if (report) drawConflicts(shownConflicts.box, report);
+  else shownConflicts.box.remove();
+}
+
 async function display(
   copy: Copy,
   online: boolean,
@@ -1089,19 +1122,7 @@ async function display(
   if (conflictReport && online) {
     const box = add("div");
     box.className = "sync-conflict-box";
-    const msg = document.createElement("p");
-    msg.textContent =
-      "別端末または別のタブと同じ項目が競合しています。採用する値を選んでください。";
-    box.append(msg);
-    for (const conflict of conflictReport.conflicts) {
-      box.append(
-        conflictRow(
-          conflict,
-          conflictReport.conflicts,
-          readDocValueAtPath(conflictReport.remoteDocument, conflict.path),
-        ),
-      );
-    }
+    drawConflicts(box, conflictReport);
   }
   if (pages.some(([route]) => route === location.hash)) {
     const editingPendingPayroll =

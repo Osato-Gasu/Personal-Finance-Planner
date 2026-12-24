@@ -102,7 +102,8 @@ function isUnseen(
   return (
     stamp !== undefined &&
     stamp.generation > generation &&
-    !stamp.ids.some((id) => ownIds.has(id))
+    // An edit of this tab may share the value with one it has not seen.
+    !stamp.ids.every((id) => ownIds.has(id))
   );
 }
 
@@ -119,7 +120,10 @@ function unseenOrigin(
       (stamped === path || keysBelow(path, stamped)) &&
       isUnseen(stamp, generation, ownIds)
     )
-      origin = joinOrigins(origin, stamp);
+      origin = joinOrigins(origin, {
+        ...stamp,
+        ids: stamp.ids.filter((id) => !ownIds.has(id)),
+      });
   return origin;
 }
 
@@ -187,6 +191,41 @@ export function joinConflicts(
     else if (!isPeer(held)) byPath.set(item.path, structuredClone(item));
   }
   return [...byPath.values()];
+}
+
+/**
+ * The tab that entered the shown value replaces it. If another tab has entered
+ * the same one, that value stays beside the new one. Null: nothing to choose.
+ */
+export function retypeCandidate(
+  item: ConflictItem,
+  value: unknown,
+  origin: EditOrigin,
+  ownIds: ReadonlySet<string>,
+): ConflictItem | null {
+  const ids = item.localOrigin?.ids.filter((id) => !ownIds.has(id)) ?? [];
+  const latest = { ...item, local: value, localOrigin: origin };
+  const { localOrigin, ...rest } = item;
+  return combineCandidates(
+    localOrigin && ids.length > 0
+      ? { ...item, localOrigin: { ...localOrigin, ids } }
+      : { ...rest, local: value },
+    latest,
+  );
+}
+
+/** Edits that gave the very value of a candidate belong to that candidate. */
+export function creditEdits(
+  items: readonly ConflictItem[],
+  edits: Iterable<readonly [FieldPath, EditOrigin]>,
+  doc: LocalFirstDocument,
+): void {
+  for (const [path, { ids, generation }] of edits) {
+    const item = items.find((each) => isPeer(each) && each.path === path);
+    if (!item || !isSame(item.local, readDocValueAtPath(doc, path))) continue;
+    const joined = joinOrigins(item.localOrigin, { ids: [...ids], generation });
+    if (joined) item.localOrigin = joined;
+  }
 }
 
 /** The same change in every value of a whole record that is still to be chosen. */
@@ -271,6 +310,7 @@ export function rebaseEdits(input: {
       const stamp = stamps[path];
       if (stamp)
         edits.set(path, { ...edit, ids: joinIds(edit.ids, stamp.ids) });
+      creditEdits(kept, [[path, edit]], stored);
       continue;
     }
     const origin = unseen(path);
@@ -281,8 +321,14 @@ export function rebaseEdits(input: {
       const open = kept.find((item) => isPeer(item) && item.path === path);
       if (open && isOwnCandidate(open, ownIds)) {
         // Goes on typing the value that this tab itself has put up for choice.
-        open.local = structuredClone(value);
-        open.localOrigin = { ids: [...edit.ids], generation: edit.generation };
+        const { ids, generation } = edit;
+        const retyped = retypeCandidate(
+          open,
+          structuredClone(value),
+          { ids: [...ids], generation },
+          ownIds,
+        );
+        kept.splice(kept.indexOf(open), 1, ...(retyped ? [retyped] : []));
       } else if (open) ask(path, edit, edit.base, stamps[path]);
     }
     for (const item of kept)
