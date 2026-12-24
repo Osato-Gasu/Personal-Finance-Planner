@@ -3,16 +3,16 @@ schema: 1
 id: TASK-196
 title: "送信者ロック解放後に未送信編集を再開する"
 kind: fix
-status: READY
+status: REVIEW
 mode: strict
 risk: high
-owner: 未割当
-branch: design/TASK-196-reschedule-sender-after-lock-contention
+owner: Claude Code（実装）
+branch: work/TASK-196
 touches_paths: ["docs/ai/tasks/TASK-196.md","src/app/web/local-first/controller.ts","tests/local-first-operation-gates.test.ts","tests/operation-gates-browser.ts","tools/test-operation-gates-web.mjs"]
 verification: PENDING
 runtime: PENDING
 ci: PENDING
-next_action: "送信者ロック競合の赤対照を固定し、設計レビューへ渡す"
+next_action: "候補を試験済みSHAのまま独立実装レビューへ渡す。PR・統合・配備は未許可"
 shared:
 ---
 
@@ -31,3 +31,13 @@ shared:
 2. ロック不成立は送信結果ではない。編集、操作ID、再送回数・送出枠、失敗回数を消費しない。再試行を多重予約せず過密な再試行もしない。送出前は既存ロックと永続状態を再照合する。別タブが先に確定済みなら重複POST0、両タブの再開が交差しても同じ変更を二重適用しない。
 3. 認可失効・停止・世代交代・恒久拒否・オフライン時に予約済みの起床で不許可の送信をしない。保留・競合、既存のバックオフと再送上限、TASK-174の系統照合と手動確認への切替を維持する。広域のロック置換、保存形式、同期プロトコル、認証、競合の勝者決定、TASK-195の未説明3件を対象外とする。
 4. 変更前赤／修正後緑を決定的な合成試験と実ブラウザのIndexedDB・送信者ロックの双方で確認。配備前ゲートの1項目として結果を返す。TASK-195の分類完了とは独立。実装・配備・READY化は今回行わない。
+
+## 実装記録（2026-12-24 JST）
+
+適用版：共通 `fb127f51a462c4909def38dc8fd7c11934dfea1f` の AGENTS.md・RULES.md。設計固定 `39b4e86bb50733fced82ea8ba44ddb94b8d1f9a6`、基点 Main `73fc04d0f5ee97dafb20b5f0f515131c29052a2c`。担当セッション方式。許可は実装と `work/TASK-196` への push まで。独立実装レビューは要（strict／high、送信と編集保全）。
+
+- 着手解釈：今回変えるのは、通常送信がロックを取れなかったときに同じ手順をもう一度呼ぶことだけ。守る境界は編集・操作ID・送出枠・失敗回数・既存のバックオフと停止条件。合格は契約1〜4の全対照が単体と実ブラウザの両方で通ること。
+- 実装：ロック不成立の後、送る編集が残っていれば1秒後に既存の送信手順を呼ぶ。保持が続けば繰り返す。予約は1件だけで、通常の送信予約かバックオフがあればそちらに任せる。起床時も既存の失効・世代・競合・停止・系統の照合を通る。オフライン中はロックも送信も試さず待つ。失効・破棄で予約を消す。
+- 試験：単体（試験時計）と、実 IndexedDB・Web Locks の2〜3タブ（`GATES_GROUP="sender lock"` ほか2群）。上限5秒・間隔500 ms以上は定数で固定。負対照は、自動再試行を1回で打ち切る候補と、再試行のない候補（再読込でだけ送信）を製品コードの1か所の差し替えで作る。
+- 対象外のまま：未解決の操作の後ろに保留した編集の再送は、従来どおり最新版の再読込（間隔は最大30秒まで拡大）で再開する。この経路にロック再試行は足していない。
+- 判定：試験結果は候補SHAに対する証跡として別に返す。未実施は、独立実装レビュー、CI（隔離VM）、本番・実機。

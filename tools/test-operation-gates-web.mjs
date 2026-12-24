@@ -1,4 +1,4 @@
-/* global window */
+/* global window, performance */
 /**
  * TASK-187 required checks: release, dispatch and reflection gates with two tabs
  * of one profile on the real IndexedDB. Every race is placed with a barrier on a
@@ -13,10 +13,27 @@ import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { build } from "vite";
 
-async function bundle() {
+/** `change`: the candidate that a negative control must tell from this one. */
+async function bundle(change) {
+  let changed = 0;
   const result = await build({
     configFile: false,
     logLevel: "error",
+    plugins: change
+      ? [
+          {
+            name: "changed-controller",
+            enforce: "pre",
+            transform(code, id) {
+              if (!id.endsWith("/local-first/controller.ts")) return;
+              const [from, to] = change;
+              assert.equal(code.split(from).length, 2, "one place to change");
+              changed += 1;
+              return code.replace(from, () => to);
+            },
+          },
+        ]
+      : [],
     build: {
       write: false,
       minify: false,
@@ -28,6 +45,7 @@ async function bundle() {
       },
     },
   });
+  assert.equal(changed, change ? 1 : 0);
   return [result].flat()[0].output[0].code;
 }
 
@@ -41,6 +59,9 @@ async function until(what, test) {
 /** Lets already booked work run, to show that nothing more follows. */
 const quiet = () => delay(700);
 
+/** The same clock as in the pages. */
+const clock = () => performance.timeOrigin + performance.now();
+
 /** Scripted /api/diff and /api/ops; `hold` keeps the next reply back. */
 function fakeServer() {
   const posts = [];
@@ -50,6 +71,8 @@ function fakeServer() {
   /** Model of the server's conditional write, for the "commit" reply. */
   const model = { revision: 1, records: new Map() };
   const applied = new Map();
+  /** When each POST came in and when each operation was applied. */
+  const times = { posts: [], confirmed: [] };
   /** Both requests are past the duplicate check: only the base decides. */
   const commit = (route, id) => {
     const { baseRevision } = route.request().postDataJSON();
@@ -57,6 +80,7 @@ function fakeServer() {
     model.revision += 1;
     model.records.set(id, model.revision);
     applied.set(id, (applied.get(id) ?? 0) + 1);
+    times.confirmed.push({ id, at: clock() });
     return [200, { newRevision: model.revision }];
   };
   const send = (route, status, body) =>
@@ -98,6 +122,7 @@ function fakeServer() {
     const id = isPost
       ? request.postDataJSON().operationId
       : request.url().split("/api/ops/")[1];
+    if (isPost) times.posts.push({ id, at: clock() });
     (isPost ? posts : checks).push(isPost ? request.postDataJSON() : id);
     const want = isPost ? "post" : "check";
     const index = held.findIndex((entry) => entry.want === want);
@@ -120,6 +145,7 @@ function fakeServer() {
     checks,
     script,
     applied,
+    times,
     model,
     handle,
     /** Resolves with the next matching request, which then waits. */
@@ -1654,8 +1680,201 @@ for (const answer of ["ok", "409", "refused", "lost"]) {
     };
 }
 
+/** TASK-196. Fixed before the run; never raised to make a run pass. */
+const LOCK_LIMIT_MS = 5000;
+const LOCK_GAP_MS = 500;
+const denied = async (tab) =>
+  (await tab.call("lockLog")).filter(({ kind }) => kind === "denied");
+
+/** A stored 300,000 as an operation and stops with the sender lock in hand. */
+async function heldBeforeSend(w) {
+  w.server.script.post = "commit";
+  w.server.script.check = "record";
+  const a = await w.tab({ deaf: true });
+  await a.call("holdBeforeSend");
+  await a.call("edit", 300000);
+  await a.atBarrier();
+  const before = await a.stored();
+  assert.ok(operationId(before), "the operation is stored");
+  assert.equal(before.syncMeta.inFlight.diffs.length, 1);
+  assert.equal(w.server.posts.length, 0);
+  return { a, before, id: operationId(before) };
+}
+
+/**
+ * B starts while A holds the lock, fails twice, and A is closed: no notice, no
+ * edit, no reload. Fails here only if the run itself does not get that far.
+ */
+async function repeatedContention(w, requests = 2) {
+  const { a, before, id } = await heldBeforeSend(w);
+  const b = await w.tab({ deaf: true });
+  await b.page.bringToFront();
+  await until(
+    "failed requests",
+    async () => (await denied(b)).length >= requests,
+  );
+  const failed = await denied(b);
+  assert.equal(await b.call("lockHeld"), true, "A still holds the lock");
+  const held = await b.stored();
+  const heldRights = (await b.call("rights")) ?? {};
+  const heldPosts = w.server.posts.length;
+  const heldConfirmed = w.server.times.confirmed.length;
+  const releasedAt = clock();
+  await a.page.close();
+  await delay(LOCK_LIMIT_MS);
+  const { posts, confirmed } = w.server.times;
+  const measured = {
+    operationId: id,
+    limitMs: LOCK_LIMIT_MS,
+    minGapMs: LOCK_GAP_MS,
+    failedAtMs: failed.map(({ at }) => Math.round(at - failed[0].at)),
+    releasedAtMs: Math.round(releasedAt - failed[0].at),
+    postedAtMs: posts.map(({ at }) => Math.round(at - failed[0].at)),
+    confirmedAtMs: confirmed.map(({ at }) => Math.round(at - failed[0].at)),
+    whileHeld: { posts: heldPosts, confirmed: heldConfirmed },
+    afterRelease: { posts: posts.length, confirmed: confirmed.length },
+  };
+  // While held: nothing sent, nothing used up, the edit as it was.
+  assert.deepEqual(held, before);
+  assert.deepEqual(heldRights, {});
+  assert.deepEqual(measured.whileHeld, { posts: 0, confirmed: 0 });
+  if (requests > 1) {
+    const gap = failed[1].at - failed[0].at;
+    assert.ok(gap <= LOCK_LIMIT_MS && gap >= LOCK_GAP_MS, "gap " + gap);
+  }
+  return { b, before, id, releasedAt, measured };
+}
+const report = (name, measured) =>
+  console.log("TASK-196 measured " + JSON.stringify({ name, ...measured }));
+
+async function assertSentOnce(w, tab, { id, before }) {
+  assert.deepEqual(
+    w.server.posts.map((post) => post.operationId),
+    [id],
+  );
+  assert.deepEqual([...w.server.applied], [[id, 1]]);
+  const { syncMeta, localState } = await tab.stored();
+  assert.equal(syncMeta.inFlight, null);
+  assert.deepEqual(syncMeta.queuedDiffs, []);
+  assert.equal(syncMeta.serverRevision, 2);
+  assert.deepEqual(localState, before.localState);
+  assert.equal(await tab.call("shown"), 300000);
+}
+
+const senderLockChecks = {
+  async "goes on by itself after two failed requests"(w) {
+    const run = await repeatedContention(w);
+    report("candidate", run.measured);
+    const { posts, confirmed } = w.server.times;
+    assert.equal(posts.length, 1, "one POST after the release");
+    assert.equal(confirmed.length, 1, "one confirmation after the release");
+    assert.ok(posts[0].at >= run.releasedAt, "not before the release");
+    assert.ok(posts[0].at - run.releasedAt <= LOCK_LIMIT_MS);
+    assert.ok(confirmed[0].at - run.releasedAt <= LOCK_LIMIT_MS);
+    await assertSentOnce(w, run.b, run);
+    // The same window again: nothing twice, and nobody asks any more.
+    const requests = (await run.b.call("lockLog")).length;
+    await delay(LOCK_LIMIT_MS);
+    await assertSentOnce(w, run.b, run);
+    assert.equal((await run.b.call("lockLog")).length, requests);
+  },
+  async "sends nothing once the other tab has confirmed it"(w) {
+    const { a, before, id } = await heldBeforeSend(w);
+    const b = await w.tab({ deaf: true });
+    await until("failed requests", async () => (await denied(b)).length >= 2);
+    await a.call("release");
+    await delay(LOCK_LIMIT_MS);
+    await assertSentOnce(w, b, { id, before });
+  },
+  async "two waiting tabs apply it once"(w) {
+    const { a, before, id } = await heldBeforeSend(w);
+    const b = await w.tab({ deaf: true });
+    const c = await w.tab({ deaf: true });
+    for (const tab of [b, c])
+      await until(
+        "failed requests",
+        async () => (await denied(tab)).length >= 2,
+      );
+    await a.page.close();
+    await delay(LOCK_LIMIT_MS);
+    for (const tab of [b, c]) await assertSentOnce(w, tab, { id, before });
+  },
+  async "offline it waits, and goes on when the connection is back"(w) {
+    const { a, before, id } = await heldBeforeSend(w);
+    const b = await w.tab({ deaf: true });
+    await until("failed request", async () => (await denied(b)).length >= 1);
+    await w.context.setOffline(true);
+    await a.page.close();
+    await delay(3000);
+    assert.equal(w.server.posts.length, 0);
+    assert.deepEqual((await b.call("rights")) ?? {}, {});
+    assert.deepEqual(await b.stored(), before);
+    await w.context.setOffline(false);
+    await delay(LOCK_LIMIT_MS);
+    await assertSentOnce(w, b, { id, before });
+  },
+  async "edits behind an open operation still ask to be read again"(w) {
+    const { a, b: second, id } = await sharedSeries(w);
+    await a.page.close();
+    await second.page.close();
+    const other = await w.tab({ deaf: true, idle: true });
+    await other.call("takeLock");
+    w.server.script.check = "notFound";
+    w.server.script.post = "ok";
+    const sent = w.server.posts.length;
+    const b = await w.tab({ deaf: true });
+    assert.equal((await denied(b)).length, 1);
+    assert.equal(w.server.posts.length, sent);
+    // This is what makes the screen read, and so reconcile, once more.
+    assert.equal(await b.call("refreshing"), true);
+    await other.page.close();
+    await b.call("reconcile", 1, 250000);
+    assert.equal(w.server.posts.length, sent + 1);
+    assert.equal(w.server.posts.at(-1).operationId, id);
+  },
+};
+
+/** Candidates that must not pass, and how they fail. */
+const oneRequest = [
+  "    this.#senderTimer = globalThis.setTimeout(",
+  "    if ((this.booked = (this.booked ?? 0) + 1) > 1) return;\n" +
+    "    this.#senderTimer = globalThis.setTimeout(",
+];
+const noRequest = [
+  "    if (!lockResult.acquired) {\n",
+  "    if (!lockResult.acquired) {\n      return;\n",
+];
+const oneRequestChecks = {
+  async "a single automatic request leaves the edit unsent"(w) {
+    const { b, before, measured } = await repeatedContention(w);
+    report("negative control: one request", measured);
+    assert.equal(measured.failedAtMs.length, 2);
+    assert.deepEqual(measured.afterRelease, { posts: 0, confirmed: 0 });
+    assert.equal(await b.call("lockHeld"), false);
+    assert.deepEqual(await b.stored(), before);
+  },
+};
+const noRequestChecks = {
+  async "without a repeated request only a reload sends the edit"(w) {
+    const run = await repeatedContention(w, 1);
+    report("control: no repeated request", run.measured);
+    assert.deepEqual(run.measured.afterRelease, { posts: 0, confirmed: 0 });
+    assert.equal(await run.b.call("lockHeld"), false);
+    assert.deepEqual(await run.b.stored(), run.before);
+    await run.b.page.close();
+    const reloaded = await w.tab({ deaf: true });
+    await until("the POST", () => w.server.posts.length > 0);
+    await quiet();
+    await assertSentOnce(w, reloaded, run);
+  },
+};
+
 export async function checkOperationGates(browser) {
   const code = await bundle();
+  const changes = new Map([
+    [oneRequestChecks, oneRequest],
+    [noRequestChecks, noRequest],
+  ]);
   const web = createServer((_request, response) => {
     response.setHeader("Content-Type", "text/html; charset=utf-8");
     response.end("<!doctype html><title>operation gates</title>");
@@ -1676,10 +1895,15 @@ export async function checkOperationGates(browser) {
       "409 recovery": recheckChecks,
       "pending edits": pendingChecks,
       "resolved operation": resolvedChecks,
+      "sender lock": senderLockChecks,
+      "sender lock, one request": oneRequestChecks,
+      "sender lock, no request": noRequestChecks,
     })) {
       if (only && group !== only) continue;
+      const change = changes.get(checks);
+      const groupCode = change ? await bundle(change) : code;
       for (const [name, check] of Object.entries(checks)) {
-        const w = await world(browser, origin, code);
+        const w = await world(browser, origin, groupCode);
         try {
           // A barrier that is never reached must fail, not hang the run.
           await Promise.race([

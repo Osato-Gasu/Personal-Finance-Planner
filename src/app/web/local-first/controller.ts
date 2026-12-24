@@ -336,6 +336,8 @@ function createPassthroughLocks(): LockAdapter {
 
 const UNSTORED_RETRY_MS = 5000;
 const STALLED_UNSYNCED_MS = 3 * 60 * 1000;
+/** Nothing tells a tab that another one let go of the sender lock: ask again. */
+const SENDER_LOCK_RETRY_MS = 1000;
 
 function readDocValueAtPath(doc: LocalFirstDocument, path: string): unknown {
   const bracketMatch = /^([^.]+)\.([^[]+)\[([^\]]+)\](?:\.(.+))?$/.exec(path);
@@ -434,6 +436,9 @@ export class LocalFirstController {
   #localTimer: number | undefined;
   #serverTimer: number | undefined;
   #retryTimer: number | undefined;
+  /** Booked when another tab held the sender lock; that was no send attempt. */
+  #senderTimer: number | undefined;
+  #disposed = false;
   #pendingConflicts: ConflictReport | null = null;
   /** The generation each listed conflict was shown in (see resolveConflict). */
   readonly #conflictGenerations = new WeakMap<ConflictItem, string>();
@@ -3534,6 +3539,7 @@ export class LocalFirstController {
   }
 
   dispose(): void {
+    this.#disposed = true;
     this.#clearTimers();
     this.#tabs.close();
     this.#listeners.clear();
@@ -3644,15 +3650,63 @@ export class LocalFirstController {
     if (this.#serverTimer !== undefined) {
       globalThis.clearTimeout(this.#serverTimer);
     }
+    // That step asks for the sender lock itself.
+    this.#clearSenderTimer();
     this.#serverTimer = globalThis.setTimeout(() => {
       this.#serverTimer = undefined;
-      void (async () => {
-        if (this.#localStoreUnverified && this.#currentState) {
-          await this.reloadFromLocalStore();
-        }
-        await this.#runOutboxStep();
-      })();
+      void this.#runBookedStep();
     }, delayMs) as unknown as number;
+  }
+
+  async #runBookedStep(): Promise<void> {
+    if (this.#localStoreUnverified && this.#currentState) {
+      await this.reloadFromLocalStore();
+    }
+    await this.#runOutboxStep();
+  }
+
+  #hasStepToSend(): boolean {
+    const { inFlight, queuedDiffs, lastErrorKind } = this.#outbox.meta();
+    return (
+      (inFlight !== null || queuedDiffs.length > 0) &&
+      lastErrorKind !== "permanent" &&
+      !this.isOperationCheckHalted()
+    );
+  }
+
+  /**
+   * Repeats a step that another holder of the sender lock kept from starting.
+   * Any other booked step, such as a backoff, takes its place: it asks for the
+   * lock as well, and comes back here if that is still held.
+   */
+  #scheduleSenderRetry(): void {
+    if (
+      this.#disposed ||
+      this.#senderTimer !== undefined ||
+      this.#serverTimer !== undefined ||
+      this.#retryTimer !== undefined ||
+      !this.#hasStepToSend()
+    )
+      return;
+    this.#senderTimer = globalThis.setTimeout(() => {
+      this.#senderTimer = undefined;
+      if (this.#retryTimer !== undefined || !this.#hasStepToSend()) return;
+      // A POST without a connection would use up a send right for nothing.
+      if (
+        typeof navigator !== "undefined" &&
+        "onLine" in navigator &&
+        !navigator.onLine
+      )
+        this.#scheduleSenderRetry();
+      else void this.#runBookedStep();
+    }, SENDER_LOCK_RETRY_MS) as unknown as number;
+  }
+
+  #clearSenderTimer(): void {
+    if (this.#senderTimer !== undefined) {
+      globalThis.clearTimeout(this.#senderTimer);
+      this.#senderTimer = undefined;
+    }
   }
 
   #isAuthRevoked(): boolean {
@@ -4070,7 +4124,11 @@ export class LocalFirstController {
       return result;
     });
 
-    if (!lockResult.acquired || this.#revokeEpoch !== stepEpoch) return;
+    if (this.#revokeEpoch !== stepEpoch) return;
+    if (!lockResult.acquired) {
+      this.#scheduleSenderRetry();
+      return;
+    }
     if (this.#outbox !== stepOutbox) {
       if (this.#sendOutlivedOutbox) this.#emit();
       return;
@@ -4138,6 +4196,7 @@ export class LocalFirstController {
       globalThis.clearTimeout(this.#retryTimer);
       this.#retryTimer = undefined;
     }
+    this.#clearSenderTimer();
   }
 
   #emit(): void {
