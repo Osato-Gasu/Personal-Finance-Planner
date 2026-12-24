@@ -2042,9 +2042,22 @@ async function grantedStep(w, options = { deaf: true }) {
 
 /** Lets the step go on; from here on nobody touches the tab. */
 async function letGo(b) {
+  b.timersBefore = (await b.call("timerLog")).length;
   const releasedAt = clock();
   await b.call("release");
   return releasedAt;
+}
+
+/**
+ * Every booking since the step went on, also one that asks for nothing when it
+ * fires: a request too many is another matter than a booking too many.
+ */
+async function assertBookings(b, expected) {
+  const booked = (await b.call("timerLog"))
+    .slice(b.timersBefore)
+    .filter(({ kind }) => kind === "booked")
+    .map(({ origin, replaced }) => (replaced ? "replaced step" : origin));
+  assert.deepEqual(booked, expected, "bookings since the step went on");
 }
 
 async function summary(w, b, from) {
@@ -2153,7 +2166,11 @@ async function replacedAfterGate(w) {
   return { b, old, releasedAt: await letGo(b) };
 }
 
-async function assertRecovered(w, name, { b, releasedAt, old }) {
+async function assertRecovered(
+  w,
+  name,
+  { b, releasedAt, old, bookings = ["replaced step"] },
+) {
   await until("the POST", () => w.server.times.confirmed.length > 0);
   await quiet();
   reportReplaced(name, await summary(w, b, releasedAt));
@@ -2166,7 +2183,9 @@ async function assertRecovered(w, name, { b, releasedAt, old }) {
   );
   await assertOneBooking(b);
   await assertEditConfirmed(w, b, { revision: 3, otherYen: 210000 });
+  await assertBookings(b, bookings);
   assert.deepEqual(await followUps(w, b), NOTHING);
+  await assertBookings(b, bookings);
 }
 
 /** B waits behind another holder; its repeated request is booked. */
@@ -2223,7 +2242,7 @@ const replacedChecks = {
     await replaceOutbox(w, b, 2, 210000);
     assert.equal(w.server.posts.length, 0);
     const releasedAt = await letGo(b);
-    await assertRecovered(w, "joined", { b, releasedAt });
+    await assertRecovered(w, "joined", { b, releasedAt, bookings: [] });
     const timers = await b.call("timerLog");
     assert.ok(!timers.some(({ replaced }) => replaced), "joins that request");
     reportReplaced("joined: the other holder", {
@@ -2265,6 +2284,7 @@ const replacedChecks = {
     await until("release", async () => !(await b.call("lockHeld")));
     const after = await followUps(w, b, () => b.page.clock.runFor(WATCH_MS));
     assert.deepEqual(after, NOTHING);
+    await assertBookings(b, []);
     assert.equal(w.server.posts.length, 0);
     assert.equal(salary(await b.stored(), EDIT), true);
   },
@@ -2279,7 +2299,7 @@ const replacedChecks = {
     const releasedAt = clock();
     // What the page does on the `online` event.
     await b.call("flushNow");
-    await assertRecovered(w, "online again", { b, releasedAt });
+    await assertRecovered(w, "online again", { b, releasedAt, bookings: [] });
   },
   async "a booked backoff stays the next step, at its own time"(w) {
     commits(w);
@@ -2320,9 +2340,85 @@ const replacedChecks = {
     await quiet();
     const after = await followUps(w, b, () => b.page.clock.runFor(WATCH_MS));
     assert.deepEqual(after, NOTHING);
+    await assertBookings(b, ["replaced step"]);
     await assertEditConfirmed(w, b, { revision: 3, otherYen: 210000 });
   },
 };
+
+/**
+ * How the recovered send can end for good. `isAt`: its stored state. The
+ * bookings on the way there are those of the send, not of the stop.
+ */
+const stops = {
+  "refused for good": {
+    post: "refused",
+    check: "record",
+    bookings: [],
+    isAt: ({ syncMeta }) => syncMeta.lastErrorKind === "permanent",
+  },
+  "its lookup refused": {
+    post: "lost",
+    check: "400",
+    bookings: ["backoff"],
+    isAt: (stored) => stopped(stored),
+  },
+  "resent once without an answer": {
+    post: "lost",
+    check: "notFound",
+    bookings: ["backoff"],
+    isAt: (stored) =>
+      stored.gate?.operations[operationId(stored)]?.state === "confirm",
+  },
+};
+/** On the clock of the page, and once more in real time. */
+const watches = {
+  "synthetic clock": {
+    options: { deaf: true, clock: true },
+    watch: (b) => b.page.clock.runFor(WATCH_MS),
+  },
+  "real time": { options: { deaf: true }, watch: () => delay(WATCH_MS) },
+};
+const stoppedChecks = {};
+for (const [end, { post, check, bookings, isAt }] of Object.entries(stops))
+  for (const [kind, { options, watch }] of Object.entries(watches))
+    stoppedChecks[end + ": nothing follows for 35 seconds, " + kind] = async (
+      w,
+    ) => {
+      const b = await grantedStep(w, options);
+      await replaceOutbox(w, b, 2, 210000);
+      w.server.script.post = post;
+      w.server.script.check = check;
+      await letGo(b);
+      await until("the stop", async () => isAt(await b.stored()));
+      await quiet();
+      assert.deepEqual(await b.call("bookings"), []);
+      assert.equal(await b.call("lockHeld"), false);
+      const before = await b.stored();
+      const pageAt = () => b.page.evaluate(() => performance.now());
+      const [from, startedAt] = [await pageAt(), clock()];
+      const after = await followUps(w, b, () => watch(b));
+      const pageMs = Math.round((await pageAt()) - from);
+      const realMs = Math.round(clock() - startedAt);
+      reportReplaced("stopped, " + end + ", " + kind, {
+        watchMs: WATCH_MS,
+        pageMs,
+        realMs,
+        after,
+        openBookings: (await b.call("bookings")).length,
+        posts: w.server.posts.length,
+        confirmed: w.server.times.confirmed.length,
+      });
+      assert.ok(pageMs >= WATCH_MS, "the whole window has passed");
+      if (kind === "real time") assert.ok(realMs >= WATCH_MS);
+      assert.deepEqual(after, NOTHING);
+      assert.deepEqual(await b.call("bookings"), []);
+      await assertBookings(b, ["replaced step", ...bookings]);
+      // Stopped, not lost: the same edit is still on the device.
+      assert.deepEqual(await b.stored(), before);
+      assert.equal(salary(before, EDIT), true);
+      assert.equal(repeatedIds(w), w.server.posts.length - 1);
+      assert.equal(w.server.times.confirmed.length, 0);
+    };
 
 /** The recovered POST has reached the server and holds the lock. */
 async function recoveredPost(w) {
@@ -2769,6 +2865,17 @@ const extraRequest = [
   '    if (state === "confirmed") {\n' +
     "      setTimeout(() => void this.#runOutboxStep(), 1500);\n",
 ];
+/** Books once more after the confirmation; when it fires it asks for nothing. */
+const extraBooking = [
+  [
+    "      this.#retryTimer !== undefined ||\n      !this.#hasStepToSend()\n",
+    "      this.#retryTimer !== undefined\n",
+  ],
+  [
+    '    if (state === "confirmed") {\n',
+    '    if (state === "confirmed") {\n      this.#scheduleSenderRetry(300);\n',
+  ],
+];
 const afterGateChecks = {
   async "between the stored operation and the POST: sent once by itself"(w) {
     await assertRecovered(w, "after the gate", await replacedAfterGate(w));
@@ -2803,6 +2910,27 @@ const extraRequestChecks = {
     await assertEditConfirmed(w, b, { revision: 3, otherYen: 210000 });
   },
 };
+const extraBookingChecks = {
+  async "fails the check that the candidate passes, by the count alone"(w) {
+    const run = await replacedAtGrant(w);
+    // The very check of the candidate, "at the grant".
+    const error = await assertRecovered(w, "one booking too many", run).then(
+      () => assert.fail("the booking too many was not found"),
+      (reason) => reason,
+    );
+    assert.match(error.message, /^bookings since the step went on/);
+    assert.deepEqual(error.expected, ["replaced step"]);
+    assert.deepEqual(error.actual, ["replaced step", "sender"]);
+    // Nothing else tells this candidate from the right one.
+    assert.deepEqual(await followUps(w, run.b), NOTHING);
+    const requests = (await run.b.call("lockLog")).filter(
+      ({ kind }) => kind === "asked",
+    );
+    assert.equal(requests.length, 2, "the replaced step and its successor");
+    assert.equal(w.server.posts.length, 1);
+    await assertEditConfirmed(w, run.b, { revision: 3, otherYen: 210000 });
+  },
+};
 /** A fault of the server, not of the candidate: the checks must see it. */
 const twiceChecks = {
   async "is found although no operation id repeats"(w) {
@@ -2833,6 +2961,7 @@ export async function checkOperationGates(browser) {
     [withoutGrantChecks, [withoutGrant]],
     [withoutGateChecks, [gateHook, withoutGate]],
     [extraRequestChecks, [extraRequest]],
+    [extraBookingChecks, extraBooking],
   ]);
   const apps = new Map([
     [appChecks, []],
@@ -2864,6 +2993,7 @@ export async function checkOperationGates(browser) {
       "sender lock, one request": oneRequestChecks,
       "sender lock, no request": noRequestChecks,
       "replaced outbox": replacedChecks,
+      "replaced outbox, stopped": stoppedChecks,
       "replaced outbox, after the gate": afterGateChecks,
       "replaced outbox, 409": replacedConflictChecks,
       "replaced outbox, app": appChecks,
@@ -2871,6 +3001,7 @@ export async function checkOperationGates(browser) {
       "replaced outbox, no wake-up after the gate": withoutGateChecks,
       "replaced outbox, app without the wake-up": appWithoutChecks,
       "replaced outbox, one request too many": extraRequestChecks,
+      "replaced outbox, one booking too many": extraBookingChecks,
       "replaced outbox, applied twice": twiceChecks,
     })) {
       if (only && group !== only) continue;

@@ -2008,9 +2008,12 @@ describe("TASK-197: the outbox is replaced before its step has sent", () => {
   async function expectQuiet(w: World) {
     const seen = () => [w.lock.log.length, w.api.posts, w.api.checks];
     const before = structuredClone(seen());
-    await pass(WATCH_MS);
-    expect(seen()).toEqual(before);
     expect(vi.getTimerCount()).toBe(0);
+    const booked = vi.spyOn(globalThis, "setTimeout");
+    await pass(WATCH_MS);
+    expect(booked).not.toHaveBeenCalled();
+    booked.mockRestore();
+    expect(seen()).toEqual(before);
   }
 
   describe("A1: the edit goes out by itself, once", () => {
@@ -2019,8 +2022,12 @@ describe("TASK-197: the outbox is replaced before its step has sent", () => {
       const barrier = await granted(w);
       await replace(w);
       const releasedAt = Date.now();
+      const booked = vi.spyOn(globalThis, "setTimeout");
       barrier.release();
       await pass(LIMIT_MS);
+      // One wake-up, and none that merely asks for nothing.
+      expect(booked.mock.calls.map(([, delayMs]) => delayMs)).toEqual([0]);
+      booked.mockRestore();
       expect(w.api.posts).toHaveLength(1);
       expect(w.api.posts[0]).toMatchObject({ base: 2, yen: EDIT });
       expect((w.api.posts[0]?.at ?? Infinity) - releasedAt).toBeLessThanOrEqual(

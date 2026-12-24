@@ -81,17 +81,18 @@ const setTimer = window.setTimeout.bind(window);
 const clearTimer = window.clearTimeout.bind(window);
 window.setTimeout = ((run: () => void, delayMs = 0) => {
   const stack = new Error().stack ?? "";
-  const by = /#(scheduleServerFlush|scheduleSenderRetry|runOutboxStep)\b/.exec(
-    // Only the frame that called: a step may run below another one.
-    stack.split("\n").find((line) => line.includes("#")) ?? "",
-  )?.[1];
+  const by =
+    /#(scheduleServerFlush|scheduleSenderRetry|bookReplacedStep|runOutboxStep)\b/.exec(
+      // Only the frame that called: a step may run below another one.
+      stack.split("\n").find((line) => line.includes("#")) ?? "",
+    )?.[1];
   if (!by) return setTimer(run, delayMs);
   const origin: Origin =
     by === "scheduleServerFlush"
       ? "flush"
-      : by === "scheduleSenderRetry"
-        ? "sender"
-        : "backoff";
+      : by === "runOutboxStep"
+        ? "backoff"
+        : "sender";
   const replaced = stack.includes("#bookReplacedStep");
   const entry = { origin, replaced, delayMs };
   const id = setTimer(() => {
