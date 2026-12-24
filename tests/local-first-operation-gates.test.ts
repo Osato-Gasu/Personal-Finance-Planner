@@ -1792,3 +1792,585 @@ describe("TASK-196: the sender lock is held by another tab", () => {
     });
   });
 });
+
+describe("TASK-197: the outbox is replaced before its step has sent", () => {
+  /** Fixed before the run: see the acceptance of TASK-197. */
+  const LIMIT_MS = 5000;
+  /** Longer than the longest backoff. */
+  const WATCH_MS = 35_000;
+  const EDIT = 320000;
+
+  /** The confirmed version: p1 is edited here, p2 only by others. */
+  const version = (p1: number, p2: number) => ({
+    ...syntheticHistory(),
+    payrollPlans: [plan(p1), { ...plan(p2), id: "p2", targetYear: 2025 }],
+  });
+
+  /** Applies a POST on the current base only, and keeps every value. */
+  function modelServer() {
+    const values = new Map([
+      ["p1", 300000],
+      ["p2", 200000],
+    ]);
+    const model = { revision: 1, values };
+    const records = new Map<string, number>();
+    const posts: { id: string; base: number; yen: number; at: number }[] = [];
+    const confirmed: { id: string; yen: number }[] = [];
+    const checks: string[] = [];
+    const script = {
+      post: [] as ("commit" | "commit, then 409" | 503 | 422)[],
+      check: "record" as "record" | 503,
+    };
+    let hold: { arrived: () => void; go: Promise<void> } | undefined;
+    const commit = (id: string, base: number, yen: number) => {
+      const known = records.get(id);
+      if (known !== undefined) return Response.json({ newRevision: known });
+      if (base !== model.revision) return Response.json(null, { status: 409 });
+      model.revision += 1;
+      values.set("p1", yen);
+      records.set(id, model.revision);
+      confirmed.push({ id, yen });
+      return Response.json({ newRevision: model.revision });
+    };
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      if (url !== "/api/diff") {
+        const id = url.slice("/api/ops/".length);
+        checks.push(id);
+        if (script.check === 503) return Response.json(null, { status: 503 });
+        const known = records.get(id);
+        return known === undefined ? notFound(id) : foundAt(known)(id);
+      }
+      const body = JSON.parse(init?.body as string) as {
+        operationId: string;
+        baseRevision: number;
+        diffs: { path: string; value: PayrollPlan }[];
+      };
+      const id = body.operationId;
+      expect(body.diffs.map(({ path }) => path)).toEqual([
+        "actuals.payroll.p1",
+      ]);
+      const yen = body.diffs[0]?.value.baseMonthlyYen ?? 0;
+      posts.push({ id, base: body.baseRevision, yen, at: Date.now() });
+      const kind = script.post.shift() ?? "commit";
+      const held = hold;
+      hold = undefined;
+      held?.arrived();
+      await held?.go;
+      if (kind === 503) return Response.json(null, { status: 503 });
+      if (kind === 422)
+        return Response.json(
+          { error: "synthetic", operationId: id },
+          { status: 422 },
+        );
+      const answer = commit(id, body.baseRevision, yen);
+      return kind === "commit" ? answer : Response.json(null, { status: 409 });
+    }) as unknown as typeof fetch;
+    return {
+      model,
+      posts,
+      confirmed,
+      checks,
+      script,
+      fetchImpl,
+      /** Another device changes one item. */
+      advance(item: "p1" | "p2", yen: number) {
+        model.revision += 1;
+        values.set(item, yen);
+      },
+      /** The next POST waits before the server looks at it. */
+      holdPost() {
+        let arrived!: () => void;
+        let answer!: () => void;
+        const arrival = new Promise<void>((resolve) => (arrived = resolve));
+        hold = { arrived, go: new Promise((resolve) => (answer = resolve)) };
+        return { arrival, answer: () => answer() };
+      },
+    };
+  }
+
+  type LockEvent = { tab: string; kind: "denied" | "acquired" | "released" };
+  /** One lock for all tabs. A barrier holds a step between grant and start. */
+  function barrierLock() {
+    let holder: symbol | null = null;
+    const log: LockEvent[] = [];
+    const barriers = new Map<
+      string,
+      { reached: () => void; go: Promise<void> }
+    >();
+    const adapter = (tab: string): LockAdapter => ({
+      async tryExclusive(_name, task) {
+        log.push({ tab, kind: holder ? "denied" : "acquired" });
+        if (holder) return { acquired: false };
+        const own = Symbol(tab);
+        holder = own;
+        try {
+          const barrier = barriers.get(tab);
+          barriers.delete(tab);
+          barrier?.reached();
+          await barrier?.go;
+          return { acquired: true, value: await task() };
+        } finally {
+          holder = null;
+          log.push({ tab, kind: "released" });
+        }
+      },
+    });
+    return {
+      log,
+      adapter,
+      count: (tab: string, kind: LockEvent["kind"]) =>
+        log.filter((event) => event.tab === tab && event.kind === kind).length,
+      /** The next step of `tab` stops with the lock in hand. */
+      holdGrant(tab: string) {
+        let reached!: () => void;
+        let go!: () => void;
+        const grant = new Promise<void>((resolve) => (reached = resolve));
+        barriers.set(tab, {
+          reached,
+          go: new Promise((resolve) => (go = resolve)),
+        });
+        return { grant, release: () => go() };
+      },
+      /** Another tab holds the lock until the returned call. */
+      async take() {
+        let free!: () => void;
+        const until = new Promise<void>((resolve) => (free = resolve));
+        void adapter("other").tryExclusive("", () => until);
+        await pass(0);
+        return () => free();
+      },
+    };
+  }
+
+  /** `B` has the edit stored and nothing booked or sent. */
+  async function edited() {
+    const api = modelServer();
+    const lock = barrierLock();
+    const backend = new MemoryLocalFirstBackend();
+    const tab = open(
+      api as unknown as ReturnType<typeof fakeServer>,
+      backend,
+      undefined,
+      lock.adapter("B"),
+    );
+    const read = () => {
+      const { values, revision } = api.model;
+      return tab.controller.reconcileServerState(
+        revision,
+        version(values.get("p1") ?? 0, values.get("p2") ?? 0),
+      );
+    };
+    await read();
+    const free = await lock.take();
+    tab.controller.applyPayrollEdit(plan(EDIT), "blur-or-leave");
+    await pass(200);
+    expect((await backend.readAll())?.syncMeta.queuedDiffs).toHaveLength(1);
+    const meta = () => tab.controller.snapshot().syncMeta;
+    return { ...tab, api, lock, read, free, meta };
+  }
+  type World = Awaited<ReturnType<typeof edited>>;
+
+  /** The step of a return to the screen has the lock and has not started. */
+  async function granted(w: World) {
+    const barrier = w.lock.holdGrant("B");
+    w.free();
+    await pass(0);
+    void w.controller.flushNow();
+    await barrier.grant;
+    expect(vi.getTimerCount()).toBe(0);
+    return barrier;
+  }
+
+  /** Another device moved p2: the rebuilt queue carries the same edit. */
+  async function replace(w: World, item: "p1" | "p2" = "p2", yen = 210000) {
+    w.api.advance(item, yen);
+    await w.read();
+    expect(w.api.posts).toEqual([]);
+  }
+
+  function expectConfirmedOnce(w: World, p2 = 210000) {
+    expect(w.api.confirmed.filter(({ yen }) => yen === EDIT)).toHaveLength(1);
+    expect(w.api.confirmed).toHaveLength(1);
+    expect(Object.fromEntries(w.api.model.values)).toEqual({ p1: EDIT, p2 });
+    expect(w.meta()).toMatchObject({
+      inFlight: null,
+      queuedDiffs: [],
+      serverRevision: w.api.model.revision,
+    });
+    expect(
+      w.controller
+        .currentState()
+        ?.payrollPlans.map(({ baseMonthlyYen }) => baseMonthlyYen),
+    ).toEqual([EDIT, p2]);
+  }
+
+  /** Nothing is booked, asked or sent any more. */
+  async function expectQuiet(w: World) {
+    const seen = () => [w.lock.log.length, w.api.posts, w.api.checks];
+    const before = structuredClone(seen());
+    await pass(WATCH_MS);
+    expect(seen()).toEqual(before);
+    expect(vi.getTimerCount()).toBe(0);
+  }
+
+  describe("A1: the edit goes out by itself, once", () => {
+    it("replaced between the grant of the lock and the step", async () => {
+      const w = await edited();
+      const barrier = await granted(w);
+      await replace(w);
+      const releasedAt = Date.now();
+      barrier.release();
+      await pass(LIMIT_MS);
+      expect(w.api.posts).toHaveLength(1);
+      expect(w.api.posts[0]).toMatchObject({ base: 2, yen: EDIT });
+      expect((w.api.posts[0]?.at ?? Infinity) - releasedAt).toBeLessThanOrEqual(
+        LIMIT_MS,
+      );
+      expectConfirmedOnce(w);
+      await expectQuiet(w);
+    });
+
+    it("replaced between the stored operation and the POST", async () => {
+      const w = await edited();
+      // The notice of another tab arrives while the operation is being stored:
+      // its reload ends after that, but before the gate has been read.
+      let stored: string | undefined;
+      const inner = w.backend.compareAndSet.bind(w.backend);
+      let replaced = false;
+      vi.spyOn(w.backend, "compareAndSet").mockImplementation(
+        async (decide) => {
+          const id = (await w.backend.readAll())?.syncMeta.inFlight
+            ?.operationId;
+          if (id && !replaced) {
+            replaced = true;
+            stored = id;
+            await w.controller.reloadFromLocalStore();
+            expect(w.api.posts).toEqual([]);
+          }
+          return inner(decide);
+        },
+      );
+      w.free();
+      await pass(0);
+      await w.controller.flushNow();
+      expect(replaced).toBe(true);
+      // That step sent nothing; one wake-up is left for the rebuilt queue.
+      expect(w.api.posts).toEqual([]);
+      expect(vi.getTimerCount()).toBe(1);
+      await pass(LIMIT_MS);
+      expect(w.api.posts.map(({ id }) => id)).toEqual([stored]);
+      expectConfirmedOnce(w, 200000);
+      await expectQuiet(w);
+    });
+
+    it("control: not replaced, the step itself sends", async () => {
+      const w = await edited();
+      const barrier = await granted(w);
+      barrier.release();
+      await pass(0);
+      expect(w.api.posts).toHaveLength(1);
+      expectConfirmedOnce(w, 200000);
+      await expectQuiet(w);
+    });
+  });
+
+  describe("A2a: together with the repeated request of TASK-196", () => {
+    it("joins the request that a refused step has booked meanwhile", async () => {
+      const w = await edited();
+      await w.controller.flushNow();
+      expect(w.lock.count("B", "denied")).toBeGreaterThan(0);
+      expect(vi.getTimerCount()).toBe(1);
+      const barrier = w.lock.holdGrant("B");
+      w.free();
+      await pass(1000);
+      await barrier.grant;
+      expect(vi.getTimerCount()).toBe(0);
+      const denied = w.lock.count("B", "denied");
+      await w.controller.flushNow();
+      expect(w.lock.count("B", "denied")).toBe(denied + 1);
+      expect(vi.getTimerCount()).toBe(1);
+      await replace(w);
+      barrier.release();
+      await pass(0);
+      // Still that one, at its own time.
+      expect(vi.getTimerCount()).toBe(1);
+      expect(w.api.posts).toEqual([]);
+      await pass(LIMIT_MS);
+      expect(w.api.posts).toHaveLength(1);
+      expectConfirmedOnce(w);
+      await expectQuiet(w);
+    });
+
+    it("goes on when a return to the screen took that request over", async () => {
+      const w = await edited();
+      await w.controller.flushNow();
+      expect(vi.getTimerCount()).toBe(1);
+      const barrier = await granted(w);
+      await replace(w);
+      barrier.release();
+      await pass(LIMIT_MS);
+      expect(w.api.posts).toHaveLength(1);
+      expectConfirmedOnce(w);
+      await expectQuiet(w);
+    });
+
+    it("sends nothing if another tab has confirmed the edit", async () => {
+      const w = await edited();
+      const barrier = await granted(w);
+      const other = open(
+        w.api as unknown as ReturnType<typeof fakeServer>,
+        w.backend,
+      );
+      await other.controller.reconcileServerState(1, version(300000, 200000));
+      await other.controller.flushNow();
+      expect(w.api.confirmed).toHaveLength(1);
+      await w.controller.reloadFromLocalStore();
+      barrier.release();
+      await pass(LIMIT_MS);
+      expect(w.api.posts).toHaveLength(1);
+      expectConfirmedOnce(w, 200000);
+      await expectQuiet(w);
+    });
+  });
+
+  describe("A2b: together with a 409 and a return to the screen", () => {
+    /** The recovered POST is on its way; `meanwhile` happens on the server. */
+    async function firstPost(meanwhile: (w: World) => void) {
+      const w = await edited();
+      const barrier = await granted(w);
+      await replace(w);
+      const post = w.api.holdPost();
+      barrier.release();
+      await pass(0);
+      await post.arrival;
+      expect(w.api.posts).toHaveLength(1);
+      meanwhile(w);
+      return { w, answer: post.answer, first: w.api.posts[0]?.id };
+    }
+    /** A return to the screen while the POST holds the lock. */
+    async function returnBehind(w: World) {
+      const denied = w.lock.count("B", "denied");
+      expect(vi.getTimerCount()).toBe(0);
+      await w.controller.flushNow();
+      expect(w.lock.count("B", "denied")).toBe(denied + 1);
+      expect(vi.getTimerCount()).toBe(1);
+    }
+
+    it.each(["before", "after"] as const)(
+      "return %s the answer: one successor, never the old id again",
+      async (when) => {
+        const { w, answer, first } = await firstPost(({ api }) =>
+          api.advance("p2", 220000),
+        );
+        if (when === "before") await returnBehind(w);
+        answer();
+        await pass(0);
+        expect(w.controller.needsCanonicalRefresh()).toBe(true);
+        expect(w.api.checks).toEqual([first]);
+        await w.read();
+        if (when === "after") await w.controller.flushNow();
+        await pass(LIMIT_MS);
+        expect(w.api.posts).toHaveLength(2);
+        expect(w.api.posts[1]).toMatchObject({ base: 3, yen: EDIT });
+        expect(w.api.posts[1]?.id).not.toBe(first);
+        expect(w.api.confirmed.map(({ id }) => id)).toEqual([
+          w.api.posts[1]?.id,
+        ]);
+        expectConfirmedOnce(w, 220000);
+        await expectQuiet(w);
+      },
+    );
+
+    it("replaced once more during that return: still one successor", async () => {
+      const { w, answer, first } = await firstPost(({ api }) =>
+        api.advance("p2", 220000),
+      );
+      answer();
+      await pass(0);
+      const barrier = w.lock.holdGrant("B");
+      void w.controller.flushNow();
+      await barrier.grant;
+      await w.read();
+      barrier.release();
+      await pass(LIMIT_MS);
+      expect(w.api.posts).toHaveLength(2);
+      expect(w.api.posts[1]?.id).not.toBe(first);
+      expectConfirmedOnce(w, 220000);
+      await expectQuiet(w);
+    });
+
+    it("the same item was changed: waits for the choice", async () => {
+      const { w, answer } = await firstPost(({ api }) =>
+        api.advance("p1", 310000),
+      );
+      await returnBehind(w);
+      answer();
+      await pass(0);
+      await w.read();
+      expect(w.controller.pendingConflicts()?.conflicts).toHaveLength(1);
+      await w.controller.flushNow();
+      await expectQuiet(w);
+      expect(w.api.posts).toHaveLength(1);
+      expect(w.api.confirmed).toEqual([]);
+      expect(w.shown()?.baseMonthlyYen).toBe(EDIT);
+    });
+
+    it("the first POST was applied after all: no successor", async () => {
+      const w = await edited();
+      const barrier = await granted(w);
+      await replace(w);
+      w.api.script.post = ["commit, then 409"];
+      const post = w.api.holdPost();
+      barrier.release();
+      await pass(0);
+      await post.arrival;
+      await returnBehind(w);
+      post.answer();
+      await pass(LIMIT_MS);
+      expect(w.api.posts).toHaveLength(1);
+      expectConfirmedOnce(w);
+      await expectQuiet(w);
+    });
+
+    it("its fate stays unknown: nothing overtakes it", async () => {
+      const { w, answer, first } = await firstPost(({ api }) => {
+        api.advance("p2", 220000);
+        api.script.check = 503;
+      });
+      await returnBehind(w);
+      answer();
+      await pass(0);
+      await w.read();
+      await w.controller.flushNow();
+      await pass(WATCH_MS);
+      expect(w.api.posts).toHaveLength(1);
+      expect(w.meta().inFlight?.operationId).toBe(first);
+      expect(w.api.confirmed).toEqual([]);
+      expect(w.shown()?.baseMonthlyYen).toBe(EDIT);
+    });
+  });
+
+  it("does not send before the end of a backoff that is booked", async () => {
+    const w = await edited();
+    w.api.script.post = [503];
+    w.free();
+    await pass(0);
+    await w.controller.flushNow();
+    expect(w.api.posts).toHaveLength(1);
+    const refusedAt = w.api.posts[0]?.at ?? 0;
+    expect(vi.getTimerCount()).toBe(1);
+    // The step of a later edit is granted the lock and then replaced.
+    await pass(500);
+    const barrier = w.lock.holdGrant("B");
+    w.controller.applyPayrollEdit(plan(EDIT), "blur-or-leave");
+    w.controller.applyPayrollEdit(plan(EDIT + 1), "blur-or-leave");
+    await pass(200);
+    await barrier.grant;
+    await w.controller.reloadFromLocalStore();
+    barrier.release();
+    await pass(1200);
+    expect(w.api.posts).toHaveLength(1);
+    await pass(LIMIT_MS);
+    expect((w.api.posts[1]?.at ?? 0) - refusedAt).toBeGreaterThanOrEqual(2000);
+    expect(w.api.confirmed.map(({ yen }) => yen)).toEqual([EDIT, EDIT + 1]);
+    await expectQuiet(w);
+  });
+
+  describe("books nothing for a rebuilt queue that may not send", () => {
+    async function silent(change: (w: World) => unknown, posts = 0) {
+      const w = await edited();
+      const barrier = await granted(w);
+      await change(w);
+      const requests = w.lock.count("B", "acquired");
+      const booked = vi.spyOn(globalThis, "setTimeout");
+      barrier.release();
+      await pass(WATCH_MS);
+      expect(booked).not.toHaveBeenCalled();
+      booked.mockRestore();
+      expect(w.lock.count("B", "acquired")).toBe(requests);
+      expect(w.api.posts).toHaveLength(posts);
+      expect(w.api.checks).toEqual([]);
+      return w;
+    }
+
+    it("while a conflict is open", async () => {
+      const w = await silent((world) => replace(world, "p1", 310000));
+      expect(w.controller.pendingConflicts()?.conflicts).toHaveLength(1);
+      expect(w.shown()?.baseMonthlyYen).toBe(EDIT);
+    });
+
+    it("when it is empty", async () => {
+      const w = await silent((world) => replace(world, "p1", EDIT));
+      expect(w.meta().queuedDiffs).toEqual([]);
+    });
+
+    it("after the access was revoked", async () => {
+      await silent(async (w) => {
+        await replace(w);
+        await w.controller.revokeAndClearLocal();
+      });
+    });
+
+    it("after the tab was disposed", async () => {
+      await silent(async (w) => {
+        await replace(w);
+        w.controller.dispose();
+      });
+    });
+
+    it.each(["permanent", "halted", "confirm"] as const)(
+      "when the stored operation is %s",
+      async (state) => {
+        const w = await silent(async (world) => {
+          const saved = await world.backend.readAll();
+          if (!saved) throw new Error("no stored copy");
+          const { syncMeta } = saved;
+          await world.backend.writeAtomic({
+            ...saved,
+            syncMeta: {
+              ...syncMeta,
+              lastErrorKind: state === "permanent" ? state : null,
+              queuedDiffs: [],
+              inFlight: {
+                operationId: PEER_OP,
+                baseRevision: 1,
+                diffs: syncMeta.queuedDiffs,
+                createdAt: "2026-12-24T00:00:00.000Z",
+                status: "in-flight",
+              },
+            },
+          });
+          if (state !== "permanent")
+            await world.backend.compareAndSet((_saved, gate) => ({
+              gate: {
+                ...gate,
+                ticket: gate.ticket + 1,
+                operations: { [PEER_OP]: { ticket: gate.ticket + 1, state } },
+              },
+            }));
+          await world.controller.reloadFromLocalStore();
+        });
+        expect(w.meta().inFlight?.operationId).toBe(PEER_OP);
+      },
+    );
+
+    it("while offline, until the connection is back", async () => {
+      const connection = { onLine: true };
+      vi.stubGlobal("navigator", connection);
+      try {
+        const w = await silent(async (world) => {
+          await replace(world);
+          connection.onLine = false;
+        });
+        connection.onLine = true;
+        // What the page does on the `online` event.
+        await w.controller.flushNow();
+        expect(w.api.posts).toHaveLength(1);
+        expectConfirmedOnce(w);
+        await expectQuiet(w);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+  });
+});
