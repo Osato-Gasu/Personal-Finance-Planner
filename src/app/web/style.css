@@ -611,23 +611,6 @@ main:has(.sync-editor) {
   font-size: 0.78rem;
   color: #536f69;
 }
-.sync-editor .budget-page > .operation-status {
-  display: inline-block;
-  margin: 0 0 0.5rem;
-  padding: 0.15rem 0.55rem;
-  border-radius: 999px;
-  background: #edf4f2;
-  color: #2f5b53;
-  font-size: 0.8rem;
-}
-.sync-editor .budget-page > .operation-status[role="alert"] {
-  display: block;
-  border-radius: 0.5rem;
-  background: #fdecec;
-  color: #8b1e1e;
-  padding: 0.5rem 0.75rem;
-  font-size: 0.9rem;
-}
 .sync-editor .take-home-source-summary {
   font-size: 0.82rem;
   color: #4a6660;
@@ -1199,62 +1182,6 @@ main:has(.take-home-summary) {
   justify-self: start;
 }
 
-/* Phase 2: Budget compact summary grid + responsive form grid (list-friendly, no heavy sticky bar) */
-.sync-editor .budget-totals {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.5rem;
-  margin: 0.5rem 0 0.75rem;
-}
-.sync-editor .budget-totals > .summary-card,
-.sync-editor .budget-members > .summary-card {
-  min-width: 0;
-  padding: 0.55rem 0.75rem;
-  border-radius: 0.55rem;
-  background: white;
-  border: 1px solid #dce6e3;
-  box-sizing: border-box;
-}
-.sync-editor .budget-totals > .summary-card > h4,
-.sync-editor .budget-members > .summary-card > h4 {
-  margin: 0 0 0.15rem;
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: #4a6660;
-}
-.sync-editor .budget-totals > .summary-card > p,
-.sync-editor .budget-members > .summary-card > p {
-  margin: 0;
-  font-size: 1rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-.sync-editor .budget-members {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0.6rem;
-  margin-bottom: 0.75rem;
-}
-.sync-editor .budget-page .form-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0;
-}
-.sync-editor .budget-page .form-grid > h4,
-.sync-editor .budget-page .form-grid > p,
-.sync-editor .budget-page .form-grid > button,
-.sync-editor .budget-page .form-grid > .button-row,
-.sync-editor .budget-page .form-grid > .inline-form,
-.sync-editor .budget-page .form-grid > fieldset,
-.sync-editor .budget-page .form-grid > details {
-  grid-column: 1 / -1;
-}
-.sync-editor .budget-page .summary-table td:last-child,
-.sync-editor .budget-page .summary-table th:last-child {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
 /* Phase 2: NISA / Repayment / Savings responsive form grids */
 .sync-editor .savings table td:not(:first-child),
 .sync-editor .savings table th:not(:first-child) {
@@ -1305,22 +1232,8 @@ main:has(.take-home-summary) {
     grid-row: 1;
   }
 }
-@media (min-width: 48rem) {
-  .sync-editor .budget-members {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
 @media (min-width: 64rem) {
   .sync-editor .take-home-form {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0 1.75rem;
-    align-items: start;
-  }
-  .sync-editor .budget-totals {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0.65rem;
-  }
-  .sync-editor .budget-page .form-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0 1.75rem;
     align-items: start;
