@@ -41,6 +41,54 @@ function within(value: number, { min, max }: { min: number; max: number }) {
   return Number.isSafeInteger(value) && value >= min && value <= max;
 }
 
+const scale = 10n ** 50n;
+
+/**
+ * The twelfth root of one year's growth in units of 1/scale, rounded down.
+ * Only 600 rates are possible, and Newton's steps from above settle quickly.
+ */
+function monthlyGrowth(perMille: bigint) {
+  const target = (perMille * scale ** 12n) / 1000n;
+  let root = 2n * scale;
+  for (;;) {
+    const next = (11n * root + target / root ** 11n) / 12n;
+    if (next >= root) return root;
+    root = next;
+  }
+}
+
+/**
+ * The end amount, rounded half up to whole yen just once. Doubles would land
+ * on the wrong side of half a yen (1,000,500 yen at -0.1%), and on either
+ * side of the largest exact amount.
+ *
+ * The opening amount grows by whole years, which is an exact fraction, so an
+ * exact half can only come from there. The contributions add a multiple of
+ * an irrational number; its 50 decimals cannot change the rounding.
+ */
+function endYen({
+  openingYen,
+  monthlyYen,
+  annualRateTenths,
+  years,
+}: NisaScenarioInput): bigint {
+  const opening = BigInt(openingYen);
+  const monthly = BigInt(monthlyYen);
+  if (annualRateTenths === 0) return opening + monthly * BigInt(years * 12);
+  const perMille = BigInt(1000 + annualRateTenths);
+  const grown = perMille ** BigInt(years);
+  const unit = 1000n ** BigInt(years);
+  // opening * q + monthly * (q - 1) / (g - 1), q for all years, g monthly.
+  const step = monthlyGrowth(perMille) - scale;
+  let numerator = opening * grown * step + monthly * (grown - unit) * scale;
+  let denominator = unit * step;
+  if (denominator < 0n) {
+    numerator = -numerator;
+    denominator = -denominator;
+  }
+  return (2n * numerator + denominator) / (2n * denominator);
+}
+
 /** Returns null when an input or the result is outside the supported range. */
 export function projectNisaScenario(
   input: NisaScenarioInput,
@@ -58,12 +106,17 @@ export function projectNisaScenario(
   const principalYen = openingYen + monthlyYen * months;
   if (!Number.isSafeInteger(principalYen)) return null;
 
+  const exactYen = endYen(input);
+  if (exactYen > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+  const valueYen = Number(exactYen);
+
+  // The months in between are only drawn, so doubles are enough for them.
   const growth = (1 + annualRateTenths / 1000) ** (1 / 12);
   const points: NisaScenarioPoint[] = [
     { month: 0, valueYen: openingYen, principalYen: openingYen },
   ];
   let value = openingYen;
-  for (let month = 1; month <= months; month += 1) {
+  for (let month = 1; month < months; month += 1) {
     value = value * growth + monthlyYen;
     points.push({
       month,
@@ -71,9 +124,7 @@ export function projectNisaScenario(
       principalYen: openingYen + monthlyYen * month,
     });
   }
-  const valueYen = Math.round(value);
-  if (!Number.isSafeInteger(valueYen)) return null;
-  points[months] = { month: months, valueYen, principalYen };
+  points.push({ month: months, valueYen, principalYen });
   return { principalYen, gainYen: valueYen - principalYen, valueYen, points };
 }
 

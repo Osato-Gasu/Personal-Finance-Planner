@@ -103,7 +103,7 @@ main:has(.nisa-simulator) {
   display: flex;
   flex-wrap: wrap;
   gap: 0 1rem;
-  margin: 0.4rem 0 0;
+  margin: 0 0 0.4rem;
   padding: 0;
   list-style: none;
   font-size: 0.8rem;
@@ -190,6 +190,32 @@ main:has(.nisa-simulator) {
   }
   .nisa-simulator-figure > strong {
     font-size: 1.1rem;
+  }
+}
+/* Text enlarged on a phone: one line for each figure and a graph that does
+   not grow with the text, so both start on the first screen. */
+@container (max-width: 13rem) {
+  .nisa-simulator-band {
+    gap: 0;
+    padding: 0;
+  }
+  .nisa-simulator-figure {
+    display: flex;
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    padding: 0;
+    border-width: 0 0 1px;
+    border-radius: 0;
+    line-height: 1.2;
+  }
+  .nisa-simulator-plot {
+    grid-template-rows: min(10rem, 200px) auto;
+  }
+  /* Only the first and the last year fit side by side. */
+  .nisa-simulator-x > span:not(:first-child, :last-child) {
+    display: none;
   }
 }
 .nisa-simulator-field > label {

@@ -257,6 +257,21 @@ async function checkIsolation(browser, origin, readState, requests, name) {
       assert.equal(await sim.principalLabel(), "積立元本");
     }
 
+    // Exactly half a yen rounds up, in the figures and in the graph alike.
+    await sim.fill({
+      opening: "1000500",
+      monthly: "0",
+      rate: "-0.1",
+      years: "1",
+    });
+    assert.deepEqual(await sim.amounts(), [
+      "1,000,500円",
+      "-1,000円",
+      "999,500円",
+    ]);
+    await assertChart(sim, 12, 1_000_500);
+    await sim.reset();
+
     // Unusable text keeps the last usable result, marked as such.
     const notice = sim.box.locator(".nisa-simulator-notice");
     const large = sim.box.getByText("結果が大きすぎて", { exact: false });
@@ -524,6 +539,15 @@ async function checkSizes(browser, origin) {
             main: { top: visible.top, bottom: visible.bottom },
             band: rect(".nisa-simulator-band"),
             plot: rect(".nisa-simulator-plot"),
+            lineEnd: (() => {
+              const graph = document.querySelector(
+                ".nisa-simulator-plot > svg",
+              );
+              const path = graph.querySelector("path.nisa-simulator-value");
+              const box = graph.getBoundingClientRect();
+              const end = Number(path.getAttribute("d").split(" ").at(-1));
+              return box.top + (box.height * end) / 1000;
+            })(),
             // The header shared by all screens is a few pixels too wide with
             // doubled text; this screen answers for its own part.
             wide:
@@ -531,6 +555,15 @@ async function checkSizes(browser, origin) {
                 document.documentElement.scrollWidth > window.innerWidth) ||
               document.querySelector("main").scrollWidth >
                 document.querySelector("main").clientWidth,
+            // Years that run into each other below the graph.
+            crowded: Array.from(
+              document.querySelectorAll(".nisa-simulator-x > span"),
+              (node) => node.getBoundingClientRect(),
+            )
+              .filter(({ width }) => width > 0)
+              .some(
+                (box, index, all) => index && box.left < all[index - 1].right,
+              ),
             // Text that leaves its frame or the screen.
             cut: Array.from(
               document.querySelectorAll(
@@ -554,16 +587,18 @@ async function checkSizes(browser, origin) {
         }, scale !== 1);
       const first = await layout();
       assert.ok(first.band.bottom <= first.main.bottom, name + ": figures");
-      // Doubled text on a phone leaves only the figures on the first screen.
-      if (scale === 1)
-        assert.ok(
-          first.plot.top < first.main.bottom - 24,
-          name + ": the graph starts on the first screen",
-        );
+      // The graph starts on the first screen, doubled text included, and shows
+      // enough to see where its line ends.
+      assert.ok(
+        first.plot.top < first.main.bottom - 24 &&
+          first.lineEnd < first.main.bottom - 24,
+        `${name}: graph at ${first.plot.top}, line end at ${first.lineEnd}, screen ends at ${first.main.bottom}`,
+      );
       const check = async (part) => {
         const now = await layout();
         assert.equal(now.wide, false, `${name} ${part}: sideways scroll`);
         assert.deepEqual(now.cut, [], `${name} ${part}: cut text`);
+        assert.equal(now.crowded, false, `${name} ${part}: years overlap`);
       };
       await check("example");
 

@@ -258,22 +258,6 @@ function drawChart(
   years: number,
 ) {
   chart.replaceChildren();
-  const legend = element(chart, "ul", "nisa-simulator-legend");
-  for (const [kind, text] of [
-    ["value", "将来の評価額（実線） " + yen(result.valueYen)],
-    ["principal", principalLabel + "（破線） " + yen(result.principalYen)],
-  ] as const) {
-    const item = element(legend, "li");
-    const key = shape(item, "svg", {
-      viewBox: "0 0 28 8",
-      width: 28,
-      height: 8,
-      "aria-hidden": true,
-    });
-    shape(key, "path", { d: "M0 4H28", class: "nisa-simulator-" + kind });
-    element(item, "span", "", text);
-  }
-
   const ticks = yenTicks(
     result.points.reduce(
       (most, point) => Math.max(most, point.valueYen, point.principalYen),
@@ -339,4 +323,20 @@ function drawChart(
         .join(""),
       class: "nisa-simulator-" + kind,
     });
+
+  const legend = element(chart, "ul", "nisa-simulator-legend");
+  for (const [kind, text] of [
+    ["value", "将来の評価額（実線） " + yen(result.valueYen)],
+    ["principal", principalLabel + "（破線） " + yen(result.principalYen)],
+  ] as const) {
+    const item = element(legend, "li");
+    const key = shape(item, "svg", {
+      viewBox: "0 0 28 8",
+      width: 28,
+      height: 8,
+      "aria-hidden": true,
+    });
+    shape(key, "path", { d: "M0 4H28", class: "nisa-simulator-" + kind });
+    element(item, "span", "", text);
+  }
 }

@@ -92,6 +92,57 @@ describe("TASK-193 NISA scenario", () => {
     expect(project(change)).toMatchObject({ principalYen, gainYen, valueYen });
   });
 
+  // Exact halves of a yen, amounts where doubles are some yen off, and the
+  // last amounts below the largest exact one. Worked out with exact fractions
+  // and 90-digit decimals.
+  it.each([
+    [1_000_500, 0, -1, 1, 999_500],
+    [2_321_955_229_495, 0, 140, 49, 1_426_236_534_576_922],
+    [444_519_509_447_804, 978_886_602_862, 53, 43, 5_959_718_626_238_520],
+    [1_603_110_961_463_693, 1_136_146_849_586, -72, 14, 681_893_557_698_569],
+    [105_831_912_186_303, 0, 172, 28, 9_007_199_254_740_927],
+    [3_490_585_600_977_424, 0, 90, 11, 9_007_199_254_740_991],
+    [0, 693_508_423_377, 150, 36, 9_007_199_254_740_854],
+    [0, 79_684_650_560_620, 41, 8, 9_007_199_254_740_964],
+  ])(
+    "rounds %d yen + %d monthly at %d/1000 for %d years to %d",
+    (openingYen, monthlyYen, annualRateTenths, years, valueYen) => {
+      const result = project({
+        openingYen,
+        monthlyYen,
+        annualRateTenths,
+        years,
+      });
+      const principalYen = openingYen + monthlyYen * years * 12;
+      expect(result).toMatchObject({
+        valueYen,
+        principalYen,
+        gainYen: valueYen - principalYen,
+      });
+      expect(result?.points).toHaveLength(years * 12 + 1);
+      expect(result?.points.at(-1)).toEqual({
+        month: years * 12,
+        valueYen,
+        principalYen,
+      });
+    },
+  );
+
+  // A yen more and the exact result no longer fits.
+  it.each([
+    [1_602_126_914_846_520, 0, 122, 15],
+    [80_298_077_779_254, 0, 99, 50],
+    [0, 21_682_872_178_360, 238, 10],
+    [0, 5_500_671_831_829, 168, 20],
+  ])(
+    "rejects %d yen + %d monthly at %d/1000 for %d years",
+    (openingYen, monthlyYen, annualRateTenths, years) => {
+      expect(
+        project({ openingYen, monthlyYen, annualRateTenths, years }),
+      ).toBeNull();
+    },
+  );
+
   it("starts at the opening amount and ends at the displayed result", () => {
     const result = project({ openingYen: 1_000_000, years: 3 });
     expect(result?.points).toHaveLength(37);
