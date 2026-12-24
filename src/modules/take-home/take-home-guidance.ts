@@ -9,6 +9,7 @@ import {
 } from "../../domain/take-home-bonus-insurance";
 import { calculateIdecoPlan } from "../../domain/ideco";
 import { ageBoundaryDate } from "../../domain/take-home-calculator";
+import { outOfScopeAge } from "../../domain/take-home-display-estimate";
 import { resolveEffectiveTakeHomePlan } from "../../domain/take-home-linked-calculator";
 import {
   needsSocialInsuranceRepair,
@@ -28,6 +29,8 @@ export interface GuidanceTarget {
 export interface TakeHomeGuidance {
   /** Shown when no target exists on the screen. */
   reason: string;
+  /** The way forward does not lift this reason: say it before the way. */
+  reasonFirst?: true;
   /** In the order of the screen. */
   targets: GuidanceTarget[];
 }
@@ -110,8 +113,19 @@ export function takeHomeGuidance(
       return only("有効な移行済み手入力が複数あります", existing);
     if (calculated.length > 1)
       return only("無効な計算プランが複数あります", existing);
-    if (payrolls.length === 0)
+    if (payrolls.length === 0) {
+      // TASK-190: entering a salary would not make an estimate possible.
+      const birthDate = selves[0]?.birthDate;
+      if (birthDate && outOfScopeAge(year, birthDate))
+        return {
+          ...only(
+            `${String(year)}年に65歳以上となるため、自動概算の対象外です`,
+            openPayroll,
+          ),
+          reasonFirst: true,
+        };
       return only(`${String(year)}年の給与が未入力です`, openPayroll);
+    }
     if (payrolls.length > 1)
       return only("有効な給与計算が複数あり、どれを使うか決められません");
     return only("給与計算の結果を利用できません", openPayroll);
