@@ -3,16 +3,16 @@ schema: 1
 id: TASK-172
 title: "複数タブの未送信編集・競合候補を保全する"
 kind: fix
-status: REVIEW
+status: DONE
 mode: strict
 risk: high
 owner: Claude Code（実装・統合）
 branch: work/TASK-172
 touches_paths: ["docs/ai/tasks/TASK-172.md","docs/ai/tasks/evidence/TASK-172-browser-2tab-measurement.md","docs/ai/tasks/evidence/TASK-172-primary-audit.md","src/app/web/local-first/controller.ts","src/app/web/local-first/document-path.ts","src/app/web/local-first/idb-store.ts","src/app/web/local-first/merge-3way.ts","src/app/web/local-first/tab-edits.ts","src/app/web/local-first/types.ts","src/app/web/sync.ts","tests/local-first-tab-edits.test.ts","tests/tab-edits-browser.ts","tools/test-tab-edits-screen-web.mjs","tools/test-tab-edits-web.mjs","tools/test-web.mjs"]
-verification: SELF_ONLY # 実装担当の自己検証だけ。独立レビュー待ち
+verification: SELF_ONLY
 runtime: PENDING
 ci: NOT_REQUESTED
-next_action: "再開条件の必須ゲートと専用VM試験に合格したら Main へ統合し、統合後確認と DONE 記録まで進める。本番配備は別段"
+next_action: "本票は完了。本番配備は未実施で、別段で判定する。確定直後の再読込で同じ選択を聞き直す既存不具合と、CI の時計の判定は別TASKで直す"
 shared:
 ---
 
@@ -148,3 +148,36 @@ Main へは統合していない。DONE ではない。統合候補は `7c9d6f24
 
 - 取り消し後の `tools/test-tab-edits-screen-web.mjs` は、レビュー済み候補 `65434087734bc40d99669fe653778f792ca36f97` と同じ内容（blob `90845fcf0537860b04d5864bc96237a8940de7ae`）。
 - Main `a16a75cbb6c9e21e355a8cdd2dfdef54e9b81b5b`（TASK-191）を取り込んだ。競合なし。
+
+## 統合と完了（2026-12-25 JST）
+
+**既存不具合を1件、受け入れて統合した。必須 CI は不合格のままで、専用VMの `test:web` も終了コード1だった。どちらも依頼元の判断による例外で、合格として扱わない。** 上の各節は、それぞれの時点の記録。
+
+- 統合：[PR #290](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/290)。候補 `6977219d034fe5d4294a43afdc3faf16c57df918` を Main `3e452d7ac01d3b9d20633df43b0eecc199eaadd4` に統合し、`9b067717912422553e872c27c68144dce5410566`（ツリー `4e0b7b71180cf80ed8314236470e27d1d1a84eb5`）になった。候補との差は、後から Main へ入った TASK-191 の票の記録1ファイルだけ。
+- 必須ゲート（開発PC）：候補と統合コミットの両方で、typecheck、lint、format:check、test 1598件、test:rules、nisa、ideco、overview、verify:launcher、統治検査、git diff --check が終了コード0。
+
+受け入れた既存不具合：
+
+- 自分の送信がサーバーで確定した直後に最新版を読むと、自分が先に送った値を別端末の変更と取り違え、同じ項目の選択をもう一度求める。選んだ値は残り、再現の範囲で値の消失は0件。
+- 専用VMでの最終候補の `test:web` は、このため終了コード1。複数タブ試験の3件が「すべての確定を待つ」の時間切れになった（M2 の同時実行 B→A の2回目、M2 の通知なし A→B の3回目、通知なしの交互保存）。この実行自体には内部の記録がなく、原因は次の測定からの判断。
+- 同じ試験に記録を付けた測定では、無改変の版が7回中5回不合格（9件）、再読込を送信完了後へずらした診断用の版が7回中1回不合格（1件）。10件とも上の取り違えの形だった。
+- 本票の単体、同時編集の観測、改定した試験仕様2、旧版2つとの混在、画面の試験は、最終候補の専用VMで終了コード0。画面の試験は `test:web` の中では手前で止まって実行されず、単独で実行した。
+
+CI 例外の証跡：
+
+- 最終候補の [run 51648378037](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/51648378037) は不合格。失敗したステップは `Test standalone file build` だけで、その中の失敗は TASK-196 の `sender lock: goes on by itself after two failed requests` にある `sent with the lock` の1件だけ。ロック取得2003ms、POST 1996ms で、別プロセスの時計を比べたため順序が逆に見えたと判断した。対象外の TASK-001 境界検査は skipped、ほかのステップは success。
+- CI は4回とも同じ判定で止まった。そこから後の試験は CI で一度も実行されておらず、本票のブラウザー試験の CI 結果はない。統合後の Main では CI を実行していない。
+
+統合後スモーク（統合コミット、専用VM、画面を出さない Edge、合成データと合成サーバー）：
+
+- 主要8画面が HTTP 200 で固有の内容まで表示された。ページエラー0、書込み要求0。認証拒否時は拒否の表示になる。
+- 1回目は家計簿の判定で不合格。確認スクリプトが探す「家計サマリー」は、TASK-192 で見出しから読み上げ用のラベルへ変わっていた。今の画面にある「生活費合計」を探すように確認スクリプトを直し、再実行して合格した。製品は変えていない。
+- 2つのタブでの競合の表示、3つの値の選択、別項目の保存、旧版2つとの混在を画面で操作する試験は、2回とも終了コード0。
+
+未実施（未確認）：本番配備と配備後確認、実際の Worker・D1、実機、本人試用。
+
+別件候補（本票では直さない）：
+
+- 上の既存不具合。送信の確定を画面側へ反映し終える前に最新版と照合すると起きる。
+- TASK-196 の試験で、別プロセスの時計を比べている `sent with the lock` の判定。
+- 画面の試験の待ち不足。選択した直後の約17ms、入力欄が描き直し前の値を見せるため、間欠的に落ちることがある。
