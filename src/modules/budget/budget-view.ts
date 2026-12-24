@@ -9,6 +9,7 @@ import {
   formatFrequency,
   monthlyExpenseRoundedYenOrNull,
   tryCalculateBudgetSummary,
+  type BudgetCalculationResult,
 } from "../../domain/budget";
 import { resolveIncomeTarget } from "../../domain/linked-value";
 import {
@@ -17,6 +18,7 @@ import {
 } from "../../domain/display-name";
 import type {
   AppAction,
+  AppState,
   BudgetCategory,
   CycleUnit,
   ExpenseItem,
@@ -25,6 +27,63 @@ import type {
 } from "../../domain/state";
 
 export type EntityIdFactory = () => string;
+
+/** The settings of one person, built and wired by the renderer. */
+export interface BudgetPersonParts {
+  readonly name: HTMLElement;
+  readonly policy: HTMLElement;
+  readonly income: HTMLElement;
+  /** State of the linked income and its unlink action; redrawn in place. */
+  readonly links: HTMLElement;
+}
+
+export interface BudgetCategoryParts {
+  readonly category: Readonly<BudgetCategory>;
+  readonly actions: HTMLElement;
+  readonly form: HTMLFormElement;
+  readonly moveTarget: HTMLElement | null;
+  readonly remove: HTMLButtonElement;
+}
+
+export interface BudgetExpenseParts {
+  readonly item: Readonly<ExpenseItem>;
+  readonly category: Readonly<BudgetCategory>;
+  readonly actions: HTMLElement;
+  /** Null while no category is active, as an expense then has no editor. */
+  readonly form: HTMLFormElement | null;
+}
+
+export interface BudgetSpendingParts {
+  readonly state: Readonly<AppState>;
+  readonly mode: HTMLElement;
+  readonly simpleForm: HTMLFormElement;
+  readonly categoryForm: HTMLFormElement;
+  readonly categories: readonly BudgetCategoryParts[];
+  readonly expenseForm: HTMLFormElement | null;
+  readonly filters: HTMLElement;
+  /** A search, a filter or an order other than the initial one is set. */
+  readonly filtered: boolean;
+  /** Matching expenses in the chosen order. */
+  readonly expenses: readonly BudgetExpenseParts[];
+}
+
+/**
+ * Places the controls of the renderer on the screen. It only arranges: every
+ * value, validation and save stays with the renderer.
+ */
+export interface BudgetLayout {
+  summary(result: BudgetCalculationResult, status: HTMLElement): HTMLElement;
+  household(parts: {
+    readonly form: HTMLFormElement;
+    readonly self: BudgetPersonParts;
+    readonly partner: BudgetPersonParts;
+    readonly partnerActive: HTMLElement;
+    readonly partnerCheckbox: HTMLInputElement;
+    readonly share: HTMLElement;
+    readonly submit: HTMLButtonElement;
+  }): HTMLElement;
+  spending(parts: BudgetSpendingParts): HTMLElement;
+}
 
 interface BudgetUiState {
   error: string | null;
@@ -254,6 +313,7 @@ function shareFields(
 
 export function createBudgetRenderer(options: {
   saveHint?: string;
+  layout?: BudgetLayout;
   browserWindow: Window;
   document: Document;
   store: Store;
@@ -318,11 +378,13 @@ export function createBudgetRenderer(options: {
       ui.error ??
       options.saveHint ??
       "入力はこの端末のlocalStorageへ自動保存されます。";
-    main.append(status);
+    const layout = options.layout;
+    if (!layout) main.append(status);
     let summarySection: Element | null = null;
     const refreshSummary = () => {
       const summaryResult = tryCalculateBudgetSummary(state, referenceDate);
-      if (summaryResult.status === "calculated")
+      if (layout) main.append(layout.summary(summaryResult, status));
+      else if (summaryResult.status === "calculated")
         renderSummary(main, summaryResult.summary);
       else renderOutOfRangeSummary(main, summaryResult.message);
       const next = main.lastElementChild;
@@ -331,10 +393,50 @@ export function createBudgetRenderer(options: {
     };
     refreshSummary();
     const refreshIncome = renderHousehold(main, perform, referenceDate);
+    if (layout) {
+      main.append(layout.spending(spendingParts(perform)));
+      return;
+    }
     renderMode(main, perform);
     renderCategories(main, perform);
     renderExpenses(main, perform);
   };
+
+  function spendingParts(
+    performAction: (action: AppAction) => void,
+  ): BudgetSpendingParts {
+    const { activeCategories, items, categories } = selectExpenses();
+    return {
+      state: options.store.getState(),
+      ...createMode(performAction),
+      categoryForm: createCategoryForm(performAction),
+      categories: sortedCategories().map((category) =>
+        createCategoryParts(category, performAction),
+      ),
+      expenseForm:
+        activeCategories.length > 0
+          ? renderExpenseForm(activeCategories, performAction)
+          : null,
+      filters: renderExpenseFilters(),
+      filtered:
+        ui.search !== "" ||
+        ui.categoryFilter !== "all" ||
+        ui.scopeFilter !== "all" ||
+        ui.activeFilter !== "all" ||
+        ui.sort !== "purpose",
+      expenses: items.map((item) =>
+        createExpenseParts(
+          item,
+          required(
+            categories.get(item.categoryId),
+            "expense category is missing",
+          ),
+          activeCategories,
+          performAction,
+        ),
+      ),
+    };
+  }
 
   function renderSummary(
     main: HTMLElement,
@@ -613,25 +715,17 @@ export function createBudgetRenderer(options: {
       },
     );
     globalShare.setActive(true);
-    form.append(
-      selfName.wrapper,
-      selfPolicySelect.wrapper,
-      selfIncome.wrapper,
-      partnerMode,
-      partnerName.wrapper,
-      partnerPolicySelect.wrapper,
-      partnerIncome.wrapper,
-      globalShare.wrapper,
-    );
-    const details = node(options.document, "div");
-    form.append(details);
+    const layout = options.layout;
+    const selfLinks = node(options.document, "div");
+    // Without a layout both people share one block below the fields.
+    const partnerLinks = layout ? node(options.document, "div") : selfLinks;
     const showLinks = (
       day: string,
       currentSelf: typeof selfResolved,
       currentPartner: typeof partnerResolved,
     ) => {
       if (selfLinked)
-        details.append(
+        selfLinks.append(
           node(
             options.document,
             "p",
@@ -655,10 +749,10 @@ export function createBudgetRenderer(options: {
             referenceDate: day,
           }),
         );
-        details.append(unlinkSelf);
+        selfLinks.append(unlinkSelf);
       }
       if (partnerLinked)
-        details.append(
+        partnerLinks.append(
           node(
             options.document,
             "p",
@@ -682,13 +776,25 @@ export function createBudgetRenderer(options: {
             referenceDate: day,
           }),
         );
-        details.append(unlinkPartner);
+        partnerLinks.append(unlinkPartner);
       }
     };
     showLinks(initialDate, selfResolved, partnerResolved);
     const submit = node(options.document, "button", "世帯設定を保存");
     submit.type = "submit";
-    form.append(submit);
+    if (!layout)
+      form.append(
+        selfName.wrapper,
+        selfPolicySelect.wrapper,
+        selfIncome.wrapper,
+        partnerMode,
+        partnerName.wrapper,
+        partnerPolicySelect.wrapper,
+        partnerIncome.wrapper,
+        globalShare.wrapper,
+        selfLinks,
+        submit,
+      );
     let selfNameTouched = false;
     let partnerNameTouched = false;
     selfName.input.addEventListener("input", () => {
@@ -724,7 +830,29 @@ export function createBudgetRenderer(options: {
       });
     });
     section.append(form);
-    main.append(section);
+    main.append(
+      layout
+        ? layout.household({
+            form,
+            self: {
+              name: selfName.wrapper,
+              policy: selfPolicySelect.wrapper,
+              income: selfIncome.wrapper,
+              links: selfLinks,
+            },
+            partner: {
+              name: partnerName.wrapper,
+              policy: partnerPolicySelect.wrapper,
+              income: partnerIncome.wrapper,
+              links: partnerLinks,
+            },
+            partnerActive: partnerMode,
+            partnerCheckbox,
+            share: globalShare.wrapper,
+            submit,
+          })
+        : section,
+    );
     return (day) => {
       const currentSelf = resolveIncomeTarget(state, selfTarget.id, day);
       const currentPartner = resolveIncomeTarget(state, partnerTarget.id, day);
@@ -738,7 +866,8 @@ export function createBudgetRenderer(options: {
         field.placeholder = resolved.status === "broken-link" ? "未算出" : "";
         field.required = resolved.status !== "broken-link";
       }
-      details.replaceChildren();
+      selfLinks.replaceChildren();
+      partnerLinks.replaceChildren();
       showLinks(day, currentSelf, currentPartner);
     };
   }
@@ -747,10 +876,19 @@ export function createBudgetRenderer(options: {
     main: HTMLElement,
     performAction: (action: AppAction) => void,
   ): void {
-    const state = options.store.getState();
     const section = node(options.document, "section");
     section.dataset.area = "input";
     section.append(node(options.document, "h3", "集計モード"));
+    const { mode, simpleForm } = createMode(performAction);
+    section.append(mode, simpleForm);
+    main.append(section);
+  }
+
+  function createMode(performAction: (action: AppAction) => void): {
+    mode: HTMLElement;
+    simpleForm: HTMLFormElement;
+  } {
+    const state = options.store.getState();
     const fieldset = node(options.document, "fieldset");
     fieldset.append(node(options.document, "legend", "詳細／簡易モード"));
     for (const [value, label] of [
@@ -769,7 +907,6 @@ export function createBudgetRenderer(options: {
       wrapper.append(radio, node(options.document, "span", label));
       fieldset.append(wrapper);
     }
-    section.append(fieldset);
     const simpleForm = node(options.document, "form");
     simpleForm.className = "inline-form";
     const simple = labeledInput(options.document, "月間世帯生活費", {
@@ -795,17 +932,40 @@ export function createBudgetRenderer(options: {
       if (amountYen === null) return;
       performAction({ type: "set-simple-expense", amountYen });
     });
-    section.append(simpleForm);
-    main.append(section);
+    return { mode: fieldset, simpleForm };
   }
 
   function renderCategories(
     main: HTMLElement,
     performAction: (action: AppAction) => void,
   ): void {
-    const state = options.store.getState();
     const section = node(options.document, "section");
     section.append(node(options.document, "h3", "カテゴリ管理"));
+    section.append(createCategoryForm(performAction));
+    const list = node(options.document, "div");
+    list.className = "entity-list";
+    const categories = sortedCategories();
+    if (categories.length === 0)
+      list.append(
+        node(options.document, "p", "最初にカテゴリを追加してください。"),
+      );
+    for (const category of categories)
+      list.append(renderCategoryCard(category, performAction));
+    section.append(list);
+    main.append(section);
+  }
+
+  function sortedCategories(): Readonly<BudgetCategory>[] {
+    return [...options.store.getState().budget.categories].sort(
+      (a, b) =>
+        Number(b.active) - Number(a.active) || a.sortOrder - b.sortOrder,
+    );
+  }
+
+  function createCategoryForm(
+    performAction: (action: AppAction) => void,
+  ): HTMLFormElement {
+    const state = options.store.getState();
     const form = node(options.document, "form");
     form.className = "form-grid";
     const name = labeledInput(options.document, "カテゴリ名", {
@@ -848,28 +1008,17 @@ export function createBudgetRenderer(options: {
         category.selfShareBasisPoints = selfShareBasisPoints;
       performAction({ type: "add-category", category });
     });
-    section.append(form);
-    const list = node(options.document, "div");
-    list.className = "entity-list";
-    const categories = [...state.budget.categories].sort(
-      (a, b) =>
-        Number(b.active) - Number(a.active) || a.sortOrder - b.sortOrder,
-    );
-    if (categories.length === 0)
-      list.append(
-        node(options.document, "p", "最初にカテゴリを追加してください。"),
-      );
-    for (const category of categories)
-      list.append(renderCategoryCard(category, performAction));
-    section.append(list);
-    main.append(section);
+    return form;
   }
 
   function renderCategoryCard(
     category: Readonly<BudgetCategory>,
     performAction: (action: AppAction) => void,
   ): HTMLElement {
-    const state = options.store.getState();
+    const { actions, form, moveTarget, remove } = createCategoryParts(
+      category,
+      performAction,
+    );
     const article = node(options.document, "article");
     article.className = "entity-card";
     article.append(node(options.document, "h4", category.name));
@@ -883,6 +1032,20 @@ export function createBudgetRenderer(options: {
         category.active ? "状態：有効" : "状態：無効",
       ),
     );
+    article.append(actions);
+    const details = node(options.document, "details");
+    details.append(node(options.document, "summary", "編集"), form);
+    article.append(details);
+    if (moveTarget) article.append(moveTarget);
+    article.append(remove);
+    return article;
+  }
+
+  function createCategoryParts(
+    category: Readonly<BudgetCategory>,
+    performAction: (action: AppAction) => void,
+  ): BudgetCategoryParts {
+    const state = options.store.getState();
     const actions = node(options.document, "div");
     actions.className = "button-row";
     const up = node(options.document, "button", `${category.name}を上へ`);
@@ -920,9 +1083,6 @@ export function createBudgetRenderer(options: {
       }),
     );
     actions.append(up, down, toggle);
-    article.append(actions);
-    const details = node(options.document, "details");
-    details.append(node(options.document, "summary", "編集"));
     const edit = node(options.document, "form");
     edit.className = "form-grid compact";
     const name = labeledInput(options.document, `${category.name}の名前`, {
@@ -964,8 +1124,6 @@ export function createBudgetRenderer(options: {
         },
       });
     });
-    details.append(edit);
-    article.append(details);
     const hasItems = state.budget.items.some(
       (item) => item.categoryId === category.id,
     );
@@ -973,6 +1131,7 @@ export function createBudgetRenderer(options: {
       (candidate) => candidate.active && candidate.id !== category.id,
     );
     let moveTargetSelect: HTMLSelectElement | undefined;
+    let moveTargetField: HTMLElement | null = null;
     if (hasItems && moveTargets.length > 0) {
       const moveTarget = labeledSelect(
         options.document,
@@ -984,7 +1143,7 @@ export function createBudgetRenderer(options: {
         ),
       );
       moveTargetSelect = moveTarget.select;
-      article.append(moveTarget.wrapper);
+      moveTargetField = moveTarget.wrapper;
     }
     const deleteButton = node(
       options.document,
@@ -1009,8 +1168,13 @@ export function createBudgetRenderer(options: {
         moveToCategoryId,
       });
     });
-    article.append(deleteButton);
-    return article;
+    return {
+      category,
+      actions,
+      form: edit,
+      moveTarget: moveTargetField,
+      remove: deleteButton,
+    };
   }
 
   function renderExpenses(
@@ -1021,9 +1185,7 @@ export function createBudgetRenderer(options: {
     const section = node(options.document, "section");
     section.className = "budget-expenses";
     section.append(node(options.document, "h3", "費目管理"));
-    const activeCategories = state.budget.categories
-      .filter((category) => category.active)
-      .sort((a, b) => a.sortOrder - b.sortOrder);
+    const { activeCategories, items, categories } = selectExpenses();
     if (activeCategories.length > 0)
       section.append(renderExpenseForm(activeCategories, performAction));
     else
@@ -1035,6 +1197,39 @@ export function createBudgetRenderer(options: {
         ),
       );
     section.append(renderExpenseFilters());
+    const list = node(options.document, "div");
+    list.className = "entity-list expense-list";
+    if (items.length === 0)
+      list.append(
+        node(
+          options.document,
+          "p",
+          state.budget.items.length === 0
+            ? "費目はまだありません。"
+            : "条件に一致する費目はありません。",
+        ),
+      );
+    for (const item of items)
+      list.append(
+        renderExpenseCard(
+          item,
+          required(
+            categories.get(item.categoryId),
+            "expense category is missing",
+          ),
+          activeCategories,
+          performAction,
+        ),
+      );
+    section.append(list);
+    main.append(section);
+  }
+
+  function selectExpenses() {
+    const state = options.store.getState();
+    const activeCategories = state.budget.categories
+      .filter((category) => category.active)
+      .sort((a, b) => a.sortOrder - b.sortOrder);
     const categories = new Map(
       state.budget.categories.map((category) => [category.id, category]),
     );
@@ -1062,32 +1257,7 @@ export function createBudgetRenderer(options: {
         );
       return left.purpose.localeCompare(right.purpose, "ja");
     });
-    const list = node(options.document, "div");
-    list.className = "entity-list expense-list";
-    if (items.length === 0)
-      list.append(
-        node(
-          options.document,
-          "p",
-          state.budget.items.length === 0
-            ? "費目はまだありません。"
-            : "条件に一致する費目はありません。",
-        ),
-      );
-    for (const item of items)
-      list.append(
-        renderExpenseCard(
-          item,
-          required(
-            categories.get(item.categoryId),
-            "expense category is missing",
-          ),
-          activeCategories,
-          performAction,
-        ),
-      );
-    section.append(list);
-    main.append(section);
+    return { activeCategories, items, categories };
   }
 
   function renderExpenseForm(
@@ -1378,6 +1548,26 @@ export function createBudgetRenderer(options: {
         `範囲：${item.scope}／状態：${item.active ? "有効" : "無効"}`,
       ),
     );
+    const { actions, form } = createExpenseParts(
+      item,
+      category,
+      activeCategories,
+      performAction,
+    );
+    article.append(actions);
+    if (!form) return article;
+    const details = node(options.document, "details");
+    details.append(node(options.document, "summary", "編集"), form);
+    article.append(details);
+    return article;
+  }
+
+  function createExpenseParts(
+    item: Readonly<ExpenseItem>,
+    category: Readonly<BudgetCategory>,
+    activeCategories: readonly Readonly<BudgetCategory>[],
+    performAction: (action: AppAction) => void,
+  ): BudgetExpenseParts {
     const row = node(options.document, "div");
     row.className = "button-row";
     const duplicate = node(options.document, "button", `${item.purpose}を複製`);
@@ -1407,11 +1597,9 @@ export function createBudgetRenderer(options: {
         performAction({ type: "delete-expense", itemId: item.id });
     });
     row.append(duplicate, toggle, remove);
-    article.append(row);
-    if (activeCategories.length === 0) return article;
+    if (activeCategories.length === 0)
+      return { item, category, actions: row, form: null };
 
-    const details = node(options.document, "details");
-    details.append(node(options.document, "summary", "編集"));
     const replacement = renderExpenseForm(
       activeCategories,
       performAction,
@@ -1545,8 +1733,6 @@ export function createBudgetRenderer(options: {
         },
       });
     });
-    details.append(replacement);
-    article.append(details);
-    return article;
+    return { item, category, actions: row, form: replacement };
   }
 }

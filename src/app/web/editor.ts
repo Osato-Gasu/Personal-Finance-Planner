@@ -2,6 +2,7 @@ import { Store } from "../store";
 import type { AppState } from "../../domain/state";
 import type { PayrollPlan } from "../../domain/payroll";
 import { createBudgetRenderer } from "../../modules/budget/budget-view";
+import { createBudgetSyncLayout } from "../../modules/budget/budget-sync-layout";
 import { createPayrollRenderer } from "../../modules/payroll/payroll-view";
 import { createMonthEndRenderer } from "../../modules/month-end/month-end-view";
 import {
@@ -11,6 +12,7 @@ import {
 } from "../../modules/take-home/take-home-view";
 import { createTakeHomeSyncLayout } from "../../modules/take-home/take-home-sync-layout";
 import "../numeric-fields.css";
+import "./budget.css";
 import { refreshApprovedBudget } from "../../domain/cashflow-sources";
 
 export const pages = [
@@ -101,6 +103,7 @@ export function editor(
           ...common,
           browserWindow: window,
           saveHint: "同期先で保存確認",
+          layout: createBudgetSyncLayout(document),
         })
       : route === "#/payroll"
         ? createPayrollRenderer({
