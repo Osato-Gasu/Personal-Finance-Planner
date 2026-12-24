@@ -1,4 +1,4 @@
-/* global document, window, indexedDB, getComputedStyle, Event */
+/* global document, window, indexedDB, getComputedStyle, Event, AbortController */
 // TASK-194: the compact synced payroll screen. Everything that can be pressed
 // keeps a real 44 x 44 px box; the three results are whole at the top of every
 // screen, and leave with the page on a low one; no focused field hides behind
@@ -8,7 +8,11 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { auditTargets } from "./payroll-target-audit.mjs";
+import {
+  auditTargets,
+  STEPPER_GAP_PX,
+  TARGET_PX,
+} from "./payroll-target-audit.mjs";
 
 const year = Number(
   new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" })
@@ -846,97 +850,285 @@ export async function checkPayrollCompact(
         { width: size.width, height: size.height },
       );
 
-  // One press, one step, in the direction shown: by pointer, touch and keys,
-  // in the middle and at every edge; between the buttons nothing happens.
-  for (const viewport of [
-    { width: 390, height: 844 },
-    { width: 844, height: 390 },
-  ])
-    await scenario(
-      "増減の操作 " + viewport.width + "x" + viewport.height,
-      [plan({ ...inputs, bonuses: [bonus("a", "06", 300000)] })],
-      async ({ page, unchanged }) => {
-        await openAll(page);
-        const buttons = page.locator(
-          ".payroll-compact .numeric-control-row:has(.payroll-value > input:not([readonly])) [data-numeric-direction]:visible:not(:disabled)",
-        );
-        const total = await buttons.count();
-        assert.ok(total >= 14, "増減ボタンの数 " + total);
-        const read = (button) =>
-          button.evaluate((node) =>
-            Number(
-              node
-                .closest(".numeric-control-row")
-                .querySelector(".payroll-value > input").value,
-            ),
-          );
-        const place = async (button) => {
-          await button.evaluate((node) =>
-            node.scrollIntoView({ behavior: "instant", block: "center" }),
-          );
-          return button.boundingBox();
-        };
-        for (let index = 0; index < total; index += 1) {
-          const button = buttons.nth(index);
-          const name = await button.getAttribute("aria-label");
-          const sign =
-            (await button.getAttribute("data-numeric-direction")) === "-1" ||
-            /減ら/u.test(name)
-              ? -1
-              : 1;
-          const other = buttons.nth(index + (sign < 0 ? 1 : -1));
-          let step = 0;
-          const moved = async (way, act) => {
-            const before = await read(button);
-            await act();
-            const change = (await read(button)) - before;
-            assert.ok(change * sign > 0, name + " " + way + " " + change);
-            step ||= Math.abs(change);
-            assert.ok(
-              Math.abs(Math.abs(change) - step) < 1e-6,
-              name + " " + way + " は1回分ではない " + change + "/" + step,
-            );
-            await other.evaluate((node) => node.click());
-          };
-          const at = async (x, y) => {
+  // One press is one step of the width the item is defined with. The widths are
+  // written out here, never taken from the screen: a screen that always moved
+  // two steps would otherwise confirm itself. Yen by 1, hours by one minute,
+  // days, km and km/L by 0.1, the rate by 0.0001; that is 1 in stored units.
+  const fuel = (key) => (item) => item.commutingFuelEstimate[key];
+  const steppers = [
+    ["payroll-base", 1, "50", (item) => item.baseMonthlyYen],
+    ["payroll-allowance", 1, "50", (item) => item.taxableAllowanceMonthlyYen],
+    [
+      "payroll-overtime",
+      60,
+      "0.5",
+      (item) => item.averageMonthlyOvertimeMinutes,
+    ],
+    ["payroll-workdays", 10, "5", fuel("averageWorkdaysPerMonthTenths")],
+    ["payroll-annual-bonus", 1, "50", (item) => item.bonuses[0].grossYen],
+    ["payroll-scheduled", 60, "0.5", (item) => item.scheduledMonthlyMinutes],
+    ["payroll-rate", 10000, "0.5", (item) => item.overtimeRateBasisPoints],
+    [
+      "payroll-daily-commuting-allowance",
+      1,
+      "50",
+      (item) => item.nonTaxableCommutingAllowanceYenPerWorkday,
+    ],
+    ["payroll-gasoline-price", 1, "50", fuel("gasolinePriceYenPerLiter")],
+    ["payroll-distance", 10, "5", fuel("roundTripDistanceKmTenths")],
+    ["payroll-efficiency", 10, "5", fuel("fuelEfficiencyKmPerLiterTenths")],
+  ].map(([key, scale, width, stored]) => ({ key, scale, width, stored }));
+  // Half of the required 44px, just inside its edge.
+  const EDGE = TARGET_PX / 2 - 1.5;
+
+  async function checkPresses({ page, unchanged }, text) {
+    if (text)
+      await page.evaluate((size) => {
+        document.documentElement.style.fontSize = size;
+      }, text);
+    await openAll(page);
+    await delay(200);
+    const original = plan({
+      ...inputs,
+      bonuses: [bonus("a", "06", 300000)],
+    });
+    // The displayed value in stored units; it has to be a whole number of them.
+    const units = async ({ input, scale, name }) => {
+      const value = Number(await input.inputValue()) * scale;
+      assert.ok(
+        Math.abs(value - Math.round(value)) < 1e-6,
+        name + " の値が保存単位に合わない " + value,
+      );
+      return Math.round(value);
+    };
+    const place = async (button) => {
+      await button.evaluate((node) =>
+        node.scrollIntoView({ behavior: "instant", block: "center" }),
+      );
+      const box = await button.boundingBox();
+      return { ...box, cx: box.x + box.width / 2, cy: box.y + box.height / 2 };
+    };
+    const click = (button) => button.evaluate((node) => node.click());
+    const pointers = {
+      ポインター: (x, y) => page.mouse.click(x, y),
+      タッチ: (x, y) => page.touchscreen.tap(x, y),
+    };
+    /** What is wrong with one press; an empty text when it is one step. */
+    const press = async (target, sign, way, act) => {
+      const before = await units(target);
+      await act();
+      const change = (await units(target)) - before;
+      // Back to where it was, whatever the press did.
+      const back = change > 0 ? target.minus : target.plus;
+      for (let left = Math.min(Math.abs(change), 4); left > 0; left -= 1)
+        if ((await units(target)) !== before) await click(back);
+      return change === sign
+        ? ""
+        : `${target.name} の${sign < 0 ? "−" : "＋"}を${way}で1回押すと` +
+            `${String(change)}単位動く（正しくは${String(sign)}）`;
+    };
+    /** Presses next to the buttons; whatever moves a value is returned. */
+    const pressBeside = async (target) => {
+      const found = [];
+      for (const button of [target.minus, target.plus])
+        for (const [side, dx, dy] of [
+          ["左", -1, 0],
+          ["右", 1, 0],
+          ["上", 0, -1],
+          ["下", 0, 1],
+        ])
+          for (const [way, act] of Object.entries(pointers)) {
             const box = await place(button);
-            return [
-              box.x + (x < 0 ? box.width + x : x),
-              box.y + (y < 0 ? box.height + y : y),
-            ];
-          };
-          await moved("中央", async () =>
-            page.mouse.click(...(await at(22, 22))),
-          );
-          for (const [x, y] of [
-            [1.5, 22],
-            [-1.5, 22],
-            [22, 1.5],
-            [22, -1.5],
-          ]) {
-            await moved("縁のポインター " + [x, y], async () =>
-              page.mouse.click(...(await at(x, y))),
-            );
-            await moved("縁のタッチ " + [x, y], async () =>
-              page.touchscreen.tap(...(await at(x, y))),
-            );
+            // The middle of the required 8px around the button.
+            const x = box.cx + dx * (box.width / 2 + STEPPER_GAP_PX / 2);
+            const y = box.cy + dy * (box.height / 2 + STEPPER_GAP_PX / 2);
+            const before = await units(target);
+            await act(x, y);
+            const after = await units(target);
+            if (after !== before)
+              found.push(
+                `${target.name} の境界外（${side}・${way}）で` +
+                  `${String(after - before)}単位動く`,
+              );
+            // A tap may close a section or open a help; neither is an edit.
+            await openAll(page);
           }
+      return found;
+    };
+    const target = (key, scale, name, row) => ({
+      key,
+      scale,
+      name,
+      input: row.locator("input"),
+      minus: row.locator("button").nth(0),
+      plus: row.locator("button").nth(1),
+    });
+    const fields = steppers.map(({ key, scale }) =>
+      target(
+        key,
+        scale,
+        key,
+        page.locator(
+          `.payroll-form [data-numeric-key="${key}"] > .numeric-control-row`,
+        ),
+      ),
+    );
+    const widths = steppers.map(({ key, scale }) =>
+      target(
+        key,
+        scale,
+        key + "の刻み幅",
+        page.locator(
+          `.step-panel[data-step-item="${key}"] .step-quantity > .numeric-control-row`,
+        ),
+      ),
+    );
+    // Nothing that steps on this screen is left out.
+    assert.equal(
+      await page
+        .locator(
+          ".payroll-form :is([data-numeric-direction], [data-step-direction]):visible",
+        )
+        .count(),
+      2 * (fields.length + widths.length),
+      "増減ボタンの数",
+    );
+    for (const [index, field] of fields.entries())
+      assert.equal(
+        await units(field),
+        steppers[index].stored(original),
+        field.name + " の最初の値",
+      );
+
+    const pressAll = async (targets) => {
+      const problems = [];
+      for (const one of targets)
+        for (const [button, sign, ending] of [
+          [one.minus, -1, /減らす$/u],
+          [one.plus, 1, /増やす$/u],
+        ]) {
+          assert.match(await button.getAttribute("aria-label"), ending);
+          for (const [spot, dx, dy] of [
+            ["中央", 0, 0],
+            ["左縁", -EDGE, 0],
+            ["右縁", EDGE, 0],
+            ["上縁", 0, -EDGE],
+            ["下縁", 0, EDGE],
+          ])
+            for (const [way, act] of Object.entries(pointers)) {
+              const box = await place(button);
+              problems.push(
+                await press(one, sign, spot + "の" + way, () =>
+                  act(box.cx + dx, box.cy + dy),
+                ),
+              );
+            }
           for (const key of ["Enter", "Space"])
-            await moved(key, () => button.press(key));
+            problems.push(await press(one, sign, key, () => button.press(key)));
         }
-        await unchanged(async () => {
-          for (let index = 0; index < total; index += 2) {
-            const box = await place(buttons.nth(index));
-            const next = await buttons.nth(index + 1).boundingBox();
-            assert.ok(next.x - box.x - box.width >= 7.9, "間隔");
-            await page.touchscreen.tap(
-              (box.x + box.width + next.x) / 2,
-              box.y + box.height / 2,
+      const wrong = problems.filter(Boolean);
+      assert.equal(
+        wrong.length,
+        0,
+        `${String(problems.length)}回中${String(wrong.length)}回が誤り ` +
+          wrong.slice(0, 6).join("、"),
+      );
+    };
+    const besideAll = async (targets) => {
+      const wrong = [];
+      for (const one of targets) wrong.push(...(await pressBeside(one)));
+      assert.equal(wrong.length, 0, wrong.slice(0, 6).join("、"));
+    };
+
+    await pressAll(fields);
+    await unchanged(() => besideAll(fields));
+    // The step width editor is a device preference: its buttons move its own
+    // value and never the plan. It starts above its lowest value, 1.
+    await unchanged(async () => {
+      for (const [index, one] of widths.entries()) {
+        await one.input.fill(steppers[index].width);
+        await one.input.blur();
+      }
+      await pressAll(widths);
+      await besideAll(widths);
+    });
+
+    // The checks above have to notice a screen that steps twice, and one that
+    // steps when pressed beside a button.
+    const breakIt = (kind) =>
+      page.evaluate((what) => {
+        const stop = new AbortController();
+        const options = { capture: true, signal: stop.signal };
+        const button = document.querySelector(
+          '[data-numeric-key="payroll-base"] [data-numeric-direction="1"]',
+        );
+        let again = false;
+        if (what === "twice")
+          document.addEventListener(
+            "click",
+            (event) => {
+              if (again || !button.contains(event.target)) return;
+              again = true;
+              // click() inside a key's own click would be ignored.
+              button.dispatchEvent(new Event("click", { bubbles: true }));
+              again = false;
+            },
+            options,
+          );
+        else
+          for (const type of ["mousedown", "touchstart"])
+            document.addEventListener(
+              type,
+              (event) => {
+                const { clientX, clientY } = event.touches?.[0] ?? event;
+                const under = document.elementFromPoint(clientX, clientY);
+                if (!button.contains(under)) button.click();
+              },
+              options,
             );
-          }
-        });
-      },
-      viewport,
+        window.repairScreen = () => stop.abort();
+      }, kind);
+    const repair = () => page.evaluate(() => window.repairScreen());
+    const [base] = fields;
+    await breakIt("twice");
+    const box = await place(base.plus);
+    for (const [way, act] of [
+      ["ポインター", () => page.mouse.click(box.cx, box.cy)],
+      ["タッチ", () => page.touchscreen.tap(box.cx, box.cy)],
+      ["Enter", () => base.plus.press("Enter")],
+    ])
+      assert.match(
+        await press(base, 1, way, act),
+        /2単位動く/u,
+        "2刻みを見逃す " + way,
+      );
+    await repair();
+    await breakIt("beside");
+    assert.ok((await pressBeside(base)).length > 0, "境界外の増減を見逃す");
+    await repair();
+    while ((await units(base)) > original.baseMonthlyYen)
+      await click(base.minus);
+
+    // One real press of every "+" is saved as exactly one step.
+    for (const { plus } of fields) await plus.press("Enter");
+    const saved = () =>
+      steppers.map(({ key, stored: read }) => key + "=" + read(stored()[0]));
+    const expected = steppers.map(
+      ({ key, stored: read }) => key + "=" + String(read(original) + 1),
+    );
+    await delay(QUIET);
+    await persisted(
+      () => JSON.stringify(saved()) === JSON.stringify(expected),
+      "1回ずつの増加 " + saved(),
+    );
+  }
+
+  for (const size of sizes.filter(({ name }) => !/44[01]$/u.test(name)))
+    await scenario(
+      "増減の操作 " + size.name,
+      [plan({ ...inputs, bonuses: [bonus("a", "06", 300000)] })],
+      (tools) => checkPresses(tools, size.text),
+      { width: size.width, height: size.height },
       { hasTouch: true },
     );
 
