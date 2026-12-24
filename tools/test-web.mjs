@@ -2214,6 +2214,14 @@ async function checkPendingEdits(browser, origin, readState, setState) {
         await page.waitForResponse(
           (res) => res.url().includes("/api/ops/") && res.status() === 503,
         );
+        // The page stores the failed lookup after the response has arrived.
+        const deadline = Date.now() + 10000;
+        while (
+          (await openLocalSnapshot(page)).main.meta.consecutiveFailures < 2
+        ) {
+          assert.ok(Date.now() < deadline, "The failed lookup was not stored");
+          await delay(20);
+        }
       }
       const before = await openLocalSnapshot(page);
 
