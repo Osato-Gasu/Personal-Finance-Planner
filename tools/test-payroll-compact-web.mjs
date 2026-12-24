@@ -574,7 +574,7 @@ export async function checkPayrollCompact(
             : 1,
         );
       assert.equal(await columns(), 2);
-      await at("base").fill("9999999999");
+      await at("base").fill("999999999999");
       assert.equal(await columns(), 1);
       assert.deepEqual(await cutValues(page), []);
       assert.ok(await at("base").evaluate((n) => n === document.activeElement));
