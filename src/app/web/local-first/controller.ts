@@ -10,12 +10,23 @@ export { appStateToLocalFirstDocument };
 import {
   AtomicLocalStore,
   createIndexedDbBackend,
+  LOCAL_FIRST_DB_NAME,
   MemoryLocalFirstBackend,
   type ClearMode,
   type LocalFirstIdbBackend,
+  type OlderVersionListener,
   type WriteFailureEvent,
   type WriteGuard,
 } from "./idb-store";
+import {
+  isGone,
+  keysBelow,
+  pathsOverlap,
+  readDocValueAtPath,
+  readInRecord,
+  recordPathOf,
+  writeDocValueAtPath,
+} from "./document-path";
 import { classifySyncFailure, computeBackoffMs } from "./error-classifier";
 import {
   changedPendingPaths,
@@ -48,6 +59,21 @@ import {
   type LockAdapter,
 } from "./tab-coordinator";
 import {
+  changedItems,
+  chosenCandidate,
+  isBlockedByInner,
+  isOwnCandidate,
+  isSame,
+  joinConflicts,
+  joinStamps,
+  keepAskedRecords,
+  rebaseEdits,
+  stampEdits,
+  unseenReturns,
+  writeIntoCandidates,
+  type OwnEdits,
+} from "./tab-edits";
+import {
   createEmptyDocument,
   createEmptyGate,
   createEmptySyncMeta,
@@ -55,6 +81,7 @@ import {
   type ConflictChoice,
   type ConflictItem,
   type EditKind,
+  type EditStamps,
   type LocalFirstDocument,
   type LocalFirstSnapshot,
   type DomainDiff,
@@ -109,6 +136,8 @@ export interface LocalFirstControllerOptions {
   onEscalation?: (event: LocalFirstEscalation) => void;
   onConflicts?: (report: ConflictReport) => void;
   onAuthRevoked?: () => void;
+  /** Asked before a copy of an earlier app version is converted. */
+  onOlderVersion?: OlderVersionListener;
 }
 
 function isAuthRevokedResponse(res: Response): boolean {
@@ -165,6 +194,13 @@ function isSameKey(pressed: OperationKey, latest: OperationKey): boolean {
   );
 }
 
+/** One choice, ready to be stored. */
+interface Resolution {
+  path: string;
+  remaining: ConflictItem[];
+  apply: (doc: LocalFirstDocument) => LocalFirstDocument;
+}
+
 /** What an answer or a send candidate belongs to. */
 interface AnswerKey {
   /** Versions of others that this tab had come across. */
@@ -209,6 +245,7 @@ function isExhausted(
 const SETTLE_LOST_MS = 1000;
 /** How often edits are stored again after the stored version had moved. */
 const REFUSED_WRITE_RETRIES = 3;
+const STALE_WRITE_RETRIES = 8;
 
 /**
  * The Worker names the operation it refuses. Any other 422, such as one of a
@@ -347,64 +384,6 @@ const STALLED_UNSYNCED_MS = 3 * 60 * 1000;
 /** Nothing tells a tab that another one let go of the sender lock: ask again. */
 const SENDER_LOCK_RETRY_MS = 1000;
 
-function readDocValueAtPath(doc: LocalFirstDocument, path: string): unknown {
-  const bracketMatch = /^([^.]+)\.([^[]+)\[([^\]]+)\](?:\.(.+))?$/.exec(path);
-  if (bracketMatch) {
-    const [, layerKey, listKey, rowId, fieldKey] = bracketMatch;
-    if (
-      (layerKey === "actuals" || layerKey === "assumptions") &&
-      listKey &&
-      rowId
-    ) {
-      const container = doc[layerKey] as unknown as Record<
-        string,
-        Array<{ id: string } & Record<string, unknown>>
-      >;
-      const row = container[listKey]?.find((item) => item.id === rowId);
-      return fieldKey ? row?.[fieldKey] : row;
-    }
-    return undefined;
-  }
-  const parts = path.split(".");
-  if (parts.length >= 4) {
-    const [layerKey, sectionKey, recordKey, ...nestedKeys] = parts;
-    if (
-      (layerKey === "actuals" || layerKey === "assumptions") &&
-      sectionKey &&
-      recordKey &&
-      nestedKeys.length > 0
-    ) {
-      const section = (
-        doc[layerKey] as unknown as Record<string, Record<string, unknown>>
-      )[sectionKey];
-      let cur: unknown = section?.[recordKey];
-      for (const seg of nestedKeys) {
-        if (cur && typeof cur === "object" && !Array.isArray(cur)) {
-          cur = (cur as Record<string, unknown>)[seg];
-        } else {
-          return undefined;
-        }
-      }
-      return cur;
-    }
-    return undefined;
-  }
-  if (parts.length === 3) {
-    const [layerKey, sectionKey, fieldKey] = parts;
-    if (
-      (layerKey === "actuals" || layerKey === "assumptions") &&
-      sectionKey &&
-      fieldKey
-    ) {
-      const section = (
-        doc[layerKey] as unknown as Record<string, Record<string, unknown>>
-      )[sectionKey];
-      return section?.[fieldKey];
-    }
-  }
-  return undefined;
-}
-
 /**
  * Phase 3 Local-First controller:
  * - Synchronous in-memory current AppState backed by atomic IndexedDB snapshot
@@ -473,6 +452,12 @@ export class LocalFirstController {
   #rights: SendRights = {};
   /** Save generation that this tab's document reflects. */
   #knownGeneration = 0;
+  /** Edits of this tab since its last save, by item. */
+  #ownEdits: OwnEdits = new Map();
+  /** Every edit this tab ever made: what it knows without having read it. */
+  readonly #ownIds = new Set<string>();
+  /** The last stored edit of each item, as of #knownGeneration. */
+  #stamps: EditStamps = {};
   /** Counts versions stored by others that this tab has come across. */
   #foreignAdvances = 0;
   #heldSnapshot: LocalFirstSnapshot | null = null;
@@ -537,7 +522,11 @@ export class LocalFirstController {
     const backend: LocalFirstIdbBackend =
       options.backend ??
       (typeof indexedDB !== "undefined"
-        ? createIndexedDbBackend(indexedDB)
+        ? createIndexedDbBackend(
+            indexedDB,
+            LOCAL_FIRST_DB_NAME,
+            options.onOlderVersion,
+          )
         : new MemoryLocalFirstBackend());
 
     this.#pendingSupported =
@@ -603,7 +592,11 @@ export class LocalFirstController {
   }
 
   /** Takes over the gate of a version that this tab now reflects. */
-  #adoptGate(gate: OperationGate | undefined): void {
+  #adoptGate(
+    gate: OperationGate | undefined,
+    stamps: EditStamps | undefined,
+  ): void {
+    this.#stamps = stamps ?? {};
     this.#gate = gate ?? createEmptyGate();
     if (this.#gate.saveGeneration !== this.#knownGeneration)
       this.#foreignAdvances += 1;
@@ -1104,7 +1097,8 @@ export class LocalFirstController {
     this.#heldSnapshot = null;
     this.#lastStoredMain = main;
     this.#noteAdoptedRevision(main.syncMeta.serverRevision);
-    this.#adoptGate(main.gate);
+    const seenGeneration = this.#knownGeneration;
+    this.#adoptGate(main.gate, main.syncMeta.editStamps);
     this.#committedBase = main.committedBase;
     this.#lastPersistedLocalDoc = structuredClone(main.localState);
     const kept = main.syncMeta.pendingConflicts ?? [];
@@ -1141,6 +1135,7 @@ export class LocalFirstController {
     this.#rebuildCurrentStateFromDoc();
     this.#sendOutlivedOutbox = true;
     if (later.length) {
+      this.#noteLaterEdits(later, seenGeneration);
       this.#localEditGen += 1;
       await this.#persistAtomic();
       this.#scheduleServerFlush(SYNC_DEBOUNCE_MS.blurOrLeaveServer);
@@ -1324,15 +1319,22 @@ export class LocalFirstController {
       const genAtStart = this.#localEditGen;
       const localDoc = structuredClone(this.#localDoc);
       const persisted = this.#lastPersistedLocalDoc ?? this.#committedBase;
+      const edits = new Map(this.#ownEdits);
       // Nothing to add: writing would only make other tabs reload.
-      if (computeDomainDiffs(persisted, localDoc).length === 0) return false;
+      if (
+        edits.size === 0 &&
+        computeDomainDiffs(persisted, localDoc).length === 0
+      )
+        return false;
       // Item by item, as the diffs replace whole records: this tab's edits go
       // onto the stored document without dropping the other tab's items.
       const { merged, conflicts } = mergeDocuments3Way(
         persisted,
         localDoc,
         saved.localState,
+        true,
       );
+      const savedStamps = saved.syncMeta.editStamps ?? {};
       // Only a value the other tab itself changed is a question for the user;
       // the rest merely comes from its older version.
       const asked = conflicts
@@ -1342,6 +1344,17 @@ export class LocalFirstController {
             JSON.stringify(readDocValueAtPath(saved.committedBase, path)),
         )
         .map((conflict) => ({ ...conflict, source: "peer-tab" as const }));
+      asked.push(
+        ...unseenReturns({
+          merged,
+          saved: saved.localState,
+          savedBase: saved.committedBase,
+          stamps: savedStamps,
+          generation: this.#knownGeneration,
+          ownIds: this.#ownIds,
+          conflicts: asked,
+        }).map((item) => ({ ...item, source: "peer-tab" as const })),
+      );
       const guard: WriteGuard = {
         expected: saved.gate?.saveGeneration ?? 0,
       };
@@ -1359,6 +1372,7 @@ export class LocalFirstController {
             ...(saved.syncMeta.pendingConflicts ?? []),
             ...asked,
           ]),
+          editStamps: stampEdits(savedStamps, edits, guard.expected + 1),
         },
       };
       const ok = await this.#store.commitAtomic(next, isAllowed, guard);
@@ -1367,11 +1381,39 @@ export class LocalFirstController {
         this.#heldSnapshot = { ...next, gate: guard.gate ?? createEmptyGate() };
         this.#persistedEditGen = Math.max(this.#persistedEditGen, genAtStart);
         this.#lastPersistedLocalDoc = localDoc;
+        this.#forgetStored(edits, merged, this.#knownGeneration);
       } else if (guard.pending) this.#notePeerPending();
       return ok;
     });
     if (stored) this.#tabs.broadcastUpdate();
     return stored;
+  }
+
+  /** `stored` are safe now; what was edited since goes on top of them. */
+  #forgetStored(
+    stored: OwnEdits,
+    doc: LocalFirstDocument,
+    generation: number,
+  ): void {
+    for (const [path, edit] of this.#ownEdits) {
+      const known = stored.get(path);
+      if (known && known.ids.at(-1) === edit.ids.at(-1)) {
+        this.#ownEdits.delete(path);
+        continue;
+      }
+      this.#ownEdits.set(path, {
+        ...edit,
+        generation,
+        ...(known
+          ? {
+              base: structuredClone(readDocValueAtPath(doc, path)),
+              recordBase: structuredClone(
+                readDocValueAtPath(doc, recordPathOf(path)),
+              ),
+            }
+          : {}),
+      });
+    }
   }
 
   #escalateHalt(detail: string): void {
@@ -1683,7 +1725,8 @@ export class LocalFirstController {
     this.#committedBase = saved.committedBase;
     this.#lastPersistedLocalDoc = structuredClone(saved.localState);
     this.#noteAdoptedRevision(saved.syncMeta.serverRevision);
-    this.#adoptGate(saved.gate);
+    this.#adoptGate(saved.gate, saved.syncMeta.editStamps);
+    this.#ownEdits = new Map();
     this.#outbox = this.#createStoredOutbox(saved.syncMeta);
     if (saved.syncMeta.pendingConflicts?.length) {
       this.#setPendingConflicts({
@@ -1706,45 +1749,19 @@ export class LocalFirstController {
     remoteDoc: LocalFirstDocument,
     newConflicts: readonly ConflictItem[] = [],
   ): ConflictItem[] {
-    const conflictMap = new Map<string, ConflictItem>();
-    // Keep a peer-tab unsent conflict in place until it is resolved, so the
-    // peer's value is never silently discarded by a newer server update.
-    const put = (item: ConflictItem): void => {
-      const held = conflictMap.get(item.path);
-      if (held?.source === "peer-tab") return;
-      // Kept beside the peer-tab candidate, whose own base stays as it is.
-      conflictMap.set(
-        item.path,
-        held !== undefined && item.source === "peer-tab"
-          ? { ...item, heldServer: { base: structuredClone(held.base) } }
-          : item,
-      );
-    };
-    for (const list of existingLists) {
-      for (const prev of list) {
-        if (prev.source === "peer-tab") {
-          if (JSON.stringify(prev.local) === JSON.stringify(prev.remote)) {
-            continue;
-          }
-          put(structuredClone(prev));
-          continue;
-        }
-        const latestLocal = readDocValueAtPath(localDoc, prev.path);
-        const latestRemote = readDocValueAtPath(remoteDoc, prev.path);
-        if (JSON.stringify(latestLocal) === JSON.stringify(latestRemote)) {
-          continue;
-        }
-        put({
-          ...structuredClone(prev),
-          local: structuredClone(latestLocal),
-          remote: structuredClone(latestRemote),
-        });
-      }
-    }
-    for (const nextConflict of newConflicts) {
-      put(structuredClone(nextConflict));
-    }
-    return Array.from(conflictMap.values());
+    const existing = existingLists.map((list) =>
+      list.flatMap((prev): ConflictItem[] => {
+        // Values of tabs stay as they are until one of them is chosen.
+        if (prev.source === "peer-tab")
+          return prev.others?.length || !isSame(prev.local, prev.remote)
+            ? [prev]
+            : [];
+        const local = readDocValueAtPath(localDoc, prev.path);
+        const remote = readDocValueAtPath(remoteDoc, prev.path);
+        return isSame(local, remote) ? [] : [{ ...prev, local, remote }];
+      }),
+    );
+    return joinConflicts([...existing, newConflicts]);
   }
 
   async reloadFromLocalStore(): Promise<void> {
@@ -1801,7 +1818,17 @@ export class LocalFirstController {
       // another tab's newer token would let a delayed revocation wipe the newer session.
       let saved: LocalFirstSnapshot | null;
       try {
-        saved = await this.#store.load();
+        // A copy read before a save of this tab finished would take that very
+        // edit off the screen again.
+        let known: number;
+        do {
+          known = this.#knownGeneration;
+          saved = await this.#store.load();
+        } while (
+          this.#revokeEpoch === revokeEpochAtStart &&
+          this.#knownGeneration > known &&
+          (saved?.gate?.saveGeneration ?? 0) < this.#knownGeneration
+        );
       } catch {
         this.#localStoreUnverified = true;
         return;
@@ -1824,7 +1851,7 @@ export class LocalFirstController {
           this.#localEditGen === this.#persistedEditGen &&
           this.#hasActiveSessionOwnership()
         )
-          this.#adoptGate(undefined);
+          this.#adoptGate(undefined, undefined);
         return;
       }
       if (this.#purgeStorage) {
@@ -2001,7 +2028,13 @@ export class LocalFirstController {
       this.#heldCopy = null;
       this.#heldSnapshot = null;
     }
-    this.#adoptGate(saved.gate);
+    const seenGeneration = this.#knownGeneration;
+    const ownStamps = this.#stamps;
+    const savedStamps = saved.syncMeta.editStamps ?? {};
+    this.#adoptGate(
+      saved.gate,
+      outdated ? joinStamps(ownStamps, savedStamps) : savedStamps,
+    );
     if (!outdated) {
       this.#lastStoredMain = saved;
       this.#noteAdoptedRevision(saved.syncMeta.serverRevision);
@@ -2011,28 +2044,33 @@ export class LocalFirstController {
       // this tab's last persisted local document so own prior writes are never
       // misclassified as conflicts with peer edits.
       const meta = outdated ? this.#outbox.meta() : saved.syncMeta;
-      const merged = outdated
-        ? this.#mergeOutdatedCopy(saved, persistedAtStart, openCommitted)
-        : mergeDocuments3Way(
-            this.#lastPersistedLocalDoc ?? this.#committedBase,
-            this.#localDoc,
-            saved.localState,
-          );
-      if (!outdated) this.#committedBase = saved.committedBase;
-      this.#localDoc = merged.merged;
+      let newConflicts: ConflictItem[] = [];
+      let storedConflicts = saved.syncMeta.pendingConflicts ?? [];
+      if (outdated) {
+        const merged = this.#mergeOutdatedCopy(
+          saved,
+          persistedAtStart,
+          openCommitted,
+          seenGeneration,
+        );
+        this.#localDoc = merged.merged;
+        newConflicts = merged.conflicts.map((conflict) => ({
+          ...conflict,
+          source: "peer-tab" as const,
+        }));
+      } else {
+        const rebased = this.#rebaseOwnEdits(saved, savedStamps);
+        this.#committedBase = saved.committedBase;
+        this.#localDoc = rebased.doc;
+        this.#ownEdits = rebased.edits;
+        storedConflicts = rebased.conflicts;
+      }
       const diffs = this.#diffsBehind(meta.inFlight);
-      const peerConflicts = merged.conflicts.map((conflict) => ({
-        ...conflict,
-        source: "peer-tab" as const,
-      }));
       const allConflicts = this.#reevaluateConflicts(
-        [
-          outdated ? (meta.pendingConflicts ?? []) : [],
-          saved.syncMeta.pendingConflicts ?? [],
-        ],
+        [outdated ? (meta.pendingConflicts ?? []) : [], storedConflicts],
         this.#localDoc,
         this.#committedBase,
-        peerConflicts,
+        newConflicts,
       );
       this.#setPendingConflicts(
         allConflicts.length > 0
@@ -2092,6 +2130,7 @@ export class LocalFirstController {
     saved: LocalFirstSnapshot,
     persisted: LocalFirstDocument | null,
     openCommitted: boolean,
+    seenGeneration: number,
   ): Pick<MergeResult, "merged" | "conflicts"> {
     const carrier = this.#committedServerState ?? this.#currentState;
     const { inFlight } = saved.syncMeta;
@@ -2100,11 +2139,12 @@ export class LocalFirstController {
         ? this.#advanceDocument(carrier, saved.committedBase, inFlight.diffs)
         : saved.committedBase;
     const own = persisted ?? this.#localDoc;
-    const peer = mergeDocuments3Way(savedBase, own, saved.localState);
+    const peer = mergeDocuments3Way(savedBase, own, saved.localState, true);
     const { merged, conflicts } = mergeDocuments3Way(
       own,
       this.#localDoc,
       peer.merged,
+      true,
     );
     const open = peer.conflicts
       .map((conflict) => ({
@@ -2114,7 +2154,110 @@ export class LocalFirstController {
       .filter(
         ({ local, remote }) => JSON.stringify(local) !== JSON.stringify(remote),
       );
-    return { merged, conflicts: [...open, ...conflicts] };
+    const known = [...open, ...conflicts];
+    return {
+      merged,
+      conflicts: [
+        ...known,
+        ...unseenReturns({
+          merged,
+          saved: saved.localState,
+          savedBase,
+          stamps: saved.syncMeta.editStamps ?? {},
+          generation: seenGeneration,
+          ownIds: this.#ownIds,
+          conflicts: known,
+        }),
+      ],
+    };
+  }
+
+  /** This tab's unsaved edits on top of the version that is stored now. */
+  #rebaseOwnEdits(saved: LocalFirstSnapshot, stamps: EditStamps) {
+    const rebased = rebaseEdits({
+      own: this.#localDoc,
+      edits: this.#ownEdits,
+      ownIds: this.#ownIds,
+      stored: saved.localState,
+      stamps,
+      conflicts: saved.syncMeta.pendingConflicts ?? [],
+    });
+    if (this.#isValidDocument(rebased.doc)) return rebased;
+    // Items that only make sense together were edited in two tabs: neither
+    // version of such a record is taken apart, both are offered whole.
+    const records = new Map(
+      [...this.#ownEdits].map(([path, edit]) => [recordPathOf(path), edit]),
+    );
+    const whole: ConflictItem[] = [];
+    for (const [path, edit] of records) {
+      const local = readDocValueAtPath(this.#localDoc, path);
+      const remote = readDocValueAtPath(saved.localState, path);
+      if (isSame(remote, edit.recordBase) || isSame(remote, local)) continue;
+      writeDocValueAtPath(rebased.doc, path, local);
+      whole.push({
+        layer: edit.layer,
+        path,
+        base: edit.recordBase,
+        local,
+        remote,
+        source: "peer-tab",
+        localOrigin: { ids: [...edit.ids], generation: edit.generation },
+      });
+    }
+    const stored = saved.syncMeta.pendingConflicts ?? [];
+    return {
+      ...rebased,
+      conflicts: joinConflicts([
+        rebased.conflicts.filter(
+          (item) =>
+            stored.some(({ path }) => path === item.path) ||
+            !whole.some(({ path }) => pathsOverlap(path, item.path)),
+        ),
+        whole,
+      ]),
+    };
+  }
+
+  #isValidDocument(doc: LocalFirstDocument): boolean {
+    const carrier = this.#committedServerState ?? this.#currentState;
+    return (
+      !carrier ||
+      applyDomainDiffsToAppState(
+        carrier,
+        computeDomainDiffs(appStateToLocalFirstDocument(carrier), doc),
+        [],
+      ).ok
+    );
+  }
+
+  /** Edits that were kept behind an operation are unsaved edits again. */
+  #noteLaterEdits(
+    later: readonly Omit<PendingEdit, "seq">[],
+    generation: number,
+  ): void {
+    for (const edit of later) {
+      if (edit.diff.layer === "ui") continue;
+      this.#ownIds.add(edit.id);
+      const paths =
+        isGone(edit.baseDisplayValue) !== isGone(edit.newValue)
+          ? [edit.fieldPath]
+          : changedPendingPaths(
+              edit.fieldPath,
+              edit.baseDisplayValue,
+              edit.newValue,
+            );
+      for (const path of paths) {
+        const known = this.#ownEdits.get(path);
+        const keys = keysBelow(edit.fieldPath, path) ?? [];
+        this.#ownEdits.set(path, {
+          ids: [...(known?.ids ?? []), edit.id],
+          generation: known?.generation ?? generation,
+          layer: edit.diff.layer,
+          base: known ? known.base : readInRecord(edit.baseDisplayValue, keys),
+          recordBase: known?.recordBase ?? edit.baseDisplayValue,
+        });
+      }
+    }
   }
 
   #rebuildCurrentStateFromDoc(): void {
@@ -2387,6 +2530,18 @@ export class LocalFirstController {
           )
         : this.#committedBase;
     const merge = mergeDocuments3Way(mergeBase, this.#localDoc, remoteDoc);
+    const openConflicts = [
+      ...(meta.pendingConflicts ?? []),
+      ...(this.#pendingConflicts?.conflicts ?? []),
+    ];
+    merge.conflicts.push(
+      ...keepAskedRecords(
+        merge.merged,
+        this.#localDoc,
+        mergeBase,
+        openConflicts,
+      ),
+    );
     // The retry belonged to the operation that is left behind here: what was
     // merged goes out as before, with the next edit or screen change.
     if (meta.inFlight && !sentCommitted && this.#retryTimer !== undefined) {
@@ -2409,7 +2564,7 @@ export class LocalFirstController {
     // Merge existing unresolved conflicts with newly detected conflicts by path,
     // re-evaluating existing conflicts against the latest local & remote documents.
     const persistedConflicts = this.#reevaluateConflicts(
-      [meta.pendingConflicts ?? [], this.#pendingConflicts?.conflicts ?? []],
+      [openConflicts],
       merge.merged,
       remoteDoc,
       merge.conflicts,
@@ -2459,13 +2614,16 @@ export class LocalFirstController {
   }
 
   /** What still has to be sent once `inFlight` is committed. */
-  #diffsBehind(inFlight: OutboxOperation | null): DomainDiff[] {
+  #diffsBehind(
+    inFlight: OutboxOperation | null,
+    doc = this.#localDoc,
+  ): DomainDiff[] {
     const carrier = this.#committedServerState ?? this.#currentState;
     return computeDomainDiffs(
       inFlight && carrier
         ? this.#advanceDocument(carrier, this.#committedBase, inFlight.diffs)
         : this.#committedBase,
-      this.#localDoc,
+      doc,
     );
   }
 
@@ -2486,11 +2644,12 @@ export class LocalFirstController {
   }
 
   /**
-   * Resolves an explicit 2-choice conflict ("local" | "remote") and queues
-   * the resulting diff for sync.
+   * Resolves one open conflict by an explicit choice and queues the resulting
+   * diff for sync.
    * Returns false, changing nothing, when `conflict` is no longer the listed
    * candidate: the same amounts with another origin, base or generation are a
-   * different choice.
+   * different choice. The same holds when another tab has stored anything
+   * since: only the choice that is stored first counts.
    */
   async resolveConflict(
     conflict: ConflictItem,
@@ -2505,67 +2664,98 @@ export class LocalFirstController {
         c.local,
         c.remote,
         c.heldServer ?? null,
+        c.others ?? [],
+        c.localOrigin ?? null,
+        c.remoteOrigin ?? null,
       ]);
-    const active = this.#pendingConflicts?.conflicts.find(
-      (c) =>
-        seen !== undefined &&
-        this.#conflictGenerations.get(c) === seen &&
-        identity(c) === identity(conflict),
-    );
+    const find = () =>
+      this.#pendingSeries || this.#pendingBlocked || this.#peerPending
+        ? undefined
+        : this.#pendingConflicts?.conflicts.find(
+            (c) =>
+              seen !== undefined &&
+              this.#conflictGenerations.get(c) === seen &&
+              identity(c) === identity(conflict),
+          );
+    if (!find()) return false;
+    if (this.#heldCopy) {
+      // Its copy is not adopted: this tab's answer is merged into it later.
+      const active = find();
+      const resolution = active && this.#resolution(active, choice);
+      if (!resolution) return false;
+      this.#applyResolution(resolution);
+      await this.#persistAtomic();
+    } else {
+      // The choice is stored by itself, on top of this tab's other edits.
+      if (this.#ownEdits.size > 0 && !(await this.#persistAtomic()))
+        return false;
+      const stored = await this.#storeResolution(() => {
+        const active = find();
+        return active ? this.#resolution(active, choice) : null;
+      });
+      if (stored === "stale") await this.reloadFromLocalStore();
+      if (stored !== "stored") return false;
+    }
+    this.#tabs.broadcastUpdate();
+    this.#emit();
+    const meta = this.#outbox.meta();
     if (
-      !active ||
-      this.#pendingSeries ||
-      this.#pendingBlocked ||
-      this.#peerPending
-    )
-      return false;
-    this.#localDoc = resolveConflictChoice(this.#localDoc, active, choice);
-    const remaining = this.#pendingConflicts
-      ? this.#pendingConflicts.conflicts.filter((c) => c.path !== conflict.path)
-      : [];
+      this.#pendingConflicts === null &&
+      (meta.inFlight !== null || meta.queuedDiffs.length > 0)
+    ) {
+      this.#scheduleServerFlush(SYNC_DEBOUNCE_MS.blurOrLeaveServer);
+    }
+    return true;
+  }
+
+  /** What a choice leaves behind. Null: it cannot be made (yet). */
+  #resolution(active: ConflictItem, choice: ConflictChoice): Resolution | null {
+    const listed = this.#pendingConflicts?.conflicts ?? [];
+    if (isBlockedByInner(active, listed)) return null;
+    const latestServerValue = readDocValueAtPath(
+      this.#committedBase,
+      active.path,
+    );
+    let chosen: { value: unknown } | null;
+    if (choice !== "server") chosen = chosenCandidate(active, choice);
+    else if (active.source === "peer-tab")
+      chosen = { value: latestServerValue };
+    else chosen = null;
+    if (!chosen) return null;
+    const { value } = chosen;
+    const remaining = structuredClone(
+      listed.filter((c) => c.path !== active.path),
+    );
+    // The record around it may itself be up for choice, in several versions.
+    for (const item of remaining) writeIntoCandidates(item, active.path, value);
     // If a peer-tab unsent conflict was resolved while the server had already
     // advanced this same path beyond the conflict's base, surface a follow-up
     // server conflict between the chosen value and the latest server value so
-    // all three candidates remain selectable without silent overwrites.
-    if (active.source === "peer-tab") {
-      const chosenValue = choice === "local" ? active.local : active.remote;
-      const latestServerValue = readDocValueAtPath(
-        this.#committedBase,
-        active.path,
-      );
+    // all candidates remain selectable without silent overwrites.
+    if (
+      active.source === "peer-tab" &&
       // A held server conflict is asked even if the server now matches the base.
-      if (
-        (active.heldServer !== undefined ||
-          JSON.stringify(latestServerValue) !== JSON.stringify(active.base)) &&
-        JSON.stringify(chosenValue) !== JSON.stringify(latestServerValue)
-      ) {
-        remaining.push({
-          layer: active.layer,
-          path: active.path,
-          base: structuredClone((active.heldServer ?? active).base),
-          local: structuredClone(chosenValue),
-          remote: structuredClone(latestServerValue),
-          source: "server",
-        });
-      }
-    }
-    this.#setPendingConflicts(
-      remaining.length > 0 && this.#pendingConflicts
-        ? { ...this.#pendingConflicts, conflicts: remaining }
-        : null,
-    );
-    const diffs = computeDomainDiffs(this.#committedBase, this.#localDoc);
-    const baseServerState = this.#committedServerState ?? this.#currentState;
-    if (baseServerState) {
-      if (diffs.length === 0) {
-        this.#currentState = structuredClone(baseServerState);
-      } else {
-        const applied = applyDomainDiffsToAppState(baseServerState, diffs, []);
-        this.#currentState = applied.ok
-          ? applied.nextState
-          : structuredClone(baseServerState);
-      }
-    }
+      (active.heldServer !== undefined ||
+        !isSame(latestServerValue, active.base)) &&
+      !isSame(value, latestServerValue)
+    )
+      remaining.push({
+        layer: active.layer,
+        path: active.path,
+        base: structuredClone((active.heldServer ?? active).base),
+        local: structuredClone(value),
+        remote: structuredClone(latestServerValue),
+        source: "server",
+      });
+    const apply = (doc: LocalFirstDocument): LocalFirstDocument => {
+      const next = structuredClone(doc);
+      writeDocValueAtPath(next, active.path, value);
+      return next;
+    };
+    return { path: active.path, remaining, apply };
+  }
+
+  #resolvedMeta(doc: LocalFirstDocument, remaining: ConflictItem[]): SyncMeta {
     const meta = this.#outbox.meta();
     // An operation that may already have been sent goes first, unchanged.
     // A halted lookup proves no rejection: that operation stays.
@@ -2574,33 +2764,105 @@ export class LocalFirstController {
       !this.#isHalted(meta.inFlight?.operationId)
         ? null
         : meta.inFlight;
-    const queuedDiffs = this.#diffsBehind(inFlight);
-    const unsent = inFlight !== null || queuedDiffs.length > 0;
-    this.#outbox = this.#createOutbox({
+    const queuedDiffs = this.#diffsBehind(inFlight, doc);
+    return {
       ...meta,
       inFlight,
       queuedDiffs,
       pendingConflicts: structuredClone(remaining),
       unsyncedSince:
-        unsent || remaining.length > 0
+        inFlight !== null || queuedDiffs.length > 0 || remaining.length > 0
           ? (meta.unsyncedSince ?? this.#now())
           : null,
+    };
+  }
+
+  #applyResolution({ remaining, apply }: Resolution): void {
+    this.#localDoc = apply(this.#localDoc);
+    this.#outbox = this.#createOutbox(
+      this.#resolvedMeta(this.#localDoc, remaining),
+    );
+    this.#setPendingConflicts(
+      remaining.length > 0 && this.#pendingConflicts
+        ? { ...this.#pendingConflicts, conflicts: remaining }
+        : null,
+    );
+    this.#rebuildCurrentStateFromDoc();
+  }
+
+  /**
+   * Judges the candidates and stores the choice in one step: nothing is changed
+   * on screen or in storage unless the version that offered them is still the
+   * stored one.
+   */
+  async #storeResolution(
+    resolve: () => Resolution | null,
+  ): Promise<"stored" | "stale" | "refused"> {
+    const epoch = this.#revokeEpoch;
+    return this.#enqueueIdbOp(async () => {
+      const resolution = resolve();
+      if (!resolution || !this.#hasActiveSessionOwnership()) return "refused";
+      const outbox = this.#outbox;
+      const listed = this.#pendingConflicts;
+      const localState = resolution.apply(this.#localDoc);
+      const guard: WriteGuard = { expected: this.#knownGeneration };
+      const editId = crypto.randomUUID();
+      const editStamps = stampEdits(
+        this.#stamps,
+        [[resolution.path, { ids: [editId] }]],
+        guard.expected + 1,
+      );
+      const next: LocalFirstSnapshot = {
+        localState,
+        committedBase: structuredClone(this.#committedBase),
+        syncMeta: {
+          ...this.#resolvedMeta(localState, resolution.remaining),
+          editStamps,
+          ...(this.#activeSessionToken
+            ? { sessionToken: this.#activeSessionToken }
+            : {}),
+        },
+      };
+      const written = await this.#store.commitAtomic(
+        next,
+        () =>
+          this.#revokeEpoch === epoch &&
+          this.#hasActiveSessionOwnership() &&
+          !this.#heldCopy &&
+          !this.#pendingSeries &&
+          !this.#pendingBlocked,
+        guard,
+      );
+      if (this.#revokeEpoch !== epoch) return "refused";
+      if (!written) return guard.stale ? "stale" : "refused";
+      this.#ownIds.add(editId);
+      // Replaced meanwhile: the next save finds the stored choice and takes it.
+      if (this.#outbox !== outbox || this.#pendingConflicts !== listed)
+        return "stored";
+      this.#gate = guard.gate ?? createEmptyGate();
+      this.#knownGeneration = this.#gate.saveGeneration;
+      this.#stamps = editStamps;
+      this.#lastPersistedLocalDoc = structuredClone(localState);
+      this.#lastStoredMain = { ...next, gate: this.#gate };
+      // Edits of other items may have arrived during the save.
+      this.#applyResolution(resolution);
+      this.#forgetStored(new Map(), localState, this.#knownGeneration);
+      return "stored";
     });
-    await this.#persistAtomic();
-    this.#tabs.broadcastUpdate();
-    this.#emit();
-    if (remaining.length === 0 && unsent) {
-      this.#scheduleServerFlush(SYNC_DEBOUNCE_MS.blurOrLeaveServer);
-    }
-    return true;
   }
 
   /**
    * Applies a validated AppState edit immediately to the displayed state,
    * schedules atomic IndexedDB persistence (<=100ms), and enqueues domain
    * diffs for background Single-Flight Outbox sync.
+   * `displayed`: the values that the edit replaced on the screen, if the screen
+   * may be behind the current state.
    */
-  applyStateEdit(nextState: AppState, kind: EditKind = "text-or-number"): void {
+  applyStateEdit(
+    nextState: AppState,
+    kind: EditKind = "text-or-number",
+    displayed?: LocalFirstDocument,
+  ): void {
     const nextDoc = appStateToLocalFirstDocument(nextState);
     const diffs = computeDomainDiffs(this.#localDoc, nextDoc);
     // While halted, the stored version itself takes the later edits.
@@ -2608,10 +2870,8 @@ export class LocalFirstController {
       ? null
       : (this.#heldSnapshot?.syncMeta.inFlight?.operationId ??
         this.#unresolvedOperationId);
-    if (
-      (openId || this.#pendingSeries) &&
-      this.#touchesConflict(nextDoc, diffs)
-    )
+    const isKept = Boolean(openId) || this.#pendingSeries !== null;
+    if (this.#touchesConflict(nextDoc, diffs, isKept ? "none" : "server"))
       return;
     if (diffs.length > 0 && openId) this.#freezeStoredOperation(openId);
     if (diffs.length > 0 && this.#pendingSeries) {
@@ -2619,10 +2879,12 @@ export class LocalFirstController {
       return;
     }
     if (this.#pendingBlocked) return;
+    const previousDoc = this.#localDoc;
     this.#currentState = nextState;
     this.#localDoc = nextDoc;
 
     if (diffs.length > 0) {
+      this.#noteOwnEdits(diffs, previousDoc, displayed);
       this.#outbox.enqueue(diffs);
       this.#localEditGen += 1;
       this.#scheduleLocalPersist();
@@ -2638,23 +2900,107 @@ export class LocalFirstController {
     this.#emit();
   }
 
-  /** An open conflict is answered by its two choices, not by another edit. */
+  /**
+   * An open conflict is answered by its choices, not by another edit. Only the
+   * tab that entered the shown value can go on typing it ("own"); "server" also
+   * lets a conflict with the server follow the shown value.
+   */
   #touchesConflict(
     nextDoc: LocalFirstDocument,
     diffs: readonly DomainDiff[],
+    allowed: "none" | "own" | "server",
   ): boolean {
     const conflicts = this.#pendingConflicts?.conflicts ?? [];
     if (conflicts.length === 0) return false;
-    const overlap = (left: string, right: string) =>
-      left === right ||
-      left.startsWith(right + ".") ||
-      right.startsWith(left + ".");
-    return diffs.some((diff) =>
-      changedPendingPaths(
-        diff.path,
-        readDocValueAtPath(this.#localDoc, diff.path),
-        readDocValueAtPath(nextDoc, diff.path),
-      ).some((changed) => conflicts.some(({ path }) => overlap(changed, path))),
+    return changedItems(diffs, this.#localDoc, nextDoc).some((changed) =>
+      conflicts.some(
+        (item) =>
+          pathsOverlap(changed.path, item.path) &&
+          !(item.source === "peer-tab"
+            ? allowed !== "none" &&
+              item.path === changed.path &&
+              isOwnCandidate(item, this.#ownIds)
+            : allowed === "server"),
+      ),
+    );
+  }
+
+  /** Remembers what each edit was made on, before it is stored. */
+  #noteOwnEdits(
+    diffs: readonly DomainDiff[],
+    before: LocalFirstDocument,
+    displayed: LocalFirstDocument | undefined,
+  ): void {
+    const open = structuredClone(this.#pendingConflicts?.conflicts ?? []);
+    const asked: ConflictItem[] = [];
+    let followed = false;
+    for (const { path, layer } of changedItems(diffs, before, this.#localDoc)) {
+      const id = crypto.randomUUID();
+      this.#ownIds.add(id);
+      const known = this.#ownEdits.get(path);
+      const record = recordPathOf(path);
+      const present = readDocValueAtPath(before, path);
+      const value = readDocValueAtPath(this.#localDoc, path);
+      const ids = [...(known?.ids ?? []), id];
+      const item = open.find((c) => c.source === "peer-tab" && c.path === path);
+      const shown = displayed ? readDocValueAtPath(displayed, path) : present;
+      // Another tab's value arrived, but the user typed over an older one.
+      const isBlind =
+        !item && !known && !isSame(shown, present) && !isSame(value, present);
+      const generation =
+        known?.generation ??
+        // Before whatever brought the value that was not shown.
+        (isBlind
+          ? Math.max(0, (this.#stamps[path]?.generation ?? 1) - 1)
+          : this.#knownGeneration);
+      const base = known ? known.base : structuredClone(shown);
+      this.#ownEdits.set(path, {
+        ids,
+        generation,
+        layer,
+        base,
+        recordBase:
+          known?.recordBase ??
+          structuredClone(readDocValueAtPath(displayed ?? before, record)),
+      });
+      const localOrigin = { ids, generation };
+      if (item) {
+        item.local = structuredClone(value);
+        item.localOrigin = localOrigin;
+        followed = true;
+      } else if (isBlind) {
+        const stamp = this.#stamps[path];
+        asked.push({
+          layer,
+          path,
+          base,
+          local: structuredClone(value),
+          remote: structuredClone(present),
+          source: "peer-tab",
+          localOrigin,
+          ...(stamp ? { remoteOrigin: structuredClone(stamp) } : {}),
+        });
+      }
+    }
+    if (!followed && asked.length === 0) return;
+    const conflicts = this.#reevaluateConflicts(
+      [open],
+      this.#localDoc,
+      this.#committedBase,
+      asked,
+    );
+    this.#outbox = this.#createOutbox({
+      ...this.#outbox.meta(),
+      pendingConflicts: structuredClone(conflicts),
+    });
+    this.#setPendingConflicts(
+      conflicts.length > 0
+        ? {
+            conflicts,
+            serverRevision: this.#outbox.meta().serverRevision,
+            remoteDocument: structuredClone(this.#committedBase),
+          }
+        : null,
     );
   }
 
@@ -2692,6 +3038,7 @@ export class LocalFirstController {
       this.#unwritten.push(...records);
       this.#pendingEdits.push(...records);
     }
+    this.#ownEdits = new Map();
   }
 
   #pendingGroup(
@@ -2826,7 +3173,13 @@ export class LocalFirstController {
         conflicts.push({ ...conflict, local, source: "peer-tab" });
       }
     }
-    return { ...result, conflicts };
+    // What was still to be chosen before these edits stays to be chosen.
+    const open = original.conflicts.filter(
+      ({ path, source }) =>
+        source === "peer-tab" ||
+        (source === "server" && editedConflicts.has(path)),
+    );
+    return { ...result, conflicts: joinConflicts([open, conflicts]) };
   }
 
   /** Puts the kept edits on the frozen version. False: they do not fit it. */
@@ -3088,6 +3441,18 @@ export class LocalFirstController {
         for (const conflict of explicitReturns.values()) {
           merge.merged = resolveConflictChoice(merge.merged, conflict, "local");
         }
+        const existing = [
+          ...(series.main.syncMeta.pendingConflicts ?? []),
+          ...(this.#pendingConflicts?.conflicts ?? []),
+        ];
+        merge.conflicts.push(
+          ...keepAskedRecords(
+            merge.merged,
+            this.#localDoc,
+            mergeBase,
+            existing,
+          ),
+        );
         const queuedDiffs = computeDomainDiffs(remote, merge.merged);
         const applied = applyDomainDiffsToAppState(
           serverState,
@@ -3098,10 +3463,6 @@ export class LocalFirstController {
           this.#pendingBlocked = true;
           return;
         }
-        const existing = [
-          ...(series.main.syncMeta.pendingConflicts ?? []),
-          ...(this.#pendingConflicts?.conflicts ?? []),
-        ];
         const conflicts = this.#reevaluateConflicts(
           [existing],
           merge.merged,
@@ -3124,6 +3485,7 @@ export class LocalFirstController {
           inFlight: nextOperation,
           queuedDiffs: nextOperation ? [] : queuedDiffs,
           pendingConflicts: conflicts,
+          editStamps: this.#stampPending(durable.edits, saveGeneration + 1),
           unsyncedSince:
             queuedDiffs.length || conflicts.length ? this.#now() : null,
           consecutiveFailures: 0,
@@ -3155,6 +3517,8 @@ export class LocalFirstController {
         if (!savedOk || !current()) return;
         this.#gate = guard.gate ?? createEmptyGate();
         this.#knownGeneration = this.#gate.saveGeneration;
+        this.#stamps = meta.editStamps ?? {};
+        this.#ownEdits = new Map();
         this.#lastStoredMain = { ...next, gate: this.#gate };
         this.#lastPersistedLocalDoc = next.localState;
         this.#committedBase = remote;
@@ -3221,6 +3585,7 @@ export class LocalFirstController {
             pendingConflicts: later.conflicts,
             unsyncedSince: meta.unsyncedSince ?? this.#now(),
           });
+          this.#noteLaterEdits(arrivedDuringCommit, saveGeneration);
           this.#localEditGen += 1;
           this.#scheduleLocalPersist();
           this.#scheduleServerFlush(SYNC_DEBOUNCE_MS.blurOrLeaveServer);
@@ -3234,6 +3599,19 @@ export class LocalFirstController {
       this.#pendingBusy = false;
       this.#emit();
     }
+  }
+
+  #stampPending(edits: readonly PendingEdit[], generation: number): EditStamps {
+    return stampEdits(
+      this.#pendingSeries?.main.syncMeta.editStamps ?? {},
+      edits.flatMap(({ id, fieldPath, baseDisplayValue, newValue }) =>
+        (isGone(baseDisplayValue) !== isGone(newValue)
+          ? [fieldPath]
+          : changedPendingPaths(fieldPath, baseDisplayValue, newValue)
+        ).map((path) => [path, { ids: [id] }] as const),
+      ),
+      generation,
+    );
   }
 
   /** The one resend on behalf of the pending edits, inside the sender lock. */
@@ -3310,7 +3688,11 @@ export class LocalFirstController {
   /**
    * Convenience helper for live payroll edits.
    */
-  applyPayrollEdit(plan: PayrollPlan, kind: EditKind = "text-or-number"): void {
+  applyPayrollEdit(
+    plan: PayrollPlan,
+    kind: EditKind = "text-or-number",
+    displayedPlan?: PayrollPlan,
+  ): void {
     if (!this.#currentState) return;
     const next = applyPayrollPlanToState(this.#currentState, plan);
     const nextDoc = appStateToLocalFirstDocument(next);
@@ -3318,10 +3700,16 @@ export class LocalFirstController {
       this.#touchesConflict(
         nextDoc,
         computeDomainDiffs(this.#localDoc, nextDoc),
+        "own",
       )
     )
       return;
-    this.applyStateEdit(next, kind);
+    let displayed: LocalFirstDocument | undefined;
+    if (displayedPlan) {
+      displayed = structuredClone(this.#localDoc);
+      displayed.actuals.payroll[plan.id] = structuredClone(displayedPlan);
+    }
+    this.applyStateEdit(next, kind, displayed);
   }
 
   /**
@@ -3492,6 +3880,8 @@ export class LocalFirstController {
     this.#localDoc = createEmptyDocument();
     this.#committedBase = createEmptyDocument();
     this.#lastPersistedLocalDoc = null;
+    this.#ownEdits = new Map();
+    this.#stamps = {};
     this.#pendingConflicts = null;
     this.#localEditGen = 0;
     this.#persistedEditGen = 0;
@@ -3539,6 +3929,7 @@ export class LocalFirstController {
       }
       clearTarget = { mode: "legacy-without-token" };
     }
+    this.#store.endHold();
     const run = this.#enqueueIdbOp(async () => {
       const clearResult = await this.#store.clear(clearTarget);
       const ok = clearResult !== "failed";
@@ -3559,7 +3950,7 @@ export class LocalFirstController {
   }
 
   /** Returns whether the current snapshot is stored on this device. */
-  async #persistAtomic(retried = false): Promise<boolean> {
+  async #persistAtomic(attempt = 0): Promise<boolean> {
     if (this.#heldCopy?.halted && !this.#localStoreUnverified)
       return this.#persistHeldCopy();
     if (
@@ -3571,7 +3962,6 @@ export class LocalFirstController {
     )
       return false;
     const revokeEpochAtStart = this.#revokeEpoch;
-    const genAtStart = this.#localEditGen;
     const sessionToken = this.#ensureSessionToken();
     if (this.#purgeStorage && !sessionToken) {
       this.#onEscalation?.({
@@ -3580,10 +3970,6 @@ export class LocalFirstController {
         at: this.#now(),
       });
       return false;
-    }
-    const snap = this.snapshot();
-    if (sessionToken) {
-      snap.syncMeta = { ...snap.syncMeta, sessionToken };
     }
     const isGenerationStillActive = (): boolean => {
       if (
@@ -3609,7 +3995,18 @@ export class LocalFirstController {
       if (!isGenerationStillActive()) {
         return false;
       }
+      // Taken together: the document and the version it was built on. Read
+      // earlier, the document could lack what a reload brought meanwhile.
       const guard: WriteGuard = { expected: this.#knownGeneration };
+      const genAtStart = this.#localEditGen;
+      const edits = new Map(this.#ownEdits);
+      const snap = this.snapshot();
+      const editStamps = stampEdits(this.#stamps, edits, guard.expected + 1);
+      snap.syncMeta = {
+        ...snap.syncMeta,
+        editStamps,
+        ...(sessionToken ? { sessionToken } : {}),
+      };
       const written = await this.#store.commitAtomic(
         snap,
         isGenerationStillActive,
@@ -3620,6 +4017,11 @@ export class LocalFirstController {
       if (written && guard.gate && this.#revokeEpoch === revokeEpochAtStart) {
         this.#gate = guard.gate;
         this.#knownGeneration = guard.gate.saveGeneration;
+        this.#stamps = editStamps;
+        this.#persistedEditGen = Math.max(this.#persistedEditGen, genAtStart);
+        this.#lastStoredMain = { ...snap, gate: this.#gate };
+        this.#lastPersistedLocalDoc = structuredClone(snap.localState);
+        this.#forgetStored(edits, snap.localState, this.#knownGeneration);
       }
       return written;
     });
@@ -3628,19 +4030,15 @@ export class LocalFirstController {
     }
     if (peerPending) this.#notePeerPending();
     if (stale) {
-      // Never write over a newer version: take it in first, then try once more.
-      if (retried) return false;
-      await this.reloadFromLocalStore();
-      return this.#persistAtomic(true);
-    }
-    if (ok) {
-      if (genAtStart > this.#persistedEditGen) {
-        this.#persistedEditGen = genAtStart;
+      // Never write over a newer version: take it in first, then try again.
+      if (attempt >= STALE_WRITE_RETRIES) {
+        if (this.#ownEdits.size > 0) this.#scheduleLocalPersist();
+        return false;
       }
-      this.#lastStoredMain = { ...snap, gate: this.#gate };
-      this.#lastPersistedLocalDoc = structuredClone(snap.localState);
-      this.#tabs.broadcastUpdate();
+      await this.reloadFromLocalStore();
+      return this.#persistAtomic(attempt + 1);
     }
+    if (ok) this.#tabs.broadcastUpdate();
     return ok;
   }
 

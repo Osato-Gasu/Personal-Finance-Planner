@@ -58,6 +58,20 @@ export interface LocalFirstDocument {
 
 export type FieldPath = string;
 
+/** Which edits gave a value, and what they had seen when they were made. */
+export interface EditOrigin {
+  /** Every edit that gave this very value. */
+  ids: string[];
+  /** Save generation the first of them was based on. */
+  generation: number;
+}
+
+/** A value that can be chosen. `undefined` stands for a deletion. */
+export interface ConflictCandidate {
+  value: unknown;
+  origin?: EditOrigin;
+}
+
 export interface ConflictItem {
   layer: Exclude<DataLayer, "ui">;
   path: FieldPath;
@@ -67,9 +81,26 @@ export interface ConflictItem {
   source?: "server" | "peer-tab";
   /** The server conflict this peer-tab one took over, still to be asked. */
   heldServer?: { base: unknown };
+  localOrigin?: EditOrigin;
+  remoteOrigin?: EditOrigin;
+  /** Further values that tabs of this device gave the same item. */
+  others?: ConflictCandidate[];
 }
 
-export type ConflictChoice = "local" | "remote";
+/**
+ * `other`: position in `others`. "server": the confirmed value, in place of all
+ * values of the tabs.
+ */
+export type ConflictChoice = "local" | "remote" | "server" | { other: number };
+
+/** The last stored edit of one item, by its path. */
+export interface EditStamp {
+  /** The edits that gave the stored value; several if they agreed. */
+  ids: string[];
+  /** Save generation that brought it. */
+  generation: number;
+}
+export type EditStamps = Record<FieldPath, EditStamp>;
 
 export interface MergeResult {
   merged: LocalFirstDocument;
@@ -105,6 +136,8 @@ export interface SyncMeta {
   lastErrorMessage: string | null;
   lastSyncedAt: string | null;
   pendingConflicts?: ConflictItem[];
+  /** Tells an edit apart from a value that merely looks unchanged. */
+  editStamps?: EditStamps;
   sessionToken?: string;
 }
 
