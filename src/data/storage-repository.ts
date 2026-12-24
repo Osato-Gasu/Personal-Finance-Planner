@@ -1,3 +1,4 @@
+import { withoutSinglePayments } from "../domain/take-home-bonus-insurance";
 import { migrateToCurrentState } from "../domain/migration";
 import {
   assertUnchangedUnrepairedPlans,
@@ -534,7 +535,7 @@ export class StorageRepository {
   }
 
   prepareImport(bytes: string | Uint8Array): PreparedImport {
-    const state = this.#parseImportBytes(bytes);
+    const state = withoutSinglePayments(this.#parseImportBytes(bytes));
     serializeStandardJson(state);
     const prepared = Object.freeze({
       preview: Object.freeze(cloneState(state)),
