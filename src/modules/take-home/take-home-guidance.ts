@@ -5,7 +5,9 @@ import {
   bonusInsuranceInputFromState,
   confirmedBonusInsuranceTreatment,
   needsActualBonusPayment,
+  singleBonusState,
   type BonusInsuranceInput,
+  type SingleBonusState,
 } from "../../domain/take-home-bonus-insurance";
 import { calculateIdecoPlan } from "../../domain/ideco";
 import { ageBoundaryDate } from "../../domain/take-home-calculator";
@@ -24,6 +26,8 @@ export interface GuidanceTarget {
   reason: string;
   action: string;
   href?: string;
+  /** The button alone does not tell what is missing: say the reason too. */
+  sayReason?: true;
 }
 
 export interface TakeHomeGuidance {
@@ -268,6 +272,13 @@ function planGuidance(
       add(...askTreatment);
       return { reason: askTreatment[1], targets };
     }
+    const single = bonus && "single" in bonus ? bonus.single : null;
+    // Before saving, the confirmations of a single bonus have no place yet.
+    if (single && !about.persisted) {
+      const guidance = manualOnly(single, true);
+      for (const target of guidance.targets) target.sayReason = true;
+      return guidance;
+    }
     const direct = !about.payrollLinked;
     if (
       effective.inputMode === "monthly" &&
@@ -294,13 +305,21 @@ function planGuidance(
         "前年4〜12月の標準賞与累計が未確認です",
         "累計の確認へ移動",
       );
-    if (bonus?.details)
+    if (bonus && "details" in bonus && bonus.details)
       add(
         "bonus-details",
         "賞与の実際の支給日と金額が未確認です",
         "賞与の明細へ移動",
       );
-    if (bonus?.treatment) add(...askTreatment);
+    if (single) {
+      const say = { reason: single, sayReason: true } as const;
+      targets.push(
+        { ...say, key: "bonus-actual", action: "賞与の確認へ移動" },
+        // Annual premiums still selected: the automatic calculation comes first.
+        { ...say, key: "insurance-mode", action: "計算方法へ移動" },
+      );
+    }
+    if (bonus && "treatment" in bonus && bonus.treatment) add(...askTreatment);
     const wages =
       compensation.monthlyEmploymentInsuranceWagesYen ??
       (effective.inputMode === "monthly" &&
@@ -416,6 +435,12 @@ function planGuidance(
   return only(about.warnings[0] ?? "計算できる条件を確認できません");
 }
 
+function singleBonusShortage(state: SingleBonusState): string {
+  const needed = "賞与1件の実支給・年内分の確認が必要";
+  if (state.paymentConfirmed === state.yearConfirmed) return needed;
+  return `${needed}（${state.paymentConfirmed ? "年内分" : "実支給"}が未確認）`;
+}
+
 /**
  * What a bonus still needs for automatic insurance. "unsupported": nothing can
  * make it possible. "treatment-only": the same, but the treatment is still
@@ -428,10 +453,17 @@ function bonusShortage(
   | "unsupported"
   | "treatment-only"
   | { details: boolean; treatment: boolean }
+  | { single: string }
   | null {
   if (bonusInsuranceBlockReason(plan, input) === null) return null;
   const treatment = confirmedBonusInsuranceTreatment(plan, input);
   if (treatment !== null && treatment !== "ordinary") return "unsupported";
+  const single = singleBonusState(plan, input);
+  if (single)
+    return single.paymentConfirmed && single.yearConfirmed
+      ? // Only the prior-year total is left; the layout names its control.
+        { details: false, treatment: false }
+      : { single: singleBonusShortage(single) };
   // Judge the rows whose details are settled, as if the treatment were
   // ordinary: entering the remaining details cannot lift what blocks these.
   const unconfirmed = input.bonuses.filter(

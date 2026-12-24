@@ -5,12 +5,18 @@ import {
   type BonusInsuranceTreatment,
   type BonusPayment,
   type CalculatedTakeHomePlan,
+  type SinglePayrollBonusConfirmation,
 } from "./take-home-plan";
 
 export interface BonusInsuranceInput {
   scope: string;
   bonuses: readonly BonusPayment[];
   payrollLinked: boolean;
+  /**
+   * Year of the date the calculation is made for; null when unknown. A single
+   * payroll bonus stays confirmed only within its target year.
+   */
+  referenceYear?: number | null;
 }
 
 export function bonusInsuranceInput(
@@ -139,6 +145,127 @@ export function needsActualBonusPayment(
   );
 }
 
+/**
+ * TASK-191: the only positive bonus of a linked payroll that a confirmation can
+ * make usable. Its row alone does not tell an annual figure from a payment.
+ */
+export function confirmableSingleBonus(
+  plan: Readonly<CalculatedTakeHomePlan>,
+  input: BonusInsuranceInput,
+): BonusPayment | null {
+  const positive = input.bonuses.filter((row) => row.grossYen > 0);
+  const only = positive[0];
+  return input.payrollLinked &&
+    plan.socialInsurance.mode === "kyokai-auto" &&
+    positive.length === 1 &&
+    only?.socialInsuranceEligible &&
+    only.paymentDate.startsWith(`${String(plan.targetYear)}-`) &&
+    confirmedBonusInsuranceTreatment(plan, input) === "ordinary"
+    ? only
+    : null;
+}
+
+export interface SingleBonusState extends SinglePayrollBonusConfirmation {
+  /** A Jan-Mar payment whose prior-year total is not confirmed. */
+  priorMissing: boolean;
+  complete: boolean;
+}
+
+/** Null when the bonus is not one that TASK-191 lets the person confirm. */
+export function singleBonusState(
+  plan: Readonly<CalculatedTakeHomePlan>,
+  input: BonusInsuranceInput,
+): SingleBonusState | null {
+  const only = confirmableSingleBonus(plan, input);
+  if (!only) return null;
+  const expired =
+    input.referenceYear !== undefined &&
+    input.referenceYear !== plan.targetYear;
+  const saved = expired
+    ? undefined
+    : plan.bonusInsuranceConfirmation?.singlePayment;
+  const paymentConfirmed = saved?.paymentConfirmed ?? false;
+  const yearConfirmed = saved?.yearConfirmed ?? false;
+  const priorMissing =
+    Number(only.paymentDate.slice(5, 7)) <= 3 &&
+    saved?.priorTotalYen !==
+      plan.socialInsurance.healthBonusPriorFiscalYearCumulativeYen;
+  return {
+    paymentConfirmed,
+    yearConfirmed,
+    ...(saved?.priorTotalYen === undefined
+      ? {}
+      : { priorTotalYen: saved.priorTotalYen }),
+    priorMissing,
+    complete: paymentConfirmed && yearConfirmed && !priorMissing,
+  };
+}
+
+/** Removes only what TASK-191 records; the treatment keeps its own rules. */
+export function withoutSinglePayment(
+  plan: AppState["takeHomePlans"][number],
+): AppState["takeHomePlans"][number] {
+  if (
+    plan.mode !== "calculated" ||
+    !plan.bonusInsuranceConfirmation?.singlePayment
+  )
+    return plan;
+  const { treatment, scope } = plan.bonusInsuranceConfirmation;
+  return { ...plan, bonusInsuranceConfirmation: { treatment, scope } };
+}
+
+/** A restored or imported state brings no confirmation of its own. */
+export function withoutSinglePayments(state: AppState): AppState {
+  const takeHomePlans = state.takeHomePlans.map(withoutSinglePayment);
+  return takeHomePlans.some((plan, at) => plan !== state.takeHomePlans[at])
+    ? { ...state, takeHomePlans }
+    : state;
+}
+
+/**
+ * For changes that do not pass the reducer: a single-payment confirmation
+ * survives only unchanged and with its scope unchanged, so that returning to an
+ * earlier value does not bring it back and a change cannot introduce one.
+ */
+export function endOutdatedSinglePayments(
+  before: Readonly<AppState>,
+  after: AppState,
+): AppState {
+  const takeHomePlans = after.takeHomePlans.map((plan) => {
+    if (
+      plan.mode !== "calculated" ||
+      !plan.bonusInsuranceConfirmation?.singlePayment
+    )
+      return plan;
+    const previous = before.takeHomePlans.find((item) => item.id === plan.id);
+    const { scope, singlePayment } = plan.bonusInsuranceConfirmation;
+    return previous?.mode === "calculated" &&
+      previous.bonusInsuranceConfirmation?.scope === scope &&
+      sameSinglePayment(
+        previous.bonusInsuranceConfirmation.singlePayment,
+        singlePayment,
+      ) &&
+      bonusInsuranceInputFromState(before, previous)?.scope === scope &&
+      bonusInsuranceInputFromState(after, plan)?.scope === scope
+      ? plan
+      : withoutSinglePayment(plan);
+  });
+  return takeHomePlans.some((plan, at) => plan !== after.takeHomePlans[at])
+    ? { ...after, takeHomePlans }
+    : after;
+}
+
+function sameSinglePayment(
+  left: SinglePayrollBonusConfirmation | undefined,
+  right: SinglePayrollBonusConfirmation,
+): boolean {
+  return (
+    left?.paymentConfirmed === right.paymentConfirmed &&
+    left.yearConfirmed === right.yearConfirmed &&
+    left.priorTotalYen === right.priorTotalYen
+  );
+}
+
 export function bonusInsuranceBlockReason(
   plan: Readonly<CalculatedTakeHomePlan>,
   input: BonusInsuranceInput,
@@ -146,6 +273,7 @@ export function bonusInsuranceBlockReason(
   if (plan.socialInsurance.mode !== "kyokai-auto") return null;
   const treatment = confirmedBonusInsuranceTreatment(plan, input);
   const positive = input.bonuses.filter((row) => row.grossYen > 0);
+  const single = singleBonusState(plan, input);
   let reason: string;
   if (treatment === "included-in-monthly") {
     reason =
@@ -165,11 +293,22 @@ export function bonusInsuranceBlockReason(
   } else if (treatment !== "ordinary") {
     reason =
       "賞与の社会保険区分を勤務先に確認し、現在の入力について選択してください。";
-  } else if (input.payrollLinked && positive.length === 1) {
+  } else if (
+    input.payrollLinked &&
+    positive.length === 1 &&
+    !single?.complete
+  ) {
     // The payroll annual input can synthesize this row, including its date.
-    // Legacy linked one-row data have no provenance distinguishing the two.
+    // Legacy linked one-row data have no provenance distinguishing the two, so
+    // only the person's own confirmations (TASK-191) do.
     reason =
-      "給与連携の賞与が年額1行のため、実際の支給月・金額の内訳を確認できません。";
+      single?.paymentConfirmed && single.yearConfirmed
+        ? "1〜3月の賞与があるため、前年4〜12月の健康保険標準賞与累計の確認が必要です。"
+        : single?.paymentConfirmed
+          ? "給与連携の賞与1件について、対象年の社保対象の賞与がこの1件だけであることを確認できていません。"
+          : single?.yearConfirmed
+            ? "給与連携の賞与1件について、実際の支給日と金額を確認できていません。"
+            : "給与連携の賞与が年額1行のため、実際の支給月・金額の内訳を確認できません。";
   } else if (positive.some((row) => !row.socialInsuranceEligible)) {
     reason =
       "標準賞与額の自動計算に含めない賞与行があります。入力フラグだけでは支給の区分を確認できません。";

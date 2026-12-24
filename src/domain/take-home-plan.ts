@@ -159,9 +159,24 @@ export interface DeductionSettings {
 export type BonusInsuranceTreatment =
   "ordinary" | "included-in-monthly" | "unknown-or-mixed";
 
+/**
+ * TASK-191: what the person confirmed about the only bonus of a linked payroll.
+ * Part of the treatment confirmation, so it is bound to the same scope and ends
+ * with it.
+ */
+export interface SinglePayrollBonusConfirmation {
+  /** The payment date and the amount are those really paid. */
+  paymentConfirmed: boolean;
+  /** This payment is the only insured bonus of the target year. */
+  yearConfirmed: boolean;
+  /** Confirmed Apr-Dec total of the prior year. Only Jan-Mar payments need it. */
+  priorTotalYen?: number;
+}
+
 export interface BonusInsuranceConfirmation {
   treatment: BonusInsuranceTreatment;
   scope: string;
+  singlePayment?: SinglePayrollBonusConfirmation;
 }
 
 export function invalidateBonusInsuranceConfirmation(
@@ -172,7 +187,33 @@ export function invalidateBonusInsuranceConfirmation(
     delete plan.bonusInsuranceConfirmation;
   // Keep a negative declaration blocking automatic calculation even with no bonus rows.
   else if (confirmation)
-    plan.bonusInsuranceConfirmation = { ...confirmation, scope: "invalidated" };
+    plan.bonusInsuranceConfirmation = {
+      treatment: confirmation.treatment,
+      scope: "invalidated",
+    };
+}
+
+/** An unreadable record is no confirmation; it must not stop the saved plan. */
+function parseSinglePayment(
+  value: unknown,
+): SinglePayrollBonusConfirmation | null {
+  if (
+    !isRecord(value) ||
+    typeof value.paymentConfirmed !== "boolean" ||
+    typeof value.yearConfirmed !== "boolean"
+  )
+    return null;
+  const prior = value.priorTotalYen;
+  if (
+    prior !== undefined &&
+    (typeof prior !== "number" || !Number.isSafeInteger(prior) || prior < 0)
+  )
+    return null;
+  return {
+    paymentConfirmed: value.paymentConfirmed,
+    yearConfirmed: value.yearConfirmed,
+    ...(prior === undefined ? {} : { priorTotalYen: prior }),
+  };
 }
 
 function parseBonusInsuranceConfirmation(
@@ -185,9 +226,14 @@ function parseBonusInsuranceConfirmation(
       value.treatment !== "unknown-or-mixed")
   )
     throw new Error("bonus insurance confirmation is invalid");
+  const singlePayment =
+    value.treatment === "ordinary"
+      ? parseSinglePayment(value.singlePayment)
+      : null;
   return {
     treatment: value.treatment,
     scope: string(value.scope, "bonus insurance confirmation scope"),
+    ...(singlePayment ? { singlePayment } : {}),
   };
 }
 

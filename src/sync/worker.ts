@@ -20,6 +20,7 @@ import { verifySourceBasis } from "../domain/cashflow-sources";
 import { resolveStart } from "../domain/savings-import";
 import { projectNisaCash } from "../domain/nisa-cashflow";
 import type { AppState } from "../domain/state";
+import { withoutSinglePayments } from "../domain/take-home-bonus-insurance";
 import {
   validateNisaLink,
   verifyNisaMember,
@@ -88,6 +89,17 @@ type CanonicalRow = {
   history: string;
   tombstones: string;
 };
+
+/**
+ * A restored version or an import brings no single-bonus confirmation
+ * (TASK-191). Null when there is none, so that the stored bytes stay as they are.
+ */
+function withoutConfirmations(payload: string): string | null {
+  if (!payload.includes('"singlePayment"')) return null;
+  const state = businessState(payload);
+  const next = withoutSinglePayments(state);
+  return next === state ? null : JSON.stringify(next);
+}
 
 async function readCanonicalState(db: Env["DB"]) {
   const row = await db
@@ -502,11 +514,23 @@ async function api(request: Request, env: Env, path: string) {
         String(target) !== body
       )
         return reply(400);
-      statement = db
-        .prepare(
-          `UPDATE app_state SET payload=(SELECT payload FROM app_state_history WHERE revision=?1), revision=revision+1,savedAt=${now} WHERE id=1 AND revision=?2 AND EXISTS(SELECT 1 FROM app_state_history WHERE revision=?1) RETURNING revision`,
-        )
-        .bind(target, version);
+      const old = await db
+        .prepare("SELECT payload FROM app_state_history WHERE revision=?")
+        .bind(target)
+        .first<{ payload: string }>();
+      const stripped = old && withoutConfirmations(old.payload);
+      if (stripped)
+        statement = db
+          .prepare(
+            `UPDATE app_state SET payload=?1, revision=revision+1,savedAt=${now} WHERE id=1 AND revision=?2 RETURNING revision`,
+          )
+          .bind(stripped, version);
+      else
+        statement = db
+          .prepare(
+            `UPDATE app_state SET payload=(SELECT payload FROM app_state_history WHERE revision=?1), revision=revision+1,savedAt=${now} WHERE id=1 AND revision=?2 AND EXISTS(SELECT 1 FROM app_state_history WHERE revision=?1) RETURNING revision`,
+          )
+          .bind(target, version);
     } else {
       const incoming = businessState(body);
       if (operationId && incoming.cashflow) return reply(400);
@@ -536,7 +560,7 @@ async function api(request: Request, env: Env, path: string) {
               .prepare(
                 `INSERT INTO app_state VALUES(1,1,10,?,${now}) ON CONFLICT(id) DO NOTHING RETURNING revision`,
               )
-              .bind(body)
+              .bind(withoutConfirmations(body) ?? body)
           : db
               .prepare(
                 `UPDATE app_state SET payload=?,revision=revision+1,savedAt=${now}||? WHERE id=1 AND revision=? RETURNING revision`,

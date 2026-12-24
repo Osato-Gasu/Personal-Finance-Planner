@@ -3,13 +3,17 @@ schema: 1
 id: TASK-191
 title: "実支給を確認した給与連携の賞与1件を手取り自動算定に使えるようにする"
 kind: fix
-status: READY
+status: REVIEW
 mode: strict
 risk: high
-branch: design/TASK-191-confirmed-single-payroll-bonus
-verification: PENDING
+owner: Claude Code（実装）
+branch: work/TASK-191
+touches_paths: ["src/app/web/local-first/controller.ts", "src/data/storage-repository.ts", "src/domain/state.ts", "src/domain/take-home-bonus-insurance.ts", "src/domain/take-home-display-estimate.ts", "src/domain/take-home-linked-calculator.ts", "src/domain/take-home-plan.ts", "src/modules/take-home/take-home-guidance.ts", "src/modules/take-home/take-home-help.ts", "src/modules/take-home/take-home-sync-layout.ts", "src/modules/take-home/take-home-view.ts", "src/sync/diff-api.ts", "src/sync/worker.ts", "Personal-Finance-Planner.html", "tests/task-191-single-payroll-bonus.test.ts", "tests/task-191-worker.test.ts", "tests/task-173-take-home-layout.test.ts", "tests/task-177-decision-help.test.ts", "tests/fixtures/task-175-take-home-help.snapshot.json", "tools/test-take-home-layout-web.mjs", "docs/product/CALCULATIONS.md", "docs/product/DATA_MODEL.md", "docs/ai/PRODUCT_IDENTITIES.yml", "docs/ai/tasks/TASK-191.md"]
+verification: SELF_ONLY
 runtime: PENDING
-ci: PENDING
+ci: NOT_REQUESTED
+next_action: "独立実装レビュー（必須）。合格後に PR・統合の許可を得る"
+shared:
 ---
 
 # TASK-191｜実支給を確認した給与連携の賞与1件を手取り自動算定に使えるようにする
@@ -59,3 +63,20 @@ ci: PENDING
 3. 仮値・入力例の家計／収支反映0、閲覧で保存0、既存の有効な手入力や直接入力は不変。合成のみ、同期版と必要な単体HTMLの既存ゲートを正式環境で比較。担当・マシンは運航承認。金額・確認保存・家計連携の境界があるため独立設計・独立実装レビュー要。実装・READY・PR・配備なし。
 
 [合成再現と一次照合](evidence/TASK-191-synthetic-reproduction.md)
+
+## 実装記録（2026-12-24 JST、開発PC）
+
+設計は READY 固定 `eb8a19e6f823164956655f82f63f853aca3a9e5a` のまま。上の「実装・READY・PR・配備なし」は起票時点の範囲で、その後の依頼で実装と作業枝への push の許可を受領した。PR・統合・配備は許可の対象外。適用・読取は ai-dev-workflow `fb127f51a462c4909def38dc8fd7c11934dfea1f` の AGENTS.md・RULES.md。実装基点は Main `73fc04d0f5ee97dafb20b5f0f515131c29052a2c`。
+
+- 着手解釈（この節は実装後に記入した）
+  - 変えること：同期版で、給与連携の正額1件・通常区分のとき、確認①②がそろった場合だけ自動算定する。確認欄、短い不足案内、賞与ヘルプ、確認の保存と失効。
+  - 守る境界：料率・合算・丸め・上限、同月複数・組入れ・混在の停止、年額手入力、直接入力、別月2件以上、既存の区分欄と明細の位置、単体HTMLの停止、仮値の家計・収支反映0、閲覧での保存0。
+  - 合格条件：上の3節の対照表と受入1〜3。
+- 停止条件の扱い：計算式は変えていない。設計票が指定するとおり、確認済みの1件だけを停止の例外にした。
+- 既存受入の変更箇所：TASK-177 の「連携1行は自動計算できない」という説明の試験と、TASK-175 のヘルプ全文の固定を、該当する1項目だけ新しい説明に更新。TASK-173 の案内の総当たり試験に、新しい確認の操作を追加。①②とも未確認のときの停止理由「年額1行」は変えていない。
+- 確認の記録：区分確認の中の任意項目。前年累計額を別の額で確認すると、前提が変わるため①②は再確認になる。
+- 保存の境界：手取り画面の保存は既存の処理で、給与の差分保存は差分適用の共通処理で、同じ版のうちに確認を消す。復元と初回取込は Worker、バックアップ取込は読込時に消す。
+- 使うときの順番：未保存の試算画面には「詳細計算設定」がなく①②を置けない。手取りプランを保存し、社会保険を自動計算にして区分を選んだ後に①②が出る。
+- 配備の注意：確認を一度でも保存すると、旧版のアプリ・Worker はその保存データを読めない。戻すときは、先に新版で賞与の区分を選び直し、確認の記録を消して保存する必要がある。履歴に残る版も同じ扱いになる。変更前の実装で、確認を含むデータの読込が失敗することを試験で確かめた。
+- 既知の失敗（本件と無関係）：`tools/test-portable-build.mjs` は、月末確定画面の幅320pxで16桁の金額が欄に収まらない判定で止まる。変更前の Main `73fc04d0` でも同じ箇所・同じ値で失敗する。それより後の単体HTMLの試験は未確認。
+- 未実施：独立実装レビュー（必須）、CI、VM・実機での確認、本人試用、PR・統合・配備。

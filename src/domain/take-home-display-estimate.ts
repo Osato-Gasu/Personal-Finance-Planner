@@ -9,6 +9,7 @@ import {
   bonusInsuranceInputFromState,
   confirmedBonusInsuranceTreatment,
   needsActualBonusPayment,
+  singleBonusState,
   type BonusInsuranceInput,
 } from "./take-home-bonus-insurance";
 import { ageBoundaryDate } from "./take-home-calculator";
@@ -42,6 +43,11 @@ export interface DisplayBonusQuestion {
   priorRequired: boolean;
   priorKey: string;
   priorUnconfirmed: boolean;
+  /**
+   * TASK-191: the single payroll bonus of an automatic plan. The prior total is
+   * then answered by saving it with the plan; this is the saved answer.
+   */
+  savedPrior: { yen: number | null } | null;
   treatmentKey: string;
   treatment: BonusInsuranceTreatment | null;
 }
@@ -314,6 +320,12 @@ export function resolveTakeHomeDisplay(
   let bonusInput = bonusInsuranceInputFromState(state, plan, member);
   if (!effective || !bonusInput) return unavailable;
 
+  // TASK-191: a single payroll bonus counts only by what is saved with the
+  // plan, never by what was only answered on this screen.
+  const original = bonusInsuranceInputFromState(state, saved, member);
+  const single = original && singleBonusState(saved, original);
+  const singlePayment =
+    single && saved.bonusInsuranceConfirmation?.singlePayment;
   const priorRequired = needsPriorBonusTotal(bonusInput);
   const priorKey = JSON.stringify([
     saved.id,
@@ -321,8 +333,13 @@ export function resolveTakeHomeDisplay(
     saved.targetYear,
     bonusInput.bonuses,
   ]);
-  const priorYen =
-    confirmations.prior?.key === priorKey ? confirmations.prior.yen : null;
+  const priorYen = single
+    ? single.priorMissing
+      ? null
+      : (single.priorTotalYen ?? null)
+    : confirmations.prior?.key === priorKey
+      ? confirmations.prior.yen
+      : null;
   // The saved number, zero or not, is no evidence that it was ever confirmed.
   if (priorRequired && priorYen !== null) {
     plan.socialInsurance.healthBonusPriorFiscalYearCumulativeYen = priorYen;
@@ -330,7 +347,6 @@ export function resolveTakeHomeDisplay(
     if (!bonusInput) return unavailable;
   }
   const treatmentKey = JSON.stringify([saved.id, bonusInput.scope]);
-  const original = bonusInsuranceInputFromState(state, saved, member);
   const declared =
     original && confirmedBonusInsuranceTreatment(saved, original);
   const answered =
@@ -341,6 +357,7 @@ export function resolveTakeHomeDisplay(
     plan.bonusInsuranceConfirmation = {
       treatment: answered,
       scope: bonusInput.scope,
+      ...(answered === "ordinary" && singlePayment ? { singlePayment } : {}),
     };
   const asked =
     saved.bonusInsuranceConfirmation !== undefined ||
@@ -351,6 +368,7 @@ export function resolveTakeHomeDisplay(
         priorRequired,
         priorKey,
         priorUnconfirmed: priorRequired && priorYen === null,
+        savedPrior: single && { yen: priorYen },
         treatmentKey,
         treatment: confirmedBonusInsuranceTreatment(plan, bonusInput),
       }

@@ -897,7 +897,15 @@ describe("TASK-173 未計算の1行と移動先", () => {
         if (row) row.paymentDetails = "entered";
       } else if (key === "bonus-treatment")
         confirmBonus(state, plan, "ordinary");
-      else if (key === "insurance-mode") {
+      else if (key === "bonus-actual") {
+        // TASK-191: the two confirmations of a single payroll bonus.
+        const confirmation = plan.bonusInsuranceConfirmation;
+        if (confirmation)
+          confirmation.singlePayment = {
+            paymentConfirmed: true,
+            yearConfirmed: true,
+          };
+      } else if (key === "insurance-mode") {
         social.mode = "manual";
         social.standardRemunerationMode = "manual-total";
       } else if (key === "ideco-mode")
@@ -930,7 +938,10 @@ describe("TASK-173 未計算の1行と移動先", () => {
       }
       const label = `${String(index)}: ${path.join(" > ")}`;
       // 区分の確認は、対象の入力が変わると従来どおりやり直しになる。
-      const others = path.filter((key) => key !== "bonus-treatment");
+      // TASK-191 の賞与1件の確認も、その区分とともにやり直しになる。
+      const others = path.filter(
+        (key) => key !== "bonus-treatment" && key !== "bonus-actual",
+      );
       expect(new Set(others).size, label).toBe(others.length);
       if (guide(item.state)) continue;
       reached += 1;
