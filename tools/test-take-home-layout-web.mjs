@@ -976,9 +976,12 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
         { exact: true },
       );
     const needed = "賞与1件の実支給・年内分の確認が必要";
-    const single = () =>
-      JSON.parse(read().payload).takeHomePlans[0].bonusInsuranceConfirmation
-        ?.singlePayment;
+    const single = () => {
+      const saved = JSON.parse(read().payload).takeHomePlans[0]
+        .bonusInsuranceConfirmation?.scope;
+      const record = saved?.split("\nsingle-payment:")[1];
+      return record && JSON.parse(record);
+    };
     const until = async (check, label) => {
       for (let step = 0; step < 80; step += 1) {
         if (check()) return;
@@ -1188,7 +1191,8 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
 
       // Restored by the server: the same version without the confirmations.
       const restored = JSON.parse(confirmed);
-      delete restored.takeHomePlans[0].bonusInsuranceConfirmation.singlePayment;
+      const answered = restored.takeHomePlans[0].bonusInsuranceConfirmation;
+      answered.scope = answered.scope.split("\n")[0];
       writeState(restored);
       await page.reload();
       await exampleTag(page).waitFor();

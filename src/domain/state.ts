@@ -8,9 +8,11 @@ import { monthlyExpenseRational } from "./checked-arithmetic";
 import {
   bonusInsuranceInputFromState,
   confirmableSingleBonus,
+  savedSinglePayment,
 } from "./take-home-bonus-insurance";
 import {
   invalidateBonusInsuranceConfirmation,
+  scopeWithSinglePayment,
   needsSocialInsuranceRepair,
   repairSocialInsurancePairs,
   SOCIAL_INSURANCE_PAIR_ERROR,
@@ -2035,7 +2037,7 @@ export function reduceState(state: AppState, action: AppAction): AppState {
           : undefined;
       if (plan?.mode !== "calculated" || !confirmation)
         throw new Error("take-home plan is missing");
-      const saved = confirmation.singlePayment;
+      const saved = savedSinglePayment(plan);
       const { priorTotalYen } = action;
       const social = plan.socialInsurance;
       // Another total changes what the other two were confirmed for.
@@ -2051,21 +2053,22 @@ export function reduceState(state: AppState, action: AppAction): AppState {
         (action.paymentConfirmed ?? saved?.paymentConfirmed ?? false);
       const yearConfirmed =
         !changed && (action.yearConfirmed ?? saved?.yearConfirmed ?? false);
+      const { scope } = requirePresent(
+        bonusInsuranceInputFromState(next, plan) ?? undefined,
+        "payroll source is missing",
+      );
       plan.bonusInsuranceConfirmation = {
         treatment: confirmation.treatment,
-        scope: requirePresent(
-          bonusInsuranceInputFromState(next, plan) ?? undefined,
-          "payroll source is missing",
-        ).scope,
-        ...(paymentConfirmed || yearConfirmed || typeof prior === "number"
-          ? {
-              singlePayment: {
+        scope: scopeWithSinglePayment(
+          scope,
+          paymentConfirmed || yearConfirmed || typeof prior === "number"
+            ? {
                 paymentConfirmed,
                 yearConfirmed,
                 ...(typeof prior === "number" ? { priorTotalYen: prior } : {}),
-              },
-            }
-          : {}),
+              }
+            : null,
+        ),
       };
       break;
     }

@@ -5,6 +5,7 @@ import {
   type BonusInsuranceTreatment,
   type BonusPayment,
   type CalculatedTakeHomePlan,
+  readConfirmationScope,
   type SinglePayrollBonusConfirmation,
 } from "./take-home-plan";
 
@@ -126,7 +127,10 @@ export function confirmedBonusInsuranceTreatment(
   input: BonusInsuranceInput,
 ): BonusInsuranceTreatment | null {
   const confirmation = plan.bonusInsuranceConfirmation;
-  return confirmation?.scope === input.scope ? confirmation.treatment : null;
+  return confirmation &&
+    readConfirmationScope(confirmation.scope).scope === input.scope
+    ? confirmation.treatment
+    : null;
 }
 
 export function needsActualBonusPayment(
@@ -171,6 +175,14 @@ export interface SingleBonusState extends SinglePayrollBonusConfirmation {
   complete: boolean;
 }
 
+/** What is saved, whether or not it still applies. */
+export function savedSinglePayment(
+  plan: Readonly<CalculatedTakeHomePlan>,
+): SinglePayrollBonusConfirmation | null {
+  return readConfirmationScope(plan.bonusInsuranceConfirmation?.scope ?? "")
+    .singlePayment;
+}
+
 /** Null when the bonus is not one that TASK-191 lets the person confirm. */
 export function singleBonusState(
   plan: Readonly<CalculatedTakeHomePlan>,
@@ -181,9 +193,7 @@ export function singleBonusState(
   const expired =
     input.referenceYear !== undefined &&
     input.referenceYear !== plan.targetYear;
-  const saved = expired
-    ? undefined
-    : plan.bonusInsuranceConfirmation?.singlePayment;
+  const saved = expired ? null : savedSinglePayment(plan);
   const paymentConfirmed = saved?.paymentConfirmed ?? false;
   const yearConfirmed = saved?.yearConfirmed ?? false;
   const priorMissing =
@@ -205,13 +215,13 @@ export function singleBonusState(
 export function withoutSinglePayment(
   plan: AppState["takeHomePlans"][number],
 ): AppState["takeHomePlans"][number] {
-  if (
-    plan.mode !== "calculated" ||
-    !plan.bonusInsuranceConfirmation?.singlePayment
-  )
+  if (plan.mode !== "calculated" || !plan.bonusInsuranceConfirmation)
     return plan;
-  const { treatment, scope } = plan.bonusInsuranceConfirmation;
-  return { ...plan, bonusInsuranceConfirmation: { treatment, scope } };
+  const { treatment, scope: saved } = plan.bonusInsuranceConfirmation;
+  const { scope } = readConfirmationScope(saved);
+  return scope === saved
+    ? plan
+    : { ...plan, bonusInsuranceConfirmation: { treatment, scope } };
 }
 
 /** A restored or imported state brings no confirmation of its own. */
@@ -232,38 +242,21 @@ export function endOutdatedSinglePayments(
   after: AppState,
 ): AppState {
   const takeHomePlans = after.takeHomePlans.map((plan) => {
-    if (
-      plan.mode !== "calculated" ||
-      !plan.bonusInsuranceConfirmation?.singlePayment
-    )
-      return plan;
+    const stripped = withoutSinglePayment(plan);
+    if (stripped === plan || plan.mode !== "calculated") return plan;
     const previous = before.takeHomePlans.find((item) => item.id === plan.id);
-    const { scope, singlePayment } = plan.bonusInsuranceConfirmation;
+    const saved = plan.bonusInsuranceConfirmation?.scope ?? "";
+    const { scope } = readConfirmationScope(saved);
     return previous?.mode === "calculated" &&
-      previous.bonusInsuranceConfirmation?.scope === scope &&
-      sameSinglePayment(
-        previous.bonusInsuranceConfirmation.singlePayment,
-        singlePayment,
-      ) &&
+      previous.bonusInsuranceConfirmation?.scope === saved &&
       bonusInsuranceInputFromState(before, previous)?.scope === scope &&
       bonusInsuranceInputFromState(after, plan)?.scope === scope
       ? plan
-      : withoutSinglePayment(plan);
+      : stripped;
   });
   return takeHomePlans.some((plan, at) => plan !== after.takeHomePlans[at])
     ? { ...after, takeHomePlans }
     : after;
-}
-
-function sameSinglePayment(
-  left: SinglePayrollBonusConfirmation | undefined,
-  right: SinglePayrollBonusConfirmation,
-): boolean {
-  return (
-    left?.paymentConfirmed === right.paymentConfirmed &&
-    left.yearConfirmed === right.yearConfirmed &&
-    left.priorTotalYen === right.priorTotalYen
-  );
 }
 
 export function bonusInsuranceBlockReason(

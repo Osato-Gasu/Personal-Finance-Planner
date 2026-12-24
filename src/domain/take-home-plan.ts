@@ -175,8 +175,8 @@ export interface SinglePayrollBonusConfirmation {
 
 export interface BonusInsuranceConfirmation {
   treatment: BonusInsuranceTreatment;
+  /** The conditions it was given for, and after them the TASK-191 record. */
   scope: string;
-  singlePayment?: SinglePayrollBonusConfirmation;
 }
 
 export function invalidateBonusInsuranceConfirmation(
@@ -187,10 +187,43 @@ export function invalidateBonusInsuranceConfirmation(
     delete plan.bonusInsuranceConfirmation;
   // Keep a negative declaration blocking automatic calculation even with no bonus rows.
   else if (confirmation)
-    plan.bonusInsuranceConfirmation = {
-      treatment: confirmation.treatment,
-      scope: "invalidated",
-    };
+    plan.bonusInsuranceConfirmation = { ...confirmation, scope: "invalidated" };
+}
+
+/*
+ * TASK-191: the record of a single payroll bonus is kept at the end of the
+ * scope text. Every version of the app keeps that text as it is, so a version
+ * that does not know the record still accepts the whole saved state; there the
+ * scope matches nothing and the treatment is simply asked again. The conditions
+ * are JSON text and never contain a line break themselves.
+ */
+const SINGLE_PAYMENT_MARK = "\nsingle-payment:";
+
+export function scopeWithSinglePayment(
+  scope: string,
+  record: SinglePayrollBonusConfirmation | null | undefined,
+): string {
+  return record ? scope + SINGLE_PAYMENT_MARK + JSON.stringify(record) : scope;
+}
+
+/** The conditions alone, and the record unless there is none or it is broken. */
+export function readConfirmationScope(saved: string): {
+  scope: string;
+  singlePayment: SinglePayrollBonusConfirmation | null;
+} {
+  const end = saved.indexOf("\n");
+  if (end < 0) return { scope: saved, singlePayment: null };
+  let record: unknown = null;
+  if (saved.startsWith(SINGLE_PAYMENT_MARK, end))
+    try {
+      record = JSON.parse(saved.slice(end + SINGLE_PAYMENT_MARK.length));
+    } catch {
+      // Not readable: not confirmed.
+    }
+  return {
+    scope: saved.slice(0, end),
+    singlePayment: parseSinglePayment(record),
+  };
 }
 
 /** An unreadable record is no confirmation; it must not stop the saved plan. */
@@ -226,14 +259,9 @@ function parseBonusInsuranceConfirmation(
       value.treatment !== "unknown-or-mixed")
   )
     throw new Error("bonus insurance confirmation is invalid");
-  const singlePayment =
-    value.treatment === "ordinary"
-      ? parseSinglePayment(value.singlePayment)
-      : null;
   return {
     treatment: value.treatment,
     scope: string(value.scope, "bonus insurance confirmation scope"),
-    ...(singlePayment ? { singlePayment } : {}),
   };
 }
 

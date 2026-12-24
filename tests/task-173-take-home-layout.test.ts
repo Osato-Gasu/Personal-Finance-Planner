@@ -1,3 +1,7 @@
+import {
+  readConfirmationScope,
+  scopeWithSinglePayment,
+} from "../src/domain/take-home-plan";
 import { describe, expect, it } from "vitest";
 import { createInitialState, type AppState } from "../src/domain/state";
 import type { PayrollPlan } from "../src/domain/payroll";
@@ -901,10 +905,10 @@ describe("TASK-173 未計算の1行と移動先", () => {
         // TASK-191: the two confirmations of a single payroll bonus.
         const confirmation = plan.bonusInsuranceConfirmation;
         if (confirmation)
-          confirmation.singlePayment = {
-            paymentConfirmed: true,
-            yearConfirmed: true,
-          };
+          confirmation.scope = scopeWithSinglePayment(
+            readConfirmationScope(confirmation.scope).scope,
+            { paymentConfirmed: true, yearConfirmed: true },
+          );
       } else if (key === "insurance-mode") {
         social.mode = "manual";
         social.standardRemunerationMode = "manual-total";

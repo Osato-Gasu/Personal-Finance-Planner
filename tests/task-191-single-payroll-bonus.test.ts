@@ -17,6 +17,7 @@ import {
 } from "../src/domain/state";
 import {
   bonusInsuranceInputFromState,
+  savedSinglePayment,
   singleBonusState,
 } from "../src/domain/take-home-bonus-insurance";
 import { resolveCurrentTakeHomeContext } from "../src/domain/take-home-current-context";
@@ -24,10 +25,12 @@ import { resolveTakeHomeDisplay } from "../src/domain/take-home-display-estimate
 import { calculateTakeHomeFromState } from "../src/domain/take-home-linked-calculator";
 import {
   createCalculatedTakeHomePlan,
+  scopeWithSinglePayment,
   type BonusInsuranceTreatment,
   type BonusPayment,
   type CalculatedTakeHomePlan,
 } from "../src/domain/take-home-plan";
+import { businessState } from "../src/sync/state";
 import { takeHomeGuidance } from "../src/modules/take-home/take-home-guidance";
 
 /* TASK-191: the comparison table of the design, with synthetic data only. */
@@ -143,7 +146,7 @@ const result = (state: AppState, today = date) =>
     today,
   );
 const savedSingle = (state: AppState) =>
-  planOf(state).bonusInsuranceConfirmation?.singlePayment;
+  savedSinglePayment(planOf(state)) ?? undefined;
 const guidance = (state: AppState) =>
   takeHomeGuidance(state, resolveCurrentTakeHomeContext(state, date), date);
 const editPayroll = (
@@ -292,7 +295,7 @@ describe("TASK-191 件数と区分の対照", () => {
         // A record placed there by other means does not help either.
         const forced = structuredClone(state);
         const saved = planOf(forced).bonusInsuranceConfirmation;
-        if (saved) saved.singlePayment = { ...both };
+        if (saved) saved.scope = scopeWithSinglePayment(saved.scope, both);
         expect(result(forced).warnings).toEqual(result(state).warnings);
         const manual = structuredClone(state);
         const social = planOf(manual).socialInsurance;
@@ -365,24 +368,41 @@ describe("TASK-191 確認の保存と失効", () => {
     const reloaded = parseAppState(JSON.parse(JSON.stringify(confirmed())));
     expect(reloaded).toEqual(confirmed());
     expect(result(reloaded).status).toBe("complete");
+    const { scope } = inputOf(confirmed());
     for (const broken of [
-      undefined,
-      null,
-      true,
-      {},
-      { paymentConfirmed: true },
-      { paymentConfirmed: 1, yearConfirmed: true },
-      { ...both, priorTotalYen: -1 },
-      { ...both, priorTotalYen: "0" },
+      "",
+      "\n",
+      "\nsingle-payment:",
+      "\nsingle-payment:{",
+      "\nsingle-payment:null",
+      "\nsingle-payment:true",
+      '\nsingle-payment:{"paymentConfirmed":true}',
+      '\nsingle-payment:{"paymentConfirmed":1,"yearConfirmed":true}',
+      '\nsingle-payment:{"paymentConfirmed":true,"yearConfirmed":true,"priorTotalYen":-1}',
+      '\nsingle-payment:{"paymentConfirmed":true,"yearConfirmed":true}\n?',
+      '\nother:{"paymentConfirmed":true,"yearConfirmed":true}',
     ]) {
       const raw = structuredClone(confirmed());
-      Object.assign(required(planOf(raw).bonusInsuranceConfirmation), {
-        singlePayment: broken,
-      });
-      const parsed = parseAppState(JSON.parse(JSON.stringify(raw)));
+      required(planOf(raw).bonusInsuranceConfirmation).scope = scope + broken;
+      // The whole state is accepted as it is; only the confirmation is gone.
+      const parsed = businessState(JSON.stringify(raw));
+      expect(parsed).toEqual(raw);
       expect(savedSingle(parsed)).toBeUndefined();
       expect(result(parsed).status).toBe("incomplete");
+      expect(guidance(parsed)?.reason).toBe(
+        "賞与1件の実支給・年内分の確認が必要",
+      );
+      expect(result(confirm(parsed, both)).status).toBe("complete");
     }
+  });
+
+  it("保存する形は、確認記録を知らない旧版が受け付ける項目だけ", () => {
+    // An older parser keeps exactly these two members and compares the bytes.
+    const saved = required(planOf(confirmed()).bonusInsuranceConfirmation);
+    expect(Object.keys(saved)).toEqual(["treatment", "scope"]);
+    // There the scope is no longer that of the input: asked again, not used.
+    expect(saved.scope).not.toBe(inputOf(confirmed()).scope);
+    expect(saved.scope.startsWith(inputOf(confirmed()).scope)).toBe(true);
   });
 
   const edits: [string, (plan: PayrollPlan) => void][] = [
@@ -470,7 +490,8 @@ describe("TASK-191 確認の保存と失効", () => {
     });
     const { preview } = repository.prepareImport(JSON.stringify(confirmed()));
     const expected = confirmed();
-    delete planOf(expected).bonusInsuranceConfirmation?.singlePayment;
+    const kept = required(planOf(expected).bonusInsuranceConfirmation);
+    kept.scope = inputOf(expected).scope;
     expect(preview).toEqual(expected);
     expect(result(preview).status).toBe("incomplete");
   });

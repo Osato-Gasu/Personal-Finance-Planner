@@ -95,8 +95,9 @@ type CanonicalRow = {
  * (TASK-191). Null when there is none, so that the stored bytes stay as they are.
  */
 function withoutConfirmations(payload: string): string | null {
-  if (!payload.includes('"singlePayment"')) return null;
-  const state = businessState(payload);
+  // Not validated here: a restore copies a version as it was saved.
+  const state = JSON.parse(payload) as AppState;
+  if (!Array.isArray(state.takeHomePlans)) return null;
   const next = withoutSinglePayments(state);
   return next === state ? null : JSON.stringify(next);
 }

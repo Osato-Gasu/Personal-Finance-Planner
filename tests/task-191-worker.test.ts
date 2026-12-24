@@ -3,8 +3,14 @@ import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { reduceState, type AppState } from "../src/domain/state";
-import { bonusInsuranceInputFromState } from "../src/domain/take-home-bonus-insurance";
-import { createCalculatedTakeHomePlan } from "../src/domain/take-home-plan";
+import {
+  bonusInsuranceInputFromState,
+  savedSinglePayment,
+} from "../src/domain/take-home-bonus-insurance";
+import {
+  createCalculatedTakeHomePlan,
+  readConfirmationScope,
+} from "../src/domain/take-home-plan";
 import type { Current } from "../src/sync/state";
 import worker, { type Env } from "../src/sync/worker";
 import { syntheticHistory } from "./fixtures/migration";
@@ -173,13 +179,15 @@ function confirmedState(): AppState {
 const single = (state: AppState) => {
   const plan = state.takeHomePlans[0];
   if (plan?.mode !== "calculated") throw new Error("plan missing");
-  return plan.bonusInsuranceConfirmation?.singlePayment;
+  return savedSinglePayment(plan) ?? undefined;
 };
 const without = (state: AppState) => {
   const next = structuredClone(state);
   const plan = next.takeHomePlans[0];
   if (plan?.mode !== "calculated") throw new Error("plan missing");
-  delete plan.bonusInsuranceConfirmation?.singlePayment;
+  const confirmation = plan.bonusInsuranceConfirmation;
+  if (confirmation)
+    confirmation.scope = readConfirmationScope(confirmation.scope).scope;
   return next;
 };
 const both = { paymentConfirmed: true, yearConfirmed: true };
@@ -265,5 +273,25 @@ it("最初の取込では確認を引き継がない", async () => {
   expect((await post("/api/import", 0, JSON.stringify(state))).status).toBe(
     200,
   );
+  expect((await saved()).state).toEqual(without(state));
+});
+
+it("壊れた確認記録があっても全体の同期と復元が通り、確認だけが未確認になる", async () => {
+  const state = await start();
+  const broken = structuredClone(state);
+  const plan = broken.takeHomePlans[0];
+  if (plan?.mode !== "calculated" || !plan.bonusInsuranceConfirmation)
+    throw new Error("plan missing");
+  plan.bonusInsuranceConfirmation.scope += "}";
+  expect((await post("/api/save", 2, JSON.stringify(broken))).status).toBe(200);
+  const read = await saved();
+  expect(read.state).toEqual(broken);
+  expect(single(read.state)).toBeUndefined();
+  expect((await sendPayroll(3, changedPay())).status).toBe(200);
+  expect((await saved()).state).toEqual({
+    ...without(state),
+    payrollPlans: [changedPay()],
+  });
+  expect((await post("/api/restore", 4, "3")).status).toBe(200);
   expect((await saved()).state).toEqual(without(state));
 });

@@ -9,6 +9,7 @@ import {
   bonusInsuranceInputFromState,
   confirmedBonusInsuranceTreatment,
   needsActualBonusPayment,
+  savedSinglePayment,
   singleBonusState,
   type BonusInsuranceInput,
 } from "./take-home-bonus-insurance";
@@ -22,6 +23,7 @@ import { resolveEffectiveTakeHomePlan } from "./take-home-linked-calculator";
 import {
   createCalculatedTakeHomePlan,
   needsSocialInsuranceRepair,
+  scopeWithSinglePayment,
   type BonusInsuranceTreatment,
   type CalculatedTakeHomePlan,
   type TakeHomeResult,
@@ -324,8 +326,7 @@ export function resolveTakeHomeDisplay(
   // plan, never by what was only answered on this screen.
   const original = bonusInsuranceInputFromState(state, saved, member);
   const single = original && singleBonusState(saved, original);
-  const singlePayment =
-    single && saved.bonusInsuranceConfirmation?.singlePayment;
+  const singlePayment = single && savedSinglePayment(saved);
   const priorRequired = needsPriorBonusTotal(bonusInput);
   const priorKey = JSON.stringify([
     saved.id,
@@ -356,8 +357,10 @@ export function resolveTakeHomeDisplay(
   if (answered)
     plan.bonusInsuranceConfirmation = {
       treatment: answered,
-      scope: bonusInput.scope,
-      ...(answered === "ordinary" && singlePayment ? { singlePayment } : {}),
+      scope: scopeWithSinglePayment(
+        bonusInput.scope,
+        answered === "ordinary" ? singlePayment : null,
+      ),
     };
   const asked =
     saved.bonusInsuranceConfirmation !== undefined ||
