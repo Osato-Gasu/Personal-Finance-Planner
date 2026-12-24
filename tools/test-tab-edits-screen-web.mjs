@@ -254,7 +254,12 @@ async function threeValues(context, server, wanted) {
     .click();
   await settled(server, wanted);
   await until("no choice left", async () => (await box(last).count()) === 0);
-  assert.equal(await salaryOf(last).inputValue(), String(wanted));
+  // The choices go first; the form is drawn again right after.
+  await until(
+    "the chosen value on screen",
+    async () => (await salaryOf(last).inputValue()) === String(wanted),
+  );
+  assert.equal(await storedSalary(last), wanted);
 }
 
 /**
