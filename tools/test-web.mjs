@@ -18,6 +18,8 @@ import { checkNisaCashflow } from "./test-nisa-web.mjs";
 import { checkNisaSimulator } from "./test-nisa-simulator-web.mjs";
 import { checkOperationGates } from "./test-operation-gates-web.mjs";
 import { checkPayrollBonusProtection } from "./test-payroll-bonus-web.mjs";
+import { checkTabEdits } from "./test-tab-edits-web.mjs";
+import { checkTabEditsScreen } from "./test-tab-edits-screen-web.mjs";
 import { checkUpstreamChain } from "./test-upstream-web.mjs";
 import { checkTakeHomeLayout } from "./test-take-home-layout-web.mjs";
 import { checkPayrollNoop } from "./test-payroll-noop-web.mjs";
@@ -85,8 +87,11 @@ try {
   // Last and with its own server: it takes long, and the timing of the checks
   // above must not depend on it.
   if (!chainOnly && !noopOnly && !pendingEditsOnly) await check("sync", true);
-  if (!chainOnly && !layoutOnly && !noopOnly && !pendingEditsOnly)
+  if (!chainOnly && !layoutOnly && !noopOnly && !pendingEditsOnly) {
     await checkOperationGates(browser);
+    await checkTabEdits(browser);
+    await checkTabEditsScreen(browser);
+  }
 } finally {
   await browser.close();
 }
