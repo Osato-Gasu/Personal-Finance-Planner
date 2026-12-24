@@ -3,7 +3,7 @@ schema: 1
 id: TASK-193
 title: "NISA計画画面で保存せずに積立額と評価額を試せるようにする"
 kind: feature
-status: REVIEW
+status: MERGED
 mode: strict
 risk: normal
 owner: Claude Code（実装・統合）
@@ -11,8 +11,8 @@ branch: work/TASK-193
 touches_paths: ["docs/ai/tasks/TASK-193.md", "docs/ai/tasks/evidence/TASK-193-primary-audit.md", "src/app/web/nisa-simulator-view.ts", "src/app/web/nisa-simulator.css", "src/app/web/sync.ts", "src/domain/nisa-scenario.ts", "tests/task-193-nisa-scenario.test.ts", "tools/test-nisa-simulator-web.mjs", "tools/test-nisa-web.mjs", "tools/test-web.mjs"]
 verification: PASS
 runtime: PENDING
-ci: PENDING_REMOTE_CI
-next_action: "必須CI、Main統合、本番配備と配備後確認"
+ci: PASS
+next_action: "Main統合と統合後確認まで完了。本番配備と配備後確認は未実施（手配はぴぴ。未配備の TASK-174 が同乗するため TASK-196 のレビュー結果を待つ）"
 shared:
 ---
 
@@ -89,6 +89,25 @@ DEV-01 の VM での確認には数えない（この端末に VM がない）�
 
 - 候補 `8748c633ea849964f7df6bae146334ef8cd5dba6` の CI（run 51540552903）は、本票の front matter に必須項目（`owner`・`touches_paths`・`next_action`・`shared`）がなく、`verification` の値も許可外だったため、最初の統治検査で不合格になった。製品の試験には到達していない。
 - 本票の先頭だけを現行形式に合わせた。仕様・受入条件・製品コード・試験は変えていない。
+
+### 統合と統合後の確認（2026-12-24 JST、開発PC）
+
+担当 Claude Code。依頼で PR 作成、Main 統合、記録、後片付けの許可を受領。適用・読取は ai-dev-workflow `fb127f51a462c4909def38dc8fd7c11934dfea1f` の AGENTS.md・RULES.md。**本番配備は未実施**で、本票は配備完了を意味しない。
+
+- 統合：[PR #280](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/280)、統合コミット `f65eff1de94d2a0c17ab223086dcc9dffe801d3f`。候補は `e9c47d35b95de16702f4a5bfd84d1840cfaccba1`。競合なし。ツリー `8c416fb8f377219c9928ee58605cfa0f034c7e44` は候補と一致。
+- 実装後レビュー合格（実害0件）の `8748c633` から候補までの差分は、本票の書式と記録だけ。
+- 統合前（候補）：typecheck、lint、format:check、test 1469件、test:rules・nisa・ideco・overview、verify:launcher、git diff --check、統治検査、test:web に合格。CI run 51541375561 は `test:portable` を含む全段合格。
+- 統合後（統合コミット）：typecheck、lint、format:check、test 1469件、test:rules・nisa・ideco・overview、verify:launcher、build:sync、統治検査、test:web に合格。CI run 51562221015 は `test:portable` を含む全段合格。
+- 開発PCで作った同期版の配布物：`index-DSNjgpLr.js`・`index-ChNvAU31.css`。
+
+#### 合否の対象外とした既存問題（ぴぴの判断）
+- 開発PCの `test:portable` は、残業設定の試験後に専用 Edge の正常終了を確認できず不合格（候補で3回、`8748c633` で1回）。Main `73fc04d0` 単体でも同じ箇所で不合格。単体HTMLと試験器は Main と同一で、CI では合格。端末が空いた状態でも再現し、原因は特定していない。
+- 幅320pxの月末残高欄で16桁の金額が収まらない既知の不合格も別件。今回の開発PCの実行は手前で止まり、この箇所まで進んでいない。
+
+#### 未実施・未確認
+- 本番配備、本番の版の一致、主要画面の確認、戻し先の実測。記録上の現在の本番は TASK-190 の Worker 版 `344ab952-5be2-417a-abc1-e1edd7451a90`。
+- 次の配備には未配備の TASK-174 も含まれる。TASK-174 は端末内DBを版1から版2へ上げるため、旧版へ戻したときに端末側が開けるかの確認が要る。
+- 実機、実際のソフトキーボード、読み上げ、VM での確認、本人試用。
 
 ### 範囲外の別件候補（未変更）
 
