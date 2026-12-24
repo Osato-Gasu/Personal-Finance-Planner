@@ -16,7 +16,7 @@ import {
   type WriteFailureEvent,
   type WriteGuard,
 } from "./idb-store";
-import { classifySyncFailure } from "./error-classifier";
+import { classifySyncFailure, computeBackoffMs } from "./error-classifier";
 import {
   changedPendingPaths,
   groupPendingEdits,
@@ -334,6 +334,14 @@ function createPassthroughLocks(): LockAdapter {
   };
 }
 
+function isOffline(): boolean {
+  return (
+    typeof navigator !== "undefined" &&
+    "onLine" in navigator &&
+    !navigator.onLine
+  );
+}
+
 const UNSTORED_RETRY_MS = 5000;
 const STALLED_UNSYNCED_MS = 3 * 60 * 1000;
 /** Nothing tells a tab that another one let go of the sender lock: ask again. */
@@ -438,6 +446,8 @@ export class LocalFirstController {
   #retryTimer: number | undefined;
   /** Booked when another tab held the sender lock; that was no send attempt. */
   #senderTimer: number | undefined;
+  /** The backoff that a repeated step keeps to, by its stored failure count. */
+  #backoff = { failures: 0, until: 0 };
   #disposed = false;
   #pendingConflicts: ConflictReport | null = null;
   /** The generation each listed conflict was shown in (see resolveConflict). */
@@ -800,6 +810,7 @@ export class LocalFirstController {
     start: () => Promise<T>,
     resend: FrozenSeries | null = null,
     attempt: SendAttempt | null = null,
+    mayStart: () => boolean = () => true,
   ): Promise<T | null> {
     const epoch = this.#revokeEpoch;
     let started: Promise<T> | undefined;
@@ -811,6 +822,7 @@ export class LocalFirstController {
           this.#disposed ||
           this.#revokeEpoch !== epoch ||
           !this.#hasActiveSessionOwnership() ||
+          !mayStart() ||
           // Read-only reconciliation needs the operation's fate to show
           // the conflict choices. Sending and recovery still wait for them.
           (kind !== "reconcile" && this.#pendingConflicts !== null) ||
@@ -3659,11 +3671,11 @@ export class LocalFirstController {
     }, delayMs) as unknown as number;
   }
 
-  async #runBookedStep(): Promise<void> {
+  async #runBookedStep(isSenderRetry = false): Promise<void> {
     if (this.#localStoreUnverified && this.#currentState) {
       await this.reloadFromLocalStore();
     }
-    await this.#runOutboxStep();
+    await this.#runOutboxStep(isSenderRetry);
   }
 
   #hasStepToSend(): boolean {
@@ -3680,7 +3692,7 @@ export class LocalFirstController {
    * Any other booked step, such as a backoff, takes its place: it asks for the
    * lock as well, and comes back here if that is still held.
    */
-  #scheduleSenderRetry(): void {
+  #scheduleSenderRetry(delayMs = SENDER_LOCK_RETRY_MS): void {
     if (
       this.#disposed ||
       this.#senderTimer !== undefined ||
@@ -3692,15 +3704,36 @@ export class LocalFirstController {
     this.#senderTimer = globalThis.setTimeout(() => {
       this.#senderTimer = undefined;
       if (this.#retryTimer !== undefined || !this.#hasStepToSend()) return;
-      // A POST without a connection would use up a send right for nothing.
-      if (
-        typeof navigator !== "undefined" &&
-        "onLine" in navigator &&
-        !navigator.onLine
-      )
-        this.#scheduleSenderRetry();
-      else void this.#runBookedStep();
-    }, SENDER_LOCK_RETRY_MS) as unknown as number;
+      if (isOffline()) this.#scheduleSenderRetry();
+      else void this.#runBookedStep(true);
+    }, delayMs) as unknown as number;
+  }
+
+  /**
+   * The tab that held the lock may have failed to send meanwhile. Its backoff
+   * counts for this tab too, which knows no more of it than the stored count.
+   * Asked with the lock in hand: a failure is stored before the lock is let go.
+   */
+  async #backoffOfOthers(): Promise<number | null> {
+    let failures = 0;
+    try {
+      const saved = await this.#store.load();
+      failures = saved?.syncMeta.consecutiveFailures ?? 0;
+    } catch {
+      // The guarded steps that follow judge a store that cannot be read.
+    }
+    // Zero may be this tab's own count, stored over that of the other one.
+    if (failures !== 0 && failures !== this.#backoff.failures)
+      this.#backoff = {
+        failures,
+        until: Date.now() + computeBackoffMs(failures),
+      };
+    // Never longer than one backoff, even if the clock was set back.
+    const leftMs = Math.min(
+      this.#backoff.until - Date.now(),
+      computeBackoffMs(this.#backoff.failures),
+    );
+    return leftMs > 0 ? leftMs : null;
   }
 
   #clearSenderTimer(): void {
@@ -3792,6 +3825,7 @@ export class LocalFirstController {
     key: AnswerKey,
     source:
       SingleFlightOutbox | "held" | "reconcile" | { resend: FrozenSeries },
+    mayStart?: () => boolean,
   ): OutboxTransport {
     const boundEpoch = this.#revokeEpoch;
     const isBound = () =>
@@ -3821,6 +3855,9 @@ export class LocalFirstController {
         key,
         source === "reconcile" ? "reconcile" : "lookup",
         () => inner.checkOperation(operationId),
+        null,
+        null,
+        mayStart,
       );
       missed ||= check?.found === false;
       return check;
@@ -3846,6 +3883,7 @@ export class LocalFirstController {
         () => Promise.resolve(true),
         resend,
         attempt,
+        mayStart,
       );
       if (attempt.spent === "until-lookup") {
         let check: OperationCheckResult | null;
@@ -3889,6 +3927,7 @@ export class LocalFirstController {
         },
         resend,
         attempt,
+        mayStart,
       );
       // A formal refusal of this very request, whether or not edits wait
       // behind it. Stored before anyone acts on it.
@@ -3949,7 +3988,8 @@ export class LocalFirstController {
     return current.ok && current.token === this.#activeSessionToken;
   }
 
-  async #runOutboxStep(): Promise<void> {
+  /** `isSenderRetry`: booked by #scheduleSenderRetry(), nobody asked for it. */
+  async #runOutboxStep(isSenderRetry = false): Promise<void> {
     if (
       this.#isAuthRevoked() ||
       this.#pendingConflicts !== null ||
@@ -3962,7 +4002,20 @@ export class LocalFirstController {
       return;
     const stepEpoch = this.#revokeEpoch;
     const stepOutbox = this.#outbox;
+    let retryDelayMs = null as number | null;
+    // A POST without a connection would use up a send right for nothing.
+    const mayStart = () => {
+      if (!isSenderRetry || !isOffline()) return true;
+      retryDelayMs = SENDER_LOCK_RETRY_MS;
+      return false;
+    };
     const lockResult = await this.#tabs.runAsSender(async () => {
+      if (isSenderRetry) {
+        retryDelayMs = await this.#backoffOfOthers();
+        if (retryDelayMs !== null)
+          return { state: "idle" as const, retryAfterMs: null };
+      }
+      this.#backoff = { failures: 0, until: 0 };
       if (
         this.#revokeEpoch !== stepEpoch ||
         this.#outbox !== stepOutbox ||
@@ -4010,7 +4063,7 @@ export class LocalFirstController {
       const baseBeforeStep = before.serverRevision;
       const sentDiffs = before.inFlight?.diffs ?? before.queuedDiffs;
       const result = await stepOutbox.step(
-        this.#createGatedTransport(key, stepOutbox),
+        this.#createGatedTransport(key, stepOutbox, mayStart),
       );
       if (this.#isAuthRevoked() || this.#revokeEpoch !== stepEpoch) {
         return { state: "idle" as const, retryAfterMs: null };
@@ -4130,6 +4183,7 @@ export class LocalFirstController {
       this.#scheduleSenderRetry();
       return;
     }
+    if (retryDelayMs !== null) this.#scheduleSenderRetry(retryDelayMs);
     if (this.#outbox !== stepOutbox) {
       if (this.#sendOutlivedOutbox) this.#emit();
       return;
@@ -4170,6 +4224,8 @@ export class LocalFirstController {
         }
         this.#retryTimer = globalThis.setTimeout(() => {
           this.#retryTimer = undefined;
+          const failures = this.#outbox.meta().consecutiveFailures;
+          this.#backoff = { failures, until: 0 };
           void this.#runOutboxStep();
         }, retryAfterMs) as unknown as number;
       }
