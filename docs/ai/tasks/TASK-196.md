@@ -3,7 +3,7 @@ schema: 1
 id: TASK-196
 title: "送信者ロック解放後に未送信編集を再開する"
 kind: fix
-status: DRAFT
+status: READY
 mode: strict
 risk: high
 owner: 未割当
