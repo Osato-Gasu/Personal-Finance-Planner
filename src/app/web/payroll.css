@@ -139,7 +139,10 @@ main:has(.payroll-compact) summary {
   :is(.payroll-result-heading, .payroll-result-help) {
   display: contents;
 }
+/* The figure wraps right below its button, and fonts taller than the line reach
+   up into it: the button stays on top to be hit over its whole 44px. */
 .sync-editor .payroll-compact .payroll-result-label-trigger {
+  position: relative;
   flex: 0 0 auto;
   justify-content: flex-start;
   max-width: 100%;

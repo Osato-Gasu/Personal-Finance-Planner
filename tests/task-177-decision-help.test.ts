@@ -104,10 +104,14 @@ describe("TASK-177 賞与の案内と算定の対応範囲", () => {
     ).toEqual([]);
   });
 
-  it("手取りの案内は連携1行を算定できると説明しない", () => {
+  // TASK-191: one linked bonus counts only with its two own confirmations.
+  it("手取りの案内は連携1件に、区分とは別の2つの確認が要ると説明する", () => {
     const points = takeHomeHelp("primary", "", null, false).points.join("\n");
     expect(points).toContain("「通常の賞与のみ（確認済み）」");
-    expect(points).toContain("連携している賞与が1行だけの場合");
+    expect(points).toContain("連携している賞与が1件だけの場合");
+    expect(points).toContain("実際の支給日と金額");
+    expect(points).toContain("この1件だけで揃っていること");
+    expect(points).toContain("区分とは別の確認です");
     expect(points).not.toContain("「通常の賞与のみ」は");
     // Same-month payments are combined before the truncation.
     expect(points).toContain("月ごとの合計の千円未満を切り捨て");

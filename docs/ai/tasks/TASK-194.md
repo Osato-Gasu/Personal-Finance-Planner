@@ -9,10 +9,10 @@ risk: normal
 owner: Claude Code（実装・統合）
 branch: work/TASK-194
 touches_paths: ["Personal-Finance-Planner.html", "docs/ai/tasks/TASK-194.md", "docs/ai/tasks/evidence/TASK-194-primary-audit.md", "src/app/web/editor.ts", "src/app/web/payroll.css", "src/app/web/style.css", "src/app/web/sync.ts", "src/modules/payroll/payroll-compact.ts", "src/modules/payroll/payroll-view.ts", "tests/payroll-draft-entry.ts", "tools/payroll-target-audit.mjs", "tools/test-payroll-compact-web.mjs", "tools/test-payroll-noop-web.mjs", "tools/test-web.mjs"]
-verification: PASS
+verification: FAIL
 runtime: PENDING
 ci: PENDING_REMOTE_CI
-next_action: "Main へ統合し、統合後の組合せ試験を行う。本番配備は別に判断"
+next_action: "2列・1列の切替試験の期待値について依頼元の判断を受け、必須ゲートとCIの合格後に Main へ統合する。本番配備は別に判断"
 shared:
 ---
 
@@ -80,3 +80,11 @@ shared:
 - 再レビュー（候補 `bc198495fa0aeb1e33c72531fbb23b011c491dd2`）の確定指摘1件は、44px検査が切り抜き前の寸法で判定する点。製品に実効44px未満のボタンは見つかっておらず実害がないとして、依頼元が受け入れ（Waive）を確定した。
 - 既知の制限：親の `overflow:hidden` で切り抜かれる場合、実効寸法が44px未満でも検出できない。実害（実際に切れるボタン）が出たら直す。`tools/payroll-target-audit.mjs` の寸法判定に同じ内容を明記した。
 - Main `8ee27bf168a1d014685d03ac1cd6bc2eb2836239` を取り込んだ。衝突は生成物の単体HTMLだけで、取り込み後のソースから作り直した。本票の製品コードは候補から変えていない。
+
+## 統合前の不合格と修正（2026-12-25）
+- 候補 `d63b28503b23ef22e6c9f96fc87aa54d01e2ab13` の CI run 51613116822（Windows）は、給与画面の検査16件で不合格。
+- 15件（製品側）：結果帯の「月収・実質月収・年収の詳細」ボタンの直下に金額が折り返す配置で、金額の文字の当たり判定が行より上へはみ出し、ボタンの下端を覆っていた。Windows の UI 書体と同じ縦寸法を与えた隔離VMで同じ15件を再現し、覆われた幅は文字100%で約1.5px、200%で約1.75px（0.25px刻みの実測。実効の高さは約42.5px、約42.3px）。親による切り抜きではなく、既知の制限とは別の原因。
+- 修正：`payroll.css` で該当ボタンに `position: relative` を付け、44pxの全面を金額より手前にした。寸法と配置は変わらない。同じ条件で15件とも合格した。
+- 1件（検査側）：「長い値は1列になり、短くすれば2列に戻る」は、10桁の値で1列になることを期待する。比例幅の書体では10桁が2列に欠けずに収まり、11桁以上で1列になる。製品は改訂1の「収まらなければ1列」のとおり。試験の期待値は変えず、依頼元の判断を待つ。
+- 以前の隔離VMは標準書体が等幅で、上の不合格を検出できなかった。NISA試算画面（文字200%）の横スクロールも同じ書体環境が原因で、Main `8ee27bf1` 単体でも等幅では不合格、比例幅では合格。
+- Main `3e452d7` を取り込み、衝突した生成物の単体HTMLはソースから作り直した。

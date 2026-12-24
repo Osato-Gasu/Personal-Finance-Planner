@@ -707,6 +707,7 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
               ]
             : []),
           ...(unconfirmedBonus ? [] : take("bonuses")),
+          ...take("bonus-actual"),
           ...take("plan-actions"),
           ...take("budget-link"),
         ),
@@ -733,6 +734,10 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
       line.dataset.testid = "take-home-guide";
       if (guidance?.reasonFirst)
         line.append(node("span", "take-home-guide-reason", guidance.reason));
+      else if (first.target.sayReason)
+        line.append(
+          node("span", "take-home-guide-reason", first.target.reason),
+        );
       if (first.target.href) {
         const link = node("a", "take-home-link-action", first.target.action);
         link.href = first.target.href;

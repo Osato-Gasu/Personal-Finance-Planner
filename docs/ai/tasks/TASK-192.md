@@ -3,7 +3,7 @@ schema: 1
 id: TASK-192
 title: "家計簿の世帯設定と生活費入力をコンパクトにする"
 kind: fix
-status: ACTIVE
+status: DONE
 mode: strict
 risk: normal
 owner: Claude Code（実装・統合）
@@ -12,7 +12,7 @@ touches_paths: ["Personal-Finance-Planner.html", "docs/ai/tasks/TASK-192.md", "d
 verification: SELF_ONLY
 runtime: PENDING
 ci: NOT_REQUESTED
-next_action: "Main へ統合し、統合後の組合せ試験を行う。本番配備は別に判断"
+next_action: "本票は完了。本番配備は未実施で、TASK-174 の判断と合わせて別に行う。実ソフトキーボードの確認（A2）は実機の後確認"
 shared:
 ---
 
@@ -73,3 +73,15 @@ shared:
   - A 必須項目18点（3つの数字、集計モード、支出状態、本人／相手の入力6欄、保存、6カテゴリの月額）の最上端から最下端：基点 1459px、候補 667px。
   - B 世帯設定の見出しから、カテゴリ一覧の最後のカテゴリ名まで：基点 3614px、候補 555px。
   - C 世帯設定の見出しから、全費目12件の月額まで（候補はカテゴリの行を開いた状態）：基点 8750px、候補 1181px。
+
+### 統合と統合後の確認（2026-12-24〜25 JST、開発PC）
+
+担当 Claude Code。**本番配備は未実施**で、本票は配備完了を意味しない。
+
+- 統合：[PR #287](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/287)、統合コミット `8ee27bf168a1d014685d03ac1cd6bc2eb2836239`。候補は `3da9883b846fde95ba16e7f273ac81eab902e2b5`。競合なし。ツリー `ef8a889b66c783f5f88efd61b60fddc0db7e55ec` は候補と一致。
+- 統合前（候補）と統合後（統合コミット）のどちらも、typecheck、lint、format:check、test 1498件、verify:launcher、統治検査（PowerShell 7）、test:web、git diff --check は終了コード0。
+- 基点（取り込んだ Main `9409cb98`）との対照も両方で合格：A1a、A3・A3a・A4 の46件、A2 の32件、A5 の28件。A1a③の値は上の測り直しと同じ。
+- 統合後スモーク（合成データ・合成サーバー）：起動、主要画面の表示、閲覧だけで送信0、世帯設定の保存1回、再読込後の同値に合格。1回目は `/favicon.ico` の404を画面エラーに数えて不合格になった。合成サーバーにこのファイルがないためで、基点でも出る。検査から除いて再実行し、合格した。
+- 開発PCで作った同期版の配布物：`index-r5Kd-uDE.js`・`index-B9CJIaC6.css`。
+- 不合格のまま別件としたもの：`tools/test-portable-build.mjs` は統合前後とも終了コード1。月末確定画面の幅320pxで、16桁の金額 9007199254740991 が欄に収まらない（文字幅151.73px、欄の内幅146.4px）。Main `73fc04d0` でも同じ。以降の検査は実行されていない。
+- 未確認：実ソフトキーボード表示時の確認（A2。実機の後確認として残す）、実機のタップ、VM、本人試用、CI（依頼なし）、本番配備と配備後確認。

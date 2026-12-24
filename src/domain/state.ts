@@ -5,9 +5,14 @@ import {
   type SavingsScenario,
 } from "./savings";
 import { monthlyExpenseRational } from "./checked-arithmetic";
-import { bonusInsuranceInputFromState } from "./take-home-bonus-insurance";
+import {
+  bonusInsuranceInputFromState,
+  confirmableSingleBonus,
+  savedSinglePayment,
+} from "./take-home-bonus-insurance";
 import {
   invalidateBonusInsuranceConfirmation,
+  scopeWithSinglePayment,
   needsSocialInsuranceRepair,
   repairSocialInsurancePairs,
   SOCIAL_INSURANCE_PAIR_ERROR,
@@ -329,6 +334,17 @@ export type AppAction =
       type: "confirm-bonus-insurance";
       planId: string;
       confirmation: BonusInsuranceConfirmation;
+    }
+  | {
+      /** TASK-191: only for the single bonus of the linked payroll. */
+      type: "confirm-single-payroll-bonus";
+      planId: string;
+      /** The conditions that were on the screen. */
+      scope: string;
+      paymentConfirmed?: boolean;
+      yearConfirmed?: boolean;
+      /** null withdraws the confirmation of the prior-year total. */
+      priorTotalYen?: number | null;
     }
   | { type: "change-month-end"; change: MonthEndChange }
   | { type: "navigate"; route: RouteId }
@@ -2006,7 +2022,54 @@ export function reduceState(state: AppState, action: AppAction): AppState {
       const plan = next.takeHomePlans.find((item) => item.id === action.planId);
       if (plan?.mode !== "calculated")
         throw new Error("take-home plan is missing");
-      plan.bonusInsuranceConfirmation = structuredClone(action.confirmation);
+      // The single payment is confirmed by its own action, after this answer.
+      plan.bonusInsuranceConfirmation = {
+        treatment: action.confirmation.treatment,
+        scope: action.confirmation.scope,
+      };
+      break;
+    }
+    case "confirm-single-payroll-bonus": {
+      const plan = next.takeHomePlans.find((item) => item.id === action.planId);
+      const confirmation =
+        plan?.mode === "calculated"
+          ? plan.bonusInsuranceConfirmation
+          : undefined;
+      if (plan?.mode !== "calculated" || !confirmation)
+        throw new Error("take-home plan is missing");
+      const saved = savedSinglePayment(plan);
+      const { priorTotalYen } = action;
+      const social = plan.socialInsurance;
+      // Another total changes what the other two were confirmed for.
+      const changed =
+        typeof priorTotalYen === "number" &&
+        priorTotalYen !== social.healthBonusPriorFiscalYearCumulativeYen;
+      if (changed)
+        social.healthBonusPriorFiscalYearCumulativeYen = priorTotalYen;
+      const prior =
+        priorTotalYen === undefined ? saved?.priorTotalYen : priorTotalYen;
+      const paymentConfirmed =
+        !changed &&
+        (action.paymentConfirmed ?? saved?.paymentConfirmed ?? false);
+      const yearConfirmed =
+        !changed && (action.yearConfirmed ?? saved?.yearConfirmed ?? false);
+      const { scope } = requirePresent(
+        bonusInsuranceInputFromState(next, plan) ?? undefined,
+        "payroll source is missing",
+      );
+      plan.bonusInsuranceConfirmation = {
+        treatment: confirmation.treatment,
+        scope: scopeWithSinglePayment(
+          scope,
+          paymentConfirmed || yearConfirmed || typeof prior === "number"
+            ? {
+                paymentConfirmed,
+                yearConfirmed,
+                ...(typeof prior === "number" ? { priorTotalYen: prior } : {}),
+              }
+            : null,
+        ),
+      };
       break;
     }
     case "update-take-home-plan": {
@@ -2340,7 +2403,11 @@ export function reduceState(state: AppState, action: AppAction): AppState {
       needsSocialInsuranceRepair(plan)
     )
       continue;
-    if (action.type === "confirm-bonus-insurance" && action.planId === plan.id)
+    if (
+      (action.type === "confirm-bonus-insurance" ||
+        action.type === "confirm-single-payroll-bonus") &&
+      action.planId === plan.id
+    )
       continue;
     const previous = state.takeHomePlans.find((item) => item.id === plan.id);
     const input = bonusInsuranceInputFromState(next, plan);
@@ -2601,6 +2668,27 @@ function assertActionApplicable(state: AppState, action: AppAction): void {
         ...plan,
         bonusInsuranceConfirmation: action.confirmation,
       });
+      return;
+    }
+    case "confirm-single-payroll-bonus": {
+      const plan = state.takeHomePlans.find(
+        (item) => item.id === action.planId,
+      );
+      const input =
+        plan?.mode === "calculated"
+          ? bonusInsuranceInputFromState(state, plan)
+          : null;
+      if (
+        plan?.mode !== "calculated" ||
+        !input ||
+        input.scope !== action.scope ||
+        !confirmableSingleBonus(plan, input)
+      )
+        throw new Error(
+          "賞与の確認対象が変わりました。最新の入力を確認してから選び直してください。",
+        );
+      if (typeof action.priorTotalYen === "number")
+        assertSafeYen(action.priorTotalYen, "priorTotalYen");
       return;
     }
     case "update-take-home-plan":
