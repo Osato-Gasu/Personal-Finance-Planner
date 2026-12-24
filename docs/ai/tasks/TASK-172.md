@@ -3,7 +3,7 @@ schema: 1
 id: TASK-172
 title: "複数タブの未送信編集・競合候補を保全する"
 kind: bugfix
-status: DRAFT
+status: READY
 mode: strict
 risk: high
 priority: high
