@@ -3238,7 +3238,8 @@ async function checkPayrollDiffRecovery(browser, origin, readState, setState) {
           .getByRole("button", { name: "別端末の値を採用", exact: true })
           .elementHandle();
         // TASK-182: another tab stores the same amounts with another base while
-        // this screen still shows the old candidate; the old button does nothing.
+        // this screen still shows the old candidate, because no notice arrives;
+        // the old button does nothing.
         await page.evaluate(async () => {
           const db = await new Promise((resolve, reject) => {
             const open = globalThis.indexedDB.open("pfp-local-first-v1");
@@ -3254,20 +3255,16 @@ async function checkPayrollDiffRecovery(browser, origin, readState, setState) {
               meta.pendingConflicts[0].base += 1;
               store.put(meta, "syncMeta");
             };
+            const readGate = store.get("gate");
+            readGate.onsuccess = () => {
+              const gate = readGate.result;
+              gate.saveGeneration += 1;
+              store.put(gate, "gate");
+            };
             tx.oncomplete = () => resolve();
             tx.onerror = () => reject(tx.error);
           });
           db.close();
-          const channel = new globalThis.BroadcastChannel(
-            "pfp-local-first-sync",
-          );
-          channel.postMessage({
-            type: "state-updated",
-            senderTabId: "synthetic-peer",
-            at: new Date().toISOString(),
-          });
-          channel.close();
-          await new Promise((resolve) => globalThis.setTimeout(resolve, 500));
         });
         let outdatedSends = 0;
         const onSend = (req) => {

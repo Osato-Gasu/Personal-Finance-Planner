@@ -479,6 +479,34 @@ const otherChoices = {
     assert.deepEqual(await values(), before);
     assert.equal((await a.plan()).baseMonthlyYen, 110000);
   },
+  "a choice shown before another item was saved elsewhere": async (w) => {
+    const c = await w.tab({ deaf: true });
+    // A and B hear of every save.
+    const [a] = await twoCandidates(w, {});
+    await a.call("remember");
+    await c.call("type", { taxableAllowanceMonthlyYen: 25000 });
+    await c.call("flushNow");
+    await until(
+      "the notice",
+      async () => (await a.plan()).taxableAllowanceMonthlyYen === 25000,
+    );
+    const { localState, syncMeta, gate } = await a.stored();
+    for (const choice of ["local", "remote"])
+      assert.equal(await a.call("chooseRemembered", choice), false);
+    const after = await a.stored();
+    assert.deepEqual(after.localState, localState);
+    assert.deepEqual(
+      after.syncMeta.pendingConflicts,
+      syncMeta.pendingConflicts,
+    );
+    assert.deepEqual(after.gate, gate);
+    assert.equal(w.server.posts.length, 0);
+    assert.deepEqual(sorted(await a.only()), [110000, 120000]);
+    assert.equal(await a.chooseValue(BASE, 110000), true);
+    await w.settle(a);
+    assert.equal(w.server.plan().baseMonthlyYen, 110000);
+    assert.equal(w.server.plan().taxableAllowanceMonthlyYen, 25000);
+  },
   "a choice without the third value is asked again": async (w) => {
     const c = await w.tab({ deaf: true });
     const [, b] = await twoCandidates(w);
@@ -537,6 +565,24 @@ const otherChoices = {
     );
   },
 };
+for (const hears of [false, true])
+  otherChoices[
+    "the same value of a third tab stays when the second types on" +
+      (hears ? ", after the notice" : "")
+  ] = async (w) => {
+    const c = await w.tab({ deaf: true });
+    const [, b] = await twoCandidates(w);
+    await c.call("type", { baseMonthlyYen: 120000 });
+    await c.call("flushNow");
+    if (hears) await b.call("reload");
+    await b.call("type", { baseMonthlyYen: 130000 });
+    await b.call("flushNow");
+    const d = await w.tab();
+    assert.deepEqual(sorted(await d.only()), [110000, 120000, 130000]);
+    assert.equal(await d.chooseValue(BASE, 120000), true);
+    await w.settle(d);
+    assert.equal(w.server.plan().baseMonthlyYen, 120000);
+  };
 for (const [order, sequence] of Object.entries(orders)) {
   otherChoices[`two choices at the same time, ${order}`] = async (w) => {
     const tabs = await twoCandidates(w);

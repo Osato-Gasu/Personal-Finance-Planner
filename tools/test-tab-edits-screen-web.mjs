@@ -257,6 +257,59 @@ async function threeValues(context, server, wanted) {
   assert.equal(await salaryOf(last).inputValue(), String(wanted));
 }
 
+/**
+ * Two values are listed on A when another tab saves another item: A draws the
+ * choices anew. A button of the old drawing, still pressed, changes nothing.
+ */
+async function redrawn(context, server) {
+  const a = await openPayroll(context, server.origin);
+  const b = await openPayroll(context, server.origin, { isDeaf: true });
+  const c = await openPayroll(context, server.origin);
+  await enter(a, 110000);
+  await enter(b, 120000, false);
+  await until("the conflict", async () => {
+    await a.reload();
+    await salaryOf(a).waitFor();
+    await a.waitForTimeout(300);
+    return (await box(a).count()) > 0;
+  });
+  const button = await box(a)
+    .getByRole("button", { name: /110000|この端末の値を採用/ })
+    .first()
+    .elementHandle();
+  const text = await box(a).textContent();
+  const allowance = (page) =>
+    page.getByRole("spinbutton", { name: /手当（月）/ }).first();
+  await allowance(c).fill("25000");
+  await allowance(c).blur();
+  await until(
+    "the new drawing",
+    async () => !(await button.evaluate((node) => node.isConnected)),
+  );
+  assert.equal(await box(a).textContent(), text, "the same candidates");
+  const stored = await storedSalary(a);
+  await button.evaluate((node) => node.click());
+  await a
+    .locator("#status")
+    .filter({ hasText: "前の選択は適用していません" })
+    .waitFor();
+  assert.equal(await box(a).textContent(), text);
+  assert.equal(await storedSalary(a), stored);
+  assert.equal(server.model.posts, 0);
+  // The present buttons work, here and for the other tab's screen.
+  server.model.online = true;
+  const wanted = /候補2: (\d+)/.exec(text)[1];
+  await box(a)
+    .getByRole("button", { name: new RegExp(`候補2の値（${wanted}）を採用`) })
+    .click();
+  await until("no choice left", async () => (await box(a).count()) === 0);
+  await settled(server, Number(wanted));
+  assert.equal(
+    server.model.state.payrollPlans[0].taxableAllowanceMonthlyYen,
+    25000,
+  );
+}
+
 /** Leaves the database as version `version` did, with an open page or not. */
 const asVersion = (page, version, staysOpen) =>
   page.evaluate(
@@ -373,6 +426,7 @@ export async function checkTabEditsScreen(browser) {
       threeValues(context, server, 120000),
     "three values of one item: 130000": (context, server) =>
       threeValues(context, server, 130000),
+    "another item is saved elsewhere": redrawn,
     "a page of database version 1 is open": firstVersion,
     "a page of database version 2 may be open": secondVersion,
   };

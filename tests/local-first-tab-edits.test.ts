@@ -476,6 +476,71 @@ describe("edits of several tabs (TASK-172)", () => {
       expect(only(c).remoteOrigin?.ids).toHaveLength(2);
     });
 
+    describe("the value of a third tab that equals an open candidate", () => {
+      async function sameAsB() {
+        const w = world();
+        const [a, b, c] = [await w.open(), await w.open(), await w.open()];
+        type(a, { baseMonthlyYen: 110000 });
+        type(b, { baseMonthlyYen: 120000 });
+        type(c, { baseMonthlyYen: 120000 });
+        await a.flushNow();
+        await b.flushNow();
+        await c.flushNow();
+        return { w, a, b, c };
+      }
+
+      it.each([
+        ["before it hears of the third one", false, "B"],
+        ["after it heard of the third one", true, "B"],
+        ["when the third one goes on typing", true, "C"],
+      ] as const)("stays when a tab types on %s", async (_name, hears, who) => {
+        const { w, b, c } = await sameAsB();
+        expect(sorted(only(c))).toEqual([110000, 120000]);
+        const tab = who === "B" ? b : c;
+        if (hears) await tab.reloadFromLocalStore();
+        type(tab, { baseMonthlyYen: 125000 });
+        type(tab, { baseMonthlyYen: 130000 });
+        await tab.flushNow();
+        type(tab, { baseMonthlyYen: 135000 });
+        await tab.flushNow();
+        const d = await w.open();
+        expect(sorted(only(d))).toEqual([110000, 120000, 135000]);
+        const index = values(only(d)).indexOf(120000);
+        expect(
+          await d.resolveConflict(
+            only(d),
+            index === 1 ? "remote" : { other: index - 2 },
+          ),
+        ).toBe(true);
+        await w.settle(d);
+        expect(w.server.state.payrollPlans[0]?.baseMonthlyYen).toBe(120000);
+      });
+
+      it("stays without an open conflict, if it was not known", async () => {
+        const w = world();
+        const [b, c] = [await w.open(), await w.open()];
+        type(b, { baseMonthlyYen: 120000 });
+        type(c, { baseMonthlyYen: 120000 });
+        await b.flushNow();
+        await c.flushNow();
+        type(b, { baseMonthlyYen: 130000 });
+        await b.flushNow();
+        expect(sorted(only(b))).toEqual([120000, 130000]);
+      });
+
+      it("goes when only the tab that entered it types on", async () => {
+        const w = world();
+        const [a, b] = [await w.open(), await w.open()];
+        type(a, { baseMonthlyYen: 110000 });
+        type(b, { baseMonthlyYen: 120000 });
+        await a.flushNow();
+        await b.flushNow();
+        type(b, { baseMonthlyYen: 130000 });
+        await b.flushNow();
+        expect(sorted(only(b))).toEqual([110000, 130000]);
+      });
+    });
+
     it("tells an empty entry and a filled one apart", async () => {
       const w = world();
       const tabs = [await w.open(), await w.open()];
@@ -692,6 +757,55 @@ describe("edits of several tabs (TASK-172)", () => {
       expect(await a.resolveConflict(old, "local")).toBe(false);
       expect(await w.stored()).toEqual(before);
       expect(shownPlan(a)?.baseMonthlyYen).toBe(110000);
+    });
+
+    it.each(["local", "remote"] as const)(
+      "a choice (%s) shown before another item was saved elsewhere is asked again",
+      async (choice) => {
+        const { w, a } = await twoCandidates();
+        const c = await w.open();
+        const old = only(a);
+        type(c, { taxableAllowanceMonthlyYen: 25000 });
+        await c.flushNow();
+        // The notice arrives: A takes in the newer version, same candidates.
+        await a.reloadFromLocalStore();
+        const before = await w.stored();
+        expect(await a.resolveConflict(old, choice)).toBe(false);
+        expect(await w.stored()).toEqual(before);
+        expect(sorted(only(a))).toEqual([110000, 120000]);
+        // Chosen again from what is shown now.
+        const yen = choice === "local" ? only(a).local : only(a).remote;
+        expect(await a.resolveConflict(only(a), choice)).toBe(true);
+        await w.settle(a);
+        expect(w.server.state.payrollPlans[0]).toMatchObject({
+          baseMonthlyYen: yen,
+          taxableAllowanceMonthlyYen: 25000,
+        });
+      },
+    );
+
+    it("a choice on top of an unsaved edit does not skip a newer version", async () => {
+      const { w, a } = await twoCandidates();
+      const c = await w.open();
+      const old = only(a);
+      type(c, { taxableAllowanceMonthlyYen: 25000 });
+      await c.flushNow();
+      type(a, { averageMonthlyOvertimeMinutes: 900 });
+      expect(await a.resolveConflict(old, "local")).toBe(false);
+      expect(sorted(only(a))).toEqual([110000, 120000]);
+      expect((await w.stored()).localState.actuals.payroll.p1).toMatchObject({
+        taxableAllowanceMonthlyYen: 25000,
+        averageMonthlyOvertimeMinutes: 900,
+      });
+    });
+
+    it("a save of this tab itself leaves its shown choice valid", async () => {
+      const { w, a } = await twoCandidates();
+      const shown = only(a);
+      type(a, { taxableAllowanceMonthlyYen: 25000 });
+      await a.flushNow();
+      expect(await a.resolveConflict(shown, "local")).toBe(true);
+      expect((await w.stored()).syncMeta.pendingConflicts).toEqual([]);
     });
 
     it("a choice made without the third candidate is asked again", async () => {
@@ -971,4 +1085,67 @@ describe("edits of several tabs (TASK-172)", () => {
       for (const tab of [...tabs, reader]) tab.dispose();
     }
   });
+
+  /** The same with few different values: several tabs often enter one value. */
+  it("never drops an unseen value that another tab also entered", async () => {
+    let seed = 1724;
+    const random = (limit: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return Math.floor((seed / 2147483648) * limit);
+    };
+    const pool = [110000, 120000, 130000];
+    for (let run = 0; run < 300; run++) {
+      const w: World = world();
+      const tabs = [await w.open(), await w.open(), await w.open()];
+      const log: string[] = [];
+      // Each entry, the tab that made it and the tabs that have received it.
+      let entries: { yen: number; by: number; seen: Set<number> }[] = [];
+      const stored = new Set<object>();
+      const receive = (index: number) => {
+        for (const entry of entries)
+          if (entry.by === index || stored.has(entry)) entry.seen.add(index);
+      };
+      // Reading the stored version also stores what this tab has entered.
+      const sync = async (index: number, name: "flush" | "reload") => {
+        log.push(`${String(index)} ${name}`);
+        const tab = tabs[index];
+        if (name === "flush") await tab?.flushNow();
+        else await tab?.reloadFromLocalStore();
+        for (const entry of entries) if (entry.by === index) stored.add(entry);
+        receive(index);
+      };
+      for (let step = 0; step < 14; step++) {
+        const index = random(tabs.length);
+        const tab = tabs[index];
+        const yen = pool[random(pool.length)];
+        if (!tab || yen === undefined) continue;
+        const action = random(5);
+        if (action < 2) {
+          const before = shownPlan(tab)?.baseMonthlyYen;
+          type(tab, { baseMonthlyYen: yen });
+          if (before === yen || shownPlan(tab)?.baseMonthlyYen !== yen)
+            continue;
+          entries = entries.filter(
+            (entry) => entry.yen !== before || !entry.seen.has(index),
+          );
+          entries.push({ yen, by: index, seen: new Set([index]) });
+          log.push(`${String(index)} ${String(before)}->${String(yen)}`);
+        } else await sync(index, action < 4 ? "flush" : "reload");
+      }
+      for (const index of [0, 1, 2]) await sync(index, "flush");
+      const reader = await w.open();
+      const item = listed(reader)[0];
+      const present = [
+        shownPlan(reader)?.baseMonthlyYen,
+        ...(item ? values(item) : []),
+      ];
+      for (const { yen, by } of entries)
+        expect(
+          present.includes(yen),
+          `run ${String(run)}: ${String(yen)} of ${String(by)} lost, ${JSON.stringify(present)}\n${log.join("\n")}`,
+        ).toBe(true);
+      if (item) expect(new Set(values(item)).size).toBe(values(item).length);
+      for (const tab of [...tabs, reader]) tab.dispose();
+    }
+  }, 60_000);
 });
