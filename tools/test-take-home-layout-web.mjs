@@ -1131,6 +1131,92 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
     console.log("TASK-188 no figure outside the calculation: PASS");
   }
 
+  // TASK-190: without a salary, the age is said before the way to the salary,
+  // because entering one cannot make an estimate. Others see what they did.
+  for (const [birthDate, outside] of [
+    ["1955-05-10", true],
+    ["1962-01-01", true],
+    ["1962-01-02", false],
+    ["1970-01-02", false],
+    [undefined, false],
+  ])
+    for (const [name, ...size] of outside
+      ? views
+      : views.filter(([view]) => view === "narrow")) {
+      const { context, page, posts } = await open(
+        build((draft, self) => {
+          if (birthDate) self.birthDate = birthDate;
+          else delete self.birthDate;
+          draft.payrollPlans = [];
+        }),
+        size,
+      );
+      const before = read();
+      const label = [birthDate, name].join(" ");
+      const age = "2026年に65歳以上となるため、自動概算の対象外です";
+      const link = guide(page).getByRole("link", {
+        name: "給与計算へ",
+        exact: true,
+      });
+      assert.equal(await link.count(), 1, label);
+      const text = await guide(page).innerText();
+      if (outside) {
+        assert.match(text, new RegExp("^" + age + "\\s*給与計算へ$"), label);
+        assert.equal(await annual(page).innerText(), "未計算", label);
+        assert.equal(
+          await page
+            .getByTestId("take-home-result-average-monthly")
+            .locator("strong")
+            .textContent(),
+          "未計算",
+          label,
+        );
+      } else assert.equal(text, "給与計算へ", label);
+      assert.equal(await exampleTag(page).count(), outside ? 0 : 1, label);
+      assert.equal(await estimateTag(page).count(), 0, label);
+      await noSideScroll(page);
+      if (shots)
+        await page.screenshot({
+          path: path.join(shots, `age-${birthDate ?? "unknown"}-${name}.png`),
+        });
+      const premises = page.locator('[data-help-topic="all"]:visible');
+      if ((await premises.count()) === 0)
+        await page.getByRole("button", { name: "結果を見る" }).click();
+      await premises.first().click();
+      assert.ok(
+        (await page.getByRole("dialog").innerText()).includes(
+          "手取りは未計算です：" + (outside ? age : "2026年の給与が未入力です"),
+        ),
+        label,
+      );
+      await page.keyboard.press("Escape");
+      await link.click();
+      await page.locator("#payroll-base").waitFor();
+      assert.ok(page.url().endsWith("#/payroll"), label);
+      await page.waitForTimeout(2500);
+      assert.deepEqual(posts, [], label);
+      assert.equal(read().revision, before.revision, label);
+      assert.equal(read().payload, before.payload, label);
+      await context.close();
+    }
+  {
+    // An unsupported year keeps its own reason.
+    const { context, page, posts } = await open(
+      build((draft, self) => {
+        self.birthDate = "1955-05-10";
+        draft.payrollPlans = [];
+      }),
+      [1280, 800],
+      new Date("2027-01-10T03:00:00.000Z"),
+    );
+    assert.equal(await guide(page).count(), 0);
+    assert.doesNotMatch(await page.locator("main").innerText(), /65歳以上/);
+    assert.match(await readReason(page), /2027年の計算ルールに未対応です/);
+    assert.deepEqual(posts, []);
+    await context.close();
+  }
+  console.log("TASK-190 age before a missing salary: PASS");
+
   // TASK-188 acceptance 6: after annual premiums are partly entered, saved and
   // reloaded, the household and the approved cashflow sheet show what they did.
   for (const linkKind of ["auto", "explicit", "none"]) {
