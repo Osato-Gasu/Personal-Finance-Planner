@@ -1576,18 +1576,18 @@ describe("TASK-196: the sender lock is held by another tab", () => {
       expect(t.failures()).toBe(1);
     });
 
-    it("when the lock was held by a send of this very tab", async () => {
+    /** A step fails to get the lock while this very tab's POST is open. */
+    async function failsBehindOwnSend() {
       const api = fakeServer();
       const lock = sharedLock();
       let answer!: (response: Response) => void;
-      const answers = [
-        () => new Promise<Response>((resolve) => (answer = resolve)),
-      ];
+      const first = new Promise<Response>((resolve) => (answer = resolve));
       const inner = api.fetchImpl;
       api.fetchImpl = (async (url: string, init?: RequestInit) => {
         const response = await inner(url, init);
-        const hold = init?.method === "POST" ? answers.shift() : undefined;
-        return hold ? hold() : response;
+        return init?.method === "POST" && api.posts.length === 1
+          ? first
+          : response;
       }) as unknown as typeof fetch;
       api.script.post = [json(503)];
       const tab = open(api, undefined, undefined, lock.adapter("B"));
@@ -1598,12 +1598,40 @@ describe("TASK-196: the sender lock is held by another tab", () => {
       void tab.controller.flushNow();
       await pass(100);
       expect(lock.of("B").at(-1)?.kind).toBe("denied");
-      answer(Response.json(null, { status: 503 }));
+      return { ...tab, api, lock, answer };
+    }
+
+    it("when the lock was held by a send of this very tab", async () => {
+      const t = await failsBehindOwnSend();
+      t.answer(Response.json(null, { status: 503 }));
       await pass(1900);
-      expect(api.posts).toHaveLength(1);
-      expect(tab.controller.snapshot().syncMeta.consecutiveFailures).toBe(1);
+      expect(t.api.posts).toHaveLength(1);
+      expect(t.controller.snapshot().syncMeta.consecutiveFailures).toBe(1);
       await pass(200);
-      expect(api.posts).toHaveLength(2);
+      expect(t.api.posts).toHaveLength(2);
+    });
+
+    it("and nothing follows when that send is refused for good", async () => {
+      const t = await failsBehindOwnSend();
+      const { operationId } = t.api.posts[0] as Post;
+      t.answer(
+        Response.json({ error: "synthetic", operationId }, { status: 422 }),
+      );
+      await pass(100);
+      const { syncMeta } = t.controller.snapshot();
+      expect(syncMeta).toMatchObject({
+        lastErrorKind: "permanent",
+        inFlight: { operationId },
+      });
+      const requests = t.lock.log.length;
+      const notices = t.escalations.length;
+      await pass(10_000);
+      expect(t.api.posts).toHaveLength(1);
+      expect(t.api.checks).toEqual([]);
+      expect(t.lock.log).toHaveLength(requests);
+      expect(t.escalations).toHaveLength(notices);
+      expect(t.controller.snapshot().syncMeta).toEqual(syncMeta);
+      expect(vi.getTimerCount()).toBe(0);
     });
   });
 });
