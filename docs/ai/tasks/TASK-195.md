@@ -3,7 +3,7 @@ schema: 1
 id: TASK-195
 title: "TASK-174配備前の同期試験3件を分類し、必要箇所だけ直す"
 kind: fix
-status: DRAFT
+status: READY
 mode: strict
 risk: high
 owner: 未割当
