@@ -9,9 +9,9 @@ risk: high
 owner: 未割当
 branch: design/TASK-195-predeploy-sync-failure-triage
 touches_paths: ["docs/ai/tasks/TASK-195.md","tools/test-web.mjs","tools/test-upstream-web.mjs","tools/test-operation-gates-web.mjs"]
-verification: PENDING
+verification: SELF_ONLY # 実装担当の自己検証（候補 a11a0ba7）：typecheck・lint・format:check・単体1410件・verify:launcher・test:web（送信制御83項目を含む）が終了コード0。独立レビュー待ち
 runtime: PENDING
-ci: PENDING
+ci: NOT_REQUESTED # GitHub の CI は未実行（0件）
 next_action: "①の試験修正候補をレビュー。②③で見つかった製品不具合は、許可差分を固定してから直す。配備保留は継続"
 shared:
 ---
@@ -21,7 +21,7 @@ shared:
 設計基点 Main `73fc04d0f5ee97dafb20b5f0f515131c29052a2c`。共通規定読取 `fb127f51a462c4909def38dc8fd7c11934dfea1f` の AGENTS.md／RULES.md。既存TASKの適用版・判定は変更しない。
 
 ## 目的・範囲
-同じ配備前判定で発生し、固定候補・テスト環境・観測点を共用できる3件を1票に束ねる。ただし個別に結論と証跡を残し、③→②／①の順で扱う。再現候補 `fcdd99a16def47605292b986394400a4f219f33a` と旧版の資材・試験SHAを区別する。原記録は担当環境のTASK-174証跡（識別子 `triage-20261224-1443`）。公開GitHubには生ログ・端末名・実データを添付しない。[一次照合](evidence/TASK-195-196-primary-audit.md)
+同じ配備前判定で発生し、固定候補・テスト環境・観測点を共用できる3件を1票に束ねる。ただし個別に結論と証跡を残し、③→②／①の順で扱う。再現候補 `fcdd99a16def47605292b986394400a4f219f33a` と旧版の資材・試験SHAを区別する。原記録は担当環境のTASK-174証跡（識別子 `triage-20261224-1443`）。公開GitHubには生ログ・端末名・実データを添付しない。[一次照合](https://github.com/Osato-Gasu/Personal-Finance-Planner/blob/7775650b0edc369bade32e5bf4075326595eecbb/docs/ai/tasks/evidence/TASK-195-196-primary-audit.md)
 
 - **③ 最優先：基本同期。** `test-upstream-web.mjs:763` は単一タブに戻った後の給与変更で最初の `/api/diff` リクエストを8秒待つ箇所。未計測の元試験で終了1を再現。計測付き候補2回／旧版1回の通過は原因確定ではない。リクエスト不発行・観測漏れ・待機条件・環境要因を区別し、最初の送信を保留したままの再編集→手取り画面への遷移→最後の値のサーバー確定までを確認する。
 - **② 409復旧。** `test-web.mjs:3185` 周辺では `POST /api/diff` の409を待つ。元失敗の応答有無・状態は不明。計測時に対象経路でロック取得と409応答2件を確認したが、元の失敗理由にはならない。POST発行・応答・監視条件・リビジョンを区別し、競合表面化と既存の選択／復旧契約を照合する。
