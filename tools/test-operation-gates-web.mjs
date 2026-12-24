@@ -540,8 +540,12 @@ for (const duringBackoff of [true, false]) {
   const when = duringBackoff ? "during backoff" : "after the retry gate read";
   retryChecks["peer stops " + when + ": no GET or POST"] = async (w) => {
     const a = await w.tab({ deaf: true, freeze: true });
-    await a.call("edit", 300000);
-    await a.call("flushNow");
+    // In one task: the edit's own 0 ms send runs even on a paused clock, and
+    // would hold the sender lock while this flush returns without a POST.
+    await a.page.evaluate((yen) => {
+      window.gates.edit(yen);
+      return window.gates.flushNow();
+    }, 300000);
     assert.equal(w.server.posts.length, 1);
     assert.equal(w.server.checks.length, 0);
     const first = await a.stored();
