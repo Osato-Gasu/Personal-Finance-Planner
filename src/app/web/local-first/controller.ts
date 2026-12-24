@@ -2849,7 +2849,9 @@ export class LocalFirstController {
           this.#hasActiveSessionOwnership() &&
           !this.#heldCopy &&
           !this.#pendingSeries &&
-          !this.#pendingBlocked,
+          !this.#pendingBlocked &&
+          // This tab can retype a candidate while the write waits for IndexedDB.
+          resolve() !== null,
         guard,
       );
       if (this.#revokeEpoch !== epoch) return "refused";

@@ -845,6 +845,27 @@ describe("edits of several tabs (TASK-172)", () => {
       expect(await b.resolveConflict(only(b), "remote")).toBe(true);
     });
 
+    it("rejects a choice when this tab retypes its candidate before the write", async () => {
+      const { w, b } = await twoCandidates();
+      const shown = only(b);
+      expect(shown.local).toBe(120000);
+      const before = await w.stored();
+      const write = w.backend.writeAtomic.bind(w.backend);
+      vi.spyOn(w.backend, "writeAtomic").mockImplementationOnce((...args) => {
+        type(b, { baseMonthlyYen: 130000 });
+        return write(...args);
+      });
+
+      expect.soft(await b.resolveConflict(shown, "local")).toBe(false);
+      expect(await w.stored()).toEqual(before);
+      expect(sorted(only(b))).toEqual([110000, 130000]);
+      w.server.online = true;
+      await b.flushNow();
+      expect(sorted(only(b))).toEqual([110000, 130000]);
+      expect((await w.stored()).syncMeta.pendingConflicts).toEqual(listed(b));
+      expect(w.server.sent).toEqual([]);
+    });
+
     it("an edit of another item during the choice is kept", async () => {
       const { w, b } = await twoCandidates();
       const choosing = b.resolveConflict(only(b), "remote");
