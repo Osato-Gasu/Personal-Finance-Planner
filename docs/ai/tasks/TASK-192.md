@@ -3,13 +3,17 @@ schema: 1
 id: TASK-192
 title: "家計簿の世帯設定と生活費入力をコンパクトにする"
 kind: fix
-status: READY
-branch: design/TASK-192-budget-compact-layout
+status: ACTIVE
 mode: strict
 risk: normal
-verification: PENDING
+owner: Claude Code（実装・統合）
+branch: work/TASK-192
+touches_paths: ["Personal-Finance-Planner.html", "docs/ai/tasks/TASK-192.md", "docs/ai/tasks/evidence/TASK-192-primary-audit.md", "src/app/web/budget.css", "src/app/web/editor.ts", "src/app/web/style.css", "src/modules/budget/budget-sync-layout.ts", "src/modules/budget/budget-view.ts", "tools/test-budget-layout-web.mjs", "tools/test-web.mjs"]
+verification: SELF_ONLY
 runtime: PENDING
-ci: PENDING
+ci: NOT_REQUESTED
+next_action: "Main へ統合し、統合後の組合せ試験を行う。本番配備は別に判断"
+shared:
 ---
 
 # TASK-192｜家計簿の世帯設定と生活費入力をコンパクトにする
@@ -60,3 +64,12 @@ ci: PENDING
 - 試験した候補：`3472c00dbf7062890632553e4e0839b4c7436fd2`。上の `2432c2d` との差は、この1ファイルと本票の記録だけ。
 - 対照：家計簿の検査を必ず失敗させて `--take-home-layout` を実行すると、前の候補は終了コード1で手取りに届かず、修正後と Main `73fc04d` は終了コード0で手取りだけに届く。
 - 必須ゲート：typecheck、lint、format:check、test 1410件、verify:launcher、test:web は終了コード0。`tools/test-portable-build.mjs` は前と同じ月末確定の検査で終了コード1。A1a〜A5 の対照は製品コードが同じため再実行していない。
+
+### 統合の準備（2026-12-24 JST）
+
+- 依頼で PR 作成、Main 統合、統合後の試験、片付け、DONE 記録の許可を受領した。本番配備は含まない。再レビューの解釈系2件は依頼元の判断で受け入れ。
+- 候補 `3472c00dbf7062890632553e4e0839b4c7436fd2` を含む枝へ Main `9409cb98e0062916b8561ddf51f8b5d1e39737c0` を取り込んだ。競合なし。本票の製品コードは候補から変えていない。本票の先頭は統治検査の現行形式に合わせた。
+- A1a③の測り直し（1920×1080、同じ合成データ、基点は取り込んだ Main）。上の「基点8884px、候補561px」は、基点が費目一覧の末尾、候補がカテゴリ行の末尾で、終点が違っていた。終点をそろえた値は次のとおりで、短縮の大きさは A で読む。
+  - A 必須項目18点（3つの数字、集計モード、支出状態、本人／相手の入力6欄、保存、6カテゴリの月額）の最上端から最下端：基点 1459px、候補 667px。
+  - B 世帯設定の見出しから、カテゴリ一覧の最後のカテゴリ名まで：基点 3614px、候補 555px。
+  - C 世帯設定の見出しから、全費目12件の月額まで（候補はカテゴリの行を開いた状態）：基点 8750px、候補 1181px。
