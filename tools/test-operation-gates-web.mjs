@@ -1686,6 +1686,17 @@ const LOCK_GAP_MS = 500;
 const denied = async (tab) =>
   (await tab.call("lockLog")).filter(({ kind }) => kind === "denied");
 
+/** From each refusal to the next request, never from refusal to refusal. */
+const requestGaps = (log) =>
+  log
+    .filter(({ kind }) => kind === "denied")
+    .map(({ at }) => {
+      const next = log.find((event) => event.kind === "asked" && event.at > at);
+      return next ? next.at - at : null;
+    })
+    .filter((gap) => gap !== null);
+const isTooSoon = (gap) => gap < LOCK_GAP_MS;
+
 /** A stored 300,000 as an operation and stops with the sender lock in hand. */
 async function heldBeforeSend(w) {
   w.server.script.post = "commit";
@@ -1705,9 +1716,9 @@ async function heldBeforeSend(w) {
  * B starts while A holds the lock, fails twice, and A is closed: no notice, no
  * edit, no reload. Fails here only if the run itself does not get that far.
  */
-async function repeatedContention(w, requests = 2) {
+async function repeatedContention(w, requests = 2, options = {}) {
   const { a, before, id } = await heldBeforeSend(w);
-  const b = await w.tab({ deaf: true });
+  const b = await w.tab({ deaf: true, ...options });
   await b.page.bringToFront();
   await until(
     "failed requests",
@@ -1719,16 +1730,29 @@ async function repeatedContention(w, requests = 2) {
   const heldRights = (await b.call("rights")) ?? {};
   const heldPosts = w.server.posts.length;
   const heldConfirmed = w.server.times.confirmed.length;
-  const releasedAt = clock();
+  // B's page watches the lock itself, apart from the controller.
+  const holder = await b.call("lockHolder");
+  const seen = b.call("releasedBy", holder);
+  const closingAt = clock();
   await a.page.close();
+  const releasedAt = await seen;
   await delay(LOCK_LIMIT_MS);
   const { posts, confirmed } = w.server.times;
+  const log = await b.call("lockLog");
+  const acquired = log.filter(({ kind }) => kind === "acquired");
+  const gaps = requestGaps(log);
   const measured = {
     operationId: id,
     limitMs: LOCK_LIMIT_MS,
     minGapMs: LOCK_GAP_MS,
+    requestedAtMs: log
+      .filter(({ kind }) => kind === "asked")
+      .map(({ at }) => Math.round(at - failed[0].at)),
     failedAtMs: failed.map(({ at }) => Math.round(at - failed[0].at)),
+    gapsMs: gaps.map(Math.round),
+    closingAtMs: Math.round(closingAt - failed[0].at),
     releasedAtMs: Math.round(releasedAt - failed[0].at),
+    acquiredAtMs: acquired.map(({ at }) => Math.round(at - failed[0].at)),
     postedAtMs: posts.map(({ at }) => Math.round(at - failed[0].at)),
     confirmedAtMs: confirmed.map(({ at }) => Math.round(at - failed[0].at)),
     whileHeld: { posts: heldPosts, confirmed: heldConfirmed },
@@ -1738,11 +1762,9 @@ async function repeatedContention(w, requests = 2) {
   assert.deepEqual(held, before);
   assert.deepEqual(heldRights, {});
   assert.deepEqual(measured.whileHeld, { posts: 0, confirmed: 0 });
-  if (requests > 1) {
-    const gap = failed[1].at - failed[0].at;
-    assert.ok(gap <= LOCK_LIMIT_MS && gap >= LOCK_GAP_MS, "gap " + gap);
-  }
-  return { b, before, id, releasedAt, measured };
+  if (requests > 1)
+    assert.ok(failed[1].at - failed[0].at <= LOCK_LIMIT_MS, "second failure");
+  return { b, before, id, closingAt, releasedAt, acquired, gaps, measured };
 }
 const report = (name, measured) =>
   console.log("TASK-196 measured " + JSON.stringify({ name, ...measured }));
@@ -1768,7 +1790,11 @@ const senderLockChecks = {
     const { posts, confirmed } = w.server.times;
     assert.equal(posts.length, 1, "one POST after the release");
     assert.equal(confirmed.length, 1, "one confirmation after the release");
-    assert.ok(posts[0].at >= run.releasedAt, "not before the release");
+    assert.ok(run.gaps.length > 0);
+    assert.deepEqual(run.gaps.filter(isTooSoon), [], "gaps " + run.gaps);
+    assert.equal(run.acquired.length, 1);
+    assert.ok(run.acquired[0].at >= run.closingAt, "A let go first");
+    assert.ok(posts[0].at >= run.acquired[0].at, "sent with the lock");
     assert.ok(posts[0].at - run.releasedAt <= LOCK_LIMIT_MS);
     assert.ok(confirmed[0].at - run.releasedAt <= LOCK_LIMIT_MS);
     await assertSentOnce(w, run.b, run);
@@ -1798,6 +1824,26 @@ const senderLockChecks = {
     await a.page.close();
     await delay(LOCK_LIMIT_MS);
     for (const tab of [b, c]) await assertSentOnce(w, tab, { id, before });
+  },
+  async "does not overtake the backoff of the tab that sent"(w) {
+    const { a, before, id } = await heldBeforeSend(w);
+    const b = await w.tab({ deaf: true });
+    await until("failed request", async () => (await denied(b)).length >= 1);
+    w.server.script.post = "503";
+    await a.call("release");
+    await until("the refused POST", () => w.server.posts.length === 1);
+    w.server.script.post = "commit";
+    await until("the next POST", () => w.server.posts.length === 2);
+    await delay(LOCK_LIMIT_MS);
+    const { posts, confirmed } = w.server.times;
+    assert.ok(posts[1].at - posts[0].at >= 1950, "after the backoff");
+    assert.deepEqual(
+      posts.map((post) => post.id),
+      [id, id],
+    );
+    assert.equal(confirmed.length, 1);
+    assert.equal((await b.stored()).syncMeta.inFlight, null);
+    assert.deepEqual((await b.stored()).localState, before.localState);
   },
   async "offline it waits, and goes on when the connection is back"(w) {
     const { a, before, id } = await heldBeforeSend(w);
@@ -1834,7 +1880,61 @@ const senderLockChecks = {
   },
 };
 
+// Real storage: B is held at one call of its step, disposed and let go again.
+for (const [skip, call] of [
+  "the first read",
+  "the stored operation",
+  "the gate",
+  "the lookup",
+  "the reserved right",
+  "the POST",
+].entries())
+  senderLockChecks["disposed with the lock in hand, before " + call] = async (
+    w,
+  ) => {
+    const { a, before, id } = await heldBeforeSend(w);
+    const b = await w.tab({ deaf: true });
+    await until("failed request", async () => (await denied(b)).length >= 1);
+    await b.call("arm", skip);
+    await a.page.close();
+    await b.atBarrier();
+    assert.equal(await b.call("lockHeld"), true, "B has the lock");
+    assert.equal(w.server.posts.length, 0);
+    await b.call("dispose");
+    await b.call("release");
+    await delay(3000);
+    assert.equal(w.server.posts.length, 0, "nothing leaves a disposed tab");
+    assert.equal(await b.call("lockHeld"), false);
+    assert.deepEqual((await b.call("rights")) ?? {}, {});
+    const after = await b.stored();
+    assert.deepEqual(after.localState, before.localState);
+    assert.equal(operationId(after), id);
+    assert.equal(after.syncMeta.consecutiveFailures, 0);
+  };
+
 /** Candidates that must not pass, and how they fail. */
+const tooSoon = [
+  "const SENDER_LOCK_RETRY_MS = 1000;",
+  "const SENDER_LOCK_RETRY_MS = 300;",
+];
+const tooSoonChecks = {
+  async "a request 300 ms after a refusal is found, however late the next refusal"(
+    w,
+  ) {
+    const example = [
+      { kind: "asked", at: 0 },
+      { kind: "denied", at: 0 },
+      { kind: "asked", at: 300 },
+      { kind: "denied", at: 600 },
+    ];
+    assert.deepEqual(requestGaps(example), [300]);
+    const run = await repeatedContention(w, 2, { denialDelayMs: 300 });
+    report("negative control: 300 ms", run.measured);
+    const [first, second] = run.measured.failedAtMs;
+    assert.ok(second - first >= LOCK_GAP_MS, "refusals alone look fine");
+    assert.ok(run.gaps.some(isTooSoon), "gaps " + run.gaps);
+  },
+};
 const oneRequest = [
   "    this.#senderTimer = globalThis.setTimeout(",
   "    if ((this.booked = (this.booked ?? 0) + 1) > 1) return;\n" +
@@ -1872,6 +1972,7 @@ const noRequestChecks = {
 export async function checkOperationGates(browser) {
   const code = await bundle();
   const changes = new Map([
+    [tooSoonChecks, tooSoon],
     [oneRequestChecks, oneRequest],
     [noRequestChecks, noRequest],
   ]);
@@ -1896,6 +1997,7 @@ export async function checkOperationGates(browser) {
       "pending edits": pendingChecks,
       "resolved operation": resolvedChecks,
       "sender lock": senderLockChecks,
+      "sender lock, too soon": tooSoonChecks,
       "sender lock, one request": oneRequestChecks,
       "sender lock, no request": noRequestChecks,
     })) {

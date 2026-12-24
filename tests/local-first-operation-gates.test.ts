@@ -1181,7 +1181,10 @@ describe("TASK-196: the sender lock is held by another tab", () => {
   function sharedLock() {
     let holder: symbol | null = null;
     const log: LockEvent[] = [];
+    /** Runs between the grant of the lock and the step of that tab. */
+    const onGrant = new Map<string, () => void>();
     return {
+      onGrant,
       log,
       of: (tab: string) => log.filter((event) => event.tab === tab),
       free: () => {
@@ -1195,6 +1198,7 @@ describe("TASK-196: the sender lock is held by another tab", () => {
           const own = Symbol(tab);
           holder = own;
           try {
+            onGrant.get(tab)?.();
             return { acquired: true, value: await task() };
           } finally {
             if (holder === own) holder = null;
@@ -1264,6 +1268,7 @@ describe("TASK-196: the sender lock is held by another tab", () => {
       return seen;
     };
     return {
+      a,
       api,
       backend,
       lock,
@@ -1293,6 +1298,7 @@ describe("TASK-196: the sender lock is held by another tab", () => {
     await untilDenied(w, 2);
     const [first, second] = denials(w);
     expect((second?.at ?? 0) - (first?.at ?? 0)).toBeLessThanOrEqual(LIMIT_MS);
+    // The refusal comes at once here, so `at` is also when B asked.
     expect((second?.at ?? 0) - (first?.at ?? 0)).toBeGreaterThanOrEqual(
       MIN_GAP_MS,
     );
@@ -1422,7 +1428,9 @@ describe("TASK-196: the sender lock is held by another tab", () => {
       const w = await heldByA();
       const b = await w.start("B");
       await untilDenied(w, 1);
+      expect(vi.getTimerCount()).toBe(1);
       await b.controller.revokeAndClearLocal();
+      expect(vi.getTimerCount()).toBe(0);
       await staysSilent(w);
     });
 
@@ -1458,6 +1466,7 @@ describe("TASK-196: the sender lock is held by another tab", () => {
       const asking = b.controller.flushNow();
       b.controller.dispose();
       await asking;
+      expect(vi.getTimerCount()).toBe(0);
       await staysSilent(w);
     });
 
@@ -1506,6 +1515,154 @@ describe("TASK-196: the sender lock is held by another tab", () => {
         expect(w.api.posts.map(({ operationId }) => operationId)).toEqual([
           w.id,
         ]);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+  });
+
+  describe("what changes after a booked request has started", () => {
+    /** A's own POST is refused with a 503 while B waits for the lock. */
+    async function refusedInA() {
+      const w = await heldByA();
+      const [commit] = w.api.script.post as [Reply];
+      const refusedAt: number[] = [];
+      w.api.script.post = [
+        (id) => {
+          refusedAt.push(Date.now());
+          return json(503)(id);
+        },
+        commit,
+      ];
+      const b = await w.start("B");
+      await untilDenied(w, 1);
+      w.letAGoOn();
+      for (let ms = 0; ms < 1000 && refusedAt.length === 0; ms += 10)
+        await pass(10);
+      expect(refusedAt).toHaveLength(1);
+      return { ...w, b, refusedAt: refusedAt[0] ?? 0 };
+    }
+
+    it("does not overtake the backoff of the tab that sent", async () => {
+      const w = await refusedInA();
+      await pass(1900);
+      expect(w.api.posts).toHaveLength(1);
+      await pass(10_000);
+      expect(w.api.posts.map(({ operationId }) => operationId)).toEqual([
+        w.id,
+        w.id,
+      ]);
+      expect((w.postedAt[0] ?? 0) - w.refusedAt).toBeGreaterThanOrEqual(2000);
+      expect(w.confirmed).toHaveLength(1);
+      expect(w.b.meta()).toMatchObject({ inFlight: null, queuedDiffs: [] });
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("goes on after that backoff if the tab that sent is gone", async () => {
+      const w = await refusedInA();
+      await pass(100);
+      w.a.controller.dispose();
+      await pass(1800);
+      expect(w.api.posts).toHaveLength(1);
+      await pass(LIMIT_MS);
+      expect(w.api.posts).toHaveLength(2);
+      expect((w.postedAt[0] ?? 0) - w.refusedAt).toBeGreaterThanOrEqual(2000);
+      expect(w.confirmed).toHaveLength(1);
+    });
+
+    it("keeps to it when another step fails to get the lock meanwhile", async () => {
+      const w = await refusedInA();
+      await pass(1100);
+      w.a.controller.dispose();
+      // B waits until 2 seconds after it learned of the refusal.
+      void w.lock
+        .adapter("other")
+        .tryExclusive("", () => new Promise(() => {}));
+      await w.b.controller.flushNow();
+      w.lock.free();
+      await pass(1700);
+      expect(w.api.posts).toHaveLength(1);
+      await pass(LIMIT_MS);
+      expect(w.api.posts).toHaveLength(2);
+      expect(w.confirmed).toHaveLength(1);
+    });
+
+    /**
+     * B gets the lock, and `change` happens at the storage call `index` of that
+     * step (0: with the lock itself). Returns what left B after it.
+     */
+    async function changedAt(index: number, change: (b: Tab) => void) {
+      const w = await heldByA();
+      const b = await w.start("B");
+      await untilDenied(w, 1);
+      let changed = false;
+      let calls = 0;
+      const late: string[] = [];
+      for (const kind of ["post", "check"] as const) {
+        const [reply] = w.api.script[kind] as [Reply];
+        w.api.script[kind] = [
+          (id) => {
+            if (changed) late.push(kind);
+            return reply(id);
+          },
+        ];
+      }
+      const at = (call: number) => {
+        if (call !== index || changed) return;
+        changed = true;
+        change(b);
+      };
+      const inner = w.backend.compareAndSet.bind(w.backend);
+      w.lock.onGrant.set("B", () => {
+        at(0);
+        vi.spyOn(w.backend, "compareAndSet").mockImplementation((decide) => {
+          at(++calls);
+          return inner(decide);
+        });
+      });
+      w.lock.free();
+      await pass(3000);
+      expect(changed).toBe(true);
+      return { w, b, late };
+    }
+    type Tab = Awaited<ReturnType<World["start"]>>;
+
+    // Read of the gate, lookup, its reflection, reserved right, POST.
+    const calls = [0, 1, 2, 3, 4];
+
+    it.each(calls)("disposed at call %i: nothing leaves", async (index) => {
+      const { w, late } = await changedAt(index, (b) => {
+        b.controller.dispose();
+      });
+      expect(late).toEqual([]);
+      expect(w.api.posts).toEqual([]);
+      expect(await w.rights()).toEqual({});
+      expect((await w.backend.readAll())?.localState).toEqual(
+        w.before?.localState,
+      );
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it.each(calls)("offline at call %i: used up nothing", async (index) => {
+      const connection = { onLine: true };
+      vi.stubGlobal("navigator", connection);
+      try {
+        const { w, b, late } = await changedAt(index, () => {
+          connection.onLine = false;
+        });
+        expect(late).toEqual([]);
+        expect(w.api.posts).toEqual([]);
+        expect(await w.rights()).toEqual({});
+        expect(b.meta()).toMatchObject({
+          inFlight: { operationId: w.id },
+          consecutiveFailures: 0,
+        });
+        connection.onLine = true;
+        await pass(LIMIT_MS);
+        expect(w.api.posts.map(({ operationId }) => operationId)).toEqual([
+          w.id,
+        ]);
+        expect(w.confirmed).toHaveLength(1);
       } finally {
         vi.unstubAllGlobals();
       }
