@@ -3,16 +3,16 @@ schema: 1
 id: TASK-196
 title: "送信者ロック解放後に未送信編集を再開する"
 kind: fix
-status: REVIEW
+status: DONE
 mode: strict
 risk: high
-owner: Claude Code（実装）
+owner: Claude Code（実装・統合）
 branch: work/TASK-196
 touches_paths: ["docs/ai/tasks/TASK-196.md","src/app/web/local-first/controller.ts","tests/local-first-operation-gates.test.ts","tests/operation-gates-browser.ts","tools/test-operation-gates-web.mjs"]
-verification: NOT_RUN
+verification: PASS
 runtime: PENDING
-ci: PENDING_REMOTE_CI
-next_action: "差し戻し1回目の候補の再レビュー（手配はぴぴ）。PR・統合・配備は未許可"
+ci: PASS
+next_action: "本票は完了。本番配備は未実施で、TASK-174 の配備保留は継続。配備の再開は依頼元が別途判断"
 shared:
 ---
 
@@ -58,3 +58,19 @@ shared:
 - 間隔の判定を「不成立の結果から、次の取得を始めた時刻まで」に直した。300 msで再試行する候補に、不成立の通知を300 ms遅らせた負対照を加えた（不成立どうしの間隔では見逃す形）。
 - 解放は、Bのページがブラウザのロック一覧でAの保持が消えたことを見た時刻とした。閉じ始め、解放の確認、取得、POST、確定の各時刻を記録する。
 - ロック取得後・送信前の破棄は、上の修正2で止まる。実 IndexedDB の6か所（最初の読取からPOST直前まで）で止めて破棄し、POST 0、送出枠なし、編集不変を確かめる試験を加えた。
+
+## 統合と完了（2026-12-24 JST、開発PC）
+
+依頼元から、Main 統合、統合後スモーク、片付け、DONE 記録の許可を受領した。本番配備は許可の対象外。適用・読取は ai-dev-workflow `fb127f51a462c4909def38dc8fd7c11934dfea1f` の AGENTS.md・RULES.md。上の各節は、それぞれの時点の記録。
+
+- 再レビュー：依頼元が手配した。残った指摘は、5秒上限の試験が解放の観測時刻から測る点の1件。試験の検出力の問題で製品への実害はないと依頼元が判断し、候補を変えずに統合した（依頼元からの連絡による記録）。
+- 統合：[PR #284](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/284)。候補 `b3806a5f360b1940e4ebdbd5e3dbcf2c3cd7c74b` を Main `f88ae531ec008bdb09b6f4ade4e20d437aaaa626` に統合。統合直前の Main は `351732c0127cb3cf64b68dc1ca92934963d3258f`。差分は `touches_paths` の5件だけ。候補の後に Main へ入った TASK-193・195 とは競合なし。
+- CI：候補と同じ SHA で合格（[run 51588742758](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/51588742758)）。`test:portable` を含む。統合後の Main では CI を実行していない。
+- 統合後の Main での確認（合成データ、画面を出さない Edge）：typecheck、lint、format:check、test 1498件、test:rules 77件・nisa 68件・ideco 86件・overview 28件、test:web、verify:launcher、git diff --check、統治検査（PowerShell 7）、本票の実ブラウザー試験と負対照が終了コード0。解放の確認から確定まで約1.0秒、POST・確定とも1件。
+- 統合後スモーク：同期版をビルドして起動し、主要8画面が HTTP 200 で固有の内容まで表示された。ページエラー0、書込み要求0。認証拒否時は拒否の表示になる。
+- 開発PCの `test:portable` は終了コード1（統合前に、候補と当時の Main を手元で合わせた版で1回実行）。TASK-195 に記録済みの既存の失敗と同じ行・同じ数値（`tools/test-portable-build.mjs:3200`）。途中で止まったため、手元では残りの項目は未確認。
+- 未実施（未確認）：本番配備と配備後確認、実際の Worker・D1、隔離VM、実機、本人試用。
+
+別件候補（本票では直さない）：
+- 5秒上限の試験（`tools/test-operation-gates-web.mjs` の POST と確定の判定2行）の起点を、解放の観測時刻から閉じ始めの時刻へ替える。観測の遅れの実測は20〜38msで、候補の実測値を見誤る幅ではない。
+- 未解決の操作の後ろに保留した編集の再送は、最新版の再読込（最大30秒間隔）で再開する。この経路の待ち時間の短縮。
