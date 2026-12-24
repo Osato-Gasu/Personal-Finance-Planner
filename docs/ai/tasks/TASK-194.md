@@ -4,12 +4,16 @@ id: TASK-194
 title: "給与画面のコンパクト化を誤タップと低い画面に強い配置でやり直す"
 kind: fix
 status: REVIEW
-branch: work/TASK-194
 mode: strict
 risk: normal
-verification: PENDING
+owner: Claude Code（実装・統合）
+branch: work/TASK-194
+touches_paths: ["Personal-Finance-Planner.html", "docs/ai/tasks/TASK-194.md", "docs/ai/tasks/evidence/TASK-194-primary-audit.md", "src/app/web/editor.ts", "src/app/web/payroll.css", "src/app/web/style.css", "src/app/web/sync.ts", "src/modules/payroll/payroll-compact.ts", "src/modules/payroll/payroll-view.ts", "tests/payroll-draft-entry.ts", "tools/payroll-target-audit.mjs", "tools/test-payroll-compact-web.mjs", "tools/test-payroll-noop-web.mjs", "tools/test-web.mjs"]
+verification: PASS
 runtime: PENDING
 ci: PENDING_REMOTE_CI
+next_action: "Main へ統合し、統合後の組合せ試験を行う。本番配備は別に判断"
+shared:
 ---
 
 # TASK-194｜給与画面のコンパクト化を誤タップと低い画面に強い配置でやり直す
@@ -70,3 +74,9 @@ ci: PENDING_REMOTE_CI
 - 期待値：項目定義の既定刻みを試験に直接書いた（円＝1、時間＝1分、日・km・km/L＝0.1、倍率＝0.0001）。画面の実測からは作らない。44×44の中央と四辺の縁をポインターとタッチで、さらに Enter／Space で押し、毎回ちょうど1刻みであることを見る。各項目を1回押した結果が保存値でもちょうど1刻みになることも見る。
 - 境界外：全ボタンの上下左右4pxの位置をポインターとタッチで押し、値・保存・端末の記録・通信が変わらないことを全場面で見る。
 - 検出力：毎回、画面を「2刻み動く」「境界外で動く」状態にわざと変え、検査が気づくことを確かめる。
+
+## 統合の準備（2026-12-25）
+- 依頼元から Main 統合、統合後の組合せ試験、片付け、DONE 記録の許可を受領した。本番配備は含まない。
+- 再レビュー（候補 `bc198495fa0aeb1e33c72531fbb23b011c491dd2`）の確定指摘1件は、44px検査が切り抜き前の寸法で判定する点。製品に実効44px未満のボタンは見つかっておらず実害がないとして、依頼元が受け入れ（Waive）を確定した。
+- 既知の制限：親の `overflow:hidden` で切り抜かれる場合、実効寸法が44px未満でも検出できない。実害（実際に切れるボタン）が出たら直す。`tools/payroll-target-audit.mjs` の寸法判定に同じ内容を明記した。
+- Main `8ee27bf168a1d014685d03ac1cd6bc2eb2836239` を取り込んだ。衝突は生成物の単体HTMLだけで、取り込み後のソースから作り直した。本票の製品コードは候補から変えていない。

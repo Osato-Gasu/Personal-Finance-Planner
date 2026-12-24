@@ -63,6 +63,9 @@ export const auditTargets = (page) =>
         target.height = box.height;
         target.box = shown(target.node);
       }
+      // 既知の制限：寸法は切り抜き前の要素の矩形で判定する。親の overflow:hidden で
+      // 切り抜かれる場合、実効寸法が44px未満でも検出できない。実害（実際に切れる
+      // ボタン）が出たら直す。
       for (const [index, one] of targets.entries()) {
         if (one.width < size - 0.01 || one.height < size - 0.01)
           problems.push(
