@@ -11,8 +11,8 @@ branch: work/TASK-194
 touches_paths: ["Personal-Finance-Planner.html", "docs/ai/tasks/TASK-194.md", "docs/ai/tasks/evidence/TASK-194-primary-audit.md", "src/app/web/editor.ts", "src/app/web/payroll.css", "src/app/web/style.css", "src/app/web/sync.ts", "src/modules/payroll/payroll-compact.ts", "src/modules/payroll/payroll-view.ts", "tests/payroll-draft-entry.ts", "tools/payroll-target-audit.mjs", "tools/test-payroll-compact-web.mjs", "tools/test-payroll-noop-web.mjs", "tools/test-web.mjs"]
 verification: FAIL
 runtime: PENDING
-ci: PENDING_REMOTE_CI
-next_action: "最新 Main 取り込み後の候補で必須ゲートと CI を通し、依頼元が手配する差分レビューの合格と統合指示を待つ。本番配備は別に判断"
+ci: FAIL
+next_action: "依頼元が、TASK-172 の受け入れ済み不具合による test:web と CI の不合格の扱いを決め、差分レビューの合格後に統合を指示する。本番配備は別に判断"
 shared:
 ---
 
@@ -94,3 +94,10 @@ shared:
 - 確認値を変えた `2f6fb5ade6dca4fa94cb85f15a13fcab466bd1e4`（Main `3e452d7` まで）は、CI run 51660268597 が success、隔離VM（比例幅の書体、合成データ）の必須ゲートがすべて終了コード0、test:web は追加の1回も終了コード0。
 - 同じ SHA の隔離VMの1回目は test:web が終了コード1。TASK-186 の「保護中の年間賞与は操作で変えられない」「古い入力値 35万円 が残っても基本給を保存」の2件が、画面の表示待ち8秒を超えた。CI と再実行では合格した。実行環境の一時的な停滞が疑われるが、原因は確定していない。
 - その後 Main が `39aaa74a7fdc01830eb3926eaeee49560ece42df`（TASK-172）へ進んだため取り込んだ。`src/app/web/sync.ts` と `tools/test-web.mjs` が衝突し、両方の変更を残した。給与の編集は、TASK-172 の「画面に表示していた値」を渡し、TASK-194 の「保持された値、拒否時は null」を返す。
+
+### Main 取り込み後の結果（`c079ea35657f0e58b0785c7c75571edf08740f93`）
+- CI run 51670708250（Windows）：failure。給与画面の検査49件と TASK-186 の15件は合格。不合格は、Main から入った TASK-172 の複数タブ試験3件だけで、どれも「すべての確定を待つ」の時間切れ。この試験で止まり、その後の TASK-172 の画面試験は CI では未実行。
+- 隔離VM（run_id task194-pre6-6852454e-c0cf-4b81-b103-e8ffd2f9427f）：typecheck、lint、format:check、test、test:rules、test:nisa、test:ideco、test:overview、verify:launcher、git diff --check は終了コード0。test:web は終了コード1で、不合格は同じ形の複数タブ試験3件だけ。
+- 同じVMで複数タブ試験を Main `39aaa74` 単体と候補で交互に3回ずつ実行し、どちらも3回とも終了コード1。不合格は Main が225件中11件、候補が225件中12件で、すべて同じ時間切れ。TASK-172 が受け入れて統合した既存不具合と同じ形で、本票による悪化は見られない。
+- TASK-172 の画面試験は候補で単独実行し、終了コード0。
+- 取り込み後の隔離VMの最初の実行（run_id task194-pre5-209a7ae2-883b-40f7-a5e9-a1b34b98d696）は、TASK-186 の「保護中の年間賞与は操作で変えられない」が表示待ち8秒を超えて終了コード1。その後、TASK-186 だけの反復は候補8回、Main 7回とも全件合格。原因は未確定。
