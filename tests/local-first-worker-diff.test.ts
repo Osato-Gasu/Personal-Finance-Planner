@@ -588,6 +588,18 @@ it("rejects malformed payloads, invalid paths, boundary violations, prototype ke
     ).status,
   ).toBe(422);
 
+  // A refusal names its operation: the client tells it from any other 422 by it.
+  const refused = await callDiff({
+    operationId: opId,
+    baseRevision: 8,
+    diffs: "none",
+  });
+  expect(refused.status).toBe(422);
+  expect(await refused.json()).toEqual({
+    error: "diffs must be an array",
+    operationId: opId,
+  });
+
   // Prototype pollution key -> 422.
   expect(
     (

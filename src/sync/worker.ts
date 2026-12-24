@@ -328,7 +328,12 @@ async function api(request: Request, env: Env, path: string) {
       request.headers.get("If-Match"),
     );
     if (!parsed.ok)
-      return reply(parsed.error.status, { error: parsed.error.error });
+      return reply(parsed.error.status, {
+        error: parsed.error.error,
+        // A refusal names its operation, so that the client can tell it from
+        // the same status of anything in between.
+        ...(parsed.operationId ? { operationId: parsed.operationId } : {}),
+      });
     const { operationId, baseRevision, diffs } = parsed.data;
 
     // 1. Idempotent replay check.
@@ -382,17 +387,26 @@ async function api(request: Request, env: Env, path: string) {
       canonical.tombstones,
     );
     if (!applied.ok) {
-      return reply(applied.error.status, { error: applied.error.error });
+      return reply(applied.error.status, {
+        error: applied.error.error,
+        operationId,
+      });
     }
     if (new TextEncoder().encode(applied.nextPayload).length > limit)
       return reply(413, { error: "Resulting document exceeds size limit" });
 
     try {
       if (!validateStateTransition(currentAppState, applied.nextState)) {
-        return reply(422, { error: "Business transition validation failed" });
+        return reply(422, {
+          error: "Business transition validation failed",
+          operationId,
+        });
       }
     } catch {
-      return reply(422, { error: "Business transition validation failed" });
+      return reply(422, {
+        error: "Business transition validation failed",
+        operationId,
+      });
     }
 
     // 4. Atomic transaction committing canonical app_state CAS, operationId,

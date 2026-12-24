@@ -524,6 +524,77 @@ describe("TASK-173 未計算の1行と移動先", () => {
     expect(keys(broken.state)).toEqual(["repair"]);
   });
 
+  describe("TASK-190 給与プランがないときの年齢の対象外", () => {
+    const withoutPayroll = (birthDate: string | undefined) => {
+      const { state, member } = setup({ plan: false });
+      state.payrollPlans = [];
+      if (birthDate === undefined) delete member.birthDate;
+      else member.birthDate = birthDate;
+      return state;
+    };
+    const link = [
+      { key: "payroll-edit", action: "給与計算へ", href: "#/payroll" },
+    ];
+    const age = "2026年に65歳以上となるため、自動概算の対象外です";
+    const salary = "2026年の給与が未入力です";
+
+    it.each([
+      ["65歳以上", "1955-05-10"],
+      ["65歳に達する日が年内の最終日", "1962-01-01"],
+    ])("%sは年齢を先に示し、給与への導線を残す", (_label, birthDate) => {
+      const state = withoutPayroll(birthDate);
+      const before = structuredClone(state);
+      expect(guide(state)).toMatchObject({
+        reason: age,
+        reasonFirst: true,
+        targets: link,
+      });
+      // 閲覧日の満年齢では変わらない。
+      expect(guide(state, "2026-01-01")?.reason).toBe(age);
+      expect(state).toEqual(before);
+    });
+
+    it.each([
+      ["65歳に達する日が翌年の初日", "1962-01-02"],
+      ["64歳以下", "1970-01-02"],
+      ["年齢不明", undefined],
+    ])("%sは従来の給与不足のまま", (_label, birthDate) => {
+      const result = guide(withoutPayroll(birthDate));
+      expect(result).toMatchObject({ reason: salary, targets: link });
+      expect(result).not.toHaveProperty("reasonFirst");
+    });
+
+    it("非対応年・プランの無効や不整合・正式な結果の扱いを上書きしない", () => {
+      expect(guide(withoutPayroll("1955-05-10"), "2027-01-02")).toEqual({
+        reason: "2027年の計算ルールに未対応です",
+        targets: [],
+      });
+      const saved = (change: (plan: CalculatedTakeHomePlan) => void) => {
+        const { state, member } = setup({ plan: change });
+        member.birthDate = "1955-05-10";
+        state.payrollPlans = [];
+        return state;
+      };
+      const off = saved((plan) => {
+        plan.active = false;
+      });
+      expect(guide(off)?.reason).toBe("計算プランが無効です");
+      expect(guide(saved(() => {}))?.reason).toBe(
+        "連携元の給与が見つかりません",
+      );
+      const legacy = withoutPayroll("1955-05-10");
+      legacy.takeHomePlans.push({
+        id: "old",
+        memberId: legacy.members.find((item) => item.role === "self")?.id ?? "",
+        targetYear: 2026,
+        mode: "legacy-manual",
+        manualAverageMonthlyTakeHomeYen: 250_000,
+        active: true,
+      });
+      expect(guide(legacy)).toBeNull();
+    });
+  });
+
   it("本人・主要・詳細の不足は表示順に並ぶ", () => {
     const { state, member } = setup({ plan: false });
     delete member.birthDate;
