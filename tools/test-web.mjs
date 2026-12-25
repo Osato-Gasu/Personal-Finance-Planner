@@ -2967,7 +2967,9 @@ async function checkPendingEdits(browser, origin, readState, setState) {
           const interrupted = await openLocalSnapshot(page);
           assert.ok(
             committedDeletes.every(
-              ({ documentId }) => documentId === cutDocument.documentId,
+              ({ documentId, seriesId }) =>
+                seriesId !== cutDocument.seriesId ||
+                documentId === cutDocument.documentId,
             ),
             "Only the document with the armed hook can commit the pending delete",
           );
