@@ -72,7 +72,7 @@ function assertBasis(
     );
 }
 
-function ordinaryProjection(
+export function ordinaryProjection(
   scenario: SavingsScenario,
   through: string,
   opening: Opening,
@@ -213,13 +213,17 @@ export function calculateNisaSavings(
   through: string,
   opening: Opening,
   data: CashflowState,
-  trial?: { nisa?: NisaCashChange; repayment?: RepaymentChange },
+  options?: {
+    nisa?: NisaCashChange;
+    repayment?: RepaymentChange;
+    projectCash?: (months: Cash["months"]) => Cash["months"];
+  },
 ) {
   const link = data.nisaLink;
   const plan = linkedNisaPlan(data);
   if (!link || !plan) throw Error("連携したNISA計画が見つかりません。");
   assertBasis(scenario, opening, plan, link);
-  const model = projectNisaCash(plan, trial?.nisa);
+  const model = projectNisaCash(plan, options?.nisa);
   const latestOffset = link.offsets.reduce(
     (last, offset) =>
       monthOf(offset.date) > last ? monthOf(offset.date) : last,
@@ -228,7 +232,7 @@ export function calculateNisaSavings(
   const ordinary = ordinaryProjection(scenario, latestOffset, opening, data);
   // Existing cash includes the approved transaction amount even when a trial changes it.
   const baseEvents =
-    trial?.nisa && link.offsets.length
+    options?.nisa && link.offsets.length
       ? projectNisaCash(plan).events
       : model.events;
   const adjustments = createAdjustments(
@@ -237,13 +241,13 @@ export function calculateNisaSavings(
     link.offsets,
   );
   const repayment: Debt | undefined =
-    trial?.repayment && data.link?.planId
+    options?.repayment && data.link?.planId
       ? calculateLinkedSavings(
           ordinary.manual,
           through,
           opening,
           data,
-          trial.repayment,
+          options.repayment,
         )
       : ordinary.repayment;
   const projection = repayment?.projection ?? ordinary.sources?.projection;
@@ -252,6 +256,9 @@ export function calculateNisaSavings(
     rows: [...(projection?.rows ?? []), ...model.events.map(cashRow)],
     adjustments,
   });
+  // Only the final cash ledger moves. Offsets, holdings and debt keep the
+  // approved dates and amounts. Net assets must use the displayed closing.
+  if (options?.projectCash) cash.months = options.projectCash(cash.months);
   const monthlyNisa = new Map(
     model.points.map((point) => [point.month, point]),
   );

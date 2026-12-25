@@ -1608,6 +1608,7 @@ export function showSavings(
     currentOpening.mode === "manual" ? currentOpening : undefined,
     start,
     cashflow,
+    projectCash,
     () => period?.value ?? end,
     commitLink ? (data) => commitLink(data, s) : null,
     (change) => {
@@ -1631,6 +1632,7 @@ export function showSavings(
       nisa =
         cashflow.nisaLink && start.mode === "manual"
           ? calculateNisaSavings(s, through, start, cashflow, {
+              projectCash,
               ...(trial ? { repayment: trial } : {}),
               ...(nisaTrial ? { nisa: nisaTrial } : {}),
             })
@@ -1642,11 +1644,12 @@ export function showSavings(
           : undefined);
       months =
         nisa?.cash.months ??
-        projection?.cash.months ??
-        (cashflow.link && start.mode === "manual"
-          ? calculateSourceSavings(s, through, start, cashflow).cash.months
-          : simulateSavings({ ...s, opening: start }, through).months);
-      months = projectCash(months);
+        projectCash(
+          projection?.cash.months ??
+            (cashflow.link && start.mode === "manual"
+              ? calculateSourceSavings(s, through, start, cashflow).cash.months
+              : simulateSavings({ ...s, opening: start }, through).months),
+        );
       end = through;
     } catch (e) {
       el(
@@ -1715,20 +1718,7 @@ export function showSavings(
         "月初 " + money(m.opening) + " ／ 月末 " + money(m.closing),
       );
       actualCell(panel, m.month);
-      const point = nisaMonths.get(m.month);
-      showNisaMonth(
-        panel,
-        point && anchor && m.month > anchor.month
-          ? {
-              ...point,
-              cashYen: m.closing,
-              netYen:
-                point.netYen === null
-                  ? null
-                  : point.netYen - point.cashYen + m.closing,
-            }
-          : point,
-      );
+      showNisaMonth(panel, nisaMonths.get(m.month));
       const debt = projection?.debt.find(({ month }) => month === m.month);
       if (debt)
         el(

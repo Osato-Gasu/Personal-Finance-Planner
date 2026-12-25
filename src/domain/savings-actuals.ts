@@ -64,6 +64,8 @@ export function preserveClearedMonths(restored: AppState, current: AppState) {
   const records = structuredClone(restored.savingsActuals ?? []);
   let changed = false;
   for (const { memberId, cleared } of current.savingsActuals ?? []) {
+    // A restore replaces the member list. Never recreate or remap an absent owner.
+    if (!restored.members.some((member) => member.id === memberId)) continue;
     let target = records.find((r) => r.memberId === memberId);
     for (const month of Object.keys(cleared)) {
       if (target?.months[month] !== undefined || target?.cleared[month])
