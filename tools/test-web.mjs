@@ -2948,7 +2948,7 @@ async function checkPendingEdits(browser, origin, readState, setState) {
           try {
             if (offlineRestart && !pendingTrial)
               await context.setOffline(false);
-            await page.reload({ timeout: 30000 });
+            await page.reload();
             const elapsedSinceArmed = await page.evaluate(() => {
               const hook = window.__pendingCut;
               if (!hook) throw new Error("Pending commit hook was not armed");
