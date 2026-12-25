@@ -1757,8 +1757,9 @@ async function heldBeforeSend(w) {
 function orderFaults({ id, holder, waiter, server }) {
   const faults = [];
   const expect = (holds, fault) => holds || faults.push(fault);
+  const SENDER_LOCK = "pfp-local-first-sender";
   const isSenderLock = ({ lock, mode }) =>
-    lock === "pfp-local-first-sender" && mode === "exclusive";
+    lock === SENDER_LOCK && mode === "exclusive";
   const only = (events, kind) => events.filter((event) => event.kind === kind);
 
   const taken = only(holder.events, "granted").at(-1);
@@ -1776,7 +1777,11 @@ function orderFaults({ id, holder, waiter, server }) {
   expect(only(holder.events, "sent").length === 0, "the holder sent");
 
   const early = waiter.events.slice(0, waiter.whileHeld);
-  expect(only(early, "refused").length >= 2, "refused less than twice");
+  // A refusal has no Lock object, so no mode: the lock asked for and the tab.
+  const refused = only(early, "refused").filter(
+    ({ lock, tab }) => lock === SENDER_LOCK && tab === waiter.tab,
+  );
+  expect(refused.length >= 2, "refused less than twice");
   expect(only(early, "granted").length === 0, "granted while held");
   expect(only(early, "sent").length === 0, "sent while held");
   expect(server.whileHeld === 0, "at the server while held");
@@ -2198,6 +2203,26 @@ const wrongOrders = {
       waiter.events = waiter.events.filter(
         (e, index) => e.kind !== "refused" || index === first,
       );
+    },
+    ["refused less than twice"],
+  ],
+  "both refusals were of another lock": [
+    ({ waiter }) => {
+      for (const event of waiter.events)
+        if (event.kind === "refused") event.lock = "another";
+    },
+    ["refused less than twice"],
+  ],
+  "one of the two refusals was of another lock": [
+    ({ waiter }) => {
+      waiter.events.find((e) => e.kind === "refused").lock = "another";
+    },
+    ["refused less than twice"],
+  ],
+  "both refusals were of another tab": [
+    ({ holder, waiter }) => {
+      for (const event of waiter.events)
+        if (event.kind === "refused") event.tab = holder.tab;
     },
     ["refused less than twice"],
   ],
