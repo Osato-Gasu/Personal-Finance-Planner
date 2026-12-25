@@ -457,7 +457,11 @@ export type AppAction =
   | {
       type: "update-expense";
       itemId: string;
-      changes: Partial<Omit<ExpenseItem, "id" | "kind" | "source">>;
+      amountUpdate:
+        { kind: "unchanged" } | { kind: "confirm"; value: number | null };
+      changes: Partial<
+        Omit<ExpenseItem, "id" | "kind" | "source" | "amountYen" | "origin">
+      > & { amountYen?: never; origin?: never };
     }
   | { type: "duplicate-expense"; itemId: string; newId: string }
   | { type: "set-expense-active"; itemId: string; active: boolean }
@@ -1936,6 +1940,31 @@ function cleanCategory(category: BudgetCategory): BudgetCategory {
   return cleaned;
 }
 
+function expenseChanges(
+  action: Extract<AppAction, { type: "update-expense" }>,
+): Partial<ExpenseItem> {
+  const update = opaque(action.amountUpdate);
+  if (
+    !isRecord(update) ||
+    Object.hasOwn(action.changes, "amountYen") ||
+    Object.hasOwn(action.changes, "origin")
+  )
+    throw Error("invalid expense amount update");
+  if (update.kind === "unchanged" && Object.keys(update).length === 1)
+    return { ...action.changes };
+  if (
+    update.kind !== "confirm" ||
+    Object.keys(update).length !== 2 ||
+    (update.value !== null && typeof update.value !== "number")
+  )
+    throw Error("invalid expense amount update");
+  return {
+    ...action.changes,
+    amountYen: update.value,
+    origin: update.value === null ? "provisional" : "actual",
+  };
+}
+
 function cleanExpense(item: ExpenseItem): ExpenseItem {
   const cleaned = {
     ...item,
@@ -2361,9 +2390,7 @@ export function reduceState(state: AppState, action: AppAction): AppState {
         next.budget.items.find((i) => i.id === action.itemId),
         "expense item is missing",
       );
-      const changes = { ...action.changes };
-      if (typeof changes.amountYen === "number" && changes.origin === undefined)
-        changes.origin = "actual";
+      const changes = expenseChanges(action);
       if (
         changes.shareMode === "custom" &&
         changes.selfShareBasisPoints !== undefined &&
@@ -3072,7 +3099,7 @@ function assertActionApplicable(state: AppState, action: AppAction): void {
     case "update-expense": {
       const current = state.budget.items.find((i) => i.id === action.itemId);
       if (!current) throw new Error("expense item is missing");
-      const candidate = { ...current, ...action.changes };
+      const candidate = { ...current, ...expenseChanges(action) };
       if (
         action.changes.selfSharePercent === undefined &&
         candidate.selfShareBasisPoints !== current.selfShareBasisPoints

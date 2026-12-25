@@ -1439,14 +1439,14 @@ it.each([
   {
     name: "same amount",
     before: 60000,
-    changes: { amountYen: 60000 },
+    changes: {},
     after: 60000,
     origin: "actual",
   },
   {
     name: "explicit zero",
     before: null,
-    changes: { amountYen: 0 },
+    changes: {},
     after: 0,
     origin: "actual",
   },
@@ -1460,6 +1460,10 @@ it.each([
       reduceState(reload(), {
         type: "update-expense",
         itemId: targetBudgetItem.id,
+        amountUpdate:
+          after === null
+            ? { kind: "unchanged" }
+            : { kind: "confirm", value: after },
         changes,
       }),
     );
@@ -1471,6 +1475,33 @@ it.each([
     });
   },
 );
+it("202 rejects omitted amount intent and whole expense objects", () => {
+  const state = expense202({ amountYen: 60000, origin: "provisional" });
+  const action = {
+    type: "update-expense",
+    itemId: targetBudgetItem.id,
+    changes: { memo: "更新" },
+  };
+  for (const invalid of [
+    action,
+    {
+      ...action,
+      amountUpdate: { kind: "unchanged" },
+      changes: targetBudgetItem,
+    },
+    { ...action, amountUpdate: { kind: "confirm" } },
+    { ...action, amountUpdate: { kind: "unchanged", value: 0 } },
+    {
+      ...action,
+      amountUpdate: { kind: "unchanged" },
+      changes: { origin: "actual" },
+    },
+  ]) {
+    expect(() =>
+      reduceState(state, invalid as Parameters<typeof reduceState>[1]),
+    ).toThrow("invalid expense amount update");
+  }
+});
 function bindingFixture202(current: boolean) {
   const archived = { ...targetPayroll, id: "archived-payroll", archived: true };
   const initial = structuredClone(seedState);
