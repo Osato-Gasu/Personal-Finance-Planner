@@ -3,7 +3,7 @@ schema: 1
 id: TASK-200
 title: "配備前 test:web のページ読み込みタイムアウト地点を切り分ける"
 kind: chore
-status: DRAFT
+status: READY
 mode: standard
 risk: normal
 branch: design/TASK-200-predeploy-web-timeout-triage
@@ -11,7 +11,7 @@ touches_paths: ["docs/ai/tasks/TASK-200.md","docs/ai/tasks/evidence/TASK-200-tri
 verification: NOT_RUN
 runtime: PENDING
 ci: NOT_REQUESTED
-next_action: "DRAFT。調査の承認後、元ログと固定SHAを照合して :1337 の時間切れ地点から切り分ける。"
+next_action: "READY。調査の承認後、元ログと固定SHAを照合して :1337 の時間切れ地点から切り分ける。"
 ---
 
 # TASK-200｜配備前 test:web のページ読み込みタイムアウト地点を切り分ける
@@ -36,3 +36,6 @@ next_action: "DRAFT。調査の承認後、元ログと固定SHAを照合して 
 
 ## 一次監査
 - Sol Ultra（読取専用）。第1観点は依頼原文と転記仕様の照合。必須0件・任意0件。最優先、対象3件の分離、既報と未確認の線引き、観測地点の切り分けで止めること、配備保留を解除しないことを確認。試験は未実施。
+
+## READY の記録
+- 対象 DRAFT：`8cfaee55a0dd3d14a1e09f09f3bcc6baefc6cf06`。切り分け調査のみ（製品・試験・CI・配信設定は変更なし）。一次監査は必須0件／任意0件。[本人の判断](https://app.slack.com/archives/C0CMHLCHN8M/p1798173904002959)により独立設計レビューは実施せず READY とする。受入条件・作業範囲は変更せず、実装・調査・発注・配備の実施はこの更新に含めない。
