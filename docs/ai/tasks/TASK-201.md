@@ -6,10 +6,14 @@ kind: feature
 status: REVIEW
 mode: strict
 risk: high
+owner: Claude Code（統合）
 branch: work/TASK-201
+touches_paths: ["Personal-Finance-Planner.html", "docs/ai/tasks/TASK-201.md", "src/app/web/editor.ts", "src/app/web/local-first/controller.ts", "src/app/web/local-first/merge-3way.ts", "src/app/web/local-first/tab-edits.ts", "src/app/web/nisa-savings-view.ts", "src/app/web/savings-view.ts", "src/app/web/style.css", "src/app/web/sync.ts", "src/domain/cashflow-nisa-projection.ts", "src/domain/savings-actuals.ts", "src/domain/state.ts", "src/sync/diff-api.ts", "src/sync/local-first-projection.ts", "src/sync/worker.ts", "tests/cashflow-repayment.test.ts", "tests/local-first-worker-diff.test.ts", "tests/nisa-cashflow.test.ts", "tests/savings-actuals.test.ts", "tools/test-nisa-web.mjs", "tools/test-savings-web.mjs", "tools/test-web.mjs"]
 verification: SELF_ONLY
 runtime: PENDING
 ci: NOT_REQUESTED
+next_action: "Main 取り込み後の候補の CI を確認し、PR #298 を統合する"
+shared:
 ---
 
 # TASK-201｜月末確定を貯金表の月末残高実績に置き換え、サイドバーを3区画に分ける
