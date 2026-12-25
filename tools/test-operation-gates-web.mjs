@@ -1,4 +1,4 @@
-/* global window, document, performance */
+/* global window, document, performance, structuredClone */
 /**
  * TASK-187 required checks: release, dispatch and reflection gates with two tabs
  * of one profile on the real IndexedDB. Every race is placed with a barrier on a
@@ -75,6 +75,11 @@ function fakeServer() {
   const applied = new Map();
   /** When each POST came in, was answered, and each operation was applied. */
   const times = { posts: [], answers: [], confirmed: [] };
+  /** Which tab each POST came from, and what was applied, in that order. */
+  const tabs = new Map();
+  const order = [];
+  const seen = (kind, route, id) =>
+    order.push({ kind, id, tab: tabs.get(route.request().frame().page()) });
   /** Both requests are past the duplicate check: only the base decides. */
   const commit = (route, id) => {
     const { baseRevision } = route.request().postDataJSON();
@@ -83,6 +88,7 @@ function fakeServer() {
     model.records.set(id, model.revision);
     applied.set(id, (applied.get(id) ?? 0) + 1);
     times.confirmed.push({ id, at: clock() });
+    seen("confirmed", route, id);
     return [200, { newRevision: model.revision }];
   };
   const send = (route, status, body) => {
@@ -132,7 +138,10 @@ function fakeServer() {
     const id = isPost
       ? request.postDataJSON().operationId
       : request.url().split("/api/ops/")[1];
-    if (isPost) times.posts.push({ id, at: clock() });
+    if (isPost) {
+      times.posts.push({ id, at: clock() });
+      seen("received", route, id);
+    }
     (isPost ? posts : checks).push(isPost ? request.postDataJSON() : id);
     const want = isPost ? "post" : "check";
     const index = held.findIndex((entry) => entry.want === want);
@@ -156,6 +165,8 @@ function fakeServer() {
     script,
     applied,
     times,
+    tabs,
+    order,
     model,
     handle,
     /** Resolves with the next matching request, which then waits. */
@@ -181,9 +192,13 @@ async function world(browser, origin, code) {
     await page.addScriptTag({ content: code });
     const call = (name, ...args) =>
       page.evaluate(([n, a]) => window.gates[n](...a), [name, args]);
+    const name = "tab " + (server.tabs.size + 1);
+    server.tabs.set(page, name);
+    await call("nameTab", name);
     await call("open", options);
     const api = {
       page,
+      name,
       call,
       stored: () => call("stored"),
       /** Saves a value and waits until it is on the device. */
@@ -1728,58 +1743,193 @@ async function heldBeforeSend(w) {
 }
 
 /**
- * B starts while A holds the lock, fails twice, and A is closed: no notice, no
- * edit, no reload. Fails here only if the run itself does not get that far.
+ * TASK-198. What is wrong with the order of a run; empty if nothing is. Reads
+ * identities and the position in the list of one observer, never a time.
+ *
+ * - `holder.events`: A's own list, read just before A is closed.
+ * - `waiter.events`: B's own list. Its first `whileHeld` entries were read while
+ *   the browser still named A as the holder, so before A let go.
+ * - `server.order`: what the server got and applied, by the page it came from;
+ *   its first `whileHeld` entries came before A was told to close.
+ *
+ * When the server got the POST is not compared with the lock at all.
  */
-async function repeatedContention(w, requests = 2, options = {}) {
+function orderFaults({ id, holder, waiter, server }) {
+  const faults = [];
+  const expect = (holds, fault) => holds || faults.push(fault);
+  const SENDER_LOCK = "pfp-local-first-sender";
+  const isSenderLock = ({ lock, mode }) =>
+    lock === SENDER_LOCK && mode === "exclusive";
+  const only = (events, kind) => events.filter((event) => event.kind === kind);
+
+  const taken = only(holder.events, "granted").at(-1);
+  expect(
+    taken &&
+      isSenderLock(taken) &&
+      taken.tab === holder.tab &&
+      holder.browserSaysSo,
+    "the holder did not have the lock",
+  );
+  expect(
+    !only(holder.events, "ended").some(({ grant }) => grant === taken?.grant),
+    "the holder had let go before",
+  );
+  expect(only(holder.events, "sent").length === 0, "the holder sent");
+
+  const early = waiter.events.slice(0, waiter.whileHeld);
+  // A refusal has no Lock object, so no mode: the lock asked for and the tab.
+  const refused = only(early, "refused").filter(
+    ({ lock, tab }) => lock === SENDER_LOCK && tab === waiter.tab,
+  );
+  expect(refused.length >= 2, "refused less than twice");
+  expect(only(early, "granted").length === 0, "granted while held");
+  expect(only(early, "sent").length === 0, "sent while held");
+  expect(server.whileHeld === 0, "at the server while held");
+
+  // With one acquisition in all, a POST cannot belong to another one.
+  const granted = only(waiter.events, "granted");
+  const sent = only(waiter.events, "sent");
+  expect(granted.length === 1, granted.length + " acquisitions");
+  expect(sent.length === 1, sent.length + " POSTs sent");
+  for (const post of sent) {
+    expect(post.operationId === id, "sent another operation");
+    const at = waiter.events.indexOf(post);
+    const lock = granted.find(({ grant }) => grant === post.grant);
+    if (post.grant === null) {
+      const before = only(waiter.events.slice(0, at), "granted").length;
+      faults.push(before ? "sent after letting go" : "sent without the lock");
+    } else if (!lock) faults.push("sent under the lock of another tab");
+    else {
+      const end = waiter.events.findIndex(
+        ({ kind, grant }) => kind === "ended" && grant === lock.grant,
+      );
+      expect(
+        isSenderLock(lock) &&
+          [lock.tab, post.tab].every((tab) => tab === waiter.tab) &&
+          waiter.events.indexOf(lock) < at &&
+          (end < 0 || at < end),
+        "sent outside its acquisition",
+      );
+    }
+  }
+
+  for (const kind of ["received", "confirmed"]) {
+    const entries = only(server.order, kind);
+    expect(entries.length === 1, entries.length + " " + kind);
+    for (const entry of entries) {
+      expect(entry.id === id, kind + " another operation");
+      expect(entry.tab === waiter.tab, kind + " from another tab");
+    }
+  }
+  return faults;
+}
+
+/**
+ * The 5 s from the release that B's page saw to the POST at the server and its
+ * confirmation. The server has another clock, so B's page brackets both: they
+ * come after the request left it and before the answer is back.
+ */
+function limitFaults({ releasedAt, order: { waiter } }) {
+  const at = (kind) => waiter.events.find((event) => event.kind === kind)?.at;
+  if (at("sent") - releasedAt > LOCK_LIMIT_MS) return ["later than the limit"];
+  if (at("answered") - releasedAt <= LOCK_LIMIT_MS) return [];
+  return ["not known to be within the limit"];
+}
+const runFaults = (run) => [...orderFaults(run.order), ...limitFaults(run)];
+
+/** B starts while A holds the lock, and A is closed: no notice, no edit. */
+async function contention(w, requests, options, reached = () => true) {
   const { a, before, id } = await heldBeforeSend(w);
   const b = await w.tab({ deaf: true, ...options });
   await b.page.bringToFront();
   await until(
     "failed requests",
-    async () => (await denied(b)).length >= requests,
+    async () => (await denied(b)).length >= requests && reached(),
   );
   const failed = await denied(b);
   assert.equal(await b.call("lockHeld"), true, "A still holds the lock");
   const held = await b.stored();
   const heldRights = (await b.call("rights")) ?? {};
-  const heldPosts = w.server.posts.length;
-  const heldConfirmed = w.server.times.confirmed.length;
+  const aClient = await a.call("clientId");
+  const aEvents = await a.call("trace");
+  const whileHeld = (await b.call("trace")).length;
   // B's page watches the lock itself, apart from the controller.
   const holder = await b.call("lockHolder");
   const seen = b.call("releasedBy", holder);
+  const { posts, confirmed } = w.server.times;
+  const heldPosts = posts.length;
+  const heldConfirmed = confirmed.length;
+  const heldOrder = w.server.order.length;
   const closingAt = clock();
   await a.page.close();
   const releasedAt = await seen;
   await delay(LOCK_LIMIT_MS);
-  const { posts, confirmed } = w.server.times;
   const log = await b.call("lockLog");
+  const events = await b.call("trace");
   const acquired = log.filter(({ kind }) => kind === "acquired");
   const gaps = requestGaps(log);
+  /** Of B's page and of the server: two clocks, never compared. */
+  const inPage = ({ at }) => Math.round(at - failed[0].at);
+  const atServer = ({ at }) => Math.round(at - closingAt);
+  const ofKind = (list, kind) => list.filter((event) => event.kind === kind);
   const measured = {
     operationId: id,
     limitMs: LOCK_LIMIT_MS,
     minGapMs: LOCK_GAP_MS,
-    requestedAtMs: log
-      .filter(({ kind }) => kind === "asked")
-      .map(({ at }) => Math.round(at - failed[0].at)),
-    failedAtMs: failed.map(({ at }) => Math.round(at - failed[0].at)),
+    requestedAtMs: ofKind(log, "asked").map(inPage),
+    failedAtMs: failed.map(inPage),
     gapsMs: gaps.map(Math.round),
-    closingAtMs: Math.round(closingAt - failed[0].at),
-    releasedAtMs: Math.round(releasedAt - failed[0].at),
-    acquiredAtMs: acquired.map(({ at }) => Math.round(at - failed[0].at)),
-    postedAtMs: posts.map(({ at }) => Math.round(at - failed[0].at)),
-    confirmedAtMs: confirmed.map(({ at }) => Math.round(at - failed[0].at)),
+    releasedAtMs: inPage({ at: releasedAt }),
+    acquiredAtMs: acquired.map(inPage),
+    sentAtMs: ofKind(events, "sent").map(inPage),
+    answeredAtMs: ofKind(events, "answered").map(inPage),
+    serverSinceClosingMs: {
+      posted: posts.map(atServer),
+      confirmed: confirmed.map(atServer),
+    },
     whileHeld: { posts: heldPosts, confirmed: heldConfirmed },
     afterRelease: { posts: posts.length, confirmed: confirmed.length },
   };
+  const order = {
+    id,
+    holder: {
+      tab: a.name,
+      events: aEvents,
+      browserSaysSo: aClient !== undefined && aClient === holder,
+    },
+    waiter: { tab: b.name, events, whileHeld },
+    server: { order: [...w.server.order], whileHeld: heldOrder },
+  };
+  return {
+    b,
+    before,
+    id,
+    held,
+    heldRights,
+    failed,
+    closingAt,
+    releasedAt,
+    acquired,
+    gaps,
+    measured,
+    order,
+  };
+}
+
+/**
+ * B fails twice before A is closed. Fails here only if the run itself does not
+ * get that far.
+ */
+async function repeatedContention(w, requests = 2, options = {}) {
+  const run = await contention(w, requests, options);
+  const { before, held, heldRights, failed, measured } = run;
   // While held: nothing sent, nothing used up, the edit as it was.
   assert.deepEqual(held, before);
   assert.deepEqual(heldRights, {});
   assert.deepEqual(measured.whileHeld, { posts: 0, confirmed: 0 });
   if (requests > 1)
     assert.ok(failed[1].at - failed[0].at <= LOCK_LIMIT_MS, "second failure");
-  return { b, before, id, closingAt, releasedAt, acquired, gaps, measured };
+  return run;
 }
 const report = (name, measured) =>
   console.log("TASK-196 measured " + JSON.stringify({ name, ...measured }));
@@ -1808,16 +1958,14 @@ const senderLockChecks = {
     assert.ok(run.gaps.length > 0);
     assert.deepEqual(run.gaps.filter(isTooSoon), [], "gaps " + run.gaps);
     assert.equal(run.acquired.length, 1);
-    assert.ok(run.acquired[0].at >= run.closingAt, "A let go first");
-    assert.ok(posts[0].at >= run.acquired[0].at, "sent with the lock");
-    assert.ok(posts[0].at - run.releasedAt <= LOCK_LIMIT_MS);
-    assert.ok(confirmed[0].at - run.releasedAt <= LOCK_LIMIT_MS);
+    assert.deepEqual(runFaults(run), [], "A let go first, sent with the lock");
     await assertSentOnce(w, run.b, run);
     // The same window again: nothing twice, and nobody asks any more.
     const requests = (await run.b.call("lockLog")).length;
     await delay(LOCK_LIMIT_MS);
     await assertSentOnce(w, run.b, run);
     assert.equal((await run.b.call("lockLog")).length, requests);
+    assert.deepEqual(await run.b.call("trace"), run.order.waiter.events);
   },
   async "sends nothing once the other tab has confirmed it"(w) {
     const { a, before, id } = await heldBeforeSend(w);
@@ -1925,6 +2073,272 @@ for (const [skip, call] of [
     assert.deepEqual(after.localState, before.localState);
     assert.equal(operationId(after), id);
     assert.equal(after.syncMeta.consecutiveFailures, 0);
+  };
+
+/**
+ * TASK-198. The checks before it, which compared the clock of the server with
+ * the one of the page. Kept only to show what they made of a run.
+ */
+const clockFaults = ({ closingAt, releasedAt, acquired, server }) =>
+  Object.entries({
+    "A let go first": acquired[0].at >= closingAt,
+    "sent with the lock": server.postedAt >= acquired[0].at,
+    "POST in time": server.postedAt - releasedAt <= LOCK_LIMIT_MS,
+    "confirmed in time": server.confirmedAt - releasedAt <= LOCK_LIMIT_MS,
+  })
+    .filter(([, holds]) => !holds)
+    .map(([name]) => name);
+
+/** The same run, had the server's clock shown the POST `ms` after the grant. */
+function withServerClock(run, ms) {
+  const { posts, confirmed } = run.server;
+  const shift = run.acquired[0].at + ms - posts[0].at;
+  return {
+    ...run,
+    closingAt: run.closingAt + shift,
+    server: {
+      postedAt: posts[0].at + shift,
+      confirmedAt: confirmed[0].at + shift,
+    },
+  };
+}
+
+/** One change each to the record of a right run, and what must be found. */
+const wrongOrders = {
+  "the lock was never taken": [
+    ({ waiter }, { granted, ended, sent }) => {
+      waiter.events = waiter.events.filter((e) => e !== granted && e !== ended);
+      sent.grant = null;
+    },
+    ["0 acquisitions", "sent without the lock"],
+  ],
+  "sent under the lock of another tab": [
+    ({ holder }, { sent }) => {
+      sent.grant = holder.events.findLast((e) => e.kind === "granted").grant;
+    },
+    ["sent under the lock of another tab"],
+  ],
+  "the acquisition belongs to another tab": [
+    ({ holder }, { granted }) => (granted.tab = holder.tab),
+    ["sent outside its acquisition"],
+  ],
+  "sent under an earlier acquisition of the same tab": [
+    ({ waiter }, { granted, ended, sent }) => {
+      const later = { ...granted, grant: granted.grant + " later" };
+      waiter.events = waiter.events.filter((e) => e !== ended);
+      waiter.events.splice(waiter.events.indexOf(sent), 0, ended, later);
+    },
+    ["2 acquisitions", "sent outside its acquisition"],
+  ],
+  "an earlier step sends during a later acquisition": [
+    ({ waiter }, { granted, ended, sent }) => {
+      const later = { ...granted, grant: granted.grant + " later" };
+      waiter.events = waiter.events.filter((e) => e !== ended);
+      waiter.events.splice(waiter.events.indexOf(sent), 0, ended, later);
+      sent.grant = later.grant;
+    },
+    ["2 acquisitions"],
+  ],
+  "sent after its own release": [
+    ({ waiter }, { ended, sent }) => {
+      waiter.events = waiter.events.filter((e) => e !== ended);
+      waiter.events.splice(waiter.events.indexOf(sent), 0, ended);
+      sent.grant = null;
+    },
+    ["sent after letting go"],
+  ],
+  "the same, but it still names the acquisition": [
+    ({ waiter }, { ended, sent }) => {
+      waiter.events = waiter.events.filter((e) => e !== ended);
+      waiter.events.splice(waiter.events.indexOf(sent), 0, ended);
+    },
+    ["sent outside its acquisition"],
+  ],
+  "sent before the lock was granted": [
+    ({ waiter }, { granted, sent }) => {
+      waiter.events = waiter.events.filter((e) => e !== sent);
+      waiter.events.splice(waiter.events.indexOf(granted), 0, sent);
+    },
+    ["sent outside its acquisition"],
+  ],
+  "sent while A held the lock": [
+    ({ waiter }, { sent }) => {
+      waiter.events = waiter.events.filter((e) => e !== sent);
+      waiter.events.splice(waiter.whileHeld, 0, sent);
+      waiter.whileHeld += 1;
+      sent.grant = null;
+    },
+    ["sent while held", "sent without the lock"],
+  ],
+  "granted and sent while A held the lock": [
+    ({ waiter }) => (waiter.whileHeld = waiter.events.length),
+    ["granted while held", "sent while held"],
+  ],
+  "at the server while A held the lock": [
+    ({ server }) => (server.whileHeld = 1),
+    ["at the server while held"],
+  ],
+  "A had let go before": [
+    ({ holder }) => {
+      const granted = holder.events.findLast((e) => e.kind === "granted");
+      holder.events.push({ ...granted, kind: "ended" });
+    },
+    ["the holder had let go before"],
+  ],
+  "another page was the holder": [
+    ({ holder }) => (holder.browserSaysSo = false),
+    ["the holder did not have the lock"],
+  ],
+  "a shared lock": [
+    (_order, { granted }) => (granted.mode = "shared"),
+    ["sent outside its acquisition"],
+  ],
+  "another lock": [
+    (_order, { granted }) => (granted.lock = "another"),
+    ["sent outside its acquisition"],
+  ],
+  "refused once only": [
+    ({ waiter }) => {
+      const first = waiter.events.findIndex((e) => e.kind === "refused");
+      waiter.events = waiter.events.filter(
+        (e, index) => e.kind !== "refused" || index === first,
+      );
+    },
+    ["refused less than twice"],
+  ],
+  "both refusals were of another lock": [
+    ({ waiter }) => {
+      for (const event of waiter.events)
+        if (event.kind === "refused") event.lock = "another";
+    },
+    ["refused less than twice"],
+  ],
+  "one of the two refusals was of another lock": [
+    ({ waiter }) => {
+      waiter.events.find((e) => e.kind === "refused").lock = "another";
+    },
+    ["refused less than twice"],
+  ],
+  "both refusals were of another tab": [
+    ({ holder, waiter }) => {
+      for (const event of waiter.events)
+        if (event.kind === "refused") event.tab = holder.tab;
+    },
+    ["refused less than twice"],
+  ],
+  "no POST": [
+    ({ waiter, server }, { sent }) => {
+      waiter.events = waiter.events.filter((e) => e !== sent);
+      server.order = [];
+    },
+    ["0 POSTs sent", "0 received", "0 confirmed"],
+  ],
+  "sent twice": [
+    ({ waiter }, { sent }) =>
+      waiter.events.splice(waiter.events.indexOf(sent), 0, { ...sent }),
+    ["2 POSTs sent"],
+  ],
+  "another operation sent": [
+    (_order, { sent }) => (sent.operationId = "another"),
+    ["sent another operation"],
+  ],
+  "received twice": [
+    ({ server }) => server.order.push({ ...server.order[0] }),
+    ["2 received"],
+  ],
+  "received from another tab": [
+    ({ holder, server }) => (server.order[0].tab = holder.tab),
+    ["received from another tab"],
+  ],
+  "another operation received": [
+    ({ server }) => (server.order[0].id = "another"),
+    ["received another operation"],
+  ],
+  "not confirmed": [({ server }) => server.order.pop(), ["0 confirmed"]],
+  "confirmed twice": [
+    ({ server }) => server.order.push({ ...server.order[1] }),
+    ["2 confirmed"],
+  ],
+  "another operation confirmed": [
+    ({ server }) => (server.order[1].id = "another"),
+    ["confirmed another operation"],
+  ],
+};
+
+/** A copy of the order with `change` made to it. */
+function changedOrder(order, change) {
+  const copy = structuredClone(order);
+  const last = (kind) => copy.waiter.events.findLast((e) => e.kind === kind);
+  change(copy, {
+    granted: last("granted"),
+    sent: last("sent"),
+    ended: last("ended"),
+  });
+  return copy;
+}
+
+const orderChecks = {
+  async "replayed: a server clock that is behind fails the old check alone"(w) {
+    const run = { ...(await repeatedContention(w)), server: w.server.times };
+    report("replayed", run.measured);
+    assert.deepEqual(runFaults(run), []);
+    assert.deepEqual(clockFaults(withServerClock(run, 5)), []);
+    for (const ms of [-5, -6, -11]) {
+      const skewed = withServerClock(run, ms);
+      assert.deepEqual(clockFaults(skewed), ["sent with the lock"], ms + " ms");
+      assert.deepEqual(runFaults(skewed), [], ms + " ms");
+    }
+    // The server may well get the POST after the lock was let go.
+    const late = changedOrder(run.order, ({ waiter }, { sent, ended }) => {
+      waiter.events = waiter.events.filter((e) => e !== ended);
+      waiter.events.splice(waiter.events.indexOf(sent) + 1, 0, ended);
+    });
+    assert.deepEqual(orderFaults(late), []);
+    for (const [name, [change, faults]] of Object.entries(wrongOrders))
+      assert.deepEqual(
+        orderFaults(changedOrder(run.order, change)),
+        faults,
+        name,
+      );
+    // The limit: exceeded, and not measurable, are two things. Neither passes.
+    const at = (kind) =>
+      run.order.waiter.events.find((event) => event.kind === kind).at;
+    const releasedBefore = (kind, ms) =>
+      limitFaults({ ...run, releasedAt: at(kind) - ms });
+    assert.deepEqual(releasedBefore("answered", LOCK_LIMIT_MS - 1), []);
+    assert.deepEqual(releasedBefore("sent", LOCK_LIMIT_MS + 1), [
+      "later than the limit",
+    ]);
+    const unanswered = changedOrder(run.order, ({ waiter }) => {
+      waiter.events = waiter.events.filter((e) => e.kind !== "answered");
+    });
+    assert.deepEqual(limitFaults({ ...run, order: unanswered }), [
+      "not known to be within the limit",
+    ]);
+  },
+};
+// The same observer on real locks that are used in a wrong way.
+for (const [misuse, faults] of Object.entries({
+  "while held": [
+    "sent while held",
+    "at the server while held",
+    "0 acquisitions",
+    "sent without the lock",
+  ],
+  "not taken": ["0 acquisitions", "sent without the lock"],
+  "let go first": ["sent after letting go"],
+}))
+  orderChecks["real locks, misused: " + misuse] = async (w) => {
+    const run = await contention(
+      w,
+      2,
+      { misuse },
+      () => misuse !== "while held" || w.server.times.confirmed.length > 0,
+    );
+    report("negative control: " + misuse, run.measured);
+    assert.deepEqual(orderFaults(run.order), faults);
+    // Nothing else is wrong: the edit is sent and applied once.
+    await assertSentOnce(w, run.b, run);
   };
 
 /** Candidates that must not pass, and how they fail. */
@@ -2989,6 +3403,7 @@ export async function checkOperationGates(browser) {
       "pending edits": pendingChecks,
       "resolved operation": resolvedChecks,
       "sender lock": senderLockChecks,
+      "sender lock, order": orderChecks,
       "sender lock, too soon": tooSoonChecks,
       "sender lock, one request": oneRequestChecks,
       "sender lock, no request": noRequestChecks,

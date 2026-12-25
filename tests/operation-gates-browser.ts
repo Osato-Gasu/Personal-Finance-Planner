@@ -112,6 +112,95 @@ window.clearTimeout = (id) => {
   clearTimer(id);
 };
 
+/**
+ * TASK-198. What this page itself saw, in the order in which it happened: the
+ * position in the list is the order, `at` only measures how long things took.
+ */
+interface PageEvent {
+  kind: "requested" | "refused" | "granted" | "ended" | "sent" | "answered";
+  tab: string;
+  /** The acquisition it belongs to; null if this tab holds none right now. */
+  grant: string | null;
+  lock?: string;
+  mode?: LockMode;
+  operationId?: string;
+  at: number;
+}
+const trace: PageEvent[] = [];
+let tabName = "";
+let grants = 0;
+/** The acquisition whose callback runs now. Only a real Lock object sets it. */
+let held: string | null = null;
+const note = (event: Omit<PageEvent, "tab" | "at">) => {
+  trace.push({ ...event, tab: tabName, at: clock() });
+};
+
+/**
+ * The browser's own lock manager. Nothing here is awaited: the callback starts,
+ * runs and settles as it would without the observer. "ended" is noted when the
+ * callback has settled, so never after the browser let the lock go.
+ */
+const observedLocks = {
+  request(
+    name: string,
+    options: LockOptions,
+    callback: (lock: Lock | null) => Promise<unknown>,
+  ) {
+    note({ kind: "requested", grant: null, lock: name });
+    return navigator.locks.request(name, options, (lock) => {
+      if (lock === null) {
+        note({ kind: "refused", grant: null, lock: name });
+        return callback(lock);
+      }
+      const grant = tabName + "#" + String((grants += 1));
+      held = grant;
+      note({ kind: "granted", grant, lock: lock.name, mode: lock.mode });
+      const running = callback(lock);
+      const end = () => {
+        if (held === grant) held = null;
+        note({ kind: "ended", grant, lock: lock.name, mode: lock.mode });
+      };
+      running.then(end, end);
+      return running;
+    });
+  },
+} as unknown as LockManager;
+
+/**
+ * Wrong uses of the lock that the checks of the order must find. All of them
+ * tell the controller that it has the lock. The first two start after two
+ * refusals.
+ */
+type Misuse =
+  /** It goes on although another tab holds the lock. */
+  | "while held"
+  /** It waits until the lock is free, but does not take it. */
+  | "not taken"
+  /** It takes the lock, lets it go at once and only then goes on. */
+  | "let go first";
+function misusedLocks(inner: LockAdapter, misuse: Misuse): LockAdapter {
+  let refusals = 0;
+  return {
+    async tryExclusive(name, task) {
+      const goOn = async () => ({
+        acquired: true as const,
+        value: await task(),
+      });
+      if (misuse === "let go first") {
+        const taken = await inner.tryExclusive(name, () => Promise.resolve());
+        return taken.acquired ? goOn() : taken;
+      }
+      if (refusals >= 2) {
+        if (misuse === "while held" || !(await api.lockHeld())) return goOn();
+        return { acquired: false };
+      }
+      const result = await inner.tryExclusive(name, task);
+      if (!result.acquired) refusals += 1;
+      return result;
+    },
+  };
+}
+
 /** `denialDelayMs`: a refusal reaches the controller only this much later. */
 function loggedLocks(inner: LockAdapter, denialDelayMs = 0): LockAdapter {
   return {
@@ -151,8 +240,22 @@ let crashed = false;
 let posted = 0;
 const browserFetch = window.fetch.bind(window);
 window.fetch = (input, init) => {
-  if (init?.method === "POST") posted += 1;
-  return browserFetch(input, init);
+  if (init?.method !== "POST") return browserFetch(input, init);
+  posted += 1;
+  const { operationId } = JSON.parse(init.body as string) as {
+    operationId: string;
+  };
+  const grant = held;
+  // Noted in the very call that starts the request, and not awaited.
+  note({ kind: "sent", grant, operationId });
+  const answer = browserFetch(input, init);
+  answer.then(
+    () => {
+      note({ kind: "answered", grant, operationId });
+    },
+    () => undefined,
+  );
+  return answer;
 };
 
 function gated(inner: LocalFirstIdbBackend): LocalFirstIdbBackend {
@@ -260,8 +363,10 @@ const api = {
       unlocked?: boolean;
       idle?: boolean;
       denialDelayMs?: number;
+      misuse?: Misuse;
     } = {},
   ) {
+    const browserLocks = createBrowserLockAdapter(observedLocks);
     const channel = createBrowserChannelAdapter();
     controller = new LocalFirstController({
       backend: gated(createIndexedDbBackend(indexedDB)),
@@ -276,7 +381,9 @@ const api = {
             }),
           }
         : loggedLocks(
-            createBrowserLockAdapter(navigator.locks),
+            options.misuse
+              ? misusedLocks(browserLocks, options.misuse)
+              : browserLocks,
             options.denialDelayMs,
           ),
     });
@@ -353,6 +460,19 @@ const api = {
     holdBeforeSend = true;
   },
   lockLog: () => lockLog,
+  /** The name under which this page notes what it sees. */
+  nameTab(name: string) {
+    tabName = name;
+  },
+  trace: () => trace,
+  /** How the browser's list of locks names this page. */
+  clientId() {
+    const name = "client of " + tabName;
+    return navigator.locks.request(name, async () => {
+      const { held: all } = await navigator.locks.query();
+      return all?.find((lock) => lock.name === name)?.clientId;
+    });
+  },
   dispose() {
     controller.dispose();
   },
