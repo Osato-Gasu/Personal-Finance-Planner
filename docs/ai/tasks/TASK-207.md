@@ -6,10 +6,14 @@ kind: fix
 status: REVIEW
 mode: strict
 risk: high
+owner: Claude Code（実装）・Codex（統合）
 branch: work/TASK-207
+touches_paths: ["docs/ai/tasks/TASK-207.md","src/domain/savings-actuals.ts","src/sync/worker.ts","tests/local-first-worker-diff.test.ts","tests/savings-actuals.test.ts","tests/task-207-restore.test.ts","worker/migrations/20261225-savings-processed-months.sql","worker/schema.sql"]
 verification: SELF_ONLY
 runtime: PENDING
-ci: NOT_REQUESTED
+ci: PENDING_REMOTE_CI
+next_action: CI合格後にMainへ統合し、復元のスモークを行う
+shared:
 ---
 
 # TASK-207｜旧形式復元時の月末残高実績の再移行防止
@@ -76,3 +80,7 @@ Sol Ultra（読取専用）。第1観点は原文と転記仕様の照合。初�
 - 移行で初期化できるのは、適用時に残っている版（現在と直近30版）に値か消去が見える月だけ。それより前に失われた処理歴は復元できない。
 - 復元時の検証が必須になったため、現在の検証規則に合わない古い版は復元を拒否する（変更0）。
 - 運用ガード（本番で旧形式の復元を使わない）は、独立レビュー、統合、配備の完了まで続ける。
+
+## 統合確認（2026-12-25）
+- ぴぴから本セッションに票の是正・push・PR・Main統合・完了記録の指示。製品変更と配備は対象外。共通規定の再読は適用版と同じ fb127f51a462c4909def38dc8fd7c11934dfea1f の AGENTS.md・RULES.md。
+- 独立実装レビュー対象 b0496c63bb6072dbe0b2a2df0a977b65c2c749ad は候補固有の実害0件。基点でも不正な復元データが現行実績との合成で正常化される件は別件候補。初回CI 51760368187 は票の必須4項目不足で停止。最新Main 451db6429bf124d62c3b79a5f4572cddd7bf1df7 と仮統合した内容から本票だけを是正。
