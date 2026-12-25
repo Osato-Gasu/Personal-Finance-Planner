@@ -31,6 +31,24 @@ export function openTakeHomeDetails(root: ParentNode) {
   );
 }
 
+// Never pass this display projection to a writer. Reducers operate on the
+// complete record set so a hidden row survives an unrelated edit.
+export function visibleEditorState(state: Readonly<AppState>) {
+  if (
+    !state.budget.items.some((item) => item.archived) &&
+    !state.payrollPlans.some((plan) => plan.archived)
+  )
+    return state;
+  return {
+    ...state,
+    budget: {
+      ...state.budget,
+      items: state.budget.items.filter((item) => !item.archived),
+    },
+    payrollPlans: state.payrollPlans.filter((plan) => !plan.archived),
+  };
+}
+
 export function editor(
   root: HTMLElement,
   state: AppState,
@@ -74,6 +92,7 @@ export function editor(
     true,
     true,
     getReferenceDate,
+    visibleEditorState,
   );
   const host = document.createElement("div");
   host.className = "sync-editor";
@@ -99,7 +118,7 @@ export function editor(
       ? createBudgetRenderer({
           ...common,
           browserWindow: window,
-          saveHint: "同期先で保存確認",
+          saveHint: "",
           layout: createBudgetSyncLayout(document),
         })
       : route === "#/payroll"

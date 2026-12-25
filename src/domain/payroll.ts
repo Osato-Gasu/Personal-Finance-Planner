@@ -17,7 +17,20 @@ export const EMPTY_COMMUTING_FUEL_ESTIMATE: Readonly<CommutingFuelEstimateInput>
 
 export type CommutingAllowanceMode = "legacy-monthly" | "car-daily" | "none";
 
+export const payrollOriginFields = [
+  "baseMonthlyYen",
+  "taxableAllowanceMonthlyYen",
+  "averageMonthlyOvertimeMinutes",
+  "scheduledMonthlyMinutes",
+  "overtimeRateBasisPoints",
+  "monthlyNonTaxableCommutingYen",
+  "nonTaxableCommutingAllowanceYenPerWorkday",
+] as const;
 export interface PayrollPlan {
+  origin?: Partial<
+    Record<(typeof payrollOriginFields)[number], "actual" | "provisional">
+  >;
+  archived?: boolean;
   id: string;
   memberId: string;
   targetYear: number;
@@ -260,6 +273,19 @@ function validatePayrollPlanFields(plan: Readonly<PayrollPlan>): void {
 }
 
 export function validatePayrollPlan(plan: Readonly<PayrollPlan>): void {
+  if (plan.archived !== undefined && typeof plan.archived !== "boolean")
+    throw Error("invalid payroll archive");
+  if (
+    plan.origin !== undefined &&
+    (!isRecord(plan.origin) ||
+      Array.isArray(plan.origin) ||
+      Object.entries(plan.origin).some(
+        ([field, value]) =>
+          !payrollOriginFields.some((key) => key === field) ||
+          !["actual", "provisional"].includes(value),
+      ))
+  )
+    throw Error("invalid payroll origin");
   validatePayrollPlanFields(plan);
   calculatePayrollUnchecked(plan);
 }
@@ -269,6 +295,16 @@ export function parsePayrollPlan(value: unknown): PayrollPlan {
   if (!Array.isArray(value.bonuses))
     throw new Error("payroll bonuses must be an array");
   const plan: PayrollPlan = {
+    ...(value.archived === undefined
+      ? {}
+      : { archived: requireBoolean(value, "archived") }),
+    ...(value.origin === undefined
+      ? {}
+      : {
+          origin: structuredClone(value.origin) as NonNullable<
+            PayrollPlan["origin"]
+          >,
+        }),
     id: requireString(value, "id"),
     memberId: requireString(value, "memberId"),
     targetYear: requirePositiveInteger(value, "targetYear"),

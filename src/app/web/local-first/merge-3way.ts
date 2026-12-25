@@ -227,6 +227,36 @@ function mergeRowList(
       continue;
     }
 
+    // A choice for an amount must also choose its provenance and share.
+    // A field-by-field merge could turn a cleared provisional amount into
+    // an actual null or pair an old percentage with new basis points.
+    if (
+      prefix === "actuals.budgetItems" &&
+      bRow &&
+      lRow &&
+      rRow &&
+      [bRow, lRow, rRow].some(
+        (row) =>
+          row.origin !== undefined ||
+          row.archived !== undefined ||
+          row.selfSharePercent !== undefined,
+      )
+    ) {
+      const b = comparableExpense(bRow),
+        l = comparableExpense(lRow),
+        r = comparableExpense(rRow);
+      if (!isPlainEqual(l, b) && !isPlainEqual(r, b) && !isPlainEqual(l, r)) {
+        conflicts.push({
+          layer,
+          path: rowPath,
+          base: bRow,
+          local: lRow,
+          remote: rRow,
+        });
+        out.push(lRow);
+      } else out.push(isPlainEqual(l, b) ? rRow : lRow);
+      continue;
+    }
     const mergedFields = mergeRecord(
       layer,
       rowPath,
@@ -300,6 +330,15 @@ export function mergeDocuments3Way(
       ),
     },
     assumptions: {
+      budget: mergeRecord(
+        "assumptions",
+        "assumptions.budget",
+        base.assumptions.budget ?? {},
+        local.assumptions.budget ?? base.assumptions.budget ?? {},
+        remote.assumptions.budget ?? base.assumptions.budget ?? {},
+        conflicts,
+        autoMergedPaths,
+      ),
       takeHomeParams: mergeRecord(
         "assumptions",
         "assumptions.takeHomeParams",
@@ -368,7 +407,20 @@ function diffRecord(
 ): void {
   const keys = new Set([...Object.keys(base), ...Object.keys(next)]);
   for (const key of keys) {
-    if (isPlainEqual(base[key], next[key])) continue;
+    const compare = (value: unknown) => {
+      if (prefix !== "actuals.payroll" || !isPlainRecord(value)) return value;
+      const { origin, archived = false, ...fields } = value;
+      return {
+        ...fields,
+        archived,
+        origin: isPlainRecord(origin)
+          ? Object.entries(origin)
+              .filter(([, v]) => v !== "actual")
+              .sort(([a], [b]) => (a < b ? -1 : 1))
+          : (origin ?? []),
+      };
+    };
+    if (isPlainEqual(compare(base[key]), compare(next[key]))) continue;
     const path = `${prefix}.${key}`;
     if (next[key] === undefined) {
       out.push({ domain, layer, path, op: "delete" });
@@ -376,6 +428,28 @@ function diffRecord(
       out.push({ domain, layer, path, op: "set", value: next[key] });
     }
   }
+}
+
+// Compare defaults without materializing them in untouched records.
+function comparableExpense(row: IdentifiableRow | undefined) {
+  if (!row || row.kind !== "living-expense") return row;
+  const {
+    origin = "actual",
+    archived = false,
+    selfSharePercent,
+    ...rest
+  } = row;
+  return {
+    ...rest,
+    origin,
+    archived,
+    selfSharePercent:
+      selfSharePercent === undefined
+        ? typeof row.selfShareBasisPoints === "number"
+          ? row.selfShareBasisPoints / 100
+          : 100
+        : selfSharePercent,
+  };
 }
 
 function diffRowList(
@@ -392,7 +466,8 @@ function diffRowList(
   for (const id of ids) {
     const bRow = baseMap.get(id);
     const nRow = nextMap.get(id);
-    if (isPlainEqual(bRow, nRow)) continue;
+    if (isPlainEqual(comparableExpense(bRow), comparableExpense(nRow)))
+      continue;
     const rowPath = `${prefix}[${id}]`;
     if (nRow?.deletedAt && !bRow?.deletedAt) {
       out.push({
@@ -457,6 +532,15 @@ export function computeDomainDiffs(
     next.actuals.monthEnds,
     diffs,
   );
+  if (base.assumptions.budget && next.assumptions.budget)
+    diffRecord(
+      "budget",
+      "assumptions",
+      "assumptions.budget",
+      base.assumptions.budget,
+      next.assumptions.budget,
+      diffs,
+    );
   diffRecord(
     "take-home",
     "assumptions",

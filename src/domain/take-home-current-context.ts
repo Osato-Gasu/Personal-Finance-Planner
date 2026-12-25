@@ -563,12 +563,14 @@ export function resolveCurrentTakeHomeContext(
       );
       const activeSources = state.payrollPlans.filter(
         (candidate) =>
+          !candidate.archived &&
           candidate.active &&
           candidate.memberId === member.id &&
           candidate.targetYear === currentYear,
       );
       if (
         !payroll ||
+        payroll.archived ||
         !payroll.active ||
         payroll.memberId !== member.id ||
         payroll.targetYear !== currentYear ||
@@ -663,6 +665,7 @@ export function resolveCurrentTakeHomeContext(
 
   const payrollCandidates = state.payrollPlans.filter(
     (plan) =>
+      !plan.archived &&
       plan.active &&
       plan.memberId === member.id &&
       plan.targetYear === currentYear,

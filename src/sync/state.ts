@@ -1,3 +1,4 @@
+import type { AppState } from "../domain/state";
 import { StorageRepository } from "../data/storage-repository";
 import { comparableJson } from "../data/file-storage";
 
@@ -14,11 +15,19 @@ const parser = new StorageRepository({
 export function businessState(payload: string) {
   if (new TextEncoder().encode(payload).length > limit) throw new RangeError();
   const state = parser.inspectSaved(payload);
-  if (comparableJson(JSON.stringify(state)) !== comparableJson(payload))
+  const raw = JSON.parse(payload) as AppState;
+  if (!Object.hasOwn(raw.budget, "globalSelfShareBasisPoints"))
+    raw.budget.globalSelfShareBasisPoints =
+      state.budget.globalSelfShareBasisPoints;
+  if (
+    comparableJson(JSON.stringify(state)) !==
+    comparableJson(JSON.stringify(raw))
+  )
     throw Error("業務データの形式を確認してください。");
   return state;
 }
 export type Current = {
+  contractVersion?: 2;
   revision: number;
   payload: string;
   savedAt: string;
