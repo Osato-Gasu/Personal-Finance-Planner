@@ -4486,7 +4486,10 @@ async function checkSavingsActuals(browser, origin, read) {
         "端末設定",
         "貯金表",
       ]) {
-        await page.getByRole("link", { name: label, exact: true }).click();
+        if (page.viewportSize().width < 768) {
+          await page.getByRole("button", { name: "画面一覧を開く" }).click();
+        }
+        await page.locator("nav[aria-label=画面一覧]").getByRole("link", { name: label, exact: true }).click();
         await page
           .locator("h1")
           .filter({ hasText: label === "貯金表" ? "貯金" : label })
