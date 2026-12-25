@@ -1101,7 +1101,7 @@ it("TASK-201 persists one month atomically, rejects legacy overwrites and ignore
   expect(restored.monthEnds).toEqual(
     (JSON.parse(before.payload) as AppState).monthEnds,
   );
-  const replay = readLegacyActuals(restored, "member-self");
+  const replay = readLegacyActuals(restored, "member-self", []);
   expect(replay.next.savingsActuals?.[0]?.months["2026-01"]).toBeUndefined();
   expect(replay.eligible).toBe(0);
   expect(restored.savingsActuals?.[0]?.cleared["2026-01"]).toBe(true);
@@ -1137,7 +1137,7 @@ it("TASK-201 restores only shared members' clear markers and publishes the merge
     const saved = (await (await callGet("/api/state")).json()) as Current;
     const restored = businessState(saved.payload);
     expect(restored).toEqual(changeActual(old, owner, "2026-01", null));
-    expect(readLegacyActuals(restored, owner).eligible).toBe(0);
+    expect(readLegacyActuals(restored, owner, []).eligible).toBe(0);
     const diff = (await (await callGet("/api/diff-state")).json()) as {
       state: LocalFirstDocument;
     };

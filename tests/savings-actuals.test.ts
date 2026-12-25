@@ -3,7 +3,7 @@ import {
   changeActual,
   forecastCash,
   latestActual,
-  preserveClearedMonths,
+  preserveCurrentMonths,
   readLegacyActuals,
 } from "../src/domain/savings-actuals";
 import { createInitialState, savingsFor } from "../src/domain/state";
@@ -63,15 +63,15 @@ it("TASK-201 starts only after the latest actual and rolls back through zero to 
 });
 it("TASK-201 reads active cash only, preserves history and never remigrates a cleared month", () => {
   const empty = createInitialState();
-  expect(readLegacyActuals(empty, owner).next).toBe(empty);
+  expect(readLegacyActuals(empty, owner, []).next).toBe(empty);
   const old = syntheticHistory(),
     copy = structuredClone(old);
-  const first = readLegacyActuals(old, owner);
+  const first = readLegacyActuals(old, owner, []);
   expect(first.eligible).toBe(1);
   expect(first.next.savingsActuals?.[0]?.months).toEqual({ "2026-01": 135 });
   const cleared = changeActual(first.next, owner, "2026-01", null);
   const restored = businessState(JSON.stringify(cleared));
-  expect(readLegacyActuals(restored, owner).next).toBe(restored);
+  expect(readLegacyActuals(restored, owner, []).next).toBe(restored);
   expect(restored.monthEnds).toEqual(copy.monthEnds);
   expect(resolveStart(restored, savingsFor(restored)[0])).toMatchObject({
     yen: 135,
@@ -83,14 +83,16 @@ it("TASK-201 reads active cash only, preserves history and never remigrates a cl
   if (!active) throw Error();
   active.values.cash.yen = 0;
   expect(
-    readLegacyActuals(old, owner).next.savingsActuals?.[0]?.months["2026-01"],
+    readLegacyActuals(old, owner, []).next.savingsActuals?.[0]?.months[
+      "2026-01"
+    ],
   ).toBe(0);
   active.values.cash.confirmed = false;
-  expect(readLegacyActuals(old, owner).held).toBe(1);
+  expect(readLegacyActuals(old, owner, []).held).toBe(1);
   expect(() =>
-    readLegacyActuals({ ...old, monthEnds: [row, row] }, owner),
+    readLegacyActuals({ ...old, monthEnds: [row, row] }, owner, []),
   ).toThrow();
-  expect(() => readLegacyActuals(old, "other")).toThrow();
+  expect(() => readLegacyActuals(old, "other", [])).toThrow();
 });
 it("TASK-201 keeps explicit zero, merges missing clears once and never transfers them by role", () => {
   const old = changeActual(
@@ -105,14 +107,14 @@ it("TASK-201 keeps explicit zero, merges missing clears once and never transfers
   for (const target of old.incomeTargets)
     if (target.memberId === "member-partner") target.memberId = partner.id;
   const other = changeActual(syntheticHistory(), "member-partner", march, null);
-  expect(preserveClearedMonths(old, other)).toBe(old);
+  expect(preserveCurrentMonths(old, other)).toBe(old);
   const current = changeActual(
     changeActual(other, owner, march, null),
     owner,
     "2026-01",
     null,
   );
-  const merged = preserveClearedMonths(old, current);
+  const merged = preserveCurrentMonths(old, current);
   expect(businessState(JSON.stringify(merged)).savingsActuals).toEqual([
     {
       memberId: owner,
@@ -120,8 +122,8 @@ it("TASK-201 keeps explicit zero, merges missing clears once and never transfers
       cleared: { [april]: true, "2026-01": true },
     },
   ]);
-  expect(preserveClearedMonths(merged, current)).toBe(merged);
-  expect(readLegacyActuals(merged, owner).eligible).toBe(0);
+  expect(preserveCurrentMonths(merged, current)).toBe(merged);
+  expect(readLegacyActuals(merged, owner, []).eligible).toBe(0);
   expect(old.savingsActuals?.[0]?.cleared).toEqual({ [april]: true });
   expect(() =>
     businessState(

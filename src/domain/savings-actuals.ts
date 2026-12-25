@@ -58,30 +58,67 @@ export function changeActual(
   validateActuals(a, memberId);
   return { ...state, savingsActuals: records };
 }
-// A historical payload cannot express deletions made after it was saved.
-// An explicitly restored actual wins. Missing keys must not invite re-import.
-export function preserveClearedMonths(restored: AppState, current: AppState) {
+// A historical payload cannot express what was entered or cleared after it was
+// saved. Its own values and clears win, month by month. A missing key is no
+// instruction to erase and must not invite the legacy value again.
+export function preserveCurrentMonths(restored: AppState, current: AppState) {
   const records = structuredClone(restored.savingsActuals ?? []);
   let changed = false;
-  for (const { memberId, cleared } of current.savingsActuals ?? []) {
-    // A restore replaces the member list. Never recreate or remap an absent owner.
+  for (const { memberId, months, cleared } of current.savingsActuals ?? []) {
+    // A restore replaces the member list. Never recreate or remap an absent
+    // owner: the database keeps the fact that these months were processed.
     if (!restored.members.some((member) => member.id === memberId)) continue;
     let target = records.find((r) => r.memberId === memberId);
-    for (const month of Object.keys(cleared)) {
-      if (target?.months[month] !== undefined || target?.cleared[month])
+    for (const month of [...Object.keys(months), ...Object.keys(cleared)]) {
+      if (
+        target &&
+        (Object.hasOwn(target.months, month) ||
+          Object.hasOwn(target.cleared, month))
+      )
         continue;
       if (!target) {
         target = { memberId, months: {}, cleared: {} };
         records.push(target);
       }
-      target.cleared[month] = true;
+      const yen = months[month];
+      if (yen === undefined) target.cleared[month] = true;
+      else target.months[month] = yen;
       changed = true;
     }
   }
   return changed ? { ...restored, savingsActuals: records } : restored;
 }
-// Offline conversion only. The caller must approve the inventory before applying it.
-export function readLegacyActuals(state: AppState, memberId: string) {
+/** A row of savings_processed_months in the same database as the state. */
+export interface ProcessedMonth {
+  memberId: string;
+  month: string;
+}
+function processedMonths(
+  rows: readonly ProcessedMonth[] | null,
+  memberId: string,
+) {
+  try {
+    if (!Array.isArray(rows)) throw Error();
+    const months = new Set<string>();
+    for (const row of rows as readonly ProcessedMonth[]) {
+      if (typeof row.memberId !== "string" || !row.memberId) throw Error();
+      monthEndDate(row.month);
+      if (row.memberId === memberId) months.add(row.month);
+    }
+    return months;
+  } catch (cause) {
+    // Unreadable is not the same as unprocessed.
+    throw Error("処理済み記録を確認してください。", { cause });
+  }
+}
+// Offline conversion only. The caller must approve the inventory before applying it,
+// and read the processed months from the same database and version as the state.
+export function readLegacyActuals(
+  state: AppState,
+  memberId: string,
+  processedRows: readonly ProcessedMonth[] | null,
+) {
+  const processed = processedMonths(processedRows, memberId);
   const existing = state.savingsActuals?.find((r) => r.memberId === memberId);
   if (
     !state.members.some((m) => m.id === memberId) ||
@@ -107,7 +144,8 @@ export function readLegacyActuals(state: AppState, memberId: string) {
     }
     if (
       existing?.months[row.month] !== undefined ||
-      existing?.cleared[row.month]
+      existing?.cleared[row.month] ||
+      processed.has(row.month)
     )
       continue;
     next = changeActual(next, memberId, row.month, cash.yen);
