@@ -3,7 +3,7 @@ schema: 1
 id: TASK-207
 title: "旧形式復元時の月末残高実績の再移行防止"
 kind: fix
-status: DRAFT
+status: READY
 mode: strict
 risk: high
 branch: design/TASK-207-idempotent-legacy-savings-restore
