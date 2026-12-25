@@ -1,3 +1,4 @@
+import { validateActuals, type SavingsActuals } from "./savings-actuals";
 import { validateCashflow, type CashflowState } from "./cashflow";
 import {
   initialSavings,
@@ -196,6 +197,7 @@ export interface BudgetIncomePolicy {
 export interface AppState {
   schemaVersion: 10;
   monthEnds?: MonthEnd[];
+  savingsActuals?: SavingsActuals[];
   savingsScenarios?: [SavingsScenario];
   cashflow?: CashflowState;
   activeRoute: RouteId;
@@ -988,6 +990,16 @@ export function validateAppState(
   validateLifePlanState(state.lifePlan);
   validateBackupMetadata(state.backup);
   validateCurrentMembersAndIncome(state, pairPolicy);
+  if (state.savingsActuals !== undefined) {
+    const records = state.savingsActuals;
+    if (!Array.isArray(records)) throw Error("実績の形式が不正です。");
+    const members = new Set(state.members.map((m) => m.id));
+    for (const record of records) {
+      if (!members.delete(record.memberId))
+        throw Error("実績の対象者が不正です。");
+      validateActuals(record, record.memberId);
+    }
+  }
   if (state.savingsScenarios !== undefined) {
     validateSavings(state.savingsScenarios);
     if (
@@ -1451,6 +1463,13 @@ export function parseAppState(
   const state: AppState = {
     schemaVersion: 10,
     monthEnds,
+    ...(value.savingsActuals === undefined
+      ? {}
+      : {
+          savingsActuals: structuredClone(
+            value.savingsActuals,
+          ) as SavingsActuals[],
+        }),
     ...(savings === undefined
       ? {}
       : { savingsScenarios: structuredClone(savings) }),

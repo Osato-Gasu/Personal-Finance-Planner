@@ -205,6 +205,19 @@ nav a[aria-current="page"] {
   color: white;
   border-color: #154f49;
 }
+@media (max-width: 47.99rem) {
+  nav a.nav-secondary:not(.nav-secondary + .nav-secondary) {
+    position: relative;
+  }
+  nav a.nav-secondary:not(.nav-secondary + .nav-secondary)::before {
+    content: "";
+    position: absolute;
+    left: -0.44rem;
+    top: 0;
+    bottom: 0;
+    border-left: 1px solid #e3ebe8;
+  }
+}
 nav a.nav-secondary {
   margin-left: 0.35rem;
 }

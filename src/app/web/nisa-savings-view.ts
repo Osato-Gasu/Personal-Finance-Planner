@@ -9,6 +9,7 @@ import {
   nisaNeedsReview,
   nisaOffsetChoices,
   nisaOffsetKey,
+  ordinaryProjection,
   validateNisaLink,
 } from "../../domain/cashflow-nisa-projection";
 import {
@@ -17,12 +18,9 @@ import {
   type NisaCashChange,
   type NisaCashEvent,
 } from "../../domain/nisa-cashflow";
-import {
-  simulateSavings,
-  type Opening,
-  type SavingsScenario,
-} from "../../domain/savings";
+import type { Opening, SavingsScenario } from "../../domain/savings";
 import type { AppState } from "../../domain/state";
+import type { Table } from "./savings-edit";
 
 type Projection = ReturnType<typeof calculateNisaSavings>;
 type MonthView = Projection["netAssets"][number];
@@ -194,6 +192,7 @@ export function showNisaSavingsControls(
   current: Opening | undefined,
   approved: Opening | undefined,
   data: CashflowState,
+  projectCash: (months: Table) => Table,
   through: () => string,
   save: ((next: CashflowState) => void) | null,
   trial: (change: NisaCashChange | undefined) => void,
@@ -359,26 +358,21 @@ export function showNisaSavingsControls(
             through() < chosen.cutoff.slice(0, 7)
               ? chosen.targetMonth
               : through();
-          const after = calculateNisaSavings(scenario, end, current, proposed);
+          const after = calculateNisaSavings(scenario, end, current, proposed, {
+            projectCash,
+          });
           const before =
             approved && link
-              ? calculateNisaSavings(scenario, end, approved, data)
+              ? calculateNisaSavings(scenario, end, approved, data, {
+                  projectCash,
+                })
               : undefined;
           const base =
             before?.cash.months ??
-            simulateSavings(
-              {
-                ...scenario,
-                opening: {
-                  mode: "manual",
-                  date: current.date,
-                  yen: current.yen,
-                },
-              },
-              end,
-              undefined,
-              after.repayment?.projection,
-            ).months;
+            projectCash(
+              ordinaryProjection(scenario, end, approved ?? current, data).cash
+                .months,
+            );
           showChange(comparison, before, after, base, end, [
             ...(link?.offsets ?? []),
             ...(proposed.nisaLink?.offsets ?? []),
@@ -464,8 +458,11 @@ export function showNisaSavingsControls(
         scope: scope.value === "following" ? "following" : "month",
       };
       const end = month.value > through() ? month.value : through();
-      const before = calculateNisaSavings(scenario, end, approved, data);
+      const before = calculateNisaSavings(scenario, end, approved, data, {
+        projectCash,
+      });
       const after = calculateNisaSavings(scenario, end, approved, data, {
+        projectCash,
         nisa: candidate,
       });
       showChange(comparison, before, after, before.cash.months, end);

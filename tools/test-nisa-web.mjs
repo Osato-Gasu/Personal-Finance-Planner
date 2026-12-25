@@ -187,18 +187,52 @@ export async function checkNisaCashflow(browser, origin, readState, interrupt) {
       .waitFor();
     await page.reload();
     await net("2027-02").getByText("月末純資産 1,500円").waitFor();
+    await page
+      .locator("article")
+      .getByRole("button", { name: "2026-12 月末残高", exact: true })
+      .click();
+    const actual = label("2026-12 月末残高（円）");
+    await actual.fill("0");
+    await actual.press("Tab");
+    await net("2027-01").getByText("月末純資産 500円").waitFor();
+    await waitConfirmed();
+    const saved = readState().payload;
+    await page.getByText("NISAと純資産", { exact: true }).click();
+    await page.getByText("NISAの積立・取り崩しを試す", { exact: true }).click();
+    await label("試算するNISA予定").selectOption({ index: 1 });
+    await label("NISA試算の対象月").fill("2027-01");
+    await label("NISA試算の金額（円）").fill("300");
+    await button("NISA試算を表示").click();
+    const january = page
+      .getByRole("table", { name: "NISA連携の前後比較" })
+      .getByRole("row")
+      .filter({ has: page.getByRole("rowheader", { name: "2027-01" }) });
+    await text("月初 0円 ／ 月末 -300円");
+    assert.equal(
+      await january.locator("td").nth(2).textContent(),
+      "-100円 → -300円",
+    );
+    assert.equal(
+      await january.locator("td").nth(4).textContent(),
+      "500円 → 500円",
+    );
+    await net("2027-01")
+      .getByText("現金 -300円 ＋ NISA名目評価 800円", { exact: false })
+      .waitFor();
+    assert.equal(readState().payload, saved);
+    await button("NISA試算を破棄").click();
     await link("NISA計画").click();
     await button("合成NISA").click();
     await label("積立額（円）").fill("175");
     await button("NISA計画を試算").click();
     await confirm("NISA計画を保存");
     await waitConfirmed();
-    assert.equal(readState().revision, initial + 3);
+    assert.equal(readState().revision, initial + 4);
     assert.equal(current().cashflow.nisaLink.version, plan.version);
     await link("貯金表").click();
     await net("2027-01")
       .getByText(
-        "現金 900円 ＋ NISA名目評価 600円 − 借金残高（未払利息込み） 0円",
+        "現金 -100円 ＋ NISA名目評価 600円 − 借金残高（未払利息込み） 0円",
       )
       .waitFor();
     console.log(

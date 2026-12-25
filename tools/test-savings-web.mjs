@@ -731,6 +731,34 @@ export async function checkCashflowRepayment(
     await text("連携中：合成返済");
     await text("月末借金 150円");
     assert.equal(saves, 3);
+    const base = readState().revision;
+    await page
+      .locator("article")
+      .getByRole("button", { name: "2026-12 月末残高", exact: true })
+      .click();
+    const balance = field("2026-12 月末残高（円）");
+    await balance.fill("0");
+    await balance.press("Tab");
+    await waitNavVersion(page, base + 1);
+    await text("月末残高（実績） 0円");
+    await page.getByText("返済額を試す", { exact: true }).click();
+    await field("試算する借入先").selectOption({ label: "合成借入先" });
+    await field("試算の対象月").fill("2027-01");
+    await field("試算の返済設定額（円）").fill("300");
+    await button("試算を表示").click();
+    await text("月初 0円 ／ 月末 -300円");
+    const january = page
+      .locator("details")
+      .filter({
+        has: page.locator("summary").filter({ hasText: /^2027-01 最低/ }),
+      })
+      .last();
+    assert.equal(
+      await january.locator("p").first().textContent(),
+      "月末現金 -150円 → -300円",
+    );
+    assert.equal(readState().revision, base + 1);
+    console.log("TASK-201 repayment comparison matches monthly cash -300");
     console.log(
       "cashflow: plan save, lost POST/GET, resent POST 409, conflict, no replay, payoff trial, reload and 320px layout OK",
     );

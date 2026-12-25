@@ -1,9 +1,10 @@
+import { changeActual, readLegacyActuals } from "../src/domain/savings-actuals";
 import { readFileSync } from "node:fs";
 import { constants, DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import worker, { type Env } from "../src/sync/worker";
-import type { Current } from "../src/sync/state";
+import { businessState, type Current } from "../src/sync/state";
 import { reduceState, type AppState } from "../src/domain/state";
 import type {
   DomainDiff,
@@ -1046,5 +1047,111 @@ it("migration aborts on non-empty local_first_state, preserves multiple canonica
     expect(preservedAfter36.map((r) => r.operationId)).toEqual(allPostMigOps);
   } finally {
     migDb.close();
+  }
+});
+
+it("TASK-201 persists one month atomically, rejects legacy overwrites and ignores late replays", async () => {
+  const read = async () =>
+    (await (await callGet("/api/state")).json()) as Current;
+  const before = await read();
+  const send = (
+    baseRevision: number,
+    value: number | null,
+    operationId = crypto.randomUUID(),
+  ) =>
+    callDiff({
+      operationId,
+      baseRevision,
+      diffs: [
+        {
+          domain: "savings",
+          layer: "assumptions",
+          path: "assumptions.savingsSim.actual:member-self:2026-01",
+          op: "set",
+          value,
+        },
+      ],
+    });
+  const id = crypto.randomUUID();
+  failNextBatchStep = 1;
+  expect((await send(before.revision, 0, id)).status).toBe(503);
+  expect((await read()).payload).toBe(before.payload);
+  expect((await send(before.revision, 0, id)).status).toBe(200);
+  const saved = await read();
+  expect(
+    (await callPost("/api/save", saved.revision, before.payload)).status,
+  ).toBe(409);
+  expect((await send(saved.revision, null)).status).toBe(200);
+  const cleared = await read();
+  expect((await send(before.revision, 0, id)).status).toBe(200);
+  expect((await read()).payload).toBe(cleared.payload);
+  expect(
+    (await callPost("/api/restore", cleared.revision, String(saved.revision)))
+      .status,
+  ).toBe(200);
+  expect((await read()).payload).toBe(saved.payload);
+  const again = await read();
+  expect((await send(again.revision, null)).status).toBe(200);
+  const deleted = await read();
+  expect(
+    (await callPost("/api/restore", deleted.revision, String(before.revision)))
+      .status,
+  ).toBe(200);
+  const restored = JSON.parse((await read()).payload) as AppState;
+  expect(restored.monthEnds).toEqual(
+    (JSON.parse(before.payload) as AppState).monthEnds,
+  );
+  const replay = readLegacyActuals(restored, "member-self");
+  expect(replay.next.savingsActuals?.[0]?.months["2026-01"]).toBeUndefined();
+  expect(replay.eligible).toBe(0);
+  expect(restored.savingsActuals?.[0]?.cleared["2026-01"]).toBe(true);
+  console.log("TASK-201 legacy restore: deletion retained, reimport skipped");
+});
+
+it("TASK-201 restores only shared members' clear markers and publishes the merged months", async () => {
+  const owner = "member-self";
+  const old = syntheticHistory();
+  old.members = old.members.filter((m) => m.role === "self");
+  old.incomeTargets = old.incomeTargets.filter((t) => t.memberId === owner);
+  old.budgetIncomePolicies = old.budgetIncomePolicies.filter(
+    (p) => p.targetId === "budget-income-self",
+  );
+  const current = changeActual(
+    changeActual(syntheticHistory(), "member-partner", "2026-02", null),
+    owner,
+    "2026-01",
+    null,
+  );
+  const payload = JSON.stringify(current);
+  businessState(payload);
+  db.exec("SAVEPOINT restore_members");
+  try {
+    db.exec("DELETE FROM app_state; DELETE FROM app_state_history");
+    expect((await callPost("/api/import", 0, JSON.stringify(old))).status).toBe(
+      200,
+    );
+    db.prepare("UPDATE app_state SET revision=2, payload=? WHERE id=1").run(
+      payload,
+    );
+    expect((await callPost("/api/restore", 2, "1")).status).toBe(200);
+    const saved = (await (await callGet("/api/state")).json()) as Current;
+    const restored = businessState(saved.payload);
+    expect(restored).toEqual(changeActual(old, owner, "2026-01", null));
+    expect(readLegacyActuals(restored, owner).eligible).toBe(0);
+    const diff = (await (await callGet("/api/diff-state")).json()) as {
+      state: LocalFirstDocument;
+    };
+    expect(diff.state.assumptions.savingsSim).toEqual({
+      scenarios: [],
+      "actual:member-self:2026-01": null,
+    });
+    expect(
+      (await callPost("/api/save", saved.revision, JSON.stringify(old))).status,
+    ).toBe(409);
+    expect(
+      (await callPost("/api/save", saved.revision, saved.payload)).status,
+    ).toBe(200);
+  } finally {
+    db.exec("ROLLBACK TO restore_members; RELEASE restore_members");
   }
 });

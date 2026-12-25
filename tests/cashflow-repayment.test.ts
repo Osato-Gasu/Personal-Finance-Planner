@@ -1,3 +1,4 @@
+import { forecastCash } from "../src/domain/savings-actuals";
 import { describe, expect, it } from "vitest";
 import { repaymentComparisonRows } from "../src/app/web/savings-edit";
 import {
@@ -697,4 +698,31 @@ it("advances amount-only living costs against the approved dates without creatin
   expect(() =>
     validateSourceSwitch(next, approved, revisedData, "2027-01-20"),
   ).toThrow("基準日以前");
+});
+
+it("TASK-201 shifts linked cash without changing the approved projection", () => {
+  const model = calculateLinkedSavings(
+    scenario(),
+    "2027-02",
+    opening,
+    confirmRepaymentLink(
+      storeRepaymentPlan(emptyCashflow, original),
+      scenario(),
+      opening,
+      original,
+      replaced,
+    ),
+  );
+  const saved = structuredClone(model);
+  const shifted = forecastCash(
+    model.cash.months,
+    { month: "2027-01", yen: 0 },
+    0,
+  );
+  expect(shifted[2]?.opening).toBe(0);
+  expect(shifted[2]?.closing).toBe(-150);
+  expect(model).toEqual(saved);
+  expect(forecastCash(model.cash.months, undefined, 0)).toEqual(
+    saved.cash.months,
+  );
 });

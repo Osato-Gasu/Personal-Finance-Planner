@@ -1,3 +1,5 @@
+import { forecastCash } from "../src/domain/savings-actuals";
+import { savingsCsv, type Table } from "../src/app/web/savings-edit";
 import { describe, expect, it } from "vitest";
 import {
   emptyCashflow,
@@ -8,9 +10,17 @@ import {
 } from "../src/domain/cashflow";
 import {
   calculateNisaSavings,
+  ordinaryProjection,
   validateNisaLink,
 } from "../src/domain/cashflow-nisa-projection";
-import { confirmRepaymentLink } from "../src/domain/cashflow-projection";
+import {
+  confirmRepaymentLink,
+  confirmSourceLink,
+} from "../src/domain/cashflow-projection";
+import {
+  deriveScheduledBudget,
+  saveUpstreamSchedule,
+} from "../src/domain/cashflow-sources";
 import { evaluateNisaPlan } from "../src/domain/nisa";
 import {
   nisaDisplayBuckets,
@@ -780,4 +790,103 @@ describe("TASK-155 linked NISA", () => {
       ),
     ).toThrow();
   });
+});
+
+const projectCash = (months: Table) =>
+  forecastCash(months, { month: "2026-12", yen: 0 }, 0);
+
+it("TASK-201 calculates NISA trial cash, minima, CSV and net assets from the same actual", () => {
+  const data = link();
+  const saved = structuredClone(data);
+  const before = calculateNisaSavings(scenario(), "2027-02", opening, data, {
+    projectCash,
+  });
+  const after = calculateNisaSavings(scenario(), "2027-02", opening, data, {
+    projectCash,
+    nisa: {
+      version: "one",
+      orderId: "buy-2027-01-31",
+      month: "2027-01",
+      yen: 300,
+      scope: "month",
+    },
+  });
+  expect(after.cash.months[1]?.closing).toBe(-300);
+  expect(before.cash.months[1]?.closing).toBe(-100);
+  expect(after.cash.months[0]?.closing).toBe(1000);
+  expect(after.cash.months[1]).toMatchObject({
+    opening: 0,
+    minimum: -300,
+    minimumDate: "2027-01-31",
+    warning: true,
+  });
+  expect(after.netAssets[1]).toMatchObject({
+    cashYen: -300,
+    nisa: { marketYen: 800 },
+    netYen: 500,
+  });
+  expect(after.netAssets[2]).toMatchObject({ cashYen: -250, netYen: 500 });
+  expect(savingsCsv(after.cash.months)).toContain(",-300,-300\r\n");
+  expect(
+    calculateNisaSavings(
+      scenario(),
+      "2027-01",
+      opening,
+      link(plan(), opening, false),
+      { projectCash },
+    ).netAssets[1],
+  ).toMatchObject({ cashYen: -100, netYen: null });
+  expect(data).toEqual(saved);
+});
+
+it("TASK-201 retains approved living costs on both sides of a first NISA comparison", () => {
+  const state = createInitialState();
+  const s = scenario();
+  state.savingsScenarios = [s];
+  state.budget.mode = "simple";
+  state.budget.simpleMonthlyExpenseYen = 40;
+  const budget = deriveScheduledBudget(
+    state,
+    memberId,
+    "2027-01",
+    new Map([["simple", "2027-01-20"]]),
+    "living",
+    "approved",
+  );
+  const data = confirmSourceLink(
+    state,
+    s,
+    opening,
+    saveUpstreamSchedule(emptyCashflow, budget),
+    [budget],
+    "2027-01-05",
+  );
+  const before = ordinaryProjection(s, "2027-01", opening, data);
+  const after = calculateNisaSavings(
+    s,
+    "2027-01",
+    opening,
+    { ...link(), ...data },
+    { projectCash },
+  );
+  expect(projectCash(before.cash.months).at(-1)?.closing).toBe(-40);
+  expect(after.cash.months.at(-1)?.closing).toBe(-140);
+  expect(after.netAssets.at(-1)?.netYen).toBe(460);
+});
+
+it("TASK-201 shifts linked cash without changing the approved projection", () => {
+  const model = calculateNisaSavings(scenario(), "2027-02", opening, link());
+  const saved = structuredClone(model);
+  const shifted = forecastCash(
+    model.cash.months,
+    { month: "2027-01", yen: 0 },
+    0,
+  );
+  expect(shifted[2]?.opening).toBe(0);
+  // February sells 50 yen after the January purchase.
+  expect(shifted[2]?.closing).toBe(50);
+  expect(model).toEqual(saved);
+  expect(forecastCash(model.cash.months, undefined, 0)).toEqual(
+    saved.cash.months,
+  );
 });

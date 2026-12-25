@@ -1,3 +1,4 @@
+import { actualKey } from "../domain/savings-actuals";
 import type { AppState } from "../domain/state";
 import type { LocalFirstDocument } from "../app/web/local-first/types";
 
@@ -42,6 +43,12 @@ export function appStateToLocalFirstDocument(
   const savingsSim: Record<string, unknown> = {
     scenarios: structuredClone(state.savingsScenarios ?? []),
   };
+  for (const actual of state.savingsActuals ?? []) {
+    for (const [month, value] of Object.entries(actual.months))
+      savingsSim[actualKey(actual.memberId, month)] = value;
+    for (const month of Object.keys(actual.cleared))
+      savingsSim[actualKey(actual.memberId, month)] = null;
+  }
   return {
     actuals: {
       payroll,

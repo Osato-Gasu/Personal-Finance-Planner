@@ -1,3 +1,4 @@
+import { isActualPath } from "../../../domain/savings-actuals";
 import type { PayrollPlan } from "../../../domain/payroll";
 import { endOutdatedSinglePayments } from "../../../domain/take-home-bonus-insurance";
 import type { SyncOperation } from "../../../sync/state";
@@ -2630,7 +2631,12 @@ export class LocalFirstController {
     this.#emit();
     // Only edits that waited behind a finished send go out by themselves. After
     // a rejected one, the next edit or screen change sends them as before.
-    if (updatedDiffs.length > 0 && (sentCommitted || resendAfterRefresh))
+    if (
+      updatedDiffs.length > 0 &&
+      (sentCommitted ||
+        resendAfterRefresh ||
+        updatedDiffs.every((diff) => isActualPath(diff.path)))
+    )
       this.#scheduleServerFlush(SYNC_DEBOUNCE_MS.blurOrLeaveServer);
     return null;
   }
