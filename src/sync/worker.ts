@@ -1,4 +1,4 @@
-import { preserveClearedMonths } from "../domain/savings-actuals";
+import { preserveCurrentMonths } from "../domain/savings-actuals";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { businessState, limit, validOperationId } from "./state";
 import {
@@ -96,7 +96,7 @@ type CanonicalRow = {
  * (TASK-191). Null when there is none, so that the stored bytes stay as they are.
  */
 function withoutConfirmations(payload: string): string | null {
-  // Not validated here: a restore copies a version as it was saved.
+  // Not validated here: the caller validates what it is going to store.
   const state = JSON.parse(payload) as AppState;
   if (!Array.isArray(state.takeHomePlans)) return null;
   const next = withoutSinglePayments(state);
@@ -521,22 +521,25 @@ async function api(request: Request, env: Env, path: string) {
         .bind(target)
         .first<{ payload: string }>();
       if (!old) return reply(409);
+      // The count refuses the restore when a database lacks the table that
+      // keeps the processed months of members the version does not have.
       const current = await db
-        .prepare("SELECT payload FROM app_state WHERE id=1 AND revision=?")
+        .prepare(
+          `SELECT payload, (SELECT COUNT(*) FROM savings_processed_months) AS processed
+           FROM app_state WHERE id=1 AND revision=?`,
+        )
         .bind(version)
         .first<{ payload: string }>();
       if (!current) return reply(409);
       const payload = withoutConfirmations(old.payload) ?? old.payload;
       const restored = JSON.parse(payload) as AppState;
-      const merged = preserveClearedMonths(
+      const merged = preserveCurrentMonths(
         restored,
         JSON.parse(current.payload) as AppState,
       );
-      let next = payload;
-      if (merged !== restored) {
-        next = JSON.stringify(merged);
-        businessState(next);
-      }
+      const next = merged === restored ? payload : JSON.stringify(merged);
+      // Also when nothing was merged: a damaged version must not be confirmed.
+      businessState(next);
       statement = db
         .prepare(
           `UPDATE app_state SET payload=?1, revision=revision+1,savedAt=${now} WHERE id=1 AND revision=?2 RETURNING revision`,
