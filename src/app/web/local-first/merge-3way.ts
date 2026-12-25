@@ -1,5 +1,5 @@
+import { isGone, writeDocValueAtPath } from "./document-path";
 import type {
-  ConflictChoice,
   ConflictItem,
   DataLayer,
   DomainDiff,
@@ -154,6 +154,7 @@ function mergeRowList(
   remoteList: readonly IdentifiableRow[],
   conflicts: ConflictItem[],
   autoMergedPaths: FieldPath[],
+  askDeletions: boolean,
 ): IdentifiableRow[] {
   const toMap = (rows: readonly IdentifiableRow[]) =>
     new Map(rows.map((row) => [row.id, row]));
@@ -184,6 +185,26 @@ function mergeRowList(
       continue;
     }
     if (!lRow && !rRow) continue;
+
+    if (askDeletions && !isGone(bRow) && isGone(lRow) !== isGone(rRow)) {
+      const kept = isGone(lRow) ? rRow : lRow;
+      if (!isPlainEqual(kept, bRow)) {
+        // One side deleted the row that the other one edited.
+        out.push(...(lRow ? [lRow] : []));
+        conflicts.push({
+          layer,
+          path: rowPath,
+          base: bRow,
+          local: lRow,
+          remote: rRow,
+        });
+        continue;
+      }
+      const gone = isGone(lRow) ? lRow : rRow;
+      if (gone) out.push(gone);
+      autoMergedPaths.push(rowPath);
+      continue;
+    }
 
     const lDeleted = Boolean(lRow?.deletedAt);
     const rDeleted = Boolean(rRow?.deletedAt);
@@ -229,6 +250,8 @@ export function mergeDocuments3Way(
   base: LocalFirstDocument,
   local: LocalFirstDocument,
   remote: LocalFirstDocument,
+  /** Between tabs: ask before a deleted row takes an edit with it. */
+  askDeletions = false,
 ): MergeResult {
   const conflicts: ConflictItem[] = [];
   const autoMergedPaths: FieldPath[] = [];
@@ -252,6 +275,7 @@ export function mergeDocuments3Way(
         remote.actuals.budgetItems,
         conflicts,
         autoMergedPaths,
+        askDeletions,
       ),
       accounts: mergeRowList(
         "actuals",
@@ -261,6 +285,7 @@ export function mergeDocuments3Way(
         remote.actuals.accounts,
         conflicts,
         autoMergedPaths,
+        askDeletions,
       ),
       monthEnds: mergeRowList(
         "actuals",
@@ -270,6 +295,7 @@ export function mergeDocuments3Way(
         remote.actuals.monthEnds,
         conflicts,
         autoMergedPaths,
+        askDeletions,
       ),
     },
     assumptions: {
@@ -323,102 +349,11 @@ export function mergeDocuments3Way(
 export function resolveConflictChoice(
   doc: LocalFirstDocument,
   conflict: ConflictItem,
-  choice: ConflictChoice,
+  choice: "local" | "remote",
 ): LocalFirstDocument {
   const next = structuredClone(doc);
   const chosenValue = choice === "local" ? conflict.local : conflict.remote;
-  const bracketMatch = /^([^.]+)\.([^[]+)\[([^\]]+)\](?:\.(.+))?$/.exec(
-    conflict.path,
-  );
-  if (bracketMatch) {
-    const [, layerKey, listKey, rowId, fieldKey] = bracketMatch;
-    if (
-      (layerKey === "actuals" || layerKey === "assumptions") &&
-      listKey &&
-      rowId
-    ) {
-      const container = next[layerKey] as unknown as Record<
-        string,
-        IdentifiableRow[]
-      >;
-      const list = container[listKey];
-      const row = list?.find((item) => item.id === rowId);
-      if (!fieldKey && list) {
-        const index = list.findIndex((item) => item.id === rowId);
-        if (chosenValue === undefined && index !== -1) list.splice(index, 1);
-        else if (isPlainRecord(chosenValue) && chosenValue.id === rowId) {
-          const chosenRow = structuredClone(chosenValue) as IdentifiableRow;
-          if (index === -1) list.push(chosenRow);
-          else list[index] = chosenRow;
-        }
-      } else if (fieldKey && row) {
-        if (chosenValue === undefined) {
-          Reflect.deleteProperty(row, fieldKey);
-        } else {
-          row[fieldKey] = chosenValue;
-        }
-      }
-    }
-    return next;
-  }
-  const parts = conflict.path.split(".");
-  if (parts.length >= 4) {
-    const [layerKey, sectionKey, recordKey, ...nestedKeys] = parts;
-    if (
-      (layerKey === "actuals" || layerKey === "assumptions") &&
-      sectionKey &&
-      recordKey &&
-      nestedKeys.length > 0
-    ) {
-      const section = (
-        next[layerKey] as unknown as Record<string, Record<string, unknown>>
-      )[sectionKey];
-      let target: unknown = section?.[recordKey];
-      for (let i = 0; i < nestedKeys.length - 1; i++) {
-        const seg = nestedKeys[i];
-        if (!seg || !isPlainRecord(target)) {
-          target = undefined;
-          break;
-        }
-        const child = target[seg];
-        if (!isPlainRecord(child)) {
-          const created: Record<string, unknown> = {};
-          target[seg] = created;
-          target = created;
-        } else {
-          target = child;
-        }
-      }
-      const leafKey = nestedKeys[nestedKeys.length - 1];
-      if (leafKey && isPlainRecord(target)) {
-        if (chosenValue === undefined) {
-          Reflect.deleteProperty(target, leafKey);
-        } else {
-          target[leafKey] = structuredClone(chosenValue);
-        }
-      }
-    }
-    return next;
-  }
-  if (parts.length === 3) {
-    const [layerKey, sectionKey, fieldKey] = parts;
-    if (
-      (layerKey === "actuals" || layerKey === "assumptions") &&
-      sectionKey &&
-      fieldKey
-    ) {
-      const section = (
-        next[layerKey] as unknown as Record<string, Record<string, unknown>>
-      )[sectionKey];
-      if (section) {
-        if (chosenValue === undefined) {
-          Reflect.deleteProperty(section, fieldKey);
-        } else {
-          section[fieldKey] = chosenValue;
-        }
-      }
-    }
-  }
+  writeDocValueAtPath(next, conflict.path, chosenValue);
   return next;
 }
 
