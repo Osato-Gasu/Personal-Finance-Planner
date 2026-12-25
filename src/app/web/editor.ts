@@ -140,5 +140,6 @@ export function editor(
               numericStatus.textContent = message;
             },
           });
+  if (route === "#/budget") store.subscribe(requestRender);
   render(host, initialTakeHomeDetails);
 }

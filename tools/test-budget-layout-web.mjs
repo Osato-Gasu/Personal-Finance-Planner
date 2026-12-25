@@ -199,6 +199,8 @@ export async function checkBudgetLayout(browser, origin, writeState, read) {
       .getByText("141,000円")
       .waitFor();
     assert.equal(await amount.inputValue(), "41000");
+    const deadline = Date.now() + 5000;
+    while (posts.length === 0 && Date.now() < deadline) await page.waitForTimeout(50);
     assert.equal(posts.length, 1);
     await context.close();
   }
