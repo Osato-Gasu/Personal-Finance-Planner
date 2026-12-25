@@ -3,16 +3,16 @@ schema: 1
 id: TASK-198
 title: "送信者ロック試験を別プロセスの時刻比較から因果順序の判定に直す"
 kind: fix
-status: REVIEW
+status: DONE
 mode: standard
 risk: normal
-owner: Claude Code（実装）
+owner: Claude Code（実装・統合）
 branch: work/TASK-198
 touches_paths: ["docs/ai/tasks/TASK-198.md","docs/ai/tasks/evidence/TASK-198-primary-audit.md","tools/test-operation-gates-web.mjs","tests/operation-gates-browser.ts"]
 verification: SELF_ONLY
 runtime: PENDING
-ci: NOT_REQUESTED
-next_action: "ぴぴが独立実装レビュー（テスト境界・負対照）と、候補SHAでの CI を手配する"
+ci: PASS
+next_action: "本票は完了。手元の test:portable の既存不合格（TASK-191 に記録）は本票の対象外"
 shared:
 ---
 
@@ -57,3 +57,16 @@ shared:
 - 指摘：判定器が「2回の拒否」を種類だけで数え、ロック名とタブを照合していなかった。Bの拒否を2回とも別のロックに置き換えても合格し、受入1の「送信者ロックの取得失敗を2回」を測れていなかった。
 - 修正：送信者ロックへの要求で、かつ待機側タブ自身が受けた拒否だけを数える。拒否では Lock が渡らずモードがないので、要求したロック名で照合する。
 - 対照：記録の再生に3件を加えた（合計28件）。拒否が2回とも別のロック、2回のうち1回だけ別のロック、2回とも別のタブ。修正前の判定器では最初の1件がレビューの指摘どおり合格になり、修正後は3件とも `refused less than twice` で見つける。
+
+## 統合と完了（2026-12-25 JST）
+依頼元から、候補 `2f5d5af96ff5c43dfbcc6998ab2ce7743eb23330` の上流再レビュー合格（実害0件）の連絡と、統合、統合後スモーク、DONE 記録、片付けの許可を受領した。本番配備は対象外。共通規定は適用・再読とも `fb127f51a462c4909def38dc8fd7c11934dfea1f` の AGENTS.md・RULES.md。上の各節は、それぞれの時点の記録。
+
+- 統合：[PR #299](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/299)。候補を Main `978c7166ddfc556bb28abfa880e614973e53698e` に統合し、`6d7889bf53adf6262bcd304284e49e4e018de62b`（ツリー `dee78db317aa1932d705c0dcd0e90afbd229cb20`）になった。競合なし。統合による変更は試験2ファイルと本票の記録2ファイルだけで、製品コードの差分は0。
+- 統合前の確認（開発PC、Node 24.20.0、統合コミットと同じツリー）：typecheck、lint、format:check、test、test:rules、test:nisa、test:ideco、test:overview、verify:launcher、統治検査、git diff --check は終了コード0。対象5群も終了コード0（合格19件、不合格0件）。
+- CI（Windows、test:portable と test:web を含む）：候補の [run 51747313033](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/51747313033) と、統合コミットの [run 51753964273](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/51753964273) はどちらも success。
+- **手元の test:portable は終了コード1。** 不合格は2種類で、どちらも本票の変更を含まない Main でも同じ箇所で出る。依頼元が既存問題として分離し、統合の妨げにしないと判断した。
+  - `tools/test-portable-build.mjs:589`：Edge の正常終了を確認できない。Main `1b7c3bdf0557e7800371c479d15db8fe7f2365d1` でも同じ。
+  - `tools/test-portable-build.mjs:3200`：幅320pxで16桁の金額が欄に収まらない（文字幅151.73px、内幅146.4px）。Main `aed9d74b24922799a04eace3921ad88372cf5260` でも同じ数値。CI では文字幅138pxで合格。TASK-191・192・195 にも記録がある。
+- 統合後スモーク（統合コミット、開発PC、実ブラウザーの Edge、合成データと合成サーバー）：終了コード0、17件合格。同期版をビルドし、1280px と 390px で7画面と `#/` からの移動を開き、HTTP 200、各画面固有の文言、ページエラー0、閲覧による書込み0を確認。認証拒否では入力欄を出さない。対象群「sender lock」も終了コード0（12件）。
+- スモークの確認スクリプトは、合格までに3回直した。`#/` を独立した画面と数えていた点、家計簿画面にない文言を探していた点、返済計画の本文が短く文字数の条件を満たさなかった点。製品は変えていない。
+- 未確認：専用VM（オフライン）、本番、実機、本人試用。
