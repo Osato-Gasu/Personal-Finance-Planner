@@ -3,7 +3,7 @@ schema: 1
 id: TASK-201
 title: "月末確定を貯金表の月末残高実績に置き換え、サイドバーを3区画に分ける"
 kind: feature
-status: REVIEW
+status: DONE
 mode: strict
 risk: high
 owner: Claude Code（統合）
@@ -11,16 +11,16 @@ branch: work/TASK-201
 touches_paths: ["Personal-Finance-Planner.html", "docs/ai/tasks/TASK-201.md", "src/app/web/editor.ts", "src/app/web/local-first/controller.ts", "src/app/web/local-first/merge-3way.ts", "src/app/web/local-first/tab-edits.ts", "src/app/web/nisa-savings-view.ts", "src/app/web/savings-view.ts", "src/app/web/style.css", "src/app/web/sync.ts", "src/domain/cashflow-nisa-projection.ts", "src/domain/savings-actuals.ts", "src/domain/state.ts", "src/sync/diff-api.ts", "src/sync/local-first-projection.ts", "src/sync/worker.ts", "tests/cashflow-repayment.test.ts", "tests/local-first-worker-diff.test.ts", "tests/nisa-cashflow.test.ts", "tests/savings-actuals.test.ts", "tools/test-nisa-web.mjs", "tools/test-savings-web.mjs", "tools/test-web.mjs"]
 verification: SELF_ONLY
 runtime: PENDING
-ci: NOT_REQUESTED
-next_action: "Main 取り込み後の候補の CI を確認し、PR #298 を統合する"
+ci: FAIL
+next_action: "本票は旧形式復元×移行の経路を除き完了。後続 TASK-207 の完了まで本番で旧形式バックアップの復元を使わない。本番配備は依頼元が別途判断"
 shared:
 ---
 
 # TASK-201｜月末確定を貯金表の月末残高実績に置き換え、サイドバーを3区画に分ける
 
 ## 要望原文と Delta
-> その方向で  
-> あとは月末確定の下にある薄い罫線みたいなのが家計簿の下にも欲しいな  
+> その方向で<br>
+> あとは月末確定の下にある薄い罫線みたいなのが家計簿の下にも欲しいな<br>
 > ブロックが別のイメージだから
 
 上は照合用の原文抜粋。正本は本人が決めた「旧タブを貯金表に取り込む」「区切りを家計簿下と貯金表下に配置」と、その後の訂正（全対象を独立画面のままにする）。Gemini相談で確認した5点を以下に反映する。私的な参照先・実データは公開リポジトリに転載しない。
@@ -64,3 +64,19 @@ shared:
 - 親候補 8a8cb1863db07cfcf0e1d890682e4117dd8ede0e の上流差し戻し3件のみ。同一担当が通常修正1回を使用。共通規定 AGENTS.md・RULES.md の再読版は適用版と同じ fb127f51a462c4909def38dc8fd7c11934dfea1f。作業枝への push まで。ぴぴが再レビューを手配する。
 - 実績保存の応答では別の編集が残る間は再読込を保留。月別予測と比較前後の現金を同じ関数で計算。履歴復元では明示された実績値を尊重し、欠落月は現行の消去記録を対象者別に引き継ぐ。
 - 対照試験は tools/test-web.mjs の --savings-actuals と --actual-repayment、および tests/local-first-worker-diff.test.ts。親候補で翌月入力の消失、試算700円と月別−300円の不一致、再移行135円を再現し、修正後の個別検査で解消。全体判定は試験と独立再レビュー待ち。
+
+## 統合と完了（2026-12-25 JST）
+
+依頼元が最終候補の独立レビュー（指摘済み2件の解消）と先行統合の判断を確認し、Main 統合、統合後スモーク、DONE 記録、片付けを許可した。本番配備は対象外。共通規定は適用・再読とも `fb127f51a462c4909def38dc8fd7c11934dfea1f` の AGENTS.md・RULES.md。上の各節は、それぞれの時点の記録。
+
+**受入4のうち旧形式復元×移行の冪等性の経路は後続TASK（旧形式復元時の移行冪等性）へ分離した。本体は当該経路以外で完了とする。運用ガード：後続TASKの完了まで本番で旧形式バックアップの復元を使わない。**
+
+- 分離した経路の確定実害：旧形式を復元した後、新方式で入力済みの月が旧値へ再移行される。後続は TASK-207（設計枝 `design/TASK-207-idempotent-legacy-savings-restore`）。
+- 統合：[PR #298](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/298)。レビュー済み候補 `28d0e5f8a58eeed8edbc591c0ec6b20950dee38d` に Main `1b7c3bdf0557e7800371c479d15db8fe7f2365d1`（TASK-194）を取り込んだ `613b390243aeb907823b717bf732190146b2883b` を統合し、`aed9d74b24922799a04eace3921ad88372cf5260` になった。両者のツリーは `13f1de772815e44e5851eda18902f7874b73f4de` で一致。
+- 競合解消：手作業は `tools/test-web.mjs` の起動条件1か所だけで、両方の試験を残した。単体HTMLは取り込み後のソースから再生成した。製品ソースは競合なしの自動統合で、手での変更なし。取り込み後の独立レビューは行っていない。
+- 統合コミットの必須ゲート（開発PC、Node 24.20.0）：typecheck、lint、format:check、test（72ファイル1608件）、test:rules、test:nisa、test:ideco、test:overview、verify:launcher は終了コード0。Main 基準の `git diff --check` は終了コード2だった。本票の引用2行の行末空白だけで、この記録で `<br>` に直した。
+- 統合後スモーク（統合コミット、開発PC、合成データ）：build:web・build:sync は終了コード0。同期版の配信起動は画面本体・スクリプト・スタイル・manifest・Service Worker がすべて HTTP 200 で終了コード0。合成DOM（実ブラウザーではない）で主要8画面の表示、指定の並びと区切り2か所、月末確定タブなし、閲覧による書込み0、実績10,000円の保存と表示、NISA・返済の比較、保存中の別月入力の保持を確認し終了コード0。
+- 実ブラウザー（Windows CI、合成データ）：本票の試験は、同じツリーの2回とも合格。2セッション、1280px と 375px、不正値、取消、別月の同時入力、0円、消去、再読込、再入力、遅い応答、返済比較を含む。
+- **CI は2回とも不合格で、合格として扱わない。** 不合格は TASK-172 の複数タブ試験だけ（[run 51738595990](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/51738595990) で1件、統合コミットの [run 51744987404](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/51744987404) で4件）。すべて「すべての確定を待つ」の時間切れ。TASK-172 が受け入れた既存不具合と同じ形で、TASK-194 が記録した Main 単体の頻度（3回で11件）と同程度。本票で変えた競合判定は貯金実績のパスだけに効き、この試験が使う給与のパスには効かない。
+- 未確認：手前で止まったため CI で実行されていない TASK-172 の画面試験、実際の Worker・D1、本番の棚卸しと移行、実機、本人試用、本番配備。
+- 片付け：前任の作業クローンは、証跡12件のハッシュ一致を確認してから削除した。統合用の作業木・依存・一時物は、この記録の統合後に撤収する。証跡は開発PCの本票の作業領域に残す。
