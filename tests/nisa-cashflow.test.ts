@@ -1,3 +1,4 @@
+import { forecastCash } from "../src/domain/savings-actuals";
 import { describe, expect, it } from "vitest";
 import {
   emptyCashflow,
@@ -780,4 +781,21 @@ describe("TASK-155 linked NISA", () => {
       ),
     ).toThrow();
   });
+});
+
+it("TASK-201 shifts linked cash without changing the approved projection", () => {
+  const model = calculateNisaSavings(scenario(), "2027-02", opening, link());
+  const saved = structuredClone(model);
+  const shifted = forecastCash(
+    model.cash.months,
+    { month: "2027-01", yen: 0 },
+    0,
+  );
+  expect(shifted[2]?.opening).toBe(0);
+  // February sells 50 yen after the January purchase.
+  expect(shifted[2]?.closing).toBe(50);
+  expect(model).toEqual(saved);
+  expect(forecastCash(model.cash.months, undefined, 0)).toEqual(
+    saved.cash.months,
+  );
 });

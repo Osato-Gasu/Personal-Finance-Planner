@@ -1,3 +1,4 @@
+import { changeActual } from "../../domain/savings-actuals";
 import { pages, editor, openTakeHomeDetails } from "./editor";
 import { createTakeHomeDisplayMemory } from "../../modules/take-home/take-home-view";
 import {
@@ -216,8 +217,10 @@ const coreLinks = [
   createLink("#/nisa-plans", "NISA計画"),
   createLink("#/repayment-plans", "返済計画"),
   createLink("#/savings", "貯金表"),
-  editorLinks.get("#/month-end"),
 ].filter((link): link is HTMLAnchorElement => link !== undefined);
+coreLinks
+  .find((link) => link.getAttribute("href") === "#/nisa-plans")
+  ?.classList.add("nav-secondary");
 for (const link of trailingLinks) {
   link.classList.add("nav-secondary");
   const href = link.getAttribute("href") ?? "#/";
@@ -293,13 +296,6 @@ function updateNavSummaries(state: ReturnType<typeof businessState>) {
         "#/savings",
         "基準 " + opening.yen.toLocaleString("ja-JP") + "円",
       );
-  } catch {
-    // Ignore optional summary errors.
-  }
-  try {
-    const confirmed = migrationInventory(state).確定月;
-    if (confirmed > 0)
-      values.set("#/month-end", "確定 " + String(confirmed) + "ヶ月");
   } catch {
     // Ignore optional summary errors.
   }
@@ -922,6 +918,12 @@ localFirst.subscribe(() => {
   ) {
     setStatus("確定済み");
   }
+  if (
+    location.hash === "#/savings" &&
+    details.querySelector("[data-actual-pending]") &&
+    !details.contains(document.activeElement)
+  )
+    void load();
   followConfirmedPayroll();
 });
 
@@ -1235,7 +1237,6 @@ async function display(
         }
         await submitWrite("save", editorBaseRevision, body, selectedMonth);
       },
-      initialMonth,
       initialTakeHomeDetails,
       (plan) => {
         if (id !== epoch) return;
@@ -1534,6 +1535,22 @@ async function display(
             );
           }
         : null,
+      editable
+        ? async (month, value) => {
+            if (id !== epoch) return;
+            const latest = currentSnapshot();
+            const memberId = savingsFor(state)[0].memberId;
+            if (savingsFor(latest)[0].memberId !== memberId)
+              throw Error("対象者を確認してください。");
+            localFirst.applyStateEdit(
+              changeActual(latest, memberId, month, value),
+              "blur-or-leave",
+            );
+            await localFirst.flushNow();
+            if (id === epoch && location.hash === "#/savings") await load();
+          }
+        : null,
+      localFirst.hasPendingEdits(),
     );
     return;
   }

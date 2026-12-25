@@ -1,3 +1,4 @@
+import { isActualPath } from "../../../domain/savings-actuals";
 import {
   isGone,
   keysBelow,
@@ -314,7 +315,7 @@ export function rebaseEdits(input: {
       continue;
     }
     const origin = unseen(path);
-    if (origin || !isSame(present, edit.base)) {
+    if (!isActualPath(path) && (origin || !isSame(present, edit.base))) {
       ask(path, edit, edit.base, origin ?? stamps[path]);
     } else {
       writeDocValueAtPath(doc, path, value);
@@ -368,6 +369,7 @@ export function unseenReturns(input: {
   const { merged, saved, savedBase, stamps, generation, ownIds } = input;
   return Object.entries(stamps).flatMap(([path, stamp]): ConflictItem[] => {
     if (
+      isActualPath(path) ||
       !isUnseen(stamp, generation, ownIds) ||
       input.conflicts.some((item) => pathsOverlap(item.path, path))
     )

@@ -73,6 +73,7 @@ function waitNavConfirmed(tab, timeout = 10000) {
   );
 }
 const recoveryPayrollPlanId = "payroll-self-recovery-2026";
+const actualOnly = process.argv.includes("--savings-actuals");
 const chainOnly = process.argv.includes("--upstream-chain");
 const takeHomeLayoutOnly = process.argv.includes("--take-home-layout");
 const budgetLayoutOnly =
@@ -82,7 +83,7 @@ const noopOnly = process.argv.includes("--payroll-noop");
 const pendingOnly = process.argv.includes("--pending-edits");
 const outdatedOnly = process.argv.includes("--outdated-pending");
 try {
-  const pendingEditsOnly = pendingOnly || outdatedOnly;
+  const pendingEditsOnly = actualOnly || pendingOnly || outdatedOnly;
   if (!layoutOnly)
     for (const kind of chainOnly || noopOnly || pendingEditsOnly
       ? ["sync"]
@@ -455,6 +456,14 @@ async function check(kind, layouts = false) {
         diffOps.clear();
         tombstones.clear();
       };
+      if (!noopOnly && !pendingOnly && !outdatedOnly) {
+        const blank = JSON.parse(initial.payload);
+        blank.monthEnds = [];
+        reset({ ...initial, payload: JSON.stringify(blank) });
+        await checkSavingsActuals(browser, origin, () => current);
+        reset(initial);
+        if (actualOnly) return;
+      }
       if (!noopOnly) {
         await checkPayrollBonusProtection(
           browser,
@@ -826,7 +835,7 @@ async function check(kind, layouts = false) {
       await show("オフライン閲覧 オン");
       await click("ホーム");
       await showVersion(1);
-      for (const label of ["家計簿", "給与計算", "月末確定"]) {
+      for (const label of ["家計簿", "給与計算"]) {
         await page.getByRole("link", { name: label, exact: true }).click();
         await page
           .getByRole("heading", { level: 1, name: label, exact: true })
@@ -851,7 +860,6 @@ async function check(kind, layouts = false) {
             "NISA計画",
             "返済計画",
             "貯金表",
-            "月末確定",
             "ホーム",
             "端末設定",
           ],
@@ -1083,25 +1091,26 @@ async function check(kind, layouts = false) {
       } finally {
         await peer.close();
       }
-      const monthInput = page.locator(".month-end-editor input[type=month]");
-      await page.getByRole("link", { name: "月末確定" }).click();
-      await monthInput.fill("2025-02");
-
       const saved = async () =>
         JSON.parse(JSON.parse(await savedCopy()).current.payload);
-      for (const [index, label] of [
-        "下書きを保存",
-        "初版を確定",
-        "訂正版を確定",
-      ].entries()) {
-        if (index === 2) await page.getByLabel("訂正理由").fill("合成訂正");
-        await page.getByRole("button", { name: label }).first().click();
+      await page.getByRole("link", { name: "貯金表" }).click();
+      for (const [index, value] of ["0", "10000", ""].entries()) {
+        const month = "2025-02";
+        await page.getByLabel("実績の対象月").fill(month);
+        const button = page
+          .getByRole("button", { name: month + " 月末残高", exact: true })
+          .first();
+        await button.press("Enter");
+        const input = page.getByLabel(month + " 月末残高（円）").first();
+        await input.fill(value);
+        if (!value) page.once("dialog", (dialog) => dialog.accept());
+        await input.press("Tab");
         await showVersion(index + 5);
-        assert.equal(await monthInput.inputValue(), "2025-02");
-        const entry = (await saved()).monthEnds.find(
-          (e) => e.month === "2025-02",
+        await page.getByLabel("実績の対象月").waitFor();
+        assert.equal(
+          (await saved()).savingsActuals[0].months[month],
+          value ? Number(value) : undefined,
         );
-        assert.equal(entry.revisions.length, index);
       }
       await page.getByRole("link", { name: "家計簿" }).click();
       const stale = await browser.newPage();
@@ -3827,5 +3836,155 @@ async function checkEntries(payload) {
   } finally {
     await page.close();
     await rm(folder, { force: true, recursive: true });
+  }
+}
+
+async function checkSavingsActuals(browser, origin, read) {
+  const first = await browser.newPage({
+    viewport: { width: 1280, height: 860 },
+  });
+  const second = await browser.newPage({
+    viewport: { width: 375, height: 760 },
+  });
+  const march = "2026-03",
+    april = "2026-04";
+  const months = () => JSON.parse(read().payload).savingsActuals?.[0].months;
+  async function open(page, month) {
+    await page.getByLabel("実績の対象月").fill(month);
+    const b = page
+      .getByRole("button", { name: month + " 月末残高", exact: true })
+      .first();
+    await b.press("Enter");
+    return page.getByLabel(month + " 月末残高（円）").first();
+  }
+  async function commit(input, value, revision, page) {
+    await input.fill(value);
+    if (!value) page.once("dialog", (d) => d.accept());
+    await input.press("Tab");
+    await waitNavVersion(page, revision);
+    await page.getByLabel("実績の対象月").waitFor();
+  }
+  try {
+    for (const page of [first, second]) {
+      page.setDefaultTimeout(6500);
+      await page.goto(origin + "/#/savings");
+      await page.getByLabel("実績の対象月").waitFor();
+      assert.deepEqual(
+        await page.locator("nav a .nav-label").allTextContents(),
+        [
+          "給与計算",
+          "手取り計算",
+          "家計簿",
+          "NISA計画",
+          "返済計画",
+          "貯金表",
+          "ホーム",
+          "端末設定",
+        ],
+      );
+      assert.deepEqual(
+        await page
+          .locator(
+            "nav a.nav-secondary:not(.nav-secondary + .nav-secondary) .nav-label",
+          )
+          .allTextContents(),
+        ["NISA計画", "ホーム"],
+      );
+      for (const label of [
+        "給与計算",
+        "手取り計算",
+        "家計簿",
+        "NISA計画",
+        "返済計画",
+        "ホーム",
+        "端末設定",
+        "貯金表",
+      ]) {
+        await page.getByRole("link", { name: label, exact: true }).click();
+        await page
+          .locator("h1")
+          .filter({ hasText: label === "貯金表" ? "貯金" : label })
+          .waitFor();
+      }
+    }
+    const unchanged = await open(first, march);
+    await unchanged.press("Tab");
+    assert.equal(read().revision, 1);
+    const a = await open(first, march);
+    const b = await open(second, april);
+    await a.fill("x");
+    await a.press("Tab");
+    await first.getByText("0以上の整数で入力してください。").waitFor();
+    assert.equal(read().revision, 1);
+    await commit(a, "0", 2, first);
+    assert.deepEqual(months(), { [march]: 0 });
+    await commit(b, "400", 3, second);
+    assert.deepEqual(months(), { [march]: 0, [april]: 400 });
+    await first.reload();
+    const left = await open(first, april),
+      right = await open(second, april);
+    first.once("dialog", (d) => d.dismiss());
+    await left.fill("");
+    await left.press("Tab");
+    assert.equal(read().revision, 3);
+    await commit(await open(first, april), "500", 4, first);
+    await commit(right, "", 5, second);
+    assert.deepEqual(months(), { [march]: 0 });
+    await second.reload();
+    await second
+      .getByText("月末残高（実績） 0円", { exact: true })
+      .first()
+      .waitFor();
+    await commit(await open(second, march), "", 6, second);
+    assert.deepEqual(months(), {});
+    await commit(await open(second, march), "100", 7, second);
+    assert.deepEqual(months(), { [march]: 100 });
+    await first.reload();
+    const stale = await open(first, march);
+    const held = Promise.withResolvers(),
+      release = Promise.withResolvers();
+    await second.route(
+      "**/api/diff",
+      async (route) => {
+        const response = await route.fetch();
+        held.resolve(response.status());
+        await release.promise;
+        await route.fulfill({ response });
+      },
+      { times: 1 },
+    );
+    try {
+      const updating = await open(second, march);
+      await updating.fill("123");
+      assert.equal(read().revision, 7);
+      await updating.press("Tab");
+
+      assert.equal(
+        await Promise.race([held.promise, delay(6500).then(() => null)]),
+        200,
+      );
+      assert.equal(
+        await second
+          .getByText("月末残高（実績） 123円", { exact: true })
+          .count(),
+        0,
+      );
+      await commit(stale, "0", 9, first);
+    } finally {
+      release.resolve();
+    }
+    await second.getByLabel("実績の対象月").waitFor();
+    await second.reload();
+    await second
+      .getByText("月末残高（実績） 0円", { exact: true })
+      .first()
+      .waitFor();
+    assert.deepEqual(months(), { [march]: 0 });
+    console.log(
+      "TASK-201 two sessions, 1280/375 navigation, invalid/cancel, concurrent months, zero, delete, reload, re-entry and delayed acknowledgement PASS",
+    );
+  } finally {
+    await first.close();
+    await second.close();
   }
 }

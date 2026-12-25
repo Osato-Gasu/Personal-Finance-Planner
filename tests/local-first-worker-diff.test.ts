@@ -1048,3 +1048,45 @@ it("migration aborts on non-empty local_first_state, preserves multiple canonica
     migDb.close();
   }
 });
+
+it("TASK-201 persists one month atomically, rejects legacy overwrites and ignores late replays", async () => {
+  const read = async () =>
+    (await (await callGet("/api/state")).json()) as Current;
+  const before = await read();
+  const send = (
+    baseRevision: number,
+    value: number | null,
+    operationId = crypto.randomUUID(),
+  ) =>
+    callDiff({
+      operationId,
+      baseRevision,
+      diffs: [
+        {
+          domain: "savings",
+          layer: "assumptions",
+          path: "assumptions.savingsSim.actual:member-self:2026-01",
+          op: "set",
+          value,
+        },
+      ],
+    });
+  const id = crypto.randomUUID();
+  failNextBatchStep = 1;
+  expect((await send(before.revision, 0, id)).status).toBe(503);
+  expect((await read()).payload).toBe(before.payload);
+  expect((await send(before.revision, 0, id)).status).toBe(200);
+  const saved = await read();
+  expect(
+    (await callPost("/api/save", saved.revision, before.payload)).status,
+  ).toBe(409);
+  expect((await send(saved.revision, null)).status).toBe(200);
+  const cleared = await read();
+  expect((await send(before.revision, 0, id)).status).toBe(200);
+  expect((await read()).payload).toBe(cleared.payload);
+  expect(
+    (await callPost("/api/restore", cleared.revision, String(saved.revision)))
+      .status,
+  ).toBe(200);
+  expect((await read()).payload).toBe(saved.payload);
+});

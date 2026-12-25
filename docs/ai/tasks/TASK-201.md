@@ -3,11 +3,11 @@ schema: 1
 id: TASK-201
 title: "月末確定を貯金表の月末残高実績に置き換え、サイドバーを3区画に分ける"
 kind: feature
-status: READY
+status: REVIEW
 mode: strict
 risk: high
-branch: design/TASK-201-savings-monthly-actuals
-verification: NOT_RUN
+branch: work/TASK-201
+verification: SELF_ONLY
 runtime: PENDING
 ci: NOT_REQUESTED
 ---
@@ -47,3 +47,10 @@ ci: NOT_REQUESTED
 - 対象：`f9c35e7bbade1172ad68cb705c7fa5c3fbea54e4`、Main `39aaa74a7fdc01830eb3926eaeee49560ece42df`。指定の T3 Astra 6.3／Medium による読み取り専用の結果は READY 可、確定実害0件／解釈系実害0件。一次監査の改訂差分も必須0件・任意0件。6.2の確認結果は指定レビューの代替にしていない。
 - 実装時の申し送り（受入変更なし）：現行のシナリオ全体を置く差分のままでは月単位変更・消去が独立しないため、受入3で確認。最後の実績を消去した後、旧履歴が予測の開始残高に使われても実績表示・実績キーが復活しないことを受入2・4で確認。
 - この更新は状態と判定記録のみ。本番件数は未確認で、棚卸し・切替には別の許可が必要。新機能の試験・実装・発注は未実施。実装発注は運航側の担当で、本人の明示的なGOの後に行う。
+
+## 実装候補（2026-12-25 JST）
+
+- 独立実装レビュー要。保存・差分同期・予測・旧形式を扱うため、ぴぴが手配する。担当セッション方式、GPT-6.3 Astra／Medium。実装・隔離検証・作業枝への push まで。統合・配備・本番移行は対象外。
+- Main `39aaa74a7fdc01830eb3926eaeee49560ece42df`、設計枝 `design/TASK-201-savings-monthly-actuals` の READY `8276a75a54c59d67978270d7a120b3cb76ed09e8` を起点とした。共通規定は適用・再読とも `fb127f51a462c4909def38dc8fd7c11934dfea1f` の AGENTS.md・RULES.md。
+- 対象者ごとに実績月と消去済み月を分けて保持。差分は対象者と年月を含むキーで送信し、消去時は実績キーを除き、同期上は null で消去を伝える。旧版の全体保存による実績の脱落を拒否する。読替えは合成試験でのみ呼び出し、本番の確認・対応付け・切替は保留。
+- 初回候補の自己検証。単体 1,604 件、合成 2 セッション、型・lint・書式・ランチャー検査に合格。ポータブル試験は旧単体 HTML の 320px 月末入力で文字幅 151.73px、欄 146.4px のため停止。全体合格は未判定。本番の件数・分類は未確認。次は同一候補の証跡照合と独立レビュー。

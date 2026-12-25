@@ -1,3 +1,4 @@
+import { isActualPath } from "../../../domain/savings-actuals";
 import { isGone, writeDocValueAtPath } from "./document-path";
 import type {
   ConflictItem,
@@ -104,7 +105,7 @@ function mergeRecord(
     const remoteChanged = !isPlainEqual(rVal, bVal);
     if (!localChanged && !remoteChanged) {
       if (bVal !== undefined) out[key] = bVal;
-    } else if (localChanged && !remoteChanged) {
+    } else if (localChanged && (!remoteChanged || isActualPath(path))) {
       if (lVal !== undefined) out[key] = lVal;
       autoMergedPaths.push(path);
     } else if (!localChanged && remoteChanged) {

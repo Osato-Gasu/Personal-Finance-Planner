@@ -1,3 +1,10 @@
+import {
+  actualKey,
+  changeActual,
+  isActualPath,
+  validAmount,
+} from "../domain/savings-actuals";
+import { savingsFor } from "../domain/state";
 import type { AppState } from "../domain/state";
 import { endOutdatedSinglePayments } from "../domain/take-home-bonus-insurance";
 import {
@@ -514,6 +521,7 @@ export function applyDomainDiffsToAppState(
     }
     if (
       diff.path.startsWith("assumptions.savingsSim.") &&
+      !isActualPath(diff.path) &&
       (diff.path !== "assumptions.savingsSim.scenarios" || diff.op === "delete")
     ) {
       return {
@@ -604,6 +612,24 @@ export function applyDomainDiffsToAppState(
   }
 
   if (touchedSavings) {
+    const memberId = savingsFor(currentState)[0].memberId;
+    for (const diff of diffs) {
+      if (!isActualPath(diff.path)) continue;
+      const month = diff.path.slice(-7);
+      if (
+        diff.path !== "assumptions.savingsSim." + actualKey(memberId, month) ||
+        diff.op !== "set" ||
+        (diff.value !== null && !validAmount(diff.value))
+      )
+        return {
+          ok: false,
+          error: { status: 422, error: "Invalid monthly actual" },
+        };
+      Object.assign(
+        nextState,
+        changeActual(nextState, memberId, month, diff.value),
+      );
+    }
     const scenarios = nextDocument.assumptions.savingsSim.scenarios;
     if (scenarios !== undefined) {
       if (!Array.isArray(scenarios)) {

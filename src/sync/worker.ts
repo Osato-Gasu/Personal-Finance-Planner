@@ -547,6 +547,11 @@ async function api(request: Request, env: Env, path: string) {
           .first<{ payload: string }>();
         if (!row) return reply(409);
         const previous = businessState(row.payload);
+        if (
+          JSON.stringify(previous.savingsActuals) !==
+          JSON.stringify(incoming.savingsActuals)
+        )
+          return reply(409);
         if (!validateStateTransition(previous, incoming)) return reply(400);
       } else if (incoming.cashflow?.nisaLink) {
         const scenario = incoming.savingsScenarios?.[0];

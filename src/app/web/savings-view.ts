@@ -1,4 +1,9 @@
 import {
+  latestActual,
+  forecastCash,
+  validAmount,
+} from "../../domain/savings-actuals";
+import {
   emptyCashflow,
   latestRepaymentPlans,
   projectRepayment,
@@ -35,7 +40,7 @@ import {
   type Payments,
 } from "../../domain/savings";
 import { savingsFor, type AppState } from "../../domain/state";
-import { jstDate } from "../../domain/month-end";
+import { jstDate, monthEndDate } from "../../domain/month-end";
 import {
   calculateNisaSavings,
   nisaNeedsReview,
@@ -345,15 +350,26 @@ export function showSavings(
   commitLink:
     | ((cashflow: CashflowState, scenario: SavingsScenario) => void)
     | null = null,
+  commitActual:
+    ((month: string, value: number | null) => Promise<void>) | null = null,
+  pending = false,
 ) {
   const [s] = savingsFor(state);
+  const actual = state.savingsActuals?.find((r) => r.memberId === s.memberId);
+  const anchor = latestActual(actual);
   const currentOpening = resolveStart(state, s);
   const cashflow = state.cashflow ?? emptyCashflow;
   const approved = cashflow.link;
   const savedOpening = approved?.opening ?? cashflow.nisaLink?.opening;
   const start = savedOpening
     ? { mode: "manual" as const, ...savedOpening }
-    : currentOpening;
+    : currentOpening.mode === "auto" && anchor
+      ? {
+          mode: "manual" as const,
+          date: monthEndDate(anchor.month),
+          yen: anchor.yen,
+        }
+      : currentOpening;
   const needsBridge =
     !!savedOpening &&
     (currentOpening.mode !== "manual" ||
@@ -366,11 +382,14 @@ export function showSavings(
   let nisaTrial: NisaCashChange | undefined;
   const member = state.members.find((m) => m.id === s.memberId);
   const box = el(root, "div", "", "savings");
+  if (pending) box.dataset.actualPending = "true";
   const top = el(box, "div", "", "actions");
   const editor = el(box, "div", "", "editor");
   editor.hidden = true;
   const content = el(box, "div");
   let end = start.mode === "manual" ? initialEnd(start.date) : "";
+  if (anchor && anchor.month >= end)
+    end = initialEnd(monthEndDate(anchor.month));
   function cancel() {
     editor.replaceChildren();
     editor.hidden = true;
@@ -721,12 +740,109 @@ export function showSavings(
     form();
   }
   if (commit) action(top, "計算条件", settings, "quiet");
+
+  function actualCell(parent: HTMLElement, month: string) {
+    const value = actual?.months[month];
+    const title = month + " 月末残高";
+    const label =
+      "月末残高" +
+      (value === undefined
+        ? ""
+        : (pending ? "（同期中）" : "（実績）") + " " + money(value));
+    if (!commitActual) {
+      el(parent, "span", label);
+      return;
+    }
+    const saveActual = commitActual;
+    const cell = el(parent, "div");
+    const button = action(
+      cell,
+      label,
+      () => {
+        button.hidden = true;
+        const input = field(
+          cell,
+          title + "（円）",
+          value === undefined ? "" : String(value),
+        );
+        input.inputMode = "numeric";
+        const error = el(cell, "span", "", "alert");
+        error.setAttribute("role", "alert");
+        const close = () => {
+          input.parentElement?.remove();
+          error.remove();
+          button.hidden = false;
+        };
+        input.onkeydown = (e) => {
+          if (e.isComposing) return;
+          if (e.key === "Enter") input.blur();
+          if (e.key === "Escape") {
+            input.onblur = null;
+            close();
+            button.focus();
+          }
+        };
+        input.onblur = () => {
+          const text = input.value.trim();
+          const next = text === "" ? null : Number(text);
+          if (next !== null && (!/^[0-9]+$/.test(text) || !validAmount(next))) {
+            error.textContent = "0以上の整数で入力してください。";
+            return;
+          }
+          if (
+            next === (value ?? null) ||
+            (next === null &&
+              !window.confirm(month + " の実績を消去しますか？"))
+          ) {
+            close();
+            return;
+          }
+          input.disabled = true;
+          error.textContent = "同期中…";
+          void saveActual(month, next).catch(() => {
+            input.disabled = false;
+            error.textContent = "同期の結果を確認してください。";
+          });
+        };
+        input.focus();
+        input.select();
+      },
+      "quiet",
+    );
+    button.setAttribute("aria-label", title);
+  }
+  if (commitActual) {
+    const picker = el(content, "div");
+    const selected = field(
+      picker,
+      "実績の対象月",
+      anchor?.month ?? jstDate(new Date().toISOString()).slice(0, 7),
+      "month",
+    );
+    const target = el(picker, "div");
+    const select = () => {
+      target.replaceChildren();
+      if (/^[1-9][0-9]{3}-(0[1-9]|1[012])$/.test(selected.value))
+        actualCell(target, selected.value);
+    };
+    selected.onchange = select;
+    select();
+  }
+  if (anchor)
+    el(
+      content,
+      "p",
+      anchor.month +
+        " の月末残高" +
+        money(anchor.yen) +
+        "を翌月からの予測に使用します。",
+    );
   if (start.mode === "auto") {
     el(content, "p", "対象：" + (member?.displayName ?? ""));
     el(
       content,
       "p",
-      "開始残高を取得できません。計算条件で手動の金額と基準日を設定してください。",
+      "予測を始めるには対象月の月末残高を入力してください。計算条件で開始残高を手動設定することもできます。",
     );
     return;
   }
@@ -747,7 +863,9 @@ export function showSavings(
     content,
     "p",
     s.opening.mode === "auto"
-      ? "最新の確定月末を自動参照：" + first
+      ? currentOpening.mode === "auto"
+        ? "月末残高から自動開始：" + first
+        : "最新の確定月末を自動参照：" + first
       : "手動の開始残高",
   );
   const available = sources(state, s);
@@ -1511,6 +1629,10 @@ export function showSavings(
         (cashflow.link && start.mode === "manual"
           ? calculateSourceSavings(s, through, start, cashflow).cash.months
           : simulateSavings({ ...s, opening: start }, through).months);
+      // With no prior opening the anchor is a real balance, not a forecast.
+      if (!savedOpening && currentOpening.mode === "auto" && anchor)
+        months = months.filter((m) => m.month > anchor.month);
+      months = forecastCash(months, anchor, s.warningYen);
       end = through;
     } catch (e) {
       el(
@@ -1551,6 +1673,14 @@ export function showSavings(
       );
     }
     action(actions, "表示中の表をCSV保存", () => exportFile(months), "quiet");
+    // Older entries stay accessible when an automatic opening moves forward.
+    for (const month of Object.keys(actual?.months ?? {}).sort()) {
+      if (month > first || (month === first && months[0]?.month === first))
+        continue;
+      const panel = el(output, "article");
+      el(panel, "h2", month);
+      actualCell(panel, month);
+    }
     for (const m of months) {
       const panel = el(output, "article");
       el(panel, "h2", m.month);
@@ -1570,7 +1700,21 @@ export function showSavings(
         "p",
         "月初 " + money(m.opening) + " ／ 月末 " + money(m.closing),
       );
-      showNisaMonth(panel, nisaMonths.get(m.month));
+      actualCell(panel, m.month);
+      const point = nisaMonths.get(m.month);
+      showNisaMonth(
+        panel,
+        point && anchor && m.month > anchor.month
+          ? {
+              ...point,
+              cashYen: m.closing,
+              netYen:
+                point.netYen === null
+                  ? null
+                  : point.netYen - point.cashYen + m.closing,
+            }
+          : point,
+      );
       const debt = projection?.debt.find(({ month }) => month === m.month);
       if (debt)
         el(

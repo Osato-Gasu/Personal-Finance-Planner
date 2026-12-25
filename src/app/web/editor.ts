@@ -4,7 +4,6 @@ import type { PayrollPlan } from "../../domain/payroll";
 import { createBudgetRenderer } from "../../modules/budget/budget-view";
 import { createBudgetSyncLayout } from "../../modules/budget/budget-sync-layout";
 import { createPayrollRenderer } from "../../modules/payroll/payroll-view";
-import { createMonthEndRenderer } from "../../modules/month-end/month-end-view";
 import {
   createTakeHomeRenderer,
   type PayrollSyncSource,
@@ -19,7 +18,6 @@ export const pages = [
   ["#/payroll", "給与計算"],
   ["#/take-home", "手取り計算"],
   ["#/budget", "家計簿"],
-  ["#/month-end", "月末確定"],
 ] as const;
 
 export function openTakeHomeDetails(root: ParentNode) {
@@ -39,7 +37,6 @@ export function editor(
   route: string,
   active: () => boolean,
   commit: (body: string) => Promise<void>,
-  initialMonth?: string,
   initialTakeHomeDetails?: ReadonlySet<string>,
   onPayrollDraft?: (plan: PayrollPlan) => void,
   payrollSync?: PayrollSyncSource,
@@ -112,24 +109,17 @@ export function editor(
             hideSaveButton: Boolean(onPayrollDraft),
             carCommuteHelp: true,
           })
-        : route === "#/take-home"
-          ? createTakeHomeRenderer({
-              ...common,
-              browserWindow: window,
-              ...(payrollSync ? { payrollSync } : {}),
-              layout: createTakeHomeSyncLayout(document),
-              ...(takeHomeDisplayMemory
-                ? { displayMemory: takeHomeDisplayMemory }
-                : {}),
-              announceNumeric: (message) => {
-                numericStatus.textContent = message;
-              },
-            })
-          : createMonthEndRenderer({
-              ...common,
-              now,
-              writable: true,
-              initialMonth,
-            });
+        : createTakeHomeRenderer({
+            ...common,
+            browserWindow: window,
+            ...(payrollSync ? { payrollSync } : {}),
+            layout: createTakeHomeSyncLayout(document),
+            ...(takeHomeDisplayMemory
+              ? { displayMemory: takeHomeDisplayMemory }
+              : {}),
+            announceNumeric: (message) => {
+              numericStatus.textContent = message;
+            },
+          });
   render(host, initialTakeHomeDetails);
 }
