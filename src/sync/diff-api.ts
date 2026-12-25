@@ -65,6 +65,11 @@ const RECORD_PATH_RULES: Record<
     layer: "actuals",
     section: "payroll",
   },
+  "assumptions.budget": {
+    domain: "budget",
+    layer: "assumptions",
+    section: "budget",
+  },
   "assumptions.takeHomeParams": {
     domain: "take-home",
     layer: "assumptions",
@@ -447,10 +452,15 @@ export function applyDomainDiffs(
       target = nextDocument.ui as Record<string, unknown>;
     } else if (rule.layer === "actuals") {
       target = nextDocument.actuals.payroll;
+    } else if (rule.section === "budget") {
+      target = nextDocument.assumptions.budget ??= {};
     } else {
       target =
         nextDocument.assumptions[
-          rule.section as keyof LocalFirstDocument["assumptions"]
+          rule.section as Exclude<
+            keyof LocalFirstDocument["assumptions"],
+            "budget"
+          >
         ];
     }
 
@@ -505,6 +515,19 @@ export function applyDomainDiffsToAppState(
   for (let i = 0; i < diffs.length; i++) {
     const diff = diffs[i];
     if (!diff) continue;
+    if (
+      diff.path.startsWith("assumptions.budget.") &&
+      (diff.path !== "assumptions.budget.globalSelfShareBasisPoints" ||
+        diff.op !== "set" ||
+        typeof diff.value !== "number" ||
+        !Number.isInteger(diff.value / 100) ||
+        diff.value < 0 ||
+        diff.value > 10000)
+    )
+      return {
+        ok: false,
+        error: { status: 422, error: "invalid budget share" },
+      };
     if (
       diff.domain === "ui" ||
       diff.path.startsWith("actuals.accounts[") ||
@@ -586,6 +609,20 @@ export function applyDomainDiffsToAppState(
     nextState.takeHomePlans = merged;
   }
 
+  if (
+    diffs.some(
+      (d) => d.path === "assumptions.budget.globalSelfShareBasisPoints",
+    )
+  ) {
+    const bp = nextDocument.assumptions.budget?.globalSelfShareBasisPoints;
+    if (typeof bp !== "number")
+      return {
+        ok: false,
+        error: { status: 422, error: "missing budget share" },
+      };
+    nextState.budget.globalSelfShareBasisPoints = bp;
+    nextState.budget.selfSharePercent = bp / 100;
+  }
   if (touchedBudget) {
     nextState.budget = {
       ...nextState.budget,

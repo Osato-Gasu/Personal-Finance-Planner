@@ -196,6 +196,7 @@ export function monthlyExpenseRational(
   item: Readonly<ExpenseItem>,
 ): RationalAmount {
   if (
+    item.amountYen === null ||
     !Number.isSafeInteger(item.amountYen) ||
     item.amountYen < 0 ||
     !Number.isSafeInteger(item.cycleValue) ||

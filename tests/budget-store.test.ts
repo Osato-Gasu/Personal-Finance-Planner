@@ -175,11 +175,11 @@ describe("budget Store actions", () => {
     store.dispatch({
       type: "update-expense",
       itemId: "expense-new",
+      amountUpdate: { kind: "confirm", value: 22000 },
       changes: {
         categoryId: "category-base",
         purpose: "電気・ガス",
         scope: "self",
-        amountYen: 22_000,
         cycleValue: 1,
         cycleUnit: "month",
         occurrencesPerCycle: 1,
@@ -345,11 +345,8 @@ describe("budget Store actions", () => {
       {
         type: "update-expense",
         itemId: "living-self",
-        changes: {
-          ...required(createFixtureState().budget.items[0], "fixture item"),
-          amountYen: Number.MAX_SAFE_INTEGER,
-          occurrencesPerCycle: 2,
-        },
+        amountUpdate: { kind: "confirm", value: Number.MAX_SAFE_INTEGER },
+        changes: { occurrencesPerCycle: 2 },
       },
       createFixtureState(),
       "monthly expense",

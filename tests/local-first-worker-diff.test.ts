@@ -1,3 +1,21 @@
+import { StorageRepository } from "../src/data/storage-repository";
+import { createCalculatedTakeHomePlan } from "../src/domain/take-home-plan";
+import { resolveEffectiveTakeHomePlan } from "../src/domain/take-home-linked-calculator";
+import { appStateToLocalFirstDocument as project } from "../src/sync/local-first-projection";
+import { applyDomainDiffsToAppState } from "../src/sync/diff-api";
+import {
+  computeDomainDiffs,
+  mergeDocuments3Way,
+} from "../src/app/web/local-first/merge-3way";
+import { calculateBudgetSummary } from "../src/domain/budget";
+import { fileStateKey } from "../src/data/file-storage";
+import {
+  completeArchive,
+  restoreArchive,
+  oldBackup,
+  prepareCutover,
+} from "../src/data/portable-storage";
+
 import { changeActual, readLegacyActuals } from "../src/domain/savings-actuals";
 import { readFileSync } from "node:fs";
 import { constants, DatabaseSync } from "node:sqlite";
@@ -1154,4 +1172,413 @@ it("TASK-201 restores only shared members' clear markers and publishes the merge
   } finally {
     db.exec("ROLLBACK TO restore_members; RELEASE restore_members");
   }
+});
+const diff202 = (base: AppState, next: AppState) =>
+  computeDomainDiffs(project(base), project(next));
+function roundTrip202(base: AppState, next: AppState) {
+  const changes = diff202(base, next);
+  const applied = applyDomainDiffsToAppState(base, changes, []);
+  if (!applied.ok) throw Error(applied.error.error);
+  const read = businessState(applied.nextPayload);
+  expect(diff202(read, next)).toEqual([]);
+  return read;
+}
+function expense202(changes: Partial<typeof targetBudgetItem>) {
+  const next = structuredClone(seedState);
+  next.budget.items = [{ ...targetBudgetItem, ...changes }];
+  return next;
+}
+it("202 legacy defaults: 0 is actual, no read rewrite, explicit defaults produce no diff", () => {
+  const old = expense202({ amountYen: 0 });
+  const bytes = JSON.stringify(old);
+  expect(businessState(bytes)).toEqual(old);
+  expect(JSON.stringify(old)).toBe(bytes);
+  const missing = structuredClone(old);
+  Reflect.deleteProperty(missing.budget, "globalSelfShareBasisPoints");
+  expect(
+    businessState(JSON.stringify(missing)).budget.globalSelfShareBasisPoints,
+  ).toBe(10000);
+  const defaults = expense202({
+    amountYen: 0,
+    origin: "actual",
+    archived: false,
+    selfSharePercent: 100,
+  });
+  expect(diff202(old, defaults)).toEqual([]);
+  const empty = expense202({ amountYen: null, origin: "provisional" });
+  expect(
+    businessState(JSON.stringify(empty)).budget.items[0]?.amountYen,
+  ).toBeNull();
+  expect(diff202(empty, defaults)).toHaveLength(1);
+  expect(roundTrip202(empty, defaults).budget.items[0]).toMatchObject({
+    amountYen: 0,
+    origin: "actual",
+  });
+  const provisional = expense202({ origin: "provisional" });
+  expect(diff202(provisional, seedState)).toHaveLength(1);
+  expect(diff202(seedState, seedState)).toEqual([]);
+});
+it("202 archive is not deletion, calculation excludes the row, portable backup restores the complete record", async () => {
+  const saved = roundTrip202(seedState, expense202({ archived: true }));
+  expect(saved.budget.items[0]).toEqual({
+    ...targetBudgetItem,
+    archived: true,
+  });
+  expect(calculateBudgetSummary(saved).householdExpenseYen).toBe(0);
+  expect(saved.monthEnds).toEqual(seedState.monthEnds);
+  const entry = fileStateKey("file:///C:/synthetic/202.html");
+  const src = { [entry]: JSON.stringify(saved) };
+  const backup = await oldBackup(crypto, src, entry);
+  const ledger = await prepareCutover(
+    crypto,
+    {
+      format: "personal-finance-planner:cutover-record:v1",
+      mode: "migrate",
+      region: "synthetic-region-1",
+      entry,
+      sha256: backup.sha256,
+      challenge: "the-current-challenge",
+      issuedAt: "2026-04-30T00:00:00Z",
+    },
+    src,
+  );
+  expect(
+    await restoreArchive(crypto, await completeArchive(crypto, ledger)),
+  ).toEqual(ledger);
+});
+it("202 payroll confirmation updates only one origin", () => {
+  const old = structuredClone(seedState);
+  if (!old.payrollPlans[0]) throw Error("missing synthetic salary");
+  old.payrollPlans[0].origin = {
+    baseMonthlyYen: "provisional",
+    taxableAllowanceMonthlyYen: "provisional",
+  };
+  const next = structuredClone(old);
+  if (!next.payrollPlans[0]?.origin) throw Error("missing synthetic origin");
+  next.payrollPlans[0].origin.baseMonthlyYen = "actual";
+  expect(roundTrip202(old, next).payrollPlans[0]?.origin).toEqual(
+    next.payrollPlans[0].origin,
+  );
+});
+function percent202(p: number) {
+  const state = structuredClone(seedState);
+  state.budget.selfSharePercent = p;
+  state.budget.globalSelfShareBasisPoints = p * 100;
+  return state;
+}
+it.each([100, 30, 0])(
+  "202 50 percent to %i percent has one diff, reload and normalize twice",
+  (p) => {
+    const next = percent202(p);
+    expect(diff202(seedState, next)).toHaveLength(1);
+    const saved = roundTrip202(seedState, next);
+    expect(saved.budget).toEqual(next.budget);
+    expect(diff202(saved, businessState(JSON.stringify(saved)))).toEqual([]);
+    expect(diff202(seedState, percent202(50))).toEqual([]);
+  },
+);
+it("202 concurrent percentage edits conflict; 5055bp survives an unrelated item edit", () => {
+  const conflict = mergeDocuments3Way(
+    project(seedState),
+    project(percent202(30)),
+    project(percent202(100)),
+  );
+  expect(conflict.conflicts.map((c) => c.path)).toEqual([
+    "assumptions.budget.globalSelfShareBasisPoints",
+  ]);
+  const base = structuredClone(seedState);
+  base.budget.globalSelfShareBasisPoints = 5055;
+  const edited = structuredClone(base);
+  edited.budget.items = [{ ...targetBudgetItem, amountYen: 0 }];
+  expect(roundTrip202(base, edited).budget.globalSelfShareBasisPoints).toBe(
+    5055,
+  );
+  const bad = percent202(30);
+  bad.budget.globalSelfShareBasisPoints = 5000;
+  expect(() => businessState(JSON.stringify(bad))).toThrow();
+});
+it.each([
+  { origin: "unknown" },
+  { amountYen: null },
+  { archived: 1 },
+  { selfSharePercent: 101 },
+  { selfSharePercent: 0.5 },
+  { unexpected: 1 },
+])("202 strict full and diff reject %j", (fields) => {
+  const bad = expense202(fields as Partial<typeof targetBudgetItem>);
+  expect(() => businessState(JSON.stringify(bad))).toThrow();
+  expect(
+    applyDomainDiffsToAppState(seedState, diff202(seedState, bad), []).ok,
+  ).toBe(false);
+});
+it("202 worker CAS: legacy first, stale switch, fresh switch, old full/diff/restore refused, committed op query retained", async () => {
+  db.exec(
+    "DELETE FROM app_state;DELETE FROM app_state_history;DELETE FROM local_first_tombstones",
+  );
+  const post = (path: string, revision: number, body: string) =>
+    worker.fetch(
+      new Request(env.ORIGIN + path, {
+        method: "POST",
+        headers: {
+          "Cf-Access-Jwt-Assertion": validToken,
+          Origin: env.ORIGIN,
+          "Content-Type": "application/json",
+          "If-Match": JSON.stringify(String(revision)),
+          "X-Pfp-Contract": "2",
+        },
+        body,
+      }),
+      env,
+    );
+  const payload = JSON.stringify(seedState);
+  expect((await callPost("/api/import", 0, payload)).status).toBe(200);
+  expect((await callPost("/api/save", 1, payload)).status).toBe(200);
+  expect((await post("/api/save", 1, payload)).status).toBe(409);
+  const operationId = crypto.randomUUID();
+  const diffs = diff202(seedState, percent202(100));
+  const body = { operationId, baseRevision: 2, diffs };
+  expect((await post("/api/diff", 2, JSON.stringify(body))).status).toBe(200);
+  expect((await callPost("/api/save", 3, payload)).status).toBe(409);
+  expect((await callPost("/api/restore", 3, "1")).status).toBe(409);
+  expect((await post("/api/restore", 3, "1")).status).toBe(409);
+  expect(
+    (
+      await callDiff(
+        { ...body, operationId: crypto.randomUUID(), baseRevision: 3 },
+        { ifMatch: '"3"' },
+      )
+    ).status,
+  ).toBe(409);
+  expect(await (await callGet("/api/ops/" + operationId)).json()).toMatchObject(
+    { found: true, newRevision: 3 },
+  );
+  expect(await (await callDiff(body, { ifMatch: '"2"' })).json()).toMatchObject(
+    { idempotent: true, newRevision: 3 },
+  );
+  const result = (await (await callGet("/api/state")).json()) as Current;
+  expect(result).toMatchObject({ revision: 3, contractVersion: 2 });
+  expect(businessState(result.payload).budget.selfSharePercent).toBe(100);
+  const archived = percent202(100);
+  archived.budget.items = [
+    {
+      ...targetBudgetItem,
+      archived: true,
+      amountYen: null,
+      origin: "provisional",
+    },
+  ];
+  expect((await post("/api/save", 3, JSON.stringify(archived))).status).toBe(
+    200,
+  );
+  expect((await post("/api/restore", 4, "3")).status).toBe(409);
+  const secondDevice = (await (await callGet("/api/state")).json()) as Current;
+  expect(businessState(secondDevice.payload)).toEqual(archived);
+  expect(secondDevice.revision).toBe(4);
+});
+it("202 preserves legacy precision and custom shares, rejects mismatched percentages and unknown payroll origins", () => {
+  const custom = expense202({
+    shareMode: "custom",
+    selfShareBasisPoints: 5055,
+  });
+  expect(businessState(JSON.stringify(custom))).toEqual(custom);
+  const next = expense202({
+    shareMode: "custom",
+    selfShareBasisPoints: 10000,
+    selfSharePercent: 100,
+  });
+  expect(roundTrip202(custom, next).budget.items[0]).toEqual(
+    next.budget.items[0],
+  );
+  const bad = expense202({
+    shareMode: "custom",
+    selfShareBasisPoints: 5055,
+    selfSharePercent: 50,
+  });
+  expect(() => businessState(JSON.stringify(bad))).toThrow();
+  const unrecognized = structuredClone(seedState);
+  unrecognized.payrollPlans = [
+    {
+      ...targetPayroll,
+      ...(JSON.parse('{"origin":{"unknown":"actual"}}') as object),
+    },
+  ];
+  expect(() => businessState(JSON.stringify(unrecognized))).toThrow();
+});
+
+function persisted202(initial: AppState) {
+  const data = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem(key: string, value: string) {
+      data.set(key, value);
+    },
+    removeItem(key: string) {
+      data.delete(key);
+    },
+  };
+  const reload = () => {
+    const state = new StorageRepository(storage).load();
+    if (!state) throw Error("expected persisted synthetic state");
+    return state;
+  };
+  const save = (state: AppState) => {
+    new StorageRepository(storage).save(state);
+    return reload();
+  };
+  save(initial);
+  return { save, reload };
+}
+it.each([
+  {
+    name: "memo only",
+    before: null,
+    changes: { memo: "更新" },
+    after: null,
+    origin: "provisional",
+  },
+  {
+    name: "same amount",
+    before: 60000,
+    changes: {},
+    after: 60000,
+    origin: "actual",
+  },
+  {
+    name: "explicit zero",
+    before: null,
+    changes: {},
+    after: 0,
+    origin: "actual",
+  },
+])(
+  "202 regression expense reload: $name",
+  ({ before, changes, after, origin }) => {
+    const { save, reload } = persisted202(
+      expense202({ amountYen: before, origin: "provisional" }),
+    );
+    const state = save(
+      reduceState(reload(), {
+        type: "update-expense",
+        itemId: targetBudgetItem.id,
+        amountUpdate:
+          after === null
+            ? { kind: "unchanged" }
+            : { kind: "confirm", value: after },
+        changes,
+      }),
+    );
+    expect(state.budget.items[0]).toEqual({
+      ...targetBudgetItem,
+      ...changes,
+      amountYen: after,
+      origin,
+    });
+  },
+);
+it("202 rejects omitted amount intent and whole expense objects", () => {
+  const state = expense202({ amountYen: 60000, origin: "provisional" });
+  const action = {
+    type: "update-expense",
+    itemId: targetBudgetItem.id,
+    changes: { memo: "更新" },
+  };
+  for (const invalid of [
+    action,
+    {
+      ...action,
+      amountUpdate: { kind: "unchanged" },
+      changes: targetBudgetItem,
+    },
+    { ...action, amountUpdate: { kind: "confirm" } },
+    { ...action, amountUpdate: { kind: "unchanged", value: 0 } },
+    {
+      ...action,
+      amountUpdate: { kind: "unchanged" },
+      changes: { origin: "actual" },
+    },
+  ]) {
+    expect(() =>
+      reduceState(state, invalid as Parameters<typeof reduceState>[1]),
+    ).toThrow("invalid expense amount update");
+  }
+});
+function bindingFixture202(current: boolean) {
+  const archived = { ...targetPayroll, id: "archived-payroll", archived: true };
+  const initial = structuredClone(seedState);
+  initial.payrollPlans = current ? [archived, targetPayroll] : [archived];
+  const plan = createCalculatedTakeHomePlan({
+    id: "new-plan",
+    memberId: targetPayroll.memberId,
+    targetYear: targetPayroll.targetYear,
+  });
+  return { ...persisted202(initial), plan, archived };
+}
+it.each([true, false])(
+  "202 regression automatic binding reload with current=%s",
+  (current) => {
+    const { save, reload, plan, archived } = bindingFixture202(current);
+    const state = save(
+      reduceState(reload(), { type: "add-take-home-plan", plan }),
+    );
+    expect(state.takeHomeCompensationBindings).toEqual(
+      current
+        ? [
+            {
+              takeHomePlanId: plan.id,
+              payrollPlanId: targetPayroll.id,
+              active: true,
+            },
+          ]
+        : [],
+    );
+    expect(state.payrollPlans).toContainEqual(archived);
+  },
+);
+it.each(["first save", "rebind"])(
+  "202 regression reject archived payroll on %s and reload unchanged",
+  (mode) => {
+    const { save, reload, plan, archived } = bindingFixture202(true);
+    if (mode === "rebind")
+      save(
+        reduceState(reload(), {
+          type: "add-take-home-plan-with-payroll-binding",
+          plan,
+          payrollPlanId: targetPayroll.id,
+        }),
+      );
+    const before = reload();
+    expect(() =>
+      reduceState(
+        before,
+        mode === "first save"
+          ? {
+              type: "add-take-home-plan-with-payroll-binding",
+              plan,
+              payrollPlanId: archived.id,
+            }
+          : {
+              type: "set-take-home-compensation-binding",
+              takeHomePlanId: plan.id,
+              payrollPlanId: archived.id,
+            },
+      ),
+    ).toThrow(/archived/i);
+    expect(reload()).toEqual(before);
+  },
+);
+it("202 regression historical binding survives archive and reload without becoming a source", () => {
+  const { save, reload, plan, archived } = bindingFixture202(false);
+  const old = reload();
+  old.takeHomePlans = [plan];
+  old.takeHomeCompensationBindings = [
+    { takeHomePlanId: plan.id, payrollPlanId: archived.id, active: true },
+  ];
+  const restored = save(old);
+  expect(restored.takeHomeCompensationBindings).toEqual(
+    old.takeHomeCompensationBindings,
+  );
+  expect(restored.monthEnds).toEqual(seedState.monthEnds);
+  expect(resolveEffectiveTakeHomePlan(restored, plan).status).toBe(
+    "unavailable",
+  );
 });

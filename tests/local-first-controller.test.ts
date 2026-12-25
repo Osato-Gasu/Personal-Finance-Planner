@@ -3787,3 +3787,44 @@ describe("stored conflicts re-evaluated on reload (TASK-182)", () => {
     });
   });
 });
+it("202 publishes 50 to 100 before ACK, persists the diff, reloads and refuses stale or invalid edits", async () => {
+  const backend = new MemoryLocalFirstBackend();
+  const transport = makeFakeTransport();
+  const controller = new LocalFirstController({ backend, transport });
+  const base = syntheticHistory();
+  const next = structuredClone(base);
+  next.budget.globalSelfShareBasisPoints = 10000;
+  next.budget.selfSharePercent = 100;
+  await controller.reconcileServerState(1, base);
+  try {
+    expect(controller.applyEditorChange(base, next)).toBe(true);
+    expect(controller.currentState()?.budget.selfSharePercent).toBe(100);
+    expect(transport.sentOps).toHaveLength(0);
+    expect(controller.applyEditorChange(base, base)).toBe(false);
+    const invalid = structuredClone(next);
+    invalid.budget.selfSharePercent = 40;
+    expect(controller.applyEditorChange(next, invalid)).toBe(false);
+    await controller.flushNow();
+    expect(transport.sentOps).toHaveLength(1);
+    expect(transport.sentOps[0]).toMatchObject({
+      baseRevision: 1,
+      diffs: [
+        {
+          domain: "budget",
+          path: "assumptions.budget.globalSelfShareBasisPoints",
+          value: 10000,
+        },
+      ],
+    });
+    const reloaded = new LocalFirstController({ backend, transport });
+    try {
+      expect(
+        (await reloaded.hydrateFromLocal())?.localState.assumptions.budget,
+      ).toEqual({ globalSelfShareBasisPoints: 10000 });
+    } finally {
+      reloaded.dispose();
+    }
+  } finally {
+    controller.dispose();
+  }
+});

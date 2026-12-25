@@ -110,6 +110,7 @@ export function bonusInsuranceInputFromState(
   if (bindings.length !== 1) return null;
   const sources = state.payrollPlans.filter(
     (payroll) =>
+      !payroll.archived &&
       payroll.active &&
       payroll.memberId === plan.memberId &&
       payroll.targetYear === plan.targetYear,

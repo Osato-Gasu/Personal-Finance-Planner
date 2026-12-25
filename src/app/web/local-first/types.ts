@@ -39,6 +39,7 @@ export interface ActualsState {
 }
 
 export interface AssumptionsState {
+  budget?: Record<string, unknown>;
   takeHomeParams: Record<string, unknown>;
   nisaSim: Record<string, unknown>;
   repaymentSim: Record<string, unknown>;
@@ -232,6 +233,7 @@ export function createEmptyDocument(): LocalFirstDocument {
       monthEnds: [],
     },
     assumptions: {
+      budget: {},
       takeHomeParams: {},
       nisaSim: {},
       repaymentSim: {},

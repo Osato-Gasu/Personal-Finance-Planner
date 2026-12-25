@@ -42,6 +42,9 @@ export class Store {
     private readonly deferPublish = false,
     private readonly trustedSavedState = false,
     private readonly getReferenceDate?: () => string,
+    private readonly visibleState?: (
+      state: Readonly<AppState>,
+    ) => Readonly<AppState>,
   ) {
     validateAppState(
       initialState,
@@ -53,7 +56,8 @@ export class Store {
   }
 
   getState(): Readonly<AppState> {
-    return this.#staging?.next ?? this.#state;
+    const state = this.#staging?.next ?? this.#state;
+    return this.visibleState?.(state) ?? state;
   }
 
   getSaveGeneration(): number {
@@ -130,7 +134,10 @@ export class Store {
         (linkDate !== undefined && linkDate !== date))
     )
       throw new BudgetDateChanged(date);
-    const next = reduceState(cloneState(this.getState()), action);
+    const next = reduceState(
+      cloneState(this.#staging?.next ?? this.#state),
+      action,
+    );
     if (
       action.type === "navigate" &&
       next.takeHomePlans.some(needsSocialInsuranceRepair)

@@ -1,5 +1,10 @@
 import { changeActual } from "../../domain/savings-actuals";
-import { pages, editor, openTakeHomeDetails } from "./editor";
+import {
+  pages,
+  editor,
+  openTakeHomeDetails,
+  visibleEditorState,
+} from "./editor";
 import { createTakeHomeDisplayMemory } from "../../modules/take-home/take-home-view";
 import {
   LocalFirstController,
@@ -232,6 +237,58 @@ navLinksContainer.className = "nav-links";
 navLinksContainer.append(...coreLinks, ...trailingLinks);
 nav.replaceChildren(navLinksContainer, navFooter);
 placeHeaderChrome();
+document.body.classList.add("sync-shell");
+const menu = document.createElement("button");
+menu.type = "button";
+menu.className = "screen-menu";
+menu.textContent = "☰";
+menu.setAttribute("aria-label", "画面一覧を開く");
+menu.setAttribute("aria-haspopup", "dialog");
+element("header").prepend(menu);
+
+const drawer = document.createElement("dialog");
+drawer.className = "screen-drawer";
+drawer.setAttribute("aria-label", "画面一覧");
+const closeMenu = document.createElement("button");
+closeMenu.type = "button";
+closeMenu.textContent = "閉じる";
+drawer.append(closeMenu);
+document.body.append(drawer);
+menu.onclick = () => drawer.showModal();
+closeMenu.onclick = () => drawer.close();
+drawer.onclick = (event) => {
+  if (
+    event.target === drawer ||
+    (event.target instanceof Element && event.target.closest("a"))
+  )
+    drawer.close();
+};
+function placeNavigation() {
+  if (desktopQuery.matches) {
+    drawer.close();
+    element(".workspace").prepend(nav);
+  } else drawer.append(nav);
+}
+desktopQuery.addEventListener("change", placeNavigation);
+placeNavigation();
+
+const shortcuts = document.createElement("div");
+shortcuts.className = "screen-shortcuts";
+shortcuts.setAttribute("role", "navigation");
+shortcuts.setAttribute("aria-label", "よく使う画面");
+for (const [href, label] of [
+  ["#/payroll", "給与"],
+  ["#/budget", "家計簿"],
+  ["#/nisa-plans", "NISA"],
+  ["#/savings", "貯金表"],
+  ["#/", "ホーム"],
+] as const) {
+  const link = document.createElement("a");
+  link.href = href;
+  link.textContent = label;
+  shortcuts.append(link);
+}
+document.body.append(shortcuts);
 const navType = (
   performance.getEntriesByType("navigation")[0] as
     PerformanceNavigationTiming | undefined
@@ -241,6 +298,10 @@ if ((!location.hash || location.hash === "#/") && navType !== "reload")
 
 function updateNavCurrent() {
   const current = location.hash || "#/";
+  for (const link of shortcuts.querySelectorAll("a")) {
+    if (link.hash === current) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
   for (const [href, entry] of navEntries) {
     if (href === current) {
       entry.link.setAttribute("aria-current", "page");
@@ -265,15 +326,13 @@ function updateNavSummaries(state: ReturnType<typeof businessState>) {
     const today = new Intl.DateTimeFormat("sv-SE", {
       timeZone: "Asia/Tokyo",
     }).format(new Date());
-    const overview = selectOverview(state, today);
+    const overview = selectOverview(visibleEditorState(state), today);
     const gross = yenSummary(overview.household.grossMonthlyYen);
     if (gross) values.set("#/payroll", "総支給 " + gross);
     const takeHome = yenSummary(overview.household.takeHomeMonthlyYen);
     if (takeHome) values.set("#/take-home", "手取り " + takeHome);
     const remain = yenSummary(overview.household.afterLivingExpenseYen);
     if (remain) values.set("#/budget", "余り " + remain);
-    const nisa = yenSummary(overview.household.nisaContributionYen);
-    if (nisa) values.set("#/nisa-plans", "積立 " + nisa);
   } catch {
     // Summary values are optional visual hints; never block navigation.
   }
@@ -1157,6 +1216,7 @@ async function display(
     const id = epoch;
     const editorBaseRevision = current.revision;
     const editorBaseState = state;
+    let displayedState = state;
     const lastEmittedPayrollPlans = new Map(
       state.payrollPlans.map((plan) => [plan.id, structuredClone(plan)]),
     );
@@ -1192,6 +1252,19 @@ async function display(
         if (!online || localFirst.pendingEditStatus() !== "none") {
           throw Error("同期の結果を確認してから保存してください。");
         }
+        if (
+          !pendingWrite &&
+          !localFirst.pendingConflicts() &&
+          (location.hash === "#/budget" || location.hash === "#/take-home")
+        ) {
+          const edited = businessState(body);
+          if (localFirst.applyEditorChange(displayedState, edited)) {
+            displayedState = localFirst.currentState() ?? displayedState;
+            return;
+          }
+        }
+        if (localFirst.hasPendingEdits())
+          throw Error("同期の結果を確認してから保存してください。");
         const selectedMonth = details.querySelector<HTMLInputElement>(
           'input[type="month"]',
         )?.value;
@@ -1793,17 +1866,7 @@ async function load(
   window.clearTimeout(retry);
   const id = clear("接続を確認しています。");
   updateNavCurrent();
-  element("h1").textContent =
-    location.hash === "#/device"
-      ? "端末設定"
-      : location.hash === "#/savings"
-        ? "貯金シミュレーション"
-        : location.hash === "#/repayment-plans"
-          ? "返済計画"
-          : location.hash === "#/nisa-plans"
-            ? "NISA計画"
-            : (pages.find(([route]) => route === location.hash)?.[1] ??
-              "ホーム");
+  element("h1").textContent = navEntries.get(location.hash)?.label ?? "ホーム";
   try {
     if ("serviceWorker" in navigator) {
       await settleDenials();

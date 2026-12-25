@@ -26,6 +26,9 @@ export function checked(data: unknown): Current {
     throw Error();
   businessState(data.payload);
   const result: Current = {
+    ...("contractVersion" in data && data.contractVersion === 2
+      ? { contractVersion: 2 as const }
+      : {}),
     revision: data.revision,
     payload: data.payload,
     savedAt: data.savedAt,
@@ -230,6 +233,7 @@ export async function exchange(
           method: "POST",
           headers: {
             "Content-Type": "application/json",
+            "X-Pfp-Contract": "2",
             "If-Match": JSON.stringify(String(write.revision)),
             ...(write.operationId
               ? { "X-Pfp-Operation-Id": write.operationId }

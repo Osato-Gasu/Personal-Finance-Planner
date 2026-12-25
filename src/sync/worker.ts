@@ -113,8 +113,11 @@ async function readCanonicalState(db: Env["DB"]) {
     )
     .first<CanonicalRow>();
   if (!row) return null;
-  const [savedAt, stampedOpId] = row.savedAt.split("|");
+  const [savedAt, stamp, operation] = row.savedAt.split("|");
+  const extended = stamp === "contract2";
+  const stampedOpId = extended ? operation : stamp;
   return {
+    extended,
     revision: row.revision,
     payload: row.payload,
     savedAt,
@@ -122,6 +125,40 @@ async function readCanonicalState(db: Env["DB"]) {
     history: JSON.parse(row.history) as number[],
     tombstones: JSON.parse(row.tombstones) as TombstoneEntry[],
   };
+}
+
+function usesExtendedRecords(state: AppState) {
+  return (
+    state.budget.selfSharePercent !== undefined ||
+    state.budget.items.some(
+      (item) =>
+        item.origin !== undefined ||
+        item.archived !== undefined ||
+        item.selfSharePercent !== undefined,
+    ) ||
+    state.payrollPlans.some(
+      (plan) => plan.origin !== undefined || plan.archived !== undefined,
+    )
+  );
+}
+
+// Never let an old snapshot silently reintroduce or erase archived records.
+function preservesArchive(previous: AppState, next: AppState) {
+  const retained = <T extends { id: string; archived?: boolean }>(
+    before: T[],
+    after: T[],
+  ) => {
+    const byId = new Map(after.map((row) => [row.id, row]));
+    return before.every(
+      (row) =>
+        !row.archived ||
+        JSON.stringify(row) === JSON.stringify(byId.get(row.id)),
+    );
+  };
+  return (
+    retained(previous.budget.items, next.budget.items) &&
+    retained(previous.payrollPlans, next.payrollPlans)
+  );
 }
 
 function validateStateTransition(
@@ -255,12 +292,18 @@ function validateStateTransition(
 
 async function api(request: Request, env: Env, path: string) {
   const db = env.DB;
+  // The capability shares the existing atomic operation stamp and CAS.
+  // Only constant SQL fragments are used. Neither client input nor payload
+  // can supply a server stamp.
+  const extended = request.headers.get("X-Pfp-Contract") === "2";
+  const writeTime = extended ? now + "||'|contract2'" : now;
   if (request.method === "GET" && path === "/api/state") {
     const canonical = await readCanonicalState(db);
     if (!canonical) return reply(200);
     // The optional stamp shares the revision's atomic write. Strip it from
     // the public timestamp and keep the business payload byte for byte.
     return reply(200, {
+      ...(canonical.extended ? { contractVersion: 2 } : {}),
       revision: canonical.revision,
       payload: canonical.payload,
       savedAt: canonical.savedAt,
@@ -280,6 +323,7 @@ async function api(request: Request, env: Env, path: string) {
     if (!canonical) return reply(200);
     const currentAppState = businessState(canonical.payload);
     return reply(200, {
+      ...(canonical.extended ? { contractVersion: 2 } : {}),
       revision: canonical.revision,
       state: appStateToLocalFirstDocument(currentAppState),
       tombstones: canonical.tombstones,
@@ -317,7 +361,7 @@ async function api(request: Request, env: Env, path: string) {
       .prepare("SELECT revision, savedAt FROM app_state WHERE id=1")
       .first<{ revision: number; savedAt: string }>();
     if (stateRow) {
-      const [, stampedOpId] = stateRow.savedAt.split("|");
+      const stampedOpId = stateRow.savedAt.split("|").at(-1);
       if (stampedOpId === opId) {
         return reply(200, {
           found: true,
@@ -386,6 +430,8 @@ async function api(request: Request, env: Env, path: string) {
     }
 
     const currentAppState = businessState(canonical.payload);
+    if (canonical.extended && !extended)
+      return reply(409, { error: "contract upgrade required", operationId });
     if (canonical.revision !== baseRevision) {
       return reply(409, {
         serverRevision: canonical.revision,
@@ -406,6 +452,11 @@ async function api(request: Request, env: Env, path: string) {
         operationId,
       });
     }
+    if (
+      (!extended && usesExtendedRecords(applied.nextState)) ||
+      !preservesArchive(currentAppState, applied.nextState)
+    )
+      return reply(409, { error: "record contract conflict", operationId });
     if (new TextEncoder().encode(applied.nextPayload).length > limit)
       return reply(413, { error: "Resulting document exceeds size limit" });
 
@@ -429,7 +480,7 @@ async function api(request: Request, env: Env, path: string) {
     const statements: Statement[] = [
       db
         .prepare(
-          `UPDATE app_state SET payload=?, revision=revision+1, savedAt=${now}||'|'||? WHERE id=1 AND revision=? RETURNING revision`,
+          `UPDATE app_state SET payload=?, revision=revision+1, savedAt=${writeTime}||'|'||? WHERE id=1 AND revision=? RETURNING revision`,
         )
         .bind(applied.nextPayload, operationId, baseRevision),
       db
@@ -508,6 +559,15 @@ async function api(request: Request, env: Env, path: string) {
   let statement: Statement;
   try {
     const body = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    const head =
+      version === 0
+        ? null
+        : await db
+            .prepare("SELECT savedAt FROM app_state WHERE id=1 AND revision=?")
+            .bind(version)
+            .first<{ savedAt: string }>();
+    const locked = head?.savedAt.split("|")[1] === "contract2";
+    if (locked && !extended) return reply(409);
     if (path === "/api/restore") {
       const target = Number(body);
       if (
@@ -517,10 +577,13 @@ async function api(request: Request, env: Env, path: string) {
       )
         return reply(400);
       const old = await db
-        .prepare("SELECT payload FROM app_state_history WHERE revision=?")
+        .prepare(
+          "SELECT payload,savedAt FROM app_state_history WHERE revision=?",
+        )
         .bind(target)
-        .first<{ payload: string }>();
-      if (!old) return reply(409);
+        .first<{ payload: string; savedAt: string }>();
+      if (!old || (locked && old.savedAt.split("|")[1] !== "contract2"))
+        return reply(409);
       // The count refuses the restore when a database lacks the table that
       // keeps the processed months of members the version does not have.
       const current = await db
@@ -539,14 +602,20 @@ async function api(request: Request, env: Env, path: string) {
       );
       const next = merged === restored ? payload : JSON.stringify(merged);
       // Also when nothing was merged: a damaged version must not be confirmed.
-      businessState(next);
+      const checked = businessState(next);
+      if (
+        !preservesArchive(businessState(current.payload), checked) ||
+        (!extended && usesExtendedRecords(checked))
+      )
+        return reply(409);
       statement = db
         .prepare(
-          `UPDATE app_state SET payload=?1, revision=revision+1,savedAt=${now} WHERE id=1 AND revision=?2 RETURNING revision`,
+          `UPDATE app_state SET payload=?1, revision=revision+1,savedAt=${writeTime} WHERE id=1 AND revision=?2 RETURNING revision`,
         )
         .bind(next, version);
     } else {
       const incoming = businessState(body);
+      if (!extended && usesExtendedRecords(incoming)) return reply(409);
       if (operationId && incoming.cashflow) return reply(400);
       if (version !== 0) {
         if (
@@ -560,6 +629,7 @@ async function api(request: Request, env: Env, path: string) {
           .first<{ payload: string }>();
         if (!row) return reply(409);
         const previous = businessState(row.payload);
+        if (!preservesArchive(previous, incoming)) return reply(409);
         if (
           JSON.stringify(previous.savingsActuals) !==
           JSON.stringify(incoming.savingsActuals)
@@ -577,12 +647,12 @@ async function api(request: Request, env: Env, path: string) {
         version === 0
           ? db
               .prepare(
-                `INSERT INTO app_state VALUES(1,1,10,?,${now}) ON CONFLICT(id) DO NOTHING RETURNING revision`,
+                `INSERT INTO app_state VALUES(1,1,10,?,${writeTime}) ON CONFLICT(id) DO NOTHING RETURNING revision`,
               )
               .bind(withoutConfirmations(body) ?? body)
           : db
               .prepare(
-                `UPDATE app_state SET payload=?,revision=revision+1,savedAt=${now}||? WHERE id=1 AND revision=? RETURNING revision`,
+                `UPDATE app_state SET payload=?,revision=revision+1,savedAt=${writeTime}||? WHERE id=1 AND revision=? RETURNING revision`,
               )
               .bind(body, operationId ? "|" + operationId : "", version);
     }

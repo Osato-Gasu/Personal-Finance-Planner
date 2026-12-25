@@ -1,3 +1,4 @@
+import { comparableJson } from "../../../data/file-storage";
 import { isActualPath } from "../../../domain/savings-actuals";
 import type { PayrollPlan } from "../../../domain/payroll";
 import { endOutdatedSinglePayments } from "../../../domain/take-home-bonus-insurance";
@@ -288,6 +289,7 @@ export function createHttpDiffTransport(
           method: "POST",
           headers: {
             "Content-Type": "application/json",
+            "X-Pfp-Contract": "2",
             "If-Match": `"${String(op.baseRevision)}"`,
           },
           body: JSON.stringify({
@@ -2879,6 +2881,39 @@ export class LocalFirstController {
       this.#forgetStored(new Map(), localState, this.#knownGeneration);
       return "stored";
     });
+  }
+
+  // Use the outbox only if the entire business change survives its round trip.
+  // Schedule replacements, link approvals and other unsupported fields must
+  // still go through the existing full-state CAS.
+  applyEditorChange(displayed: AppState, edited: AppState): boolean {
+    const current = this.#currentState;
+    const same = (a: AppState, b: AppState) =>
+      comparableJson(JSON.stringify(a)) === comparableJson(JSON.stringify(b));
+    if (
+      !current ||
+      this.pendingEditStatus() !== "none" ||
+      this.pendingConflicts() ||
+      !same(displayed, current)
+    )
+      return false;
+    const diffs = computeDomainDiffs(
+      this.#localDoc,
+      appStateToLocalFirstDocument(edited),
+    );
+    if (
+      !diffs.length ||
+      diffs.some((d) => d.domain !== "budget" && d.domain !== "take-home")
+    )
+      return false;
+    const applied = applyDomainDiffsToAppState(current, diffs, []);
+    if (
+      !applied.ok ||
+      !same({ ...edited, backup: current.backup }, applied.nextState)
+    )
+      return false;
+    this.applyStateEdit(applied.nextState);
+    return this.#currentState === applied.nextState;
   }
 
   /**

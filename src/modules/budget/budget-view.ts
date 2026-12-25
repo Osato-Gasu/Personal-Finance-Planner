@@ -110,6 +110,7 @@ function required<T>(value: T | null | undefined, message: string): T {
 }
 
 interface BudgetNumericInput {
+  onLocalStep?: () => void;
   key: NumericKey;
   instance: string;
   isLocked: () => boolean;
@@ -1264,6 +1265,7 @@ export function createBudgetRenderer(options: {
     activeCategories: readonly Readonly<BudgetCategory>[],
     performAction: (action: AppAction) => void,
     existing?: Readonly<ExpenseItem>,
+    onAmountStep?: () => void,
   ): HTMLFormElement {
     const form = node(options.document, "form");
     form.className = "form-grid expense-form";
@@ -1284,11 +1286,12 @@ export function createBudgetRenderer(options: {
         key: "budget-expense-amount",
         instance: existing?.id ?? "new-expense",
         isLocked,
+        ...(onAmountStep ? { onLocalStep: onAmountStep } : {}),
       },
       type: "number",
-      min: "1",
+      min: existing ? "0" : "1",
       step: "1",
-      required: true,
+      required: !existing,
     });
     const cycle = labeledInput(options.document, "周期値", {
       name: "expense-cycle",
@@ -1600,10 +1603,15 @@ export function createBudgetRenderer(options: {
     if (activeCategories.length === 0)
       return { item, category, actions: row, form: null };
 
+    let amountEdited = false;
+    const markAmountEdited = () => {
+      amountEdited = true;
+    };
     const replacement = renderExpenseForm(
       activeCategories,
       performAction,
       item,
+      markAmountEdited,
     );
     required(
       replacement.querySelector<HTMLSelectElement>('[name="expense-category"]'),
@@ -1613,10 +1621,12 @@ export function createBudgetRenderer(options: {
       replacement.querySelector<HTMLInputElement>('[name="expense-purpose"]'),
       "purpose control is missing",
     ).value = item.purpose;
-    required(
+    const amount = required(
       replacement.querySelector<HTMLInputElement>('[name="expense-amount"]'),
       "amount control is missing",
-    ).value = String(item.amountYen);
+    );
+    amount.value = item.amountYen === null ? "" : String(item.amountYen);
+    amount.addEventListener("input", markAmountEdited);
     required(
       replacement.querySelector<HTMLInputElement>('[name="expense-cycle"]'),
       "cycle control is missing",
@@ -1654,16 +1664,14 @@ export function createBudgetRenderer(options: {
         replacement.querySelector<HTMLInputElement>('[name="expense-purpose"]'),
         "purpose control is missing",
       ).value;
-      const amountYen = integerValue(
-        required(
-          replacement.querySelector<HTMLInputElement>(
-            '[name="expense-amount"]',
-          ),
-          "amount control is missing",
-        ),
-        "1回あたり出費",
-      );
-      if (amountYen === null) return;
+      let amountYen: number | null = null;
+      if (amountEdited) {
+        if (amount.validity.badInput) return;
+        if (amount.value !== "") {
+          amountYen = integerValue(amount, "1回あたり出費");
+          if (amountYen === null) return;
+        }
+      }
       const cycleValue = integerValue(
         required(
           replacement.querySelector<HTMLInputElement>('[name="expense-cycle"]'),
@@ -1718,11 +1726,13 @@ export function createBudgetRenderer(options: {
       performAction({
         type: "update-expense",
         itemId: item.id,
+        amountUpdate: amountEdited
+          ? { kind: "confirm", value: amountYen }
+          : { kind: "unchanged" },
         changes: {
           categoryId,
           purpose,
           scope,
-          amountYen,
           cycleValue,
           cycleUnit,
           occurrencesPerCycle,

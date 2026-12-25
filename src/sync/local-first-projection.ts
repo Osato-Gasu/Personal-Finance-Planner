@@ -57,6 +57,9 @@ export function appStateToLocalFirstDocument(
       monthEnds,
     },
     assumptions: {
+      budget: {
+        globalSelfShareBasisPoints: state.budget.globalSelfShareBasisPoints,
+      },
       takeHomeParams,
       nisaSim,
       repaymentSim,

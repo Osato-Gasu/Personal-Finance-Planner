@@ -50,6 +50,7 @@ export function resolveEffectiveTakeHomePlan(
   const binding = bindings[0];
   const activeSources = state.payrollPlans.filter(
     (candidate) =>
+      !candidate.archived &&
       candidate.active &&
       candidate.memberId === plan.memberId &&
       candidate.targetYear === plan.targetYear,
@@ -59,6 +60,7 @@ export function resolveEffectiveTakeHomePlan(
   );
   if (
     !payroll ||
+    payroll.archived ||
     !payroll.active ||
     payroll.memberId !== plan.memberId ||
     payroll.targetYear !== plan.targetYear ||

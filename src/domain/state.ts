@@ -130,6 +130,7 @@ export interface ContributionSource {
 }
 
 export interface BudgetState {
+  selfSharePercent?: number;
   mode: "detailed" | "simple";
   globalSelfShareBasisPoints: number;
   simpleMonthlyExpenseYen: number;
@@ -153,7 +154,10 @@ export interface ExpenseItem {
   purpose: string;
   kind: "living-expense";
   scope: ExpenseScope;
-  amountYen: number;
+  amountYen: number | null;
+  origin?: "actual" | "provisional";
+  archived?: boolean;
+  selfSharePercent?: number;
   cycleValue: number;
   cycleUnit: CycleUnit;
   occurrencesPerCycle: number;
@@ -453,10 +457,11 @@ export type AppAction =
   | {
       type: "update-expense";
       itemId: string;
-      changes: Omit<
-        ExpenseItem,
-        "id" | "kind" | "source" | "selfShareBasisPoints"
-      > & { selfShareBasisPoints?: number | undefined };
+      amountUpdate:
+        { kind: "unchanged" } | { kind: "confirm"; value: number | null };
+      changes: Partial<
+        Omit<ExpenseItem, "id" | "kind" | "source" | "amountYen" | "origin">
+      > & { amountYen?: never; origin?: never };
     }
   | { type: "duplicate-expense"; itemId: string; newId: string }
   | { type: "set-expense-active"; itemId: string; active: boolean }
@@ -708,6 +713,32 @@ function assertEditableDisplayName(
   }
 }
 
+function checkPercent(percent: unknown, bp: number | undefined) {
+  if (percent === undefined) return;
+  if (
+    typeof percent !== "number" ||
+    !Number.isInteger(percent) ||
+    percent < 0 ||
+    percent > 100 ||
+    (bp !== undefined && bp !== percent * 100)
+  )
+    throw Error("invalid selfSharePercent");
+}
+
+function checkExpenseAmount(item: ExpenseItem) {
+  if (
+    item.origin !== undefined &&
+    !["actual", "provisional"].includes(item.origin)
+  )
+    throw Error("invalid expense origin");
+  if (item.archived !== undefined && typeof item.archived !== "boolean")
+    throw Error("invalid archive flag");
+  if (item.amountYen === null) {
+    if (item.origin !== "provisional") throw Error("missing actual amount");
+  } else assertSafeYen(item.amountYen, "expense amountYen");
+  checkPercent(item.selfSharePercent, item.selfShareBasisPoints);
+}
+
 function validateShare(
   shareMode: ShareMode,
   basisPoints: number | undefined,
@@ -913,7 +944,7 @@ function validateCurrentRelationships(state: AppState): void {
     validatePayrollPlan(plan);
     if (!memberIds.has(plan.memberId))
       throw new Error("payroll plan member is missing");
-    if (plan.active) {
+    if (plan.active && !plan.archived) {
       const key = `${plan.memberId}\u0000${String(plan.targetYear)}`;
       if (activePayrollKeys.has(key))
         throw new Error(
@@ -1097,6 +1128,10 @@ export function validateAppState(
   }
   uniqueIds(state.budget.categories, "budget category");
   uniqueIds(state.budget.items, "expense item");
+  checkPercent(
+    state.budget.selfSharePercent,
+    state.budget.globalSelfShareBasisPoints,
+  );
   assertBasisPoints(
     state.budget.globalSelfShareBasisPoints,
     "globalSelfShareBasisPoints",
@@ -1145,7 +1180,7 @@ export function validateAppState(
     }
     assertTrimmedText(item.purpose, "expense purpose", 1, 100);
     assertTrimmedText(item.memo, "expense memo", 0, 500);
-    assertSafeYen(item.amountYen, "expense amountYen");
+    checkExpenseAmount(item);
     assertPositiveSafeInteger(item.cycleValue, "expense cycleValue");
     assertPositiveSafeInteger(
       item.occurrencesPerCycle,
@@ -1367,10 +1402,13 @@ function parseBudget(value: unknown): BudgetState {
   if (!isRecord(value)) throw new Error("budget must be an object");
   if (value.mode !== "detailed" && value.mode !== "simple")
     throw new Error("budget mode is invalid");
-  assertBasisPoints(
-    value.globalSelfShareBasisPoints,
-    "globalSelfShareBasisPoints",
-  );
+  const globalBp =
+    value.globalSelfShareBasisPoints === undefined
+      ? value.selfSharePercent === undefined
+        ? 10000
+        : Number(value.selfSharePercent) * 100
+      : value.globalSelfShareBasisPoints;
+  assertBasisPoints(globalBp, "globalSelfShareBasisPoints");
   assertSafeYen(value.simpleMonthlyExpenseYen, "simpleMonthlyExpenseYen");
   const categories = requireArray(value, "categories").map((item) => {
     if (!isRecord(item)) throw new Error("category must be an object");
@@ -1418,7 +1456,16 @@ function parseBudget(value: unknown): BudgetState {
       purpose: requireString(item, "purpose"),
       kind: item.kind,
       scope: item.scope,
-      amountYen: item.amountYen as number,
+      amountYen: item.amountYen as number | null,
+      ...(item.origin === undefined
+        ? {}
+        : { origin: item.origin as "actual" | "provisional" }),
+      ...(item.archived === undefined
+        ? {}
+        : { archived: requireBoolean(item, "archived") }),
+      ...(item.selfSharePercent === undefined
+        ? {}
+        : { selfSharePercent: item.selfSharePercent as number }),
       cycleValue: item.cycleValue as number,
       cycleUnit: item.cycleUnit,
       occurrencesPerCycle: item.occurrencesPerCycle as number,
@@ -1433,7 +1480,10 @@ function parseBudget(value: unknown): BudgetState {
   });
   return {
     mode: value.mode,
-    globalSelfShareBasisPoints: value.globalSelfShareBasisPoints,
+    ...(value.selfSharePercent === undefined
+      ? {}
+      : { selfSharePercent: value.selfSharePercent as number }),
+    globalSelfShareBasisPoints: globalBp,
     simpleMonthlyExpenseYen: value.simpleMonthlyExpenseYen,
     categories,
     items,
@@ -1890,6 +1940,31 @@ function cleanCategory(category: BudgetCategory): BudgetCategory {
   return cleaned;
 }
 
+function expenseChanges(
+  action: Extract<AppAction, { type: "update-expense" }>,
+): Partial<ExpenseItem> {
+  const update = opaque(action.amountUpdate);
+  if (
+    !isRecord(update) ||
+    Object.hasOwn(action.changes, "amountYen") ||
+    Object.hasOwn(action.changes, "origin")
+  )
+    throw Error("invalid expense amount update");
+  if (update.kind === "unchanged" && Object.keys(update).length === 1)
+    return { ...action.changes };
+  if (
+    update.kind !== "confirm" ||
+    Object.keys(update).length !== 2 ||
+    (update.value !== null && typeof update.value !== "number")
+  )
+    throw Error("invalid expense amount update");
+  return {
+    ...action.changes,
+    amountYen: update.value,
+    origin: update.value === null ? "provisional" : "actual",
+  };
+}
+
 function cleanExpense(item: ExpenseItem): ExpenseItem {
   const cleaned = {
     ...item,
@@ -1900,6 +1975,7 @@ function cleanExpense(item: ExpenseItem): ExpenseItem {
   if (cleaned.scope !== "shared" || cleaned.shareMode === "inherit") {
     cleaned.shareMode = "inherit";
     delete cleaned.selfShareBasisPoints;
+    delete cleaned.selfSharePercent;
   }
   return cleaned;
 }
@@ -2022,6 +2098,7 @@ export function reduceState(state: AppState, action: AppAction): AppState {
         const payrollMatches = next.payrollPlans.filter(
           (plan) =>
             plan.active &&
+            !plan.archived &&
             plan.memberId === action.plan.memberId &&
             plan.targetYear === action.plan.targetYear,
         );
@@ -2209,6 +2286,16 @@ export function reduceState(state: AppState, action: AppAction): AppState {
       if (action.partnerName !== partner.displayName)
         partner.displayName = action.partnerName;
       partner.active = action.partnerActive;
+      if (
+        next.budget.globalSelfShareBasisPoints !==
+        action.globalSelfShareBasisPoints
+      ) {
+        checkPercent(
+          action.globalSelfShareBasisPoints / 100,
+          action.globalSelfShareBasisPoints,
+        );
+        next.budget.selfSharePercent = action.globalSelfShareBasisPoints / 100;
+      }
       next.budget.globalSelfShareBasisPoints =
         action.globalSelfShareBasisPoints;
       const selfTarget = requirePresent(
@@ -2280,6 +2367,12 @@ export function reduceState(state: AppState, action: AppAction): AppState {
       break;
     }
     case "delete-category": {
+      if (
+        next.budget.items.some(
+          (item) => item.archived && item.categoryId === action.categoryId,
+        )
+      )
+        throw Error("退避した費目の分類は変更できません。");
       if (action.moveToCategoryId)
         for (const item of next.budget.items)
           if (item.categoryId === action.categoryId)
@@ -2297,9 +2390,19 @@ export function reduceState(state: AppState, action: AppAction): AppState {
         next.budget.items.find((i) => i.id === action.itemId),
         "expense item is missing",
       );
-      Object.assign(item, cleanExpense({ ...item, ...action.changes }));
-      if (item.scope !== "shared" || item.shareMode === "inherit")
+      const changes = expenseChanges(action);
+      if (
+        changes.shareMode === "custom" &&
+        changes.selfShareBasisPoints !== undefined &&
+        changes.selfShareBasisPoints !== item.selfShareBasisPoints &&
+        changes.selfSharePercent === undefined
+      )
+        changes.selfSharePercent = changes.selfShareBasisPoints / 100;
+      Object.assign(item, cleanExpense({ ...item, ...changes }));
+      if (item.scope !== "shared" || item.shareMode === "inherit") {
         delete item.selfShareBasisPoints;
+        delete item.selfSharePercent;
+      }
       break;
     }
     case "duplicate-expense": {
@@ -2585,6 +2688,12 @@ function assertActionApplicable(state: AppState, action: AppAction): void {
         throw new Error("bound payroll plan must be unbound before deletion");
       return;
     case "set-take-home-compensation-binding": {
+      if (
+        state.payrollPlans.some(
+          (plan) => plan.id === action.payrollPlanId && plan.archived,
+        )
+      )
+        throw new Error("Cannot bind an archived payroll plan");
       const bindings = state.takeHomeCompensationBindings.filter(
         (binding) => binding.takeHomePlanId !== action.takeHomePlanId,
       );
@@ -2620,6 +2729,8 @@ function assertActionApplicable(state: AppState, action: AppAction): void {
         (candidate) => candidate.id === action.payrollPlanId,
       );
       if (!payroll) throw new Error("payroll plan is missing");
+      if (payroll.archived)
+        throw new Error("Cannot bind an archived payroll plan");
       if (!payroll.active)
         throw new Error(
           "Payroll-bound first persistence requires an active payroll plan",
@@ -2988,7 +3099,13 @@ function assertActionApplicable(state: AppState, action: AppAction): void {
     case "update-expense": {
       const current = state.budget.items.find((i) => i.id === action.itemId);
       if (!current) throw new Error("expense item is missing");
-      assertExpenseDestination(state, { ...current, ...action.changes });
+      const candidate = { ...current, ...expenseChanges(action) };
+      if (
+        action.changes.selfSharePercent === undefined &&
+        candidate.selfShareBasisPoints !== current.selfShareBasisPoints
+      )
+        delete candidate.selfSharePercent;
+      assertExpenseDestination(state, candidate);
       return;
     }
     case "duplicate-expense": {
@@ -3181,13 +3298,13 @@ function assertNisaStateChange(candidate: AppState): void {
 }
 
 function assertExpenseDestination(state: AppState, item: ExpenseItem): void {
-  assertPositiveSafeInteger(item.amountYen, "expense amountYen");
+  checkExpenseAmount(item);
   assertPositiveSafeInteger(item.cycleValue, "expense cycleValue");
   assertPositiveSafeInteger(
     item.occurrencesPerCycle,
     "expense occurrencesPerCycle",
   );
-  monthlyExpenseRational(item);
+  if (item.amountYen !== null) monthlyExpenseRational(item);
   const category = state.budget.categories.find(
     (c) => c.id === item.categoryId,
   );

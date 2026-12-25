@@ -171,7 +171,13 @@ export function calculateBudgetSummary(
     );
     for (const item of state.budget.items) {
       const category = categories.get(item.categoryId);
-      if (!item.active || !category?.active) continue;
+      if (
+        item.archived ||
+        item.amountYen === null ||
+        !item.active ||
+        !category?.active
+      )
+        continue;
       const monthly = monthlyExpenseRational(item);
       const allocation = allocate(
         monthly,

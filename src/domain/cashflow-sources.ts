@@ -149,6 +149,8 @@ export function budgetPaymentsBasis(state: AppState, memberId: string) {
     budget.mode === "detailed" &&
     state.budget.items.some(
       (item) =>
+        !item.archived &&
+        item.amountYen !== null &&
         item.active &&
         (item.cycleUnit !== "month" ||
           item.cycleValue !== 1 ||
