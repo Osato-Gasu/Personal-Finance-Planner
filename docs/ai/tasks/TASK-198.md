@@ -3,7 +3,7 @@ schema: 1
 id: TASK-198
 title: "送信者ロック試験を別プロセスの時刻比較から因果順序の判定に直す"
 kind: fix
-status: DRAFT
+status: READY
 mode: standard
 risk: medium
 branch: design/TASK-198-causal-sender-lock-test
@@ -27,4 +27,7 @@ ci: PENDING
 4. **範囲。** `tools/test-operation-gates-web.mjs` と必要な場合の `tests/operation-gates-browser.ts`、`docs/ai/tasks/TASK-198.md` と `docs/ai/tasks/evidence/TASK-198-primary-audit.md` のみ。製品のロック、再予約、通信、保存、CI無効化は対象外。製品変更が不可避と分かった場合は理由・代替の検討・変更範囲を票に出し、本人判断と別の許可を得るまで変更しない。本票で本番配備やTASK-195の未説明②③の扱いは変えない。
 
 ## 登録・引き渡し
-[一次監査と根拠](evidence/TASK-198-primary-audit.md)。DRAFTのみ。判定器の変更なので独立設計レビューと、実装候補のテスト境界・負対照に絞った独立読み取りレビューを受ける。隔離ブラウザー・合成サーバー、Project指定のCIを使用。端末と正式ゲートは運航が確認する。実装・送出・push・PR・統合・配備の許可は別で、本人GOは運航側。
+[一次監査と根拠](evidence/TASK-198-primary-audit.md)。一次監査の未解消0件を確認し、製品コードを対象外とする試験変更に限定して、本人の判断により独立設計レビューは省略し READY とする。判定器の変更のため、実装候補のテスト境界・負対照に絞った独立読み取りレビューは維持する。隔離ブラウザー・合成サーバー、Project指定のCIを使用。端末と正式ゲートは運航が確認する。実装・送出・push・PR・統合・配備の許可は別で、本人GOは運航側。
+
+## READY の記録
+- 対象 DRAFT：`9a1f87494835d09a555914f6deabbd6c79f5e95e`。試験コードのみ（製品コードは対象外）。一次監査の未解消0件。[本人の判断](https://app.slack.com/archives/C0CMHLCHN8M/p1798173901479659)により独立設計レビューは実施せず READY とする。受入条件・作業範囲は変更せず、実装・調査・発注・配備の実施はこの更新に含めない。
