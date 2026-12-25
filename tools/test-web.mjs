@@ -192,13 +192,36 @@ async function verifyWorkerUpdate(
   let old;
   let next;
   let deadline = performance.now() + 30000;
-  async function waitFor(predicate) {
+  async function waitFor(
+    predicate,
+    failure = "Service Worker update deadline exceeded",
+  ) {
     while (performance.now() < deadline) {
       const value = predicate();
       if (value) return value;
-      await delay(20);
+      await delay(Math.min(20, Math.max(0, deadline - performance.now())));
     }
-    throw new Error("Service Worker update deadline exceeded");
+    throw new Error(failure);
+  }
+  function deadlineSteps(failure) {
+    const limit = deadline;
+    const signal = globalThis.AbortSignal.timeout(
+      Math.max(0, Math.ceil(limit - performance.now())),
+    );
+    return async (step) => {
+      if (signal.aborted || performance.now() >= limit)
+        throw new Error(failure);
+      const expired = Promise.withResolvers();
+      const onAbort = () => expired.reject(new Error(failure));
+      signal.addEventListener("abort", onAbort, { once: true });
+      try {
+        const result = await Promise.race([expired.promise, step()]);
+        if (performance.now() >= limit) throw new Error(failure);
+        return result;
+      } finally {
+        signal.removeEventListener("abort", onAbort);
+      }
+    };
   }
   const scoped = (item) =>
     registrations.get(item.registrationId)?.scopeURL === origin + "/" &&
@@ -217,18 +240,13 @@ async function verifyWorkerUpdate(
     stage = "update request / waiting";
     deadline = performance.now() + 30000;
     note("update requested");
-    const timeout = globalThis.AbortSignal.timeout(30000);
-    await Promise.race([
-      requestUpdate(),
-      new Promise((_, reject) =>
-        timeout.addEventListener("abort", () => reject(timeout.reason), {
-          once: true,
-        }),
-      ),
-    ]);
+    const updateStep = deadlineSteps("Service Worker update deadline exceeded");
+    await updateStep(requestUpdate);
     if (updateTrial === "old") {
-      await page.waitForFunction(
-        async () => !!(await navigator.serviceWorker.ready).waiting,
+      await updateStep(() =>
+        page.waitForFunction(
+          async () => !!(await navigator.serviceWorker.ready).waiting,
+        ),
       );
     } else {
       next = await waitFor(() =>
@@ -247,7 +265,7 @@ async function verifyWorkerUpdate(
     }
     stage = "close old client";
     note("close start");
-    await page.close();
+    await updateStep(() => page.close());
     note("close complete");
     stage = "activate new worker";
     if (next) {
@@ -302,6 +320,7 @@ async function verifyWorkerUpdate(
         note("playwright requestfailed", { error: req.failure() });
     });
     note("goto start");
+    deadline = performance.now() + 30000;
     const response = await opened.goto(origin, { timeout: 30000 });
     note("goto resolved");
     if (!next) {
@@ -312,8 +331,6 @@ async function verifyWorkerUpdate(
       );
       return opened;
     }
-    // The old version was retired before the first request. With no other
-    // activated version in this scope, a controlled navigation identifies next.
     assert.equal(versions.get(old.versionId)?.status, "redundant");
     assert.deepEqual(
       [...versions.values()]
@@ -322,12 +339,50 @@ async function verifyWorkerUpdate(
       [next.versionId],
     );
     assert.ok(response?.fromServiceWorker());
+    stage = "prove new worker controls the new document";
+    const proofFailure =
+      "No matching Service Worker version controls the new document";
+    const navigationStep = deadlineSteps(proofFailure);
     assert.ok(
-      await opened.evaluate(() => Boolean(navigator.serviceWorker.controller)),
+      await navigationStep(() =>
+        opened.evaluate(() => Boolean(navigator.serviceWorker.controller)),
+      ),
     );
+    const { targetInfo: openedTarget } = await navigationStep(() =>
+      navSession.send("Target.getTargetInfo"),
+    );
+    // Take a fresh snapshot. The original observer may still have the client
+    // list from activation, before the new document existed.
+    const currentVersions = new Map();
+    navSession.on(
+      "ServiceWorker.workerVersionUpdated",
+      ({ versions: updates }) => {
+        for (const item of updates) currentVersions.set(item.versionId, item);
+      },
+    );
+    await navigationStep(() => navSession.send("ServiceWorker.enable"));
+    const controller = await waitFor(() => {
+      const item = currentVersions.get(next.versionId);
+      return (
+        item?.registrationId === next.registrationId &&
+        scoped(item) &&
+        item.status === "activated" &&
+        item.controlledClients?.includes(openedTarget.targetId) &&
+        item
+      );
+    }, proofFailure);
+    note("controller confirmed", {
+      registrationId: controller.registrationId,
+      versionId: controller.versionId,
+      clientId: openedTarget.targetId,
+    });
     assert.deepEqual(
-      await opened.evaluate(async () =>
-        (await caches.keys()).filter((key) => key.startsWith("pfp-web-shell-")),
+      await navigationStep(() =>
+        opened.evaluate(async () =>
+          (await caches.keys()).filter((key) =>
+            key.startsWith("pfp-web-shell-"),
+          ),
+        ),
       ),
       ["pfp-web-shell-" + version],
     );
