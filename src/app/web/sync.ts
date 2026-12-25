@@ -341,8 +341,20 @@ function matches(current: Current, awaiting: PendingWrite) {
     operation.revision === awaiting.revision
   );
 }
+// A save acknowledges its own edit only. Wait for other live drafts before
+// replacing this view, and discard deferred refreshes on navigation.
+let savingsRefreshDeferred = false;
+function refreshSavings() {
+  if (location.hash !== "#/savings") return;
+  if (details.querySelector("[data-actual-draft]:enabled")) {
+    savingsRefreshDeferred = true;
+    return;
+  }
+  void load();
+}
 function clear(message: string, alert = false) {
   ++epoch;
+  savingsRefreshDeferred = false;
   viewingOffline = false;
   displayedPending = undefined;
   setStatus(message, alert);
@@ -923,7 +935,7 @@ localFirst.subscribe(() => {
     details.querySelector("[data-actual-pending]") &&
     !details.contains(document.activeElement)
   )
-    void load();
+    refreshSavings();
   followConfirmedPayroll();
 });
 
@@ -1547,10 +1559,13 @@ async function display(
               "blur-or-leave",
             );
             await localFirst.flushNow();
-            if (id === epoch && location.hash === "#/savings") await load();
+            if (id === epoch) refreshSavings();
           }
         : null,
       localFirst.hasPendingEdits(),
+      () => {
+        if (id === epoch && savingsRefreshDeferred) refreshSavings();
+      },
     );
     return;
   }

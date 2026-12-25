@@ -1,3 +1,4 @@
+import { preserveClearedMonths } from "../domain/savings-actuals";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { businessState, limit, validOperationId } from "./state";
 import {
@@ -519,19 +520,28 @@ async function api(request: Request, env: Env, path: string) {
         .prepare("SELECT payload FROM app_state_history WHERE revision=?")
         .bind(target)
         .first<{ payload: string }>();
-      const stripped = old && withoutConfirmations(old.payload);
-      if (stripped)
-        statement = db
-          .prepare(
-            `UPDATE app_state SET payload=?1, revision=revision+1,savedAt=${now} WHERE id=1 AND revision=?2 RETURNING revision`,
-          )
-          .bind(stripped, version);
-      else
-        statement = db
-          .prepare(
-            `UPDATE app_state SET payload=(SELECT payload FROM app_state_history WHERE revision=?1), revision=revision+1,savedAt=${now} WHERE id=1 AND revision=?2 AND EXISTS(SELECT 1 FROM app_state_history WHERE revision=?1) RETURNING revision`,
-          )
-          .bind(target, version);
+      if (!old) return reply(409);
+      const current = await db
+        .prepare("SELECT payload FROM app_state WHERE id=1 AND revision=?")
+        .bind(version)
+        .first<{ payload: string }>();
+      if (!current) return reply(409);
+      const payload = withoutConfirmations(old.payload) ?? old.payload;
+      const restored = JSON.parse(payload) as AppState;
+      const merged = preserveClearedMonths(
+        restored,
+        JSON.parse(current.payload) as AppState,
+      );
+      let next = payload;
+      if (merged !== restored) {
+        next = JSON.stringify(merged);
+        businessState(next);
+      }
+      statement = db
+        .prepare(
+          `UPDATE app_state SET payload=?1, revision=revision+1,savedAt=${now} WHERE id=1 AND revision=?2 RETURNING revision`,
+        )
+        .bind(next, version);
     } else {
       const incoming = businessState(body);
       if (operationId && incoming.cashflow) return reply(400);

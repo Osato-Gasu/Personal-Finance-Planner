@@ -58,6 +58,26 @@ export function changeActual(
   validateActuals(a, memberId);
   return { ...state, savingsActuals: records };
 }
+// A historical payload cannot express deletions made after it was saved.
+// An explicitly restored actual wins. Missing keys must not invite re-import.
+export function preserveClearedMonths(restored: AppState, current: AppState) {
+  const records = structuredClone(restored.savingsActuals ?? []);
+  let changed = false;
+  for (const { memberId, cleared } of current.savingsActuals ?? []) {
+    let target = records.find((r) => r.memberId === memberId);
+    for (const month of Object.keys(cleared)) {
+      if (target?.months[month] !== undefined || target?.cleared[month])
+        continue;
+      if (!target) {
+        target = { memberId, months: {}, cleared: {} };
+        records.push(target);
+      }
+      target.cleared[month] = true;
+      changed = true;
+    }
+  }
+  return changed ? { ...restored, savingsActuals: records } : restored;
+}
 // Offline conversion only. The caller must approve the inventory before applying it.
 export function readLegacyActuals(state: AppState, memberId: string) {
   const existing = state.savingsActuals?.find((r) => r.memberId === memberId);

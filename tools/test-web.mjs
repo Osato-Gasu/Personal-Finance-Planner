@@ -73,6 +73,7 @@ function waitNavConfirmed(tab, timeout = 10000) {
   );
 }
 const recoveryPayrollPlanId = "payroll-self-recovery-2026";
+const repaymentOnly = process.argv.includes("--actual-repayment");
 const actualOnly = process.argv.includes("--savings-actuals");
 const chainOnly = process.argv.includes("--upstream-chain");
 const takeHomeLayoutOnly = process.argv.includes("--take-home-layout");
@@ -83,7 +84,8 @@ const noopOnly = process.argv.includes("--payroll-noop");
 const pendingOnly = process.argv.includes("--pending-edits");
 const outdatedOnly = process.argv.includes("--outdated-pending");
 try {
-  const pendingEditsOnly = actualOnly || pendingOnly || outdatedOnly;
+  const pendingEditsOnly =
+    repaymentOnly || actualOnly || pendingOnly || outdatedOnly;
   if (!layoutOnly)
     for (const kind of chainOnly || noopOnly || pendingEditsOnly
       ? ["sync"]
@@ -456,6 +458,36 @@ async function check(kind, layouts = false) {
         diffOps.clear();
         tombstones.clear();
       };
+      async function runRepayment() {
+        const { savingsHistory } =
+          await import("../dist/test-only/migration.mjs");
+        const repayment = savingsHistory();
+        repayment.savingsScenarios = [
+          {
+            memberId: repayment.members.find(({ role }) => role === "self").id,
+            opening: { mode: "manual", date: "2026-12-31", yen: 1000 },
+            warningYen: 0,
+            rules: [],
+            overrides: [],
+            singles: [],
+          },
+        ];
+        current = { ...initial, payload: JSON.stringify(repayment) };
+        await checkCashflowRepayment(
+          browser,
+          origin,
+          () => current,
+          (phase) => {
+            if (phase === "resume") droppedState = false;
+            else interruptedCashflow = phase;
+          },
+        );
+        return repayment;
+      }
+      if (repaymentOnly) {
+        await runRepayment();
+        return;
+      }
       if (!noopOnly && !pendingOnly && !outdatedOnly) {
         const blank = JSON.parse(initial.payload);
         blank.monthEnds = [];
@@ -546,27 +578,7 @@ async function check(kind, layouts = false) {
         await import("../dist/test-only/migration.mjs");
       current = { ...initial, payload: JSON.stringify(savingsHistory()) };
       await checkSavings(browser, origin, () => current);
-      const repayment = savingsHistory();
-      repayment.savingsScenarios = [
-        {
-          memberId: repayment.members.find(({ role }) => role === "self").id,
-          opening: { mode: "manual", date: "2026-12-31", yen: 1000 },
-          warningYen: 0,
-          rules: [],
-          overrides: [],
-          singles: [],
-        },
-      ];
-      current = { ...initial, payload: JSON.stringify(repayment) };
-      await checkCashflowRepayment(
-        browser,
-        origin,
-        () => current,
-        (phase) => {
-          if (phase === "resume") droppedState = false;
-          else interruptedCashflow = phase;
-        },
-      );
+      const repayment = await runRepayment();
       current = {
         ...initial,
         payload: JSON.stringify({
@@ -3980,6 +3992,49 @@ async function checkSavingsActuals(browser, origin, read) {
       .first()
       .waitFor();
     assert.deepEqual(months(), { [march]: 0 });
+    const sent = Promise.withResolvers(),
+      resume = Promise.withResolvers();
+    await second.route(
+      "**/api/diff",
+      async (route) => {
+        const response = await route.fetch();
+        sent.resolve(response.status());
+        await resume.promise;
+        await route.fulfill({ response });
+      },
+      { times: 1 },
+    );
+    const source = await open(second, march);
+    await source.fill("500");
+    await source.press("Tab");
+    try {
+      assert.equal(
+        await Promise.race([sent.promise, delay(6500).then(() => null)]),
+        200,
+      );
+      await second
+        .locator("article")
+        .getByRole("button", { name: april + " 月末残高", exact: true })
+        .click();
+      await second.getByLabel(april + " 月末残高（円）").fill("777");
+    } finally {
+      resume.resolve();
+    }
+    await waitNavVersion(second, 10);
+    await second.getByLabel("実績の対象月").waitFor();
+    const draft = second.getByLabel(april + " 月末残高（円）");
+    assert.deepEqual(
+      await draft.evaluateAll((nodes) =>
+        nodes.map((n) => [n.value, n === document.activeElement]),
+      ),
+      [["777", true]],
+      "same-tab draft and focus after March acknowledgement",
+    );
+    assert.deepEqual(months(), { [march]: 500 });
+    await draft.press("Tab");
+    await waitNavVersion(second, 11);
+    assert.deepEqual(months(), { [march]: 500, [april]: 777 });
+    console.log("TASK-201 same-tab draft retained and committed once");
     console.log(
       "TASK-201 two sessions, 1280/375 navigation, invalid/cancel, concurrent months, zero, delete, reload, re-entry and delayed acknowledgement PASS",
     );

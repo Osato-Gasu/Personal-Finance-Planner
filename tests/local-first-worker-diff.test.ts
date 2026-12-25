@@ -1,3 +1,4 @@
+import { readLegacyActuals } from "../src/domain/savings-actuals";
 import { readFileSync } from "node:fs";
 import { constants, DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
@@ -1089,4 +1090,20 @@ it("TASK-201 persists one month atomically, rejects legacy overwrites and ignore
       .status,
   ).toBe(200);
   expect((await read()).payload).toBe(saved.payload);
+  const again = await read();
+  expect((await send(again.revision, null)).status).toBe(200);
+  const deleted = await read();
+  expect(
+    (await callPost("/api/restore", deleted.revision, String(before.revision)))
+      .status,
+  ).toBe(200);
+  const restored = JSON.parse((await read()).payload) as AppState;
+  expect(restored.monthEnds).toEqual(
+    (JSON.parse(before.payload) as AppState).monthEnds,
+  );
+  const replay = readLegacyActuals(restored, "member-self");
+  expect(replay.next.savingsActuals?.[0]?.months["2026-01"]).toBeUndefined();
+  expect(replay.eligible).toBe(0);
+  expect(restored.savingsActuals?.[0]?.cleared["2026-01"]).toBe(true);
+  console.log("TASK-201 legacy restore: deletion retained, reimport skipped");
 });

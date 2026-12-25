@@ -263,6 +263,7 @@ function loanBalances(
 }
 
 function showProjectionComparison(
+  projectCash: (table: Table) => Table,
   container: HTMLElement,
   priorCash: Table,
   next: LinkedProjection | { cash: { months: Table } },
@@ -272,8 +273,10 @@ function showProjectionComparison(
   nextStops?: ProjectionLink["stops"],
 ) {
   container.replaceChildren();
-  const beforeMonths = new Map(priorCash.map((month) => [month.month, month]));
-  for (const month of next.cash.months) {
+  const beforeMonths = new Map(
+    projectCash(priorCash).map((month) => [month.month, month]),
+  );
+  for (const month of projectCash(next.cash.months)) {
     const before = beforeMonths.get(month.month);
     const details = el(container, "details");
     details.open = true;
@@ -353,6 +356,7 @@ export function showSavings(
   commitActual:
     ((month: string, value: number | null) => Promise<void>) | null = null,
   pending = false,
+  onDraftClosed?: () => void,
 ) {
   const [s] = savingsFor(state);
   const actual = state.savingsActuals?.find((r) => r.memberId === s.memberId);
@@ -370,6 +374,14 @@ export function showSavings(
           yen: anchor.yen,
         }
       : currentOpening;
+  function projectCash(table: Table) {
+    // An automatic opening from actuals has no forecast for the anchor itself.
+    const forecast =
+      !savedOpening && currentOpening.mode === "auto" && anchor
+        ? table.filter((m) => m.month > anchor.month)
+        : table;
+    return forecastCash(forecast, anchor, s.warningYen);
+  }
   const needsBridge =
     !!savedOpening &&
     (currentOpening.mode !== "manual" ||
@@ -766,12 +778,14 @@ export function showSavings(
           value === undefined ? "" : String(value),
         );
         input.inputMode = "numeric";
+        input.dataset.actualDraft = month;
         const error = el(cell, "span", "", "alert");
         error.setAttribute("role", "alert");
         const close = () => {
           input.parentElement?.remove();
           error.remove();
           button.hidden = false;
+          onDraftClosed?.();
         };
         input.onkeydown = (e) => {
           if (e.isComposing) return;
@@ -1122,6 +1136,7 @@ export function showSavings(
               ? calculateSourceSavings(s, through, basis, data).cash.months
               : simulateSavings({ ...s, opening: basis }, through).months;
         showProjectionComparison(
+          projectCash,
           comparison,
           result(cashflow, start),
           { cash: { months: result(next, currentOpening) } },
@@ -1447,6 +1462,7 @@ export function showSavings(
                   .cash.months
               : simulateSavings({ ...s, opening: start }, through).months);
         showProjectionComparison(
+          projectCash,
           linkedComparison,
           before,
           after,
@@ -1553,6 +1569,7 @@ export function showSavings(
           " → 試算 " +
           (newLoan?.payoff ?? "試算期間内未完済");
         showProjectionComparison(
+          projectCash,
           trialComparison,
           prior.cash.months,
           after,
@@ -1629,10 +1646,7 @@ export function showSavings(
         (cashflow.link && start.mode === "manual"
           ? calculateSourceSavings(s, through, start, cashflow).cash.months
           : simulateSavings({ ...s, opening: start }, through).months);
-      // With no prior opening the anchor is a real balance, not a forecast.
-      if (!savedOpening && currentOpening.mode === "auto" && anchor)
-        months = months.filter((m) => m.month > anchor.month);
-      months = forecastCash(months, anchor, s.warningYen);
+      months = projectCash(months);
       end = through;
     } catch (e) {
       el(
