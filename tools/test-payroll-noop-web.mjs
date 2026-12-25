@@ -72,9 +72,10 @@ const devicePlans = (page) =>
 // Everything a payroll screen can do without editing a payroll value.
 async function touchNothing(page) {
   await page.locator(".payroll-details > summary").click();
-  const triggers = page.locator(".payroll-form .payroll-help-trigger");
+  // The workdays help is hidden with its field while car commuting is off.
+  const triggers = page.locator(".payroll-form .payroll-help-trigger:visible");
   const count = await triggers.count();
-  assert.ok(count >= 11, "ヘルプの数: " + count);
+  assert.ok(count >= 10, "ヘルプの数: " + count);
   for (let index = 0; index < count; index += 1) {
     const trigger = triggers.nth(index);
     await trigger.click();
@@ -97,6 +98,9 @@ async function touchNothing(page) {
   for (let index = 0; index < 10; index += 1)
     await page.keyboard.press("Shift+Tab");
   // The step width editor is a device preference, not a payroll value.
+  // Leave the focused help first: the event-level page has no styles, so a help
+  // closing under the pointer would move the target of the next click.
+  await page.evaluate(() => document.activeElement?.blur());
   const panel = page.locator('.step-panel[data-step-item="payroll-base"]');
   await panel.locator("summary").click();
   await panel.locator("input").fill("500");
