@@ -2143,7 +2143,12 @@ function interruptPendingCommit(options) {
   sessionStorage.removeItem("task171-proof");
   const prototype = window.IDBObjectStore.prototype;
   const originalDelete = prototype.delete;
-  if (proof) window.__pendingCut = { ...proof, phase: "armed" };
+  if (proof)
+    window.__pendingCut = {
+      ...proof,
+      phase: "armed",
+      armedAt: window.performance.now(),
+    };
   prototype.delete = function (id) {
     if (this.name !== "pendingEdits" || (proof && id !== proof.seriesId))
       return originalDelete.call(this, id);
@@ -2151,7 +2156,10 @@ function interruptPendingCommit(options) {
       const tx = this.transaction;
       const complete = tx.oncomplete;
       tx.oncomplete = () => {
-        if (proof) window.__pendingCut.phase = "completion-suppressed";
+        if (proof) {
+          window.__pendingCut.phase = "completion-suppressed";
+          window.__pendingCut.interruptedAt = window.performance.now();
+        }
         window.__pendingInterrupted = true;
       };
       tx.onabort = complete;
@@ -2161,7 +2169,10 @@ function interruptPendingCommit(options) {
       cut === "main-written" ? this.get(id) : originalDelete.call(this, id);
     const tx = this.transaction;
     tx.addEventListener("abort", () => {
-      if (proof) window.__pendingCut.phase = "aborted";
+      if (proof) {
+        window.__pendingCut.phase = "aborted";
+        window.__pendingCut.interruptedAt = window.performance.now();
+      }
       window.__pendingInterrupted = true;
     });
     request.onsuccess = () => {
@@ -2934,25 +2945,30 @@ async function checkPendingEdits(browser, origin, readState, setState) {
               );
             }
           }
-          const deadline = performance.now() + 10000;
           try {
             if (offlineRestart && !pendingTrial)
               await context.setOffline(false);
-            await page.reload({
-              timeout: Math.max(1, deadline - performance.now()),
+            await page.reload({ timeout: 30000 });
+            const elapsedSinceArmed = await page.evaluate(() => {
+              const hook = window.__pendingCut;
+              if (!hook) throw new Error("Pending commit hook was not armed");
+              return window.performance.now() - hook.armedAt;
             });
             await page.waitForFunction(
               ({ documentId, operationId, phase }) =>
                 window.__pendingCut?.documentId === documentId &&
                 window.__pendingCut.operationId === operationId &&
                 window.__pendingCut.phase === phase &&
+                window.__pendingCut.interruptedAt -
+                  window.__pendingCut.armedAt <=
+                  10000 &&
                 window.__pendingInterrupted === true,
               {
                 ...cutDocument,
                 phase:
                   cut === "committed" ? "completion-suppressed" : "aborted",
               },
-              { timeout: Math.max(1, deadline - performance.now()) },
+              { timeout: Math.max(1, 10000 - elapsedSinceArmed) },
             );
           } catch (error) {
             const snapshot = await openLocalSnapshot(page).catch(() => null);
@@ -2980,7 +2996,7 @@ async function checkPendingEdits(browser, origin, readState, setState) {
                 cutDocument,
                 cutRequests,
                 committedDeletes,
-                interrupted: true,
+                hook: await page.evaluate(() => window.__pendingCut),
               }),
             );
           if (cut === "committed") {
