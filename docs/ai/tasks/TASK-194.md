@@ -3,16 +3,16 @@ schema: 1
 id: TASK-194
 title: "給与画面のコンパクト化を誤タップと低い画面に強い配置でやり直す"
 kind: fix
-status: REVIEW
+status: DONE
 mode: strict
 risk: normal
 owner: Claude Code（実装・統合）
 branch: work/TASK-194
 touches_paths: ["Personal-Finance-Planner.html", "docs/ai/tasks/TASK-194.md", "docs/ai/tasks/evidence/TASK-194-primary-audit.md", "src/app/web/editor.ts", "src/app/web/payroll.css", "src/app/web/style.css", "src/app/web/sync.ts", "src/modules/payroll/payroll-compact.ts", "src/modules/payroll/payroll-view.ts", "tests/payroll-draft-entry.ts", "tools/payroll-target-audit.mjs", "tools/test-payroll-compact-web.mjs", "tools/test-payroll-noop-web.mjs", "tools/test-web.mjs"]
-verification: FAIL
+verification: PASS
 runtime: PENDING
-ci: FAIL
-next_action: "依頼元が、TASK-172 の受け入れ済み不具合による test:web と CI の不合格の扱いを決め、差分レビューの合格後に統合を指示する。本番配備は別に判断"
+ci: PASS
+next_action: "本票は完了。本番配備は未実施で、TASK-174 の配備保留が続く間は行わない。配備の再開は依頼元が別途判断"
 shared:
 ---
 
@@ -101,3 +101,14 @@ shared:
 - 同じVMで複数タブ試験を Main `39aaa74` 単体と候補で交互に3回ずつ実行し、どちらも3回とも終了コード1。不合格は Main が225件中11件、候補が225件中12件で、すべて同じ時間切れ。TASK-172 が受け入れて統合した既存不具合と同じ形で、本票による悪化は見られない。
 - TASK-172 の画面試験は候補で単独実行し、終了コード0。
 - 取り込み後の隔離VMの最初の実行（run_id task194-pre5-209a7ae2-883b-40f7-a5e9-a1b34b98d696）は、TASK-186 の「保護中の年間賞与は操作で変えられない」が表示待ち8秒を超えて終了コード1。その後、TASK-186 だけの反復は候補8回、Main 7回とも全件合格。原因は未確定。
+
+## 統合と完了（2026-12-25 JST）
+依頼元が手配した差分レビュー（候補 `28a9fc20d71cb3d12978725a4564ba49c0470ac5`）は合格、確定指摘0件との連絡を受け、統合、統合後スモーク、片付け、DONE 記録の許可を受領した。本番配備は許可の対象外。上の各節は、それぞれの時点の記録。
+
+- 統合：[PR #288](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/288)。候補を Main `780b36e1fa53de267c8049a6f55e06503c8ca4d5` に統合し、`9f52b8312fef0104c3b36226f963aa6696d82aa6`（ツリー `999e4fe6fb5d675473f62cc6946d907a8ece8c16`）になった。競合なし。候補との差は、Main に先に入っていた `docs/mockups/asset-manager-prototype.html` の追加だけ。
+- 統合コミットの CI（Windows）：[run 51710245690](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/51710245690) は success。test:web の全検査を含む。統合前の最終候補の [run 51687114466](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/51687114466) は、下の既存不具合の1件で不合格だった。
+- 統合コミットの専用VM（Ubuntu 24.04、Edge 159、比例幅の書体、合成データ、run_id task194-post-5617aff0-abb8-45cf-a94c-dba6e2e47515）：typecheck、lint、format:check、test、test:rules、test:nisa、test:ideco、test:overview、verify:launcher、git diff --check は終了コード0。**test:web は終了コード1**。不合格は TASK-172 の複数タブ試験4件だけで、すべて「すべての確定を待つ」の時間切れ。給与画面の検査49件は合格。手前で止まって届かない TASK-172 の画面試験は単独で実行し、終了コード0。
+- 上の不合格は、TASK-172 が受け入れて統合した既存不具合と同じ形で、Main 単体でも起きる。依頼元が本票の統合の妨げにしないと判断した。
+- 統合後スモーク（統合コミット、専用VM、合成データと合成サーバー）：終了コード0、19件合格。同期版をビルドして起動し、主要8画面を PC とスマホの幅で開いて HTTP 200、固有の内容、ページエラー0、閲覧による書込み0。390×844 と 844×390 で、3つの「詳細」ボタンの下端1pxを実際に押して開いた。修正だけを外すと、3つとも同じ位置で開かなくなった。基本給の入力、増減ボタン、保存、再読込後の同値も合格。
+- スモークの確認スクリプトは、合格までに3回直した。生成物の用意の順番、画面にない文言を探していた期待、横向きで金額が折り返さない値を使っていた点。製品は変えていない。
+- 未確認：実タッチ端末、実OSのソフトキーボード、本人試用、本番。
