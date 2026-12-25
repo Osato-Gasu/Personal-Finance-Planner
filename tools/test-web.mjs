@@ -6,7 +6,9 @@ import { once } from "node:events";
 import { mkdtemp, writeFile, rm, readFile, readdir } from "node:fs/promises";
 import { stageEntries } from "./web-cutover.mjs";
 import { tmpdir } from "node:os";
-import { pathToFileURL } from "node:url";
+import { pathToFileURL, URL } from "node:url";
+import { performance } from "node:perf_hooks";
+import { setTimeout, clearTimeout } from "node:timers";
 import { createHash } from "node:crypto";
 import { join, extname } from "node:path";
 import {
@@ -84,20 +86,63 @@ const layoutOnly = budgetLayoutOnly || takeHomeLayoutOnly;
 const noopOnly = process.argv.includes("--payroll-noop");
 const compactOnly = process.argv.includes("--payroll-compact");
 const pendingOnly = process.argv.includes("--pending-edits");
+const pendingCutsOnly = process.argv.includes("--pending-cuts");
 const outdatedOnly = process.argv.includes("--outdated-pending");
+const syntheticOnly = process.argv.includes("--synthetic-update");
+const updateTrial = syntheticOnly
+  ? process.env.TEST_WEB_UPDATE_TRIAL
+  : undefined;
+const updateRepeats = updateTrial
+  ? Number(process.env.TEST_WEB_UPDATE_REPEATS ?? 1)
+  : 1;
+const updateHold = updateTrial ? process.env.TEST_WEB_UPDATE_HOLD : undefined;
+const pendingTrial = pendingCutsOnly
+  ? process.env.TEST_WEB_PENDING_TRIAL
+  : undefined;
+const pendingCase = pendingTrial
+  ? process.env.TEST_WEB_PENDING_CASE
+  : undefined;
 try {
   const pendingEditsOnly =
-    repaymentOnly || actualOnly || pendingOnly || outdatedOnly;
+    repaymentOnly ||
+    actualOnly ||
+    pendingOnly ||
+    pendingCutsOnly ||
+    outdatedOnly;
   if (!layoutOnly)
-    for (const kind of chainOnly || noopOnly || compactOnly || pendingEditsOnly
-      ? ["sync"]
-      : ["web", "synthetic", "sync"])
-      await check(kind);
+    for (const kind of syntheticOnly
+      ? ["synthetic"]
+      : chainOnly || noopOnly || compactOnly || pendingEditsOnly
+        ? ["sync"]
+        : ["web", "synthetic", "sync"])
+      for (
+        let trial = 1;
+        trial <= (syntheticOnly ? updateRepeats : 1);
+        trial++
+      ) {
+        try {
+          await check(kind);
+          if (updateTrial)
+            console.log(JSON.stringify({ trial, result: "pass" }));
+        } catch (error) {
+          if (!updateTrial) throw error;
+          console.error(error);
+          console.log(JSON.stringify({ trial, result: "fail" }));
+          process.exitCode = 1;
+        }
+      }
   // Last and with its own server: it takes long, and the timing of the checks
   // above must not depend on it.
-  if (!chainOnly && !noopOnly && !compactOnly && !pendingEditsOnly)
+  if (
+    !syntheticOnly &&
+    !chainOnly &&
+    !noopOnly &&
+    !compactOnly &&
+    !pendingEditsOnly
+  )
     await check("sync", true);
   if (
+    !syntheticOnly &&
     !chainOnly &&
     !layoutOnly &&
     !noopOnly &&
@@ -110,6 +155,194 @@ try {
   }
 } finally {
   await browser.close();
+}
+
+async function verifyWorkerUpdate(
+  context,
+  page,
+  origin,
+  version,
+  requestUpdate,
+  serverEvents,
+) {
+  // An about:blank target can see the registration without holding a client.
+  const observer = await context.newPage();
+  const cdp = await context.newCDPSession(observer);
+  const oldSession = await context.newCDPSession(page);
+  const { targetInfo } = await oldSession.send("Target.getTargetInfo");
+  await oldSession.detach();
+  const registrations = new Map();
+  const versions = new Map();
+  const events = [];
+  const note = (event, data = {}) =>
+    events.push({ at: performance.now(), event, ...data });
+  cdp.on(
+    "ServiceWorker.workerRegistrationUpdated",
+    ({ registrations: updates }) => {
+      for (const item of updates) registrations.set(item.registrationId, item);
+    },
+  );
+  cdp.on("ServiceWorker.workerVersionUpdated", ({ versions: updates }) => {
+    for (const item of updates) {
+      versions.set(item.versionId, item);
+      note("workerVersion", item);
+    }
+  });
+  let stage = "old controller";
+  let old;
+  let next;
+  let deadline = performance.now() + 30000;
+  async function waitFor(predicate) {
+    while (performance.now() < deadline) {
+      const value = predicate();
+      if (value) return value;
+      await delay(20);
+    }
+    throw new Error("Service Worker update deadline exceeded");
+  }
+  const scoped = (item) =>
+    registrations.get(item.registrationId)?.scopeURL === origin + "/" &&
+    item.scriptURL === origin + "/sw.js";
+  try {
+    await cdp.send("ServiceWorker.enable");
+    old = await waitFor(() =>
+      [...versions.values()].find(
+        (item) =>
+          scoped(item) &&
+          item.status === "activated" &&
+          item.controlledClients?.includes(targetInfo.targetId),
+      ),
+    );
+    const priorVersions = new Set(versions.keys());
+    stage = "update request / waiting";
+    deadline = performance.now() + 30000;
+    note("update requested");
+    const timeout = globalThis.AbortSignal.timeout(30000);
+    await Promise.race([
+      requestUpdate(),
+      new Promise((_, reject) =>
+        timeout.addEventListener("abort", () => reject(timeout.reason), {
+          once: true,
+        }),
+      ),
+    ]);
+    if (updateTrial === "old") {
+      await page.waitForFunction(
+        async () => !!(await navigator.serviceWorker.ready).waiting,
+      );
+    } else {
+      next = await waitFor(() =>
+        [...versions.values()].find(
+          (item) =>
+            !priorVersions.has(item.versionId) &&
+            old.registrationId === item.registrationId &&
+            scoped(item) &&
+            item.status === "installed",
+        ),
+      );
+      assert.deepEqual(versions.get(old.versionId)?.controlledClients, [
+        targetInfo.targetId,
+      ]);
+      note("waiting", { versionId: next.versionId });
+    }
+    stage = "close old client";
+    note("close start");
+    await page.close();
+    note("close complete");
+    stage = "activate new worker";
+    if (next) {
+      await waitFor(
+        () =>
+          !versions.get(old.versionId)?.controlledClients?.length &&
+          versions.get(next.versionId)?.status === "activated" &&
+          events.some(
+            (item) =>
+              item.versionId === next.versionId &&
+              item.runningStatus === "running",
+          ),
+      );
+      note("activated", { versionId: next.versionId });
+    }
+    stage = "navigate with new worker";
+    const opened = await context.newPage();
+    const navSession = await context.newCDPSession(opened);
+    await navSession.send("Page.enable");
+    await navSession.send("Network.enable");
+    if (updateTrial) {
+      await opened.exposeBinding("__reportUpdateDocument", ({ frame }) => {
+        if (frame === opened.mainFrame())
+          note("document start", { url: frame.url() });
+      });
+      await opened.addInitScript(() => window.__reportUpdateDocument());
+    }
+    navSession.on(
+      "Network.requestWillBeSent",
+      ({ requestId, loaderId, type, request }) => {
+        if (type === "Document")
+          note("CDP request", { requestId, loaderId, url: request.url });
+      },
+    );
+    navSession.on("Network.loadingFailed", ({ requestId, type, errorText }) => {
+      if (type === "Document") note("CDP failure", { requestId, errorText });
+    });
+    navSession.on("Page.frameNavigated", ({ frame }) => {
+      if (!frame.parentId)
+        note("CDP commit", { loaderId: frame.loaderId, url: frame.url });
+    });
+    opened.on("request", (req) => {
+      if (req.isNavigationRequest())
+        note("playwright request", { url: req.url() });
+    });
+    opened.on("response", (response) => {
+      if (response.request().isNavigationRequest())
+        note("playwright response", { status: response.status() });
+    });
+    opened.on("requestfailed", (req) => {
+      if (req.isNavigationRequest())
+        note("playwright requestfailed", { error: req.failure() });
+    });
+    note("goto start");
+    const response = await opened.goto(origin, { timeout: 30000 });
+    note("goto resolved");
+    if (!next) {
+      await opened.waitForFunction(async () =>
+        (await caches.keys()).some((key) =>
+          key.startsWith("pfp-web-shell-updated-"),
+        ),
+      );
+      return opened;
+    }
+    // The old version was retired before the first request. With no other
+    // activated version in this scope, a controlled navigation identifies next.
+    assert.equal(versions.get(old.versionId)?.status, "redundant");
+    assert.deepEqual(
+      [...versions.values()]
+        .filter((item) => scoped(item) && item.status === "activated")
+        .map((item) => item.versionId),
+      [next.versionId],
+    );
+    assert.ok(response?.fromServiceWorker());
+    assert.ok(
+      await opened.evaluate(() => Boolean(navigator.serviceWorker.controller)),
+    );
+    assert.deepEqual(
+      await opened.evaluate(async () =>
+        (await caches.keys()).filter((key) => key.startsWith("pfp-web-shell-")),
+      ),
+      ["pfp-web-shell-" + version],
+    );
+    return opened;
+  } catch (error) {
+    note("error", { stage, message: String(error) });
+    throw new Error(
+      `SW update ${origin}, ${stage}, supplied=${version}, old=${old?.versionId}, new=${next?.versionId}, events=${JSON.stringify(events.slice(-24))}`,
+      { cause: error },
+    );
+  } finally {
+    if (updateTrial)
+      console.log(JSON.stringify({ origin, version, events, serverEvents }));
+    await observer.close();
+  }
 }
 
 async function check(kind, layouts = false) {
@@ -143,6 +376,11 @@ async function check(kind, layouts = false) {
   let denied = false;
   let disconnected = false;
   let update = false;
+  let updateManifestHeld = false;
+  const updateServerEvents = [];
+  const noteUpdateServer = (event, details) => {
+    updateServerEvents.push({ at: performance.now(), event, ...details });
+  };
   const requests = [];
   let delayedProbe;
   let navigationStatus = 200;
@@ -158,12 +396,43 @@ async function check(kind, layouts = false) {
       const [collection, ...rest] = k.split(":");
       return { collection, rowId: rest.join(":"), deletedAt };
     });
-  const server = createServer((req, res) => {
+  function serve(req, res) {
     if (disconnected) {
       req.socket.destroy();
       return;
     }
     const url = req.url === "/" ? "/index.html" : req.url;
+    if (update && updateTrial) {
+      if (
+        updateHold &&
+        !updateManifestHeld &&
+        url === "/manifest.webmanifest" &&
+        req.headers["sec-fetch-mode"] === "cors"
+      ) {
+        updateManifestHeld = true;
+        noteUpdateServer("hold install response", { url });
+        if (updateHold === "release") {
+          const timer = setTimeout(() => {
+            noteUpdateServer("release install response", { url });
+            serve(req, res);
+          }, 500);
+          res.on("close", () => clearTimeout(timer));
+        }
+        return;
+      }
+      if (req.headers["sec-fetch-mode"] === "navigate" || url === "/sw.js") {
+        noteUpdateServer("request reached server", {
+          url,
+          worker: req.headers["service-worker"],
+        });
+        res.on("finish", () =>
+          noteUpdateServer("server response", {
+            url,
+            status: res.statusCode,
+          }),
+        );
+      }
+    }
     requests.push([req.method, url]);
     if (heldNavigation && url === "/index.html") {
       heldNavigation.resolve(res);
@@ -436,7 +705,8 @@ async function check(kind, layouts = false) {
             .replace("const version = '", "const version = 'updated-")
         : body,
     );
-  });
+  }
+  const server = createServer(serve);
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const context = await browser.newContext();
@@ -467,6 +737,17 @@ async function check(kind, layouts = false) {
         diffOps.clear();
         tombstones.clear();
       };
+      if (pendingCutsOnly) {
+        await checkPendingEdits(
+          browser,
+          origin,
+          () => current,
+          (next) => {
+            current = next;
+          },
+        );
+        return;
+      }
       async function runRepayment() {
         const { savingsHistory } =
           await import("../dist/test-only/migration.mjs");
@@ -1369,18 +1650,22 @@ async function check(kind, layouts = false) {
     await offline(false);
     await show("確定済み");
     assert.ok(requests.every(([method]) => method === "GET"));
-    update = true;
-    await page.evaluate(async () => {
-      await (await navigator.serviceWorker.ready).update();
-    });
-    await page.waitForFunction(
-      async () => !!(await navigator.serviceWorker.ready).waiting,
-    );
-    await page.close();
-    page = await context.newPage();
-    await page.goto(origin);
-    await page.waitForFunction(async () =>
-      (await caches.keys()).some((k) => k.startsWith("pfp-web-shell-updated-")),
+    const version = files
+      .get("/sw.js")
+      .toString()
+      .match(/const version = '([^']+)'/)[1];
+    page = await verifyWorkerUpdate(
+      context,
+      page,
+      origin,
+      "updated-" + version,
+      () => {
+        update = true;
+        return page.evaluate(async () => {
+          await (await navigator.serviceWorker.ready).update();
+        });
+      },
+      updateServerEvents,
     );
     assert.equal(await copy(), latest);
     await click("端末設定");
@@ -1809,20 +2094,64 @@ async function putParallelSeries(page, duplicate) {
   );
 }
 
-function interruptPendingCommit(injectedEdit) {
+function interruptPendingCommit(options) {
+  const injectedEdit = typeof options === "number" ? options : undefined;
+  if (window.location.protocol !== "http:") return;
   const cut = injectedEdit
     ? "edit-arrived"
     : sessionStorage.getItem("task171-cut");
+  const proof =
+    cut && options?.trackDocuments
+      ? JSON.parse(sessionStorage.getItem("task171-proof"))
+      : null;
+  if (options?.trackDocuments) {
+    const documentId = proof?.documentId ?? window.crypto.randomUUID();
+    window.__pendingDocumentId = documentId;
+    const originalFetch = window.fetch;
+    window.fetch = function (input, init) {
+      const url = new window.URL(
+        input instanceof window.Request ? input.url : input,
+        window.location.href,
+      );
+      if (
+        url.origin === window.location.origin &&
+        (url.pathname === "/api/state" ||
+          url.pathname === "/api/diff" ||
+          url.pathname.startsWith("/api/ops/"))
+      ) {
+        const request = new window.Request(input, init);
+        request.headers.set("x-test-pending-document", documentId);
+        return originalFetch.call(this, request);
+      }
+      return originalFetch.call(this, input, init);
+    };
+    if (options.recordDeletes) {
+      const original = window.IDBObjectStore.prototype.delete;
+      window.IDBObjectStore.prototype.delete = function (id) {
+        if (this.name === "pendingEdits") {
+          this.transaction.addEventListener("complete", () => {
+            window.__pendingDeleteCommitted = { documentId, seriesId: id };
+            void window.__reportPendingCommit(window.__pendingDeleteCommitted);
+          });
+        }
+        return original.call(this, id);
+      };
+    }
+  }
   if (!cut) return;
   sessionStorage.removeItem("task171-cut");
+  sessionStorage.removeItem("task171-proof");
   const prototype = window.IDBObjectStore.prototype;
   const originalDelete = prototype.delete;
+  if (proof) window.__pendingCut = { ...proof, phase: "armed" };
   prototype.delete = function (id) {
-    if (this.name !== "pendingEdits") return originalDelete.call(this, id);
+    if (this.name !== "pendingEdits" || (proof && id !== proof.seriesId))
+      return originalDelete.call(this, id);
     if (cut === "committed") {
       const tx = this.transaction;
       const complete = tx.oncomplete;
       tx.oncomplete = () => {
+        if (proof) window.__pendingCut.phase = "completion-suppressed";
         window.__pendingInterrupted = true;
       };
       tx.onabort = complete;
@@ -1832,6 +2161,7 @@ function interruptPendingCommit(injectedEdit) {
       cut === "main-written" ? this.get(id) : originalDelete.call(this, id);
     const tx = this.transaction;
     tx.addEventListener("abort", () => {
+      if (proof) window.__pendingCut.phase = "aborted";
       window.__pendingInterrupted = true;
     });
     request.onsuccess = () => {
@@ -2177,6 +2507,7 @@ async function checkPendingEdits(browser, origin, readState, setState) {
     ["late-permanent", null],
     ["normal-race", null],
   ]) {
+    if (pendingCase && cut !== pendingCase) continue;
     const baseline = readState();
     const baselinePlan = JSON.parse(baseline.payload).payrollPlans[0];
     const baselineAmount = baselinePlan.baseMonthlyYen;
@@ -2185,16 +2516,53 @@ async function checkPendingEdits(browser, origin, readState, setState) {
       serviceWorkers: offlineRestart ? "allow" : "block",
     });
     let held = true;
+    const reloadCut = cut && cut !== "edit-arrived";
+    let cutDocument;
+    let recover = false;
+    const cutRequests = [];
+    const committedDeletes = [];
+    const oldStateRequest = Promise.withResolvers();
+    function releaseCutRequest(request) {
+      if (!cutDocument) return false;
+      const path = new URL(request.url()).pathname;
+      const documentId = request.headers()["x-test-pending-document"];
+      const allowed =
+        pendingTrial === "old" ||
+        (documentId === cutDocument.documentId &&
+          (path === "/api/state" ||
+            path === "/api/ops/" + cutDocument.operationId));
+      cutRequests.push({ path, documentId, allowed });
+      if (
+        path === "/api/state" &&
+        documentId === cutDocument.previousDocumentId
+      )
+        oldStateRequest.resolve();
+      return allowed;
+    }
     let lookupMissing = outcome === "late-permanent";
     const raceLookupArrived = Promise.withResolvers();
     const raceLookupAnswer = Promise.withResolvers();
     const attempts = [];
     try {
-      await context.route(origin + "/api/state", (route) =>
-        held ? route.fulfill({ json: baseline }) : route.continue(),
-      );
+      if (reloadCut) {
+        if (pendingTrial) {
+          await context.exposeBinding("__reportPendingCommit", (_, commit) => {
+            committedDeletes.push(commit);
+          });
+        }
+        await context.addInitScript(interruptPendingCommit, {
+          trackDocuments: true,
+          recordDeletes: Boolean(pendingTrial),
+        });
+      }
+      await context.route(origin + "/api/state", (route) => {
+        if (!held || releaseCutRequest(route.request()))
+          return route.continue();
+        return route.fulfill({ json: baseline });
+      });
       await context.route(origin + "/api/ops/*", async (route) => {
-        if (!held) return route.continue();
+        if (!held || releaseCutRequest(route.request()))
+          return route.continue();
         if (outcome === "normal-race") {
           raceLookupArrived.resolve();
           await raceLookupAnswer.promise;
@@ -2209,6 +2577,19 @@ async function checkPendingEdits(browser, origin, readState, setState) {
       });
       await context.route(origin + "/api/diff", async (route) => {
         attempts.push(route.request().postDataJSON());
+        if (
+          reloadCut &&
+          attempts.length > 1 &&
+          !recover &&
+          pendingTrial !== "old"
+        ) {
+          cutRequests.push({
+            path: "/api/diff",
+            documentId: route.request().headers()["x-test-pending-document"],
+            allowed: false,
+          });
+          return route.abort("failed");
+        }
         if (attempts.length === 1) {
           if (outcome === "committed") await route.fetch();
           await route.abort("failed");
@@ -2487,7 +2868,7 @@ async function checkPendingEdits(browser, origin, readState, setState) {
           },
         });
       }
-      if (offlineRestart) await context.setOffline(false);
+      if (offlineRestart && !reloadCut) await context.setOffline(false);
       let nextSend;
       if (cut) {
         if (cut === "edit-arrived") {
@@ -2507,19 +2888,121 @@ async function checkPendingEdits(browser, origin, readState, setState) {
             resumed.pending[0].edits.length + 1,
           );
         } else {
-          await context.addInitScript(interruptPendingCommit);
+          cutDocument = {
+            documentId: globalThis.crypto.randomUUID(),
+            operationId: attempts[0].operationId,
+            seriesId: resumed.pending[0].id,
+            previousDocumentId: await page.evaluate(
+              () => window.__pendingDocumentId,
+            ),
+          };
           await page.evaluate(
-            (phase) => sessionStorage.setItem("task171-cut", phase),
-            cut,
+            ({ phase, proof }) => {
+              sessionStorage.setItem("task171-cut", phase);
+              sessionStorage.setItem("task171-proof", JSON.stringify(proof));
+            },
+            { phase: cut, proof: cutDocument },
           );
-          held = false;
-          await page.reload();
-          await page.waitForFunction(
-            () => window.__pendingInterrupted === true,
+          if (pendingTrial) {
+            if (offlineRestart) await context.setOffline(false);
+            await page.evaluate(() =>
+              window.dispatchEvent(new Event("online")),
+            );
+            await Promise.race([
+              oldStateRequest.promise,
+              delay(10000, undefined, { ref: false }).then(() => {
+                throw new Error(
+                  `[${cut}] control did not observe the old document's state request`,
+                );
+              }),
+            ]);
+            if (pendingTrial === "old") {
+              const handle = await page.waitForFunction(
+                ({ previousDocumentId, seriesId }) =>
+                  window.__pendingDeleteCommitted?.documentId ===
+                    previousDocumentId &&
+                  window.__pendingDeleteCommitted.seriesId === seriesId &&
+                  window.__pendingDeleteCommitted,
+                cutDocument,
+              );
+              console.log(
+                JSON.stringify({
+                  cut,
+                  oldCommit: await handle.jsonValue(),
+                  ...cutDocument,
+                }),
+              );
+            }
+          }
+          const deadline = performance.now() + 10000;
+          try {
+            if (offlineRestart && !pendingTrial)
+              await context.setOffline(false);
+            await page.reload({
+              timeout: Math.max(1, deadline - performance.now()),
+            });
+            await page.waitForFunction(
+              ({ documentId, operationId, phase }) =>
+                window.__pendingCut?.documentId === documentId &&
+                window.__pendingCut.operationId === operationId &&
+                window.__pendingCut.phase === phase &&
+                window.__pendingInterrupted === true,
+              {
+                ...cutDocument,
+                phase:
+                  cut === "committed" ? "completion-suppressed" : "aborted",
+              },
+              { timeout: Math.max(1, deadline - performance.now()) },
+            );
+          } catch (error) {
+            const snapshot = await openLocalSnapshot(page).catch(() => null);
+            const hook = await page
+              .evaluate(() => window.__pendingCut)
+              .catch(() => null);
+            throw new Error(
+              `[${cut}] document=${JSON.stringify(cutDocument)} hook=${JSON.stringify(hook)} requests=${JSON.stringify(cutRequests)} deletes=${JSON.stringify(committedDeletes)} posts=${attempts.length} pending=${snapshot?.pending.length} revision=${snapshot?.main.meta?.serverRevision}`,
+              { cause: error },
+            );
+          }
+          const interrupted = await openLocalSnapshot(page);
+          assert.ok(
+            committedDeletes.every(
+              ({ documentId }) => documentId === cutDocument.documentId,
+            ),
+            "Only the document with the armed hook can commit the pending delete",
           );
+          if (pendingTrial)
+            console.log(
+              JSON.stringify({
+                cut,
+                cutDocument,
+                cutRequests,
+                committedDeletes,
+                interrupted: true,
+              }),
+            );
+          if (cut === "committed") {
+            assert.equal(
+              interrupted.main.meta.serverRevision,
+              baseline.revision + 1,
+            );
+            assert.equal(
+              interrupted.main.base.actuals.payroll[recoveryPayrollPlanId]
+                .baseMonthlyYen,
+              baselineAmount + 1000,
+            );
+            assert.equal(interrupted.pending.length, 0);
+          } else {
+            assert.deepEqual(interrupted.main.base, resumed.main.base);
+            assert.deepEqual(interrupted.pending, resumed.pending);
+          }
         }
         assert.equal(attempts.length, 1);
         await page.close();
+        if (reloadCut) {
+          recover = true;
+          held = false;
+        }
         page = await context.newPage();
         page.setDefaultTimeout(10000);
         nextSend = page.waitForRequest(origin + "/api/diff");
