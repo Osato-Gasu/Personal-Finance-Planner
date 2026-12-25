@@ -3,7 +3,7 @@ schema: 1
 id: TASK-207
 title: "旧形式復元時の月末残高実績の再移行防止"
 kind: fix
-status: REVIEW
+status: DONE
 mode: strict
 risk: high
 owner: Claude Code（実装）・Codex（統合）
@@ -11,8 +11,8 @@ branch: work/TASK-207
 touches_paths: ["docs/ai/tasks/TASK-207.md","src/domain/savings-actuals.ts","src/sync/worker.ts","tests/local-first-worker-diff.test.ts","tests/savings-actuals.test.ts","tests/task-207-restore.test.ts","worker/migrations/20261225-savings-processed-months.sql","worker/schema.sql"]
 verification: SELF_ONLY
 runtime: PENDING
-ci: PENDING_REMOTE_CI
-next_action: CI合格後にMainへ統合し、復元のスモークを行う
+ci: PASS
+next_action: 配備は別途。Worker切替前に移行SQLの完全適用を確認する
 shared:
 ---
 
@@ -84,3 +84,6 @@ Sol Ultra（読取専用）。第1観点は原文と転記仕様の照合。初�
 ## 統合確認（2026-12-25）
 - ぴぴから本セッションに票の是正・push・PR・Main統合・完了記録の指示。製品変更と配備は対象外。共通規定の再読は適用版と同じ fb127f51a462c4909def38dc8fd7c11934dfea1f の AGENTS.md・RULES.md。
 - 独立実装レビュー対象 b0496c63bb6072dbe0b2a2df0a977b65c2c749ad は候補固有の実害0件。基点でも不正な復元データが現行実績との合成で正常化される件は別件候補。初回CI 51760368187 は票の必須4項目不足で停止。最新Main 451db6429bf124d62c3b79a5f4572cddd7bf1df7 と仮統合した内容から本票だけを是正。
+- 開発PCの通常試験（最新Mainとの仮統合、票の是正前）は全1,624件、規則77件、NISA 68件、iDeCo 86件、概要28件、型・lint・書式・ランチャー・差分検査が合格。重い追加試験と端末振替はなし。
+- 是正後 00af0947c43366effb9ed4b03a6940ab42b24c82 の [Windows CI](https://github.com/Osato-Gasu/Personal-Finance-Planner/actions/runs/51760680474/attempts/2) は単体HTML・Webを含め合格。初回はTASK-172で給与12万円の保存後に入力欄が13万円で失敗。同一SHAの再実行で再現せず、原因未確定。製品・試験の修正なし。
+- [PR #302](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/302) を 5e81855ae4b622391c15b165017dd2fdb3f54a70 でMain統合。CI合格版とツリー一致。統合後、開発PCで復元・実績・Worker関連5ファイル37件が合格。本人試用・本番配備は未実施。配備まで旧形式復元の運用ガードを維持する。
