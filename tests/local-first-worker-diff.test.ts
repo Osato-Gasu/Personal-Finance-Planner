@@ -1,3 +1,6 @@
+import { StorageRepository } from "../src/data/storage-repository";
+import { createCalculatedTakeHomePlan } from "../src/domain/take-home-plan";
+import { resolveEffectiveTakeHomePlan } from "../src/domain/take-home-linked-calculator";
 import { appStateToLocalFirstDocument as project } from "../src/sync/local-first-projection";
 import { applyDomainDiffsToAppState } from "../src/sync/diff-api";
 import {
@@ -1400,4 +1403,151 @@ it("202 preserves legacy precision and custom shares, rejects mismatched percent
     },
   ];
   expect(() => businessState(JSON.stringify(unrecognized))).toThrow();
+});
+
+function persisted202(initial: AppState) {
+  const data = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem(key: string, value: string) {
+      data.set(key, value);
+    },
+    removeItem(key: string) {
+      data.delete(key);
+    },
+  };
+  const reload = () => {
+    const state = new StorageRepository(storage).load();
+    if (!state) throw Error("expected persisted synthetic state");
+    return state;
+  };
+  const save = (state: AppState) => {
+    new StorageRepository(storage).save(state);
+    return reload();
+  };
+  save(initial);
+  return { save, reload };
+}
+it.each([
+  {
+    name: "memo only",
+    before: null,
+    changes: { memo: "更新" },
+    after: null,
+    origin: "provisional",
+  },
+  {
+    name: "same amount",
+    before: 60000,
+    changes: { amountYen: 60000 },
+    after: 60000,
+    origin: "actual",
+  },
+  {
+    name: "explicit zero",
+    before: null,
+    changes: { amountYen: 0 },
+    after: 0,
+    origin: "actual",
+  },
+])(
+  "202 regression expense reload: $name",
+  ({ before, changes, after, origin }) => {
+    const { save, reload } = persisted202(
+      expense202({ amountYen: before, origin: "provisional" }),
+    );
+    const state = save(
+      reduceState(reload(), {
+        type: "update-expense",
+        itemId: targetBudgetItem.id,
+        changes,
+      }),
+    );
+    expect(state.budget.items[0]).toEqual({
+      ...targetBudgetItem,
+      ...changes,
+      amountYen: after,
+      origin,
+    });
+  },
+);
+function bindingFixture202(current: boolean) {
+  const archived = { ...targetPayroll, id: "archived-payroll", archived: true };
+  const initial = structuredClone(seedState);
+  initial.payrollPlans = current ? [archived, targetPayroll] : [archived];
+  const plan = createCalculatedTakeHomePlan({
+    id: "new-plan",
+    memberId: targetPayroll.memberId,
+    targetYear: targetPayroll.targetYear,
+  });
+  return { ...persisted202(initial), plan, archived };
+}
+it.each([true, false])(
+  "202 regression automatic binding reload with current=%s",
+  (current) => {
+    const { save, reload, plan, archived } = bindingFixture202(current);
+    const state = save(
+      reduceState(reload(), { type: "add-take-home-plan", plan }),
+    );
+    expect(state.takeHomeCompensationBindings).toEqual(
+      current
+        ? [
+            {
+              takeHomePlanId: plan.id,
+              payrollPlanId: targetPayroll.id,
+              active: true,
+            },
+          ]
+        : [],
+    );
+    expect(state.payrollPlans).toContainEqual(archived);
+  },
+);
+it.each(["first save", "rebind"])(
+  "202 regression reject archived payroll on %s and reload unchanged",
+  (mode) => {
+    const { save, reload, plan, archived } = bindingFixture202(true);
+    if (mode === "rebind")
+      save(
+        reduceState(reload(), {
+          type: "add-take-home-plan-with-payroll-binding",
+          plan,
+          payrollPlanId: targetPayroll.id,
+        }),
+      );
+    const before = reload();
+    expect(() =>
+      reduceState(
+        before,
+        mode === "first save"
+          ? {
+              type: "add-take-home-plan-with-payroll-binding",
+              plan,
+              payrollPlanId: archived.id,
+            }
+          : {
+              type: "set-take-home-compensation-binding",
+              takeHomePlanId: plan.id,
+              payrollPlanId: archived.id,
+            },
+      ),
+    ).toThrow(/archived/i);
+    expect(reload()).toEqual(before);
+  },
+);
+it("202 regression historical binding survives archive and reload without becoming a source", () => {
+  const { save, reload, plan, archived } = bindingFixture202(false);
+  const old = reload();
+  old.takeHomePlans = [plan];
+  old.takeHomeCompensationBindings = [
+    { takeHomePlanId: plan.id, payrollPlanId: archived.id, active: true },
+  ];
+  const restored = save(old);
+  expect(restored.takeHomeCompensationBindings).toEqual(
+    old.takeHomeCompensationBindings,
+  );
+  expect(restored.monthEnds).toEqual(seedState.monthEnds);
+  expect(resolveEffectiveTakeHomePlan(restored, plan).status).toBe(
+    "unavailable",
+  );
 });

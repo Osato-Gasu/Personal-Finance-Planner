@@ -457,10 +457,7 @@ export type AppAction =
   | {
       type: "update-expense";
       itemId: string;
-      changes: Omit<
-        ExpenseItem,
-        "id" | "kind" | "source" | "selfShareBasisPoints"
-      > & { selfShareBasisPoints?: number | undefined };
+      changes: Partial<Omit<ExpenseItem, "id" | "kind" | "source">>;
     }
   | { type: "duplicate-expense"; itemId: string; newId: string }
   | { type: "set-expense-active"; itemId: string; active: boolean }
@@ -2072,6 +2069,7 @@ export function reduceState(state: AppState, action: AppAction): AppState {
         const payrollMatches = next.payrollPlans.filter(
           (plan) =>
             plan.active &&
+            !plan.archived &&
             plan.memberId === action.plan.memberId &&
             plan.targetYear === action.plan.targetYear,
         );
@@ -2364,11 +2362,7 @@ export function reduceState(state: AppState, action: AppAction): AppState {
         "expense item is missing",
       );
       const changes = { ...action.changes };
-      if (
-        changes.amountYen !== null &&
-        changes.origin === undefined &&
-        changes.amountYen !== item.amountYen
-      )
+      if (typeof changes.amountYen === "number" && changes.origin === undefined)
         changes.origin = "actual";
       if (
         changes.shareMode === "custom" &&
@@ -2667,6 +2661,12 @@ function assertActionApplicable(state: AppState, action: AppAction): void {
         throw new Error("bound payroll plan must be unbound before deletion");
       return;
     case "set-take-home-compensation-binding": {
+      if (
+        state.payrollPlans.some(
+          (plan) => plan.id === action.payrollPlanId && plan.archived,
+        )
+      )
+        throw new Error("Cannot bind an archived payroll plan");
       const bindings = state.takeHomeCompensationBindings.filter(
         (binding) => binding.takeHomePlanId !== action.takeHomePlanId,
       );
@@ -2702,6 +2702,8 @@ function assertActionApplicable(state: AppState, action: AppAction): void {
         (candidate) => candidate.id === action.payrollPlanId,
       );
       if (!payroll) throw new Error("payroll plan is missing");
+      if (payroll.archived)
+        throw new Error("Cannot bind an archived payroll plan");
       if (!payroll.active)
         throw new Error(
           "Payroll-bound first persistence requires an active payroll plan",
