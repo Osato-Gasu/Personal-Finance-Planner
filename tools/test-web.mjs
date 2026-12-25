@@ -24,6 +24,7 @@ import { checkUpstreamChain } from "./test-upstream-web.mjs";
 import { checkTakeHomeLayout } from "./test-take-home-layout-web.mjs";
 import { checkBudgetLayout } from "./test-budget-layout-web.mjs";
 import { checkPayrollNoop } from "./test-payroll-noop-web.mjs";
+import { checkPayrollCompact } from "./test-payroll-compact-web.mjs";
 import { chromium } from "playwright-core";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -81,20 +82,28 @@ const budgetLayoutOnly =
   !takeHomeLayoutOnly && process.argv.includes("--budget-layout");
 const layoutOnly = budgetLayoutOnly || takeHomeLayoutOnly;
 const noopOnly = process.argv.includes("--payroll-noop");
+const compactOnly = process.argv.includes("--payroll-compact");
 const pendingOnly = process.argv.includes("--pending-edits");
 const outdatedOnly = process.argv.includes("--outdated-pending");
 try {
   const pendingEditsOnly =
     repaymentOnly || actualOnly || pendingOnly || outdatedOnly;
   if (!layoutOnly)
-    for (const kind of chainOnly || noopOnly || pendingEditsOnly
+    for (const kind of chainOnly || noopOnly || compactOnly || pendingEditsOnly
       ? ["sync"]
       : ["web", "synthetic", "sync"])
       await check(kind);
   // Last and with its own server: it takes long, and the timing of the checks
   // above must not depend on it.
-  if (!chainOnly && !noopOnly && !pendingEditsOnly) await check("sync", true);
-  if (!chainOnly && !layoutOnly && !noopOnly && !pendingEditsOnly) {
+  if (!chainOnly && !noopOnly && !compactOnly && !pendingEditsOnly)
+    await check("sync", true);
+  if (
+    !chainOnly &&
+    !layoutOnly &&
+    !noopOnly &&
+    !compactOnly &&
+    !pendingEditsOnly
+  ) {
     await checkOperationGates(browser);
     await checkTabEdits(browser);
     await checkTabEditsScreen(browser);
@@ -488,7 +497,7 @@ async function check(kind, layouts = false) {
         await runRepayment();
         return;
       }
-      if (!noopOnly && !pendingOnly && !outdatedOnly) {
+      if (!noopOnly && !compactOnly && !pendingOnly && !outdatedOnly) {
         const blank = JSON.parse(initial.payload);
         blank.monthEnds = [];
         reset({ ...initial, payload: JSON.stringify(blank) });
@@ -496,7 +505,7 @@ async function check(kind, layouts = false) {
         reset(initial);
         if (actualOnly) return;
       }
-      if (!noopOnly) {
+      if (!noopOnly && !compactOnly) {
         await checkPayrollBonusProtection(
           browser,
           origin,
@@ -506,7 +515,18 @@ async function check(kind, layouts = false) {
         );
         current = initial;
       }
-      await checkPayrollNoop(
+      if (!compactOnly)
+        await checkPayrollNoop(
+          browser,
+          origin,
+          () => current,
+          reset,
+          requests,
+          waitNavConfirmed,
+        );
+      if (noopOnly) return;
+      reset(initial);
+      await checkPayrollCompact(
         browser,
         origin,
         () => current,
@@ -514,10 +534,8 @@ async function check(kind, layouts = false) {
         requests,
         waitNavConfirmed,
       );
-      if (noopOnly) return;
-      current = initial;
-      diffOps.clear();
-      tombstones.clear();
+      if (compactOnly) return;
+      reset(initial);
       await checkOutdatedPending(
         browser,
         origin,

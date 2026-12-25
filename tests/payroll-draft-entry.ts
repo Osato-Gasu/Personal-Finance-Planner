@@ -23,7 +23,10 @@ export function mount(root: HTMLElement, plans: PayrollPlan[]) {
         new Date(),
       ),
     requestRender: () => undefined,
-    onPayrollDraft: (plan) => void drafts.push(plan),
+    onPayrollDraft: (plan) => {
+      drafts.push(plan);
+      return plan;
+    },
     hideSaveButton: true,
   });
   render(root);

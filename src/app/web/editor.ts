@@ -38,7 +38,7 @@ export function editor(
   active: () => boolean,
   commit: (body: string) => Promise<void>,
   initialTakeHomeDetails?: ReadonlySet<string>,
-  onPayrollDraft?: (plan: PayrollPlan) => void,
+  onPayrollDraft?: (plan: PayrollPlan) => PayrollPlan | null,
   payrollSync?: PayrollSyncSource,
   takeHomeDisplayMemory?: TakeHomeDisplayMemory,
 ) {
