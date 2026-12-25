@@ -1,0 +1,1840 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>暮らしと資産プランナー｜UI/UX刷新 確定版モック</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --primary: #114b42;
+      --primary-hover: #0d3b34;
+      --accent-soft: #eef6f4;
+      --actual: #0f766e;
+      --danger: #b91c1c;
+      --bg-app: #f6f8f7;
+      --bg-card: #ffffff;
+      --border: #dfe6e3;
+      --text-main: #182220;
+      --text-sub: #5b6b68;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif;
+      background-color: var(--bg-app);
+      color: var(--text-main);
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .tabular {
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* 数値入力のスピンボタン非表示 */
+    input[type="number"]::-webkit-inner-spin-button,
+    input[type="number"]::-webkit-outer-spin-button {
+      -webkit-appearance: none;
+      margin: 0;
+    }
+    input[type="number"] {
+      -moz-appearance: textfield;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* スマホ幅プレビュー (390px) */
+    body.mobile-preview {
+      background-color: #24302d;
+      display: flex;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 16px 0;
+    }
+
+    body.mobile-preview #app-shell {
+      width: 390px;
+      max-width: 100%;
+      height: calc(100vh - 32px);
+      border-radius: 22px;
+      overflow: hidden;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+      border: 4px solid #16201d;
+      position: relative;
+    }
+
+    body.mobile-preview .desktop-sidebar {
+      display: none !important;
+    }
+
+    body.mobile-preview .mobile-bottom-nav {
+      display: flex !important;
+    }
+
+    body.mobile-preview .mobile-menu-btn {
+      display: inline-flex !important;
+    }
+
+    body.mobile-preview .main-scroll {
+      padding-bottom: 68px !important;
+    }
+
+    body.mobile-preview .grid-2-responsive {
+      grid-template-columns: 1fr !important;
+    }
+
+    body.mobile-preview .summary-value {
+      font-size: 14px !important;
+    }
+
+    body.mobile-preview .hide-on-mobile-preview {
+      display: none !important;
+    }
+
+    /* 折り畳み (<details>) */
+    details.accordion {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    details.accordion > summary {
+      list-style: none;
+      cursor: pointer;
+      padding: 9px 12px;
+      font-weight: 600;
+      font-size: 12.5px;
+      color: var(--text-main);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      user-select: none;
+      background: #fafcfb;
+    }
+
+    details.accordion > summary::-webkit-details-marker {
+      display: none;
+    }
+
+    details.accordion > summary .chev {
+      transition: transform 0.15s ease;
+      color: var(--text-sub);
+    }
+
+    details.accordion[open] > summary {
+      border-bottom: 1px solid var(--border);
+    }
+
+    details.accordion[open] > summary .chev {
+      transform: rotate(180deg);
+    }
+
+    /* ヘルプボックス（既定：閉） */
+    .help-popover {
+      display: none;
+      margin-top: 6px;
+      padding: 7px 9px;
+      background: var(--accent-soft);
+      border: 1px solid #c5dbd5;
+      border-radius: 6px;
+      font-size: 11.5px;
+      color: #164038;
+      line-height: 1.45;
+    }
+
+    .help-popover.open {
+      display: block;
+    }
+
+    /* サイドバー */
+    .nav-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      padding: 8px 12px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-main);
+      text-align: left;
+      transition: background 0.12s ease, color 0.12s ease;
+    }
+
+    .nav-item:hover {
+      background: #e9f1ef;
+    }
+
+    .nav-item.active {
+      background: var(--accent-soft);
+      color: var(--primary);
+      font-weight: 700;
+      box-shadow: inset 3px 0 0 var(--primary);
+    }
+
+    /* ステッパー */
+    .step-btn {
+      width: 30px;
+      height: 32px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 6px;
+      background: var(--primary);
+      color: #ffffff;
+      font-weight: 700;
+      font-size: 14px;
+      flex-shrink: 0;
+      transition: background 0.12s ease;
+    }
+    .step-btn:hover {
+      background: var(--primary-hover);
+    }
+
+    /* トースト通知 */
+    #toast {
+      position: fixed;
+      bottom: 70px;
+      right: 16px;
+      background: #14362f;
+      color: #ffffff;
+      padding: 8px 12px;
+      border-radius: 6px;
+      font-size: 12px;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(6px);
+      transition: all 0.2s ease;
+      z-index: 60;
+    }
+    #toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  </style>
+</head>
+<body>
+  <div id="app-shell" class="flex flex-col h-screen bg-[#f6f8f7]">
+    <!-- 固定トップヘッダー -->
+    <header class="h-11 bg-[#114b42] text-white flex items-center justify-between px-3 shrink-0 z-30 shadow-sm">
+      <div class="flex items-center gap-2 min-w-0">
+        <button id="mobile-menu-btn" type="button" onclick="openMobileDrawer()" class="mobile-menu-btn md:hidden inline-flex items-center justify-center w-8 h-8 rounded hover:bg-white/10" aria-label="メニューを開く">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+          </svg>
+        </button>
+        <span class="hide-on-mobile-preview text-[11px] text-emerald-200/90 hidden sm:inline truncate">暮らしと資産プランナー</span>
+        <span class="hide-on-mobile-preview text-emerald-300/60 hidden sm:inline">/</span>
+        <h1 id="header-title" class="text-[14px] font-bold tracking-tight truncate">給与計算</h1>
+      </div>
+
+      <div class="flex items-center gap-2 shrink-0">
+        <span class="inline-flex items-center gap-1 text-[11px] text-emerald-100/90 bg-white/10 px-2 py-0.5 rounded-full">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-300"></span>
+          自動同期
+        </span>
+        <button id="viewport-toggle" type="button" onclick="toggleViewportPreview()" class="hidden md:inline-flex items-center gap-1 text-[11px] font-medium bg-white/15 hover:bg-white/25 px-2.5 py-1 rounded transition">
+          <span id="viewport-toggle-label">スマホ幅で確認（390px）</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- メインボディ -->
+    <div class="flex flex-1 min-h-0 relative overflow-hidden">
+      <!-- PC固定サイドバー (210px) -->
+      <aside class="desktop-sidebar hidden md:flex flex-col w-[210px] shrink-0 bg-white border-r border-[#dfe6e3] p-2.5 justify-between overflow-y-auto">
+        <nav id="desktop-nav" class="space-y-0.5" aria-label="メインメニュー"></nav>
+        <div class="pt-3 mt-3 border-t border-[#dfe6e3] text-[11px] text-[#5b6b68] px-2">
+          <div class="flex items-center justify-between">
+            <span>PIN認証済み</span>
+            <button type="button" onclick="handleSignOut()" class="underline hover:text-[#114b42]">終了</button>
+          </div>
+        </div>
+      </aside>
+
+      <!-- スマホ用スライドドロワー -->
+      <div id="mobile-drawer-backdrop" onclick="closeMobileDrawer()" class="hidden fixed inset-0 bg-black/40 z-40"></div>
+      <aside id="mobile-drawer" class="hidden fixed top-0 left-0 bottom-0 w-[220px] bg-white z-50 shadow-xl flex flex-col p-3">
+        <div class="flex items-center justify-between pb-2 mb-2 border-b border-[#dfe6e3]">
+          <span class="font-bold text-[#114b42] text-[13px]">メニュー</span>
+          <button type="button" onclick="closeMobileDrawer()" class="w-7 h-7 inline-flex items-center justify-center rounded hover:bg-gray-100 text-gray-600">✕</button>
+        </div>
+        <nav id="mobile-drawer-nav" class="space-y-0.5 flex-1 overflow-y-auto"></nav>
+      </aside>
+
+      <!-- メインコンテンツ -->
+      <main id="main-scroll" class="main-scroll flex-1 overflow-y-auto pb-16 md:pb-6">
+        <!-- 上部固定サマリー -->
+        <div id="sticky-summary" class="sticky top-0 z-20 bg-[#f6f8f7]/95 backdrop-blur border-b border-[#dfe6e3] px-3 py-2">
+          <div id="sticky-summary-inner" class="max-w-[960px] mx-auto grid grid-cols-3 gap-2"></div>
+        </div>
+
+        <!-- 画面本体 -->
+        <div id="screen-container" class="max-w-[960px] mx-auto p-3 space-y-2.5"></div>
+      </main>
+    </div>
+
+    <!-- スマホ用下部ナビ -->
+    <nav id="mobile-bottom-nav" class="mobile-bottom-nav md:hidden bg-white border-t border-[#dfe6e3] flex items-center justify-around px-1 py-1.5 z-30 shrink-0"></nav>
+  </div>
+
+  <!-- トースト通知 -->
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    // =========================================================================
+    // 1. アプリ状態（保存ボタンなし・全画面リアルタイム同期）
+    // =========================================================================
+    var NAV_ITEMS = [
+      { id: 'salary', label: '給与計算', group: 1 },
+      { id: 'takehome', label: '手取り計算', group: 1 },
+      { id: 'budget', label: '家計簿', group: 1 },
+      { id: 'nisa', label: 'NISA計画', group: 2 },
+      { id: 'repayment', label: '返済計画', group: 2 },
+      { id: 'savings', label: '貯金表', group: 2 },
+      { id: 'home', label: 'ホーム', group: 3 },
+      { id: 'settings', label: '端末設定', group: 3 }
+    ];
+
+    var CYCLE_OPTIONS = [
+      { value: 1, label: '毎月' },
+      { value: 3, label: '3か月ごと' },
+      { value: 6, label: '6か月ごと' },
+      { value: 12, label: '12か月ごと' },
+      { value: 24, label: '24か月ごと' }
+    ];
+
+    var state = {
+      currentScreen: 'salary',
+      mobilePreview: false,
+
+      // 1. 給与計算
+      salary: {
+        base: 250000,
+        allowance: 0,
+        overtimeHours: 30,
+        bonusYear: 220000,
+        carCommute: true,
+        commuteAllowance: 16000,
+        gasCost: 5722,
+        stepAmount: 5000
+      },
+
+      // 2. 手取り計算
+      takehome: {
+        bonusSocialInsurance: 'normal', // 'normal' | 'exempt'
+        siMethod: 'auto', // 'auto' | 'manual'
+        siManual: {
+          health: 180000,
+          care: 0,
+          child: 6000,
+          pension: 330000,
+          employment: 24000,
+          other: 0
+        },
+        residentTaxMethod: 'auto', // 'auto' | 'override'
+        residentTaxOverride: 150000,
+        idecoYear: 0,
+        otherDeductionYear: 0
+      },
+
+      // 3. 家計簿（周期・月割り対応）
+      budget: {
+        mode: 'detail', // 'detail' | 'simple'
+        shareRate: 100, // 自分の負担割合（%）
+        simpleMonthly: 132000,
+        autoLinkTakehome: true,
+        manualTakehome: 250000,
+        categories: [
+          { id: 'c1', name: '家賃', amount: 65000, cycleMonths: 1 },
+          { id: 'c2', name: '食費', amount: 35000, cycleMonths: 1 },
+          { id: 'c3', name: '光熱費', amount: 12000, cycleMonths: 1 },
+          { id: 'c4', name: '通信費', amount: 6000, cycleMonths: 1 },
+          { id: 'c5', name: '日用品', amount: 8000, cycleMonths: 1 },
+          { id: 'c6', name: '通院', amount: 6000, cycleMonths: 3 },
+          { id: 'c7', name: '自動車税・保険', amount: 48000, cycleMonths: 12 }
+        ]
+      },
+
+      // 4. NISA計画（1案固定）
+      nisa: {
+        monthly: 30000,
+        initial: 0,
+        annualRate: 5,
+        years: 20
+      },
+
+      // 5. 返済計画（1案固定）
+      repayment: {
+        extraRepayment: 0,
+        loans: [
+          { id: 'l1', name: '奨学金', balance: 1200000, monthly: 15000, rate: 0.3 }
+        ]
+      },
+
+      // 6. 貯金表（月末確定統合 ＋ 将来の変動・イベント予定）
+      savings: {
+        startBalance: 1000000,
+        warningLine: 300000,
+        monthsCount: 18,
+        actuals: {},
+        // 新規イベント入力フォームの一時状態
+        newEventType: 'onetime', // 'onetime' | 'recurring' | 'living_change'
+        events: [
+          {
+            id: 'ev1',
+            type: 'living_change',
+            startYm: '2027-04',
+            title: '二人暮らし想定',
+            amount: 95000,
+            cycleMonths: 0
+          },
+          {
+            id: 'ev2',
+            type: 'onetime',
+            startYm: '2027-06',
+            title: '車検',
+            amount: -120000,
+            cycleMonths: 0
+          }
+        ]
+      },
+
+      // 8. 端末設定
+      settings: {
+        offlineMode: false
+      }
+    };
+
+    // =========================================================================
+    // 2. 計算エンジン
+    // =========================================================================
+    function addMonths(year, month, offset) {
+      var total = year * 12 + (month - 1) + offset;
+      return { y: Math.floor(total / 12), m: (total % 12) + 1 };
+    }
+
+    function ymToIndex(ymStr) {
+      if (!ymStr || ymStr.indexOf('-') === -1) return -1;
+      var parts = ymStr.split('-');
+      return (Number(parts[0]) || 0) * 12 + ((Number(parts[1]) || 1) - 1);
+    }
+
+    function getCategoryMonthlyRaw(cat) {
+      var amt = Number(cat.amount) || 0;
+      var cyc = Math.max(1, Number(cat.cycleMonths) || 1);
+      return Math.round(amt / cyc);
+    }
+
+    function computeAll() {
+      // --- 1. 給与計算 ---
+      var s = state.salary;
+      var overtimePay = Math.round((s.base / 160) * 1.25 * s.overtimeHours);
+      var commute = s.carCommute ? s.commuteAllowance : 0;
+      var gas = s.carCommute ? s.gasCost : 0;
+      var taxableMonthly = s.base + s.allowance + overtimePay;
+      var monthlyGross = taxableMonthly + commute;
+      var realMonthlyGross = monthlyGross - gas;
+      var annualGross = monthlyGross * 12 + s.bonusYear;
+
+      // --- 2. 手取り計算 ---
+      var th = state.takehome;
+      var annualTaxableBase = taxableMonthly * 12 + s.bonusYear;
+      var socialInsurance = 0;
+      if (th.siMethod === 'manual') {
+        var m = th.siManual;
+        socialInsurance = (Number(m.health) || 0) + (Number(m.care) || 0) + (Number(m.child) || 0) +
+          (Number(m.pension) || 0) + (Number(m.employment) || 0) + (Number(m.other) || 0);
+      } else {
+        var siBase = th.bonusSocialInsurance === 'normal' ? annualGross : monthlyGross * 12;
+        socialInsurance = Math.round(siBase * 0.145);
+      }
+
+      var employmentDeduction = Math.min(1950000, Math.max(550000, Math.round(annualTaxableBase * 0.2 + 440000)));
+      var extraDeduction = (Number(th.idecoYear) || 0) + (Number(th.otherDeductionYear) || 0);
+      var taxableIncome = Math.max(0, annualTaxableBase - employmentDeduction - socialInsurance - 480000 - extraDeduction);
+
+      var incomeTax = 0;
+      if (taxableIncome <= 1950000) incomeTax = taxableIncome * 0.05;
+      else if (taxableIncome <= 3300000) incomeTax = taxableIncome * 0.1 - 97500;
+      else if (taxableIncome <= 6950000) incomeTax = taxableIncome * 0.2 - 427500;
+      else incomeTax = taxableIncome * 0.23 - 636000;
+      incomeTax = Math.max(0, Math.round(incomeTax * 1.021));
+
+      var residentTax = th.residentTaxMethod === 'override'
+        ? Math.max(0, Number(th.residentTaxOverride) || 0)
+        : Math.max(0, Math.round(taxableIncome * 0.1));
+
+      var totalDeduction = socialInsurance + incomeTax + residentTax;
+      var annualTakehome = Math.max(0, annualGross - totalDeduction);
+      var monthlyTakehome = Math.round(annualTakehome / 12);
+
+      // --- 3. 家計簿 ---
+      var b = state.budget;
+      var effectiveTakehome = b.autoLinkTakehome ? monthlyTakehome : b.manualTakehome;
+      var rawLivingTotal = 0;
+      if (b.mode === 'detail') {
+        for (var ci = 0; ci < b.categories.length; ci++) {
+          rawLivingTotal += getCategoryMonthlyRaw(b.categories[ci]);
+        }
+      } else {
+        rawLivingTotal = Number(b.simpleMonthly) || 0;
+      }
+      var myLivingCost = Math.round(rawLivingTotal * (b.shareRate / 100));
+      var monthlySurplus = effectiveTakehome - myLivingCost;
+
+      // --- 4. NISA計画 ---
+      var n = state.nisa;
+      var months = Math.max(1, Math.round(n.years * 12));
+      var r = (n.annualRate / 100) / 12;
+      var points = [];
+      var evalVal = n.initial;
+      var principal = n.initial;
+      points.push({ year: 0, evalVal: evalVal, principal: principal });
+      for (var mi = 1; mi <= months; mi++) {
+        evalVal = evalVal * (1 + r) + n.monthly;
+        principal += n.monthly;
+        if (mi % 12 === 0 || mi === months) {
+          points.push({ year: mi / 12, evalVal: Math.round(evalVal), principal: Math.round(principal) });
+        }
+      }
+      var nisaFinalEval = Math.round(evalVal);
+      var nisaPrincipal = Math.round(principal);
+      var nisaProfit = nisaFinalEval - nisaPrincipal;
+
+      // --- 5. 返済計画 ---
+      var loans = state.repayment.loans;
+      var totalLoanBalance = 0;
+      var totalLoanMonthly = 0;
+      var weightedRateSum = 0;
+      for (var li = 0; li < loans.length; li++) {
+        var lb = Number(loans[li].balance) || 0;
+        var lm = Number(loans[li].monthly) || 0;
+        var lr = Number(loans[li].rate) || 0;
+        totalLoanBalance += lb;
+        totalLoanMonthly += lm;
+        weightedRateSum += lb * lr;
+      }
+
+      var simBal = Math.max(0, totalLoanBalance - (Number(state.repayment.extraRepayment) || 0));
+      var weightedRate = totalLoanBalance > 0 ? weightedRateSum / totalLoanBalance : 0;
+      var monthlyRate = (weightedRate / 100) / 12;
+      var repaymentSchedule = [];
+      var payoffMonths = 0;
+      var startYear = 2026;
+      var startMonth = 12;
+
+      if (simBal > 0 && totalLoanMonthly > 0) {
+        var safety = 0;
+        while (simBal > 0 && safety < 600) {
+          var interest = Math.round(simBal * monthlyRate);
+          var pay = Math.min(simBal + interest, totalLoanMonthly);
+          if (pay <= interest && safety > 0) {
+            payoffMonths = -1;
+            break;
+          }
+          simBal = Math.max(0, simBal + interest - pay);
+          safety++;
+          if (safety <= 12) {
+            var dRep = addMonths(startYear, startMonth, safety - 1);
+            repaymentSchedule.push({ ym: dRep.y + '年' + dRep.m + '月', pay: pay, interest: interest, balance: simBal });
+          }
+        }
+        if (payoffMonths !== -1) payoffMonths = safety;
+      }
+
+      var payoffLabel = '完済済み';
+      if (totalLoanBalance > 0 && simBal === 0 && payoffMonths === 0) {
+        payoffLabel = '即時完済';
+      } else if (payoffMonths === -1 || (totalLoanBalance > 0 && totalLoanMonthly <= 0)) {
+        payoffLabel = '月額不足';
+      } else if (payoffMonths > 0) {
+        var dEnd = addMonths(startYear, startMonth, payoffMonths - 1);
+        payoffLabel = dEnd.y + '年' + dEnd.m + '月（' + payoffMonths + 'ヶ月）';
+      }
+
+      // --- 6. 貯金表（イベント・生活費変更を反映） ---
+      var baseMonthlyExpense = myLivingCost + n.monthly + totalLoanMonthly;
+      var monthlyNetSave = effectiveTakehome - baseMonthlyExpense;
+      var savingsRows = [];
+      var runningBal = state.savings.startBalance;
+      var latestActualOrStart = state.savings.startBalance;
+
+      // 生活費変更イベントを開始月昇順でソート
+      var livingChanges = [];
+      for (var ei = 0; ei < state.savings.events.length; ei++) {
+        if (state.savings.events[ei].type === 'living_change') {
+          livingChanges.push(state.savings.events[ei]);
+        }
+      }
+      livingChanges.sort(function (a, c) {
+        return ymToIndex(a.startYm) - ymToIndex(c.startYm);
+      });
+
+      var totalMonths = state.savings.monthsCount || 18;
+      for (var i = 0; i < totalMonths; i++) {
+        var d = addMonths(2026, 12, i);
+        var ymKey = d.y + '-' + (d.m < 10 ? '0' + d.m : '' + d.m);
+        var ymIdx = ymToIndex(ymKey);
+        var tags = [];
+
+        // この月の生活費を決定（生活費変更イベントがあれば適用）
+        var monthLiving = myLivingCost;
+        for (var lci = 0; lci < livingChanges.length; lci++) {
+          var lc = livingChanges[lci];
+          var lcIdx = ymToIndex(lc.startYm);
+          if (lcIdx !== -1 && ymIdx >= lcIdx) {
+            monthLiving = Math.max(0, Number(lc.amount) || 0);
+            if (ymIdx === lcIdx) {
+              tags.push({ label: '生活費変更', kind: 'change' });
+            }
+          }
+        }
+
+        // 単発・周期イベントの反映（マイナスは支出増、プラスは臨時収入として支出減）
+        var eventDelta = 0;
+        for (var j = 0; j < state.savings.events.length; j++) {
+          var ev = state.savings.events[j];
+          var evIdx = ymToIndex(ev.startYm);
+          if (evIdx === -1) continue;
+          if (ev.type === 'onetime' && ymIdx === evIdx) {
+            eventDelta += (Number(ev.amount) || 0);
+            tags.push({ label: ev.title || '単発', kind: 'event' });
+          } else if (ev.type === 'recurring' && ymIdx >= evIdx) {
+            var cycM = Math.max(1, Number(ev.cycleMonths) || 12);
+            if ((ymIdx - evIdx) % cycM === 0) {
+              eventDelta += (Number(ev.amount) || 0);
+              tags.push({ label: ev.title || '周期', kind: 'event' });
+            }
+          }
+        }
+
+        var monthExpense = monthLiving + n.monthly + totalLoanMonthly - eventDelta;
+        var predicted = runningBal + effectiveTakehome - monthExpense;
+        var rawActual = state.savings.actuals[ymKey];
+        var hasActual = rawActual !== undefined && rawActual !== '' && rawActual !== null;
+        var actualVal = hasActual ? Number(rawActual) : null;
+        var effectiveEnd = hasActual ? actualVal : predicted;
+        if (hasActual) latestActualOrStart = actualVal;
+
+        savingsRows.push({
+          key: ymKey,
+          label: d.y + '/' + (d.m < 10 ? '0' + d.m : '' + d.m),
+          income: effectiveTakehome,
+          expense: monthExpense,
+          predicted: predicted,
+          hasActual: hasActual,
+          actualVal: actualVal,
+          effectiveEnd: effectiveEnd,
+          isWarning: effectiveEnd < state.savings.warningLine,
+          tags: tags
+        });
+        runningBal = effectiveEnd;
+      }
+
+      var idx1Year = Math.min(11, savingsRows.length - 1);
+      var savingsAfter1Year = idx1Year >= 0 ? savingsRows[idx1Year].effectiveEnd : state.savings.startBalance;
+
+      return {
+        salary: {
+          overtimePay: overtimePay,
+          commute: commute,
+          gas: gas,
+          taxableMonthly: taxableMonthly,
+          monthlyGross: monthlyGross,
+          realMonthlyGross: realMonthlyGross,
+          annualGross: annualGross
+        },
+        takehome: {
+          socialInsurance: socialInsurance,
+          incomeTax: incomeTax,
+          residentTax: residentTax,
+          totalDeduction: totalDeduction,
+          annualTakehome: annualTakehome,
+          monthlyTakehome: monthlyTakehome
+        },
+        budget: {
+          effectiveTakehome: effectiveTakehome,
+          rawLivingTotal: rawLivingTotal,
+          myLivingCost: myLivingCost,
+          monthlySurplus: monthlySurplus
+        },
+        nisa: {
+          nisaFinalEval: nisaFinalEval,
+          nisaPrincipal: nisaPrincipal,
+          nisaProfit: nisaProfit,
+          points: points
+        },
+        repayment: {
+          totalLoanBalance: totalLoanBalance,
+          totalLoanMonthly: totalLoanMonthly,
+          payoffLabel: payoffLabel,
+          repaymentSchedule: repaymentSchedule
+        },
+        savings: {
+          monthlyExpenseTotal: baseMonthlyExpense,
+          monthlyNetSave: monthlyNetSave,
+          savingsRows: savingsRows,
+          latestActualOrStart: latestActualOrStart,
+          savingsAfter1Year: savingsAfter1Year
+        }
+      };
+    }
+
+    // =========================================================================
+    // 3. ユーティリティ
+    // =========================================================================
+    function fmtYen(n) {
+      if (n === null || n === undefined || isNaN(n)) return '0円';
+      return Math.round(n).toLocaleString('ja-JP') + '円';
+    }
+
+    function fmtSignedYen(n) {
+      var v = Math.round(n || 0);
+      return (v >= 0 ? '+' : '') + v.toLocaleString('ja-JP') + '円';
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    var toastTimer = null;
+    function showToast(msg) {
+      var el = document.getElementById('toast');
+      if (!el) return;
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(function () {
+        el.classList.remove('show');
+      }, 2200);
+    }
+
+    function helpButton(id) {
+      return '<button type="button" onclick="toggleHelp(\'' + id + '\')" class="inline-flex items-center justify-center w-4 h-4 rounded-full border border-[#a5bdb6] text-[#114b42] text-[10px] font-bold hover:bg-[#eef6f4] ml-1 align-middle" aria-label="ヘルプ">?</button>';
+    }
+
+    function helpBox(id, text) {
+      return '<div id="help-' + id + '" class="help-popover">' + text + '</div>';
+    }
+
+    function toggleHelp(id) {
+      var el = document.getElementById('help-' + id);
+      if (el) el.classList.toggle('open');
+    }
+
+    // =========================================================================
+    // 4. ナビゲーション＆ドロワー＆プレビュー切替
+    // =========================================================================
+    function renderNavigation() {
+      function buildLinks(isMobile) {
+        var html = '';
+        var prevGroup = 1;
+        for (var i = 0; i < NAV_ITEMS.length; i++) {
+          var item = NAV_ITEMS[i];
+          if (item.group !== prevGroup) {
+            html += '<div class="my-2 border-t border-[#dfe6e3]"></div>';
+            prevGroup = item.group;
+          }
+          var activeCls = state.currentScreen === item.id ? 'active' : '';
+          var fn = isMobile ? 'navigateFromMobile' : 'navigate';
+          html += '<button type="button" class="nav-item ' + activeCls + '" onclick="' + fn + '(\'' + item.id + '\')"><span>' + item.label + '</span></button>';
+        }
+        return html;
+      }
+
+      document.getElementById('desktop-nav').innerHTML = buildLinks(false);
+      document.getElementById('mobile-drawer-nav').innerHTML = buildLinks(true);
+
+      var bottomIds = ['salary', 'budget', 'nisa', 'savings', 'home'];
+      var bottomHtml = '';
+      for (var bi = 0; bi < bottomIds.length; bi++) {
+        var id = bottomIds[bi];
+        var found = null;
+        for (var ni = 0; ni < NAV_ITEMS.length; ni++) {
+          if (NAV_ITEMS[ni].id === id) found = NAV_ITEMS[ni];
+        }
+        if (!found) continue;
+        var isAct = state.currentScreen === id;
+        var cls = isAct ? 'text-[#114b42] font-bold bg-[#eef6f4]' : 'text-[#5b6b68]';
+        var shortLbl = found.label.replace('計算', '').replace('計画', '');
+        bottomHtml += '<button type="button" onclick="navigate(\'' + id + '\')" class="flex-1 flex flex-col items-center justify-center py-1 rounded text-[11px] ' + cls + '"><span>' + shortLbl + '</span></button>';
+      }
+      document.getElementById('mobile-bottom-nav').innerHTML = bottomHtml;
+
+      var curTitle = '';
+      for (var ti = 0; ti < NAV_ITEMS.length; ti++) {
+        if (NAV_ITEMS[ti].id === state.currentScreen) curTitle = NAV_ITEMS[ti].label;
+      }
+      document.getElementById('header-title').textContent = curTitle;
+    }
+
+    function navigate(screenId) {
+      state.currentScreen = screenId;
+      renderNavigation();
+      renderScreen();
+      var sc = document.getElementById('main-scroll');
+      if (sc) sc.scrollTop = 0;
+    }
+
+    function navigateFromMobile(screenId) {
+      closeMobileDrawer();
+      navigate(screenId);
+    }
+
+    function openMobileDrawer() {
+      document.getElementById('mobile-drawer').classList.remove('hidden');
+      document.getElementById('mobile-drawer-backdrop').classList.remove('hidden');
+    }
+
+    function closeMobileDrawer() {
+      document.getElementById('mobile-drawer').classList.add('hidden');
+      document.getElementById('mobile-drawer-backdrop').classList.add('hidden');
+    }
+
+    function toggleViewportPreview() {
+      state.mobilePreview = !state.mobilePreview;
+      document.body.classList.toggle('mobile-preview', state.mobilePreview);
+      document.getElementById('viewport-toggle-label').textContent = state.mobilePreview ? 'PC幅に戻す' : 'スマホ幅で確認（390px）';
+    }
+
+    function handleSignOut() {
+      showToast('プロトタイプのため終了は無効です');
+    }
+
+    // =========================================================================
+    // 5. 上部固定サマリー
+    // =========================================================================
+    function updateSummaryBar(calc) {
+      var bar = document.getElementById('sticky-summary');
+      var inner = document.getElementById('sticky-summary-inner');
+
+      var map = {
+        salary: [
+          { label: '月収', value: fmtYen(calc.salary.monthlyGross) },
+          { label: '実質月収', value: fmtYen(calc.salary.realMonthlyGross) },
+          { label: '年収', value: fmtYen(calc.salary.annualGross) }
+        ],
+        takehome: [
+          { label: '月平均手取り', value: fmtYen(calc.takehome.monthlyTakehome), accent: true },
+          { label: '年手取り', value: fmtYen(calc.takehome.annualTakehome) },
+          { label: '控除合計（年）', value: fmtYen(calc.takehome.totalDeduction) }
+        ],
+        budget: [
+          { label: '手取り（月）', value: fmtYen(calc.budget.effectiveTakehome) },
+          {
+            label: '生活費合計',
+            value: fmtYen(calc.budget.myLivingCost),
+            badge: state.budget.shareRate !== 100 ? '負担割合 ' + state.budget.shareRate + '%' : null
+          },
+          { label: '月の余り', value: fmtYen(calc.budget.monthlySurplus), accent: true, danger: calc.budget.monthlySurplus < 0 }
+        ],
+        nisa: [
+          { label: '毎月の積立額', value: fmtYen(state.nisa.monthly) },
+          { label: '積立元本', value: fmtYen(calc.nisa.nisaPrincipal) },
+          { label: '将来の評価額', value: fmtYen(calc.nisa.nisaFinalEval), sub: fmtSignedYen(calc.nisa.nisaProfit), accent: true }
+        ],
+        repayment: [
+          { label: '毎月の返済合計', value: fmtYen(calc.repayment.totalLoanMonthly) },
+          { label: '総残高', value: fmtYen(calc.repayment.totalLoanBalance) },
+          { label: '完済予定年月', value: calc.repayment.payoffLabel, accent: true }
+        ],
+        savings: [
+          { label: '現在残高', value: fmtYen(calc.savings.latestActualOrStart) },
+          { label: '1年後の予測残高', value: fmtYen(calc.savings.savingsAfter1Year), accent: true, danger: calc.savings.savingsAfter1Year < state.savings.warningLine },
+          { label: '月の純増額', value: fmtSignedYen(calc.savings.monthlyNetSave), danger: calc.savings.monthlyNetSave < 0 }
+        ]
+      };
+
+      var items = map[state.currentScreen];
+      if (!items) {
+        bar.classList.add('hidden');
+        return;
+      }
+
+      bar.classList.remove('hidden');
+      var html = '';
+      for (var i = 0; i < items.length; i++) {
+        var it = items[i];
+        var valColor = it.danger ? 'text-[#b91c1c]' : (it.accent ? 'text-[#114b42]' : 'text-[#182220]');
+        var badgeHtml = it.badge
+          ? '<span class="shrink-0 text-[9.5px] font-bold px-1.5 rounded bg-[#eef6f4] text-[#0f766e] border border-[#cde3dd]">' + it.badge + '</span>'
+          : '';
+        var subHtml = it.sub
+          ? '<div class="text-[10px] text-[#0f766e] font-medium tabular truncate">' + it.sub + '</div>'
+          : '';
+        html += '<div class="bg-white border border-[#dfe6e3] rounded-lg px-2.5 py-1.5 min-w-0">'
+          + '<div class="flex items-center justify-between gap-1">'
+          + '<span class="text-[10.5px] text-[#5b6b68] truncate">' + it.label + '</span>'
+          + badgeHtml
+          + '</div>'
+          + '<div class="summary-value tabular font-bold text-[15px] leading-tight truncate text-right ' + valColor + '">' + it.value + '</div>'
+          + subHtml
+          + '</div>';
+      }
+      inner.innerHTML = html;
+    }
+
+    // =========================================================================
+    // 6. 画面レンダリング & ライブ同期
+    // =========================================================================
+    function renderScreen() {
+      var calc = computeAll();
+      updateSummaryBar(calc);
+      var root = document.getElementById('screen-container');
+
+      if (state.currentScreen === 'salary') root.innerHTML = viewSalary(calc);
+      else if (state.currentScreen === 'takehome') root.innerHTML = viewTakehome(calc);
+      else if (state.currentScreen === 'budget') root.innerHTML = viewBudget(calc);
+      else if (state.currentScreen === 'nisa') root.innerHTML = viewNisa(calc);
+      else if (state.currentScreen === 'repayment') root.innerHTML = viewRepayment(calc);
+      else if (state.currentScreen === 'savings') root.innerHTML = viewSavings(calc);
+      else if (state.currentScreen === 'home') root.innerHTML = viewHome(calc);
+      else if (state.currentScreen === 'settings') root.innerHTML = viewSettings();
+    }
+
+    function syncLiveDisplays() {
+      var calc = computeAll();
+      updateSummaryBar(calc);
+
+      if (state.currentScreen === 'budget') {
+        for (var i = 0; i < state.budget.categories.length; i++) {
+          var c = state.budget.categories[i];
+          var rawMon = getCategoryMonthlyRaw(c);
+          var myAmt = Math.round(rawMon * (state.budget.shareRate / 100));
+          var monEl = document.getElementById('cat-mon-' + c.id);
+          var shareEl = document.getElementById('cat-share-' + c.id);
+          if (monEl) {
+            monEl.textContent = c.cycleMonths > 1 ? '月 ' + fmtYen(rawMon) : '';
+          }
+          if (shareEl) {
+            shareEl.textContent = fmtYen(myAmt);
+          }
+        }
+      }
+
+      if (state.currentScreen === 'nisa') {
+        var svgWrap = document.getElementById('nisa-chart-wrap');
+        if (svgWrap) svgWrap.innerHTML = renderNisaSvg(calc.nisa);
+      }
+
+      if (state.currentScreen === 'repayment') {
+        var sched = document.getElementById('repayment-schedule-body');
+        if (sched) sched.innerHTML = renderRepaymentScheduleRows(calc.repayment.repaymentSchedule);
+      }
+
+      if (state.currentScreen === 'savings') {
+        var rows = calc.savings.savingsRows;
+        for (var si = 0; si < rows.length; si++) {
+          var r = rows[si];
+          var predEl = document.getElementById('sav-pred-' + r.key);
+          var badgeEl = document.getElementById('sav-badge-' + r.key);
+          var trEl = document.getElementById('sav-row-' + r.key);
+          if (predEl) {
+            predEl.textContent = fmtYen(r.predicted);
+            predEl.classList.toggle('text-[#b91c1c]', r.isWarning);
+          }
+          if (badgeEl) {
+            badgeEl.classList.toggle('hidden', !r.hasActual);
+          }
+          if (trEl) {
+            trEl.classList.toggle('bg-[#eef6f4]', r.hasActual && !r.isWarning);
+            trEl.classList.toggle('bg-red-50', r.isWarning);
+          }
+        }
+      }
+    }
+
+    // --- ① 給与計算 ---
+    function viewSalary(calc) {
+      var s = state.salary;
+      return ''
+        + '<section class="bg-white border border-[#dfe6e3] rounded-lg p-3">'
+        +   '<div class="grid-2-responsive grid grid-cols-1 md:grid-cols-2 gap-3">'
+        +     '<div>'
+        +       '<label class="block text-[12px] font-semibold mb-1">基本給（月）' + helpButton('sal-base') + '</label>'
+        +       '<div class="flex items-center gap-1.5">'
+        +         '<input id="inp-sal-base" type="number" value="' + s.base + '" oninput="handleSalaryInput(\'base\', this.value)" class="flex-1 min-w-0 h-8 px-2.5 border border-[#c8d3cf] rounded-md text-[13px] text-right tabular bg-white focus:outline-none focus:border-[#114b42]" />'
+        +         '<span class="text-[11px] text-[#5b6b68] shrink-0">円</span>'
+        +         '<button type="button" onclick="handleSalaryStep(\'base\', -1, 0)" class="step-btn">−</button>'
+        +         '<button type="button" onclick="handleSalaryStep(\'base\', 1, 0)" class="step-btn">＋</button>'
+        +       '</div>'
+        +       helpBox('sal-base', '残業代の基礎単価（基本給÷160×1.25）にも使われます。給与明細の基本給を入力してください。')
+        +     '</div>'
+        +     '<div>'
+        +       '<label class="block text-[12px] font-semibold mb-1">手当（月）' + helpButton('sal-allow') + '</label>'
+        +       '<div class="flex items-center gap-1.5">'
+        +         '<input id="inp-sal-allowance" type="number" value="' + s.allowance + '" oninput="handleSalaryInput(\'allowance\', this.value)" class="flex-1 min-w-0 h-8 px-2.5 border border-[#c8d3cf] rounded-md text-[13px] text-right tabular bg-white focus:outline-none focus:border-[#114b42]" />'
+        +         '<span class="text-[11px] text-[#5b6b68] shrink-0">円</span>'
+        +         '<button type="button" onclick="handleSalaryStep(\'allowance\', -1, 0)" class="step-btn">−</button>'
+        +         '<button type="button" onclick="handleSalaryStep(\'allowance\', 1, 0)" class="step-btn">＋</button>'
+        +       '</div>'
+        +       helpBox('sal-allow', '役職手当・住宅手当など毎月固定の課税手当の合計です。通勤手当は下の折り畳みに分けます。')
+        +     '</div>'
+        +     '<div>'
+        +       '<label class="block text-[12px] font-semibold mb-1">残業（月平均）' + helpButton('sal-ot') + '</label>'
+        +       '<div class="flex items-center gap-1.5">'
+        +         '<input id="inp-sal-overtimeHours" type="number" value="' + s.overtimeHours + '" oninput="handleSalaryInput(\'overtimeHours\', this.value)" class="flex-1 min-w-0 h-8 px-2.5 border border-[#c8d3cf] rounded-md text-[13px] text-right tabular bg-white focus:outline-none focus:border-[#114b42]" />'
+        +         '<span class="text-[11px] text-[#5b6b68] shrink-0">時間</span>'
+        +         '<button type="button" onclick="handleSalaryStep(\'overtimeHours\', -1, 1)" class="step-btn">−</button>'
+        +         '<button type="button" onclick="handleSalaryStep(\'overtimeHours\', 1, 1)" class="step-btn">＋</button>'
+        +       '</div>'
+        +       helpBox('sal-ot', '直近3か月の平均残業時間が目安です。1時間あたり「基本給÷160×1.25」で自動概算します。')
+        +     '</div>'
+        +     '<div>'
+        +       '<label class="block text-[12px] font-semibold mb-1">賞与（年）' + helpButton('sal-bonus') + '</label>'
+        +       '<div class="flex items-center gap-1.5">'
+        +         '<input id="inp-sal-bonusYear" type="number" value="' + s.bonusYear + '" oninput="handleSalaryInput(\'bonusYear\', this.value)" class="flex-1 min-w-0 h-8 px-2.5 border border-[#c8d3cf] rounded-md text-[13px] text-right tabular bg-white focus:outline-none focus:border-[#114b42]" />'
+        +         '<span class="text-[11px] text-[#5b6b68] shrink-0">円/年</span>'
+        +         '<button type="button" onclick="handleSalaryStep(\'bonusYear\', -1, 10000)" class="step-btn">−</button>'
+        +         '<button type="button" onclick="handleSalaryStep(\'bonusYear\', 1, 10000)" class="step-btn">＋</button>'
+        +       '</div>'
+        +       helpBox('sal-bonus', '夏・冬の年間合計額です。手取り計算では12か月平均にならして月手取りへ反映されます。')
+        +     '</div>'
+        +   '</div>'
+        + '</section>'
+        + '<details class="accordion">'
+        +   '<summary><span>通勤・交通費の詳細（現在：' + (s.carCommute ? '車通勤 ON' : 'OFF') + '）</span><span class="chev">▾</span></summary>'
+        +   '<div class="p-3 space-y-2.5">'
+        +     '<label class="inline-flex items-center gap-2 cursor-pointer text-[12.5px] font-medium">'
+        +       '<input type="checkbox" ' + (s.carCommute ? 'checked' : '') + ' onchange="handleCarCommuteChange(this.checked)" class="accent-[#114b42] w-4 h-4" />'
+        +       '車で通勤する（通勤手当を加算し、実質月収からガソリン代を控除）'
+        +     '</label>'
+        +     '<div class="grid-2-responsive grid grid-cols-1 md:grid-cols-2 gap-3">'
+        +       '<div>'
+        +         '<label class="block text-[11.5px] text-[#5b6b68] mb-1">通勤手当（月額）</label>'
+        +         '<input type="number" value="' + s.commuteAllowance + '" oninput="handleSalaryInput(\'commuteAllowance\', this.value)" class="w-full h-8 px-2.5 border border-[#c8d3cf] rounded-md text-[13px] text-right tabular" />'
+        +       '</div>'
+        +       '<div>'
+        +         '<label class="block text-[11.5px] text-[#5b6b68] mb-1">ガソリン代目安（月額）</label>'
+        +         '<input type="number" value="' + s.gasCost + '" oninput="handleSalaryInput(\'gasCost\', this.value)" class="w-full h-8 px-2.5 border border-[#c8d3cf] rounded-md text-[13px] text-right tabular" />'
+        +       '</div>'
+        +     '</div>'
+        +   '</div>'
+        + '</details>'
+        + '<details class="accordion">'
+        +   '<summary><span>計算の前提</span><span class="chev">▾</span></summary>'
+        +   '<div class="p-3 text-[12px] text-[#5b6b68]">'
+        +     'すべて税・社会保険控除前の金額です。実質月収はガソリン代を差し引いた生活感の把握用であり、手取り計算の課税ベースには使いません。'
+        +   '</div>'
+        + '</details>';
+    }
+
+    function handleSalaryInput(key, val) {
+      state.salary[key] = Math.max(0, Number(val) || 0);
+      syncLiveDisplays();
+    }
+
+    function handleSalaryStep(key, dir, customStep) {
+      var step = customStep > 0 ? customStep : state.salary.stepAmount;
+      state.salary[key] = Math.max(0, (Number(state.salary[key]) || 0) + dir * step);
+      var inp = document.getElementById('inp-sal-' + key);
+      if (inp) inp.value = state.salary[key];
+      syncLiveDisplays();
+    }
+
+    function handleCarCommuteChange(checked) {
+      state.salary.carCommute = checked;
+      renderScreen();
+    }
+
+    // --- ② 手取り計算 ---
+    function viewTakehome(calc) {
+      var t = calc.takehome;
+      var s = calc.salary;
+      var th = state.takehome;
+
+      var siManualHtml = '';
+      if (th.siMethod === 'manual') {
+        var fields = [
+          ['health', '健康保険年額'],
+          ['care', '介護保険年額'],
+          ['child', '子ども・子育て支援金'],
+          ['pension', '厚生年金年額'],
+          ['employment', '雇用保険年額'],
+          ['other', 'その他法定控除']
+        ];
+        siManualHtml = '<div class="p-2.5 bg-[#fafcfb] border border-[#dfe6e3] rounded-md grid-2-responsive grid grid-cols-2 md:grid-cols-3 gap-2.5">';
+        for (var fi = 0; fi < fields.length; fi++) {
+          var fk = fields[fi][0];
+          var fl = fields[fi][1];
+          siManualHtml += '<div>'
+            + '<label class="block text-[11px] text-[#5b6b68] mb-0.5">' + fl + '</label>'
+            + '<input type="number" value="' + th.siManual[fk] + '" oninput="handleSiManualInput(\'' + fk + '\', this.value)" class="w-full h-7 px-2 border border-[#c8d3cf] rounded text-[12px] text-right tabular bg-white" />'
+            + '</div>';
+        }
+        siManualHtml += '</div>';
+      }
+
+      var resOverrideHtml = '';
+      if (th.residentTaxMethod === 'override') {
+        resOverrideHtml = '<div>'
+          + '<label class="block text-[12px] font-semibold mb-1">住民税年額（円/年）</label>'
+          + '<input type="number" value="' + th.residentTaxOverride + '" oninput="handleTakehomeNum(\'residentTaxOverride\', this.value)" class="w-full h-8 px-2.5 border border-[#c8d3cf] rounded-md text-[13px] text-right tabular" />'
+          + '</div>';
+      }
+
+      return ''
+        + '<section class="bg-white border border-[#dfe6e3] rounded-lg px-3 py-2 flex items-center justify-between gap-2 flex-wrap">'
+        +   '<div class="text-[12px] text-[#182220] tabular">'
+        +     '<span class="text-[#5b6b68] mr-1">給与計算から連携：</span>'
+        +     '<span>課税月額 <strong>' + fmtYen(s.taxableMonthly) + '</strong></span>'
+        +     '<span class="mx-1.5 text-[#c8d3cf]">/</span>'
+        +     '<span>通勤手当 <strong>' + fmtYen(s.commute) + '</strong></span>'
+        +     '<span class="mx-1.5 text-[#c8d3cf]">/</span>'
+        +     '<span>賞与 <strong>' + fmtYen(state.salary.bonusYear) + '</strong></span>'
+        +   '</div>'
+        +   '<button type="button" onclick="navigate(\'salary\')" class="text-[11.5px] font-semibold text-[#114b42] bg-[#eef6f4] hover:bg-[#dcebe6] px-2.5 py-1 rounded-md shrink-0">給与計算で変更 →</button>'
+        + '</section>'
+        + '<details class="accordion">'
+        +   '<summary><span>税・社会保険の内訳と計算根拠</span><span class="chev">▾</span></summary>'
+        +   '<div class="p-3 space-y-1.5 text-[12.5px] tabular">'
+        +     '<div class="flex justify-between py-1 border-b border-[#eef2f0]"><span class="text-[#5b6b68]">年間総支給額</span><span class="font-semibold">' + fmtYen(s.annualGross) + '</span></div>'
+        +     '<div class="flex justify-between py-1 border-b border-[#eef2f0]"><span class="text-[#5b6b68]">社会保険料（' + (th.siMethod === 'manual' ? '年額手入力' : '自動推定 約14.5%') + '）</span><span class="text-[#b91c1c]">−' + fmtYen(t.socialInsurance) + '</span></div>'
+        +     '<div class="flex justify-between py-1 border-b border-[#eef2f0]"><span class="text-[#5b6b68]">所得税（復興特別所得税含む概算）</span><span class="text-[#b91c1c]">−' + fmtYen(t.incomeTax) + '</span></div>'
+        +     '<div class="flex justify-between py-1 border-b border-[#eef2f0]"><span class="text-[#5b6b68]">住民税（' + (th.residentTaxMethod === 'override' ? '通知書上書き' : '自動概算 10%') + '）</span><span class="text-[#b91c1c]">−' + fmtYen(t.residentTax) + '</span></div>'
+        +     '<div class="flex justify-between pt-1.5 font-bold text-[#114b42]"><span>年間手取り（月平均 ' + fmtYen(t.monthlyTakehome) + '）</span><span>' + fmtYen(t.annualTakehome) + '</span></div>'
+        +   '</div>'
+        + '</details>'
+        + '<details class="accordion">'
+        +   '<summary><span>詳細計算設定</span><span class="chev">▾</span></summary>'
+        +   '<div class="p-3 space-y-3 text-[12.5px]">'
+        +     '<div class="grid-2-responsive grid grid-cols-1 md:grid-cols-2 gap-3">'
+        +       '<div>'
+        +         '<label class="block text-[12px] font-semibold mb-1">賞与の社会保険区分' + helpButton('th-bonus') + '</label>'
+        +         '<select onchange="handleTakehomeOption(\'bonusSocialInsurance\', this.value)" class="w-full h-8 px-2 border border-[#c8d3cf] rounded-md text-[12.5px] bg-white">'
+        +           '<option value="normal" ' + (th.bonusSocialInsurance === 'normal' ? 'selected' : '') + '>通常の社会保険対象</option>'
+        +           '<option value="exempt" ' + (th.bonusSocialInsurance === 'exempt' ? 'selected' : '') + '>対象外</option>'
+        +         '</select>'
+        +         helpBox('th-bonus', '一般的な会社員の賞与は「通常の社会保険対象」のままで問題ありません。')
+        +       '</div>'
+        +       '<div>'
+        +         '<label class="block text-[12px] font-semibold mb-1">社会保険計算方法' + helpButton('th-si') + '</label>'
+        +         '<div class="inline-flex w-full rounded-md border border-[#dfe6e3] overflow-hidden">'
+        +           '<button type="button" onclick="handleTakehomeOption(\'siMethod\', \'auto\')" class="flex-1 h-8 text-[12px] ' + (th.siMethod === 'auto' ? 'bg-[#114b42] text-white font-semibold' : 'bg-white text-[#182220]') + '">自動推定</button>'
+        +           '<button type="button" onclick="handleTakehomeOption(\'siMethod\', \'manual\')" class="flex-1 h-8 text-[12px] ' + (th.siMethod === 'manual' ? 'bg-[#114b42] text-white font-semibold' : 'bg-white text-[#182220]') + '">年額を手入力</button>'
+        +         '</div>'
+        +         helpBox('th-si', '通常は自動推定で十分です。源泉徴収票の正確な金額を入れたい場合のみ「年額を手入力」を選びます。')
+        +       '</div>'
+        +     '</div>'
+        +     siManualHtml
+        +     '<div class="pt-2.5 border-t border-[#eef2f0] grid-2-responsive grid grid-cols-1 md:grid-cols-2 gap-3">'
+        +       '<div>'
+        +         '<label class="block text-[12px] font-semibold mb-1">住民税の計算</label>'
+        +         '<div class="inline-flex w-full rounded-md border border-[#dfe6e3] overflow-hidden">'
+        +           '<button type="button" onclick="handleTakehomeOption(\'residentTaxMethod\', \'auto\')" class="flex-1 h-8 text-[12px] ' + (th.residentTaxMethod === 'auto' ? 'bg-[#114b42] text-white font-semibold' : 'bg-white text-[#182220]') + '">自動概算</button>'
+        +           '<button type="button" onclick="handleTakehomeOption(\'residentTaxMethod\', \'override\')" class="flex-1 h-8 text-[12px] ' + (th.residentTaxMethod === 'override' ? 'bg-[#114b42] text-white font-semibold' : 'bg-white text-[#182220]') + '">通知書で上書き</button>'
+        +         '</div>'
+        +       '</div>'
+        +       resOverrideHtml
+        +       '<div>'
+        +         '<label class="block text-[12px] font-semibold mb-1">iDeCo掛金（円/年）</label>'
+        +         '<input type="number" value="' + th.idecoYear + '" oninput="handleTakehomeNum(\'idecoYear\', this.value)" class="w-full h-8 px-2.5 border border-[#c8d3cf] rounded-md text-[13px] text-right tabular" />'
+        +       '</div>'
+        +       '<div>'
+        +         '<label class="block text-[12px] font-semibold mb-1">その他所得控除（円/年）</label>'
+        +         '<input type="number" value="' + th.otherDeductionYear + '" oninput="handleTakehomeNum(\'otherDeductionYear\', this.value)" class="w-full h-8 px-2.5 border border-[#c8d3cf] rounded-md text-[13px] text-right tabular" />'
+        +       '</div>'
+        +     '</div>'
+        +   '</div>'
+        + '</details>';
+    }
+
+    function handleTakehomeOption(key, val) {
+      state.takehome[key] = val;
+      renderScreen();
+    }
+
+    function handleTakehomeNum(key, val) {
+      state.takehome[key] = Math.max(0, Number(val) || 0);
+      syncLiveDisplays();
+    }
+
+    function handleSiManualInput(key, val) {
+      state.takehome.siManual[key] = Math.max(0, Number(val) || 0);
+      syncLiveDisplays();
+    }
+
+    // --- ③ 家計簿（周期・月割り対応） ---
+    function buildCycleOptionsHtml(selectedVal) {
+      var html = '';
+      for (var i = 0; i < CYCLE_OPTIONS.length; i++) {
+        var opt = CYCLE_OPTIONS[i];
+        var sel = Number(selectedVal) === opt.value ? 'selected' : '';
+        html += '<option value="' + opt.value + '" ' + sel + '>' + opt.label + '</option>';
+      }
+      return html;
+    }
+
+    function viewBudget(calc) {
+      var b = state.budget;
+      var bodyHtml = '';
+
+      if (b.mode === 'detail') {
+        var rowsHtml = '';
+        for (var i = 0; i < b.categories.length; i++) {
+          var c = b.categories[i];
+          var rawMon = getCategoryMonthlyRaw(c);
+          var myAmt = Math.round(rawMon * (b.shareRate / 100));
+          var monSub = c.cycleMonths > 1 ? '月 ' + fmtYen(rawMon) : '';
+          rowsHtml += '<div class="py-1.5 flex items-center gap-1.5 sm:gap-2 flex-wrap sm:flex-nowrap">'
+            + '<span class="w-24 sm:w-28 text-[12.5px] font-medium truncate">' + escapeHtml(c.name) + '</span>'
+            + '<div class="flex items-center gap-1 flex-1 min-w-[160px]">'
+            +   '<input type="number" value="' + c.amount + '" oninput="handleCategoryAmount(\'' + c.id + '\', this.value)" class="w-24 sm:w-28 h-7 px-2 border border-[#c8d3cf] rounded text-[12.5px] text-right tabular focus:outline-none focus:border-[#114b42]" />'
+            +   '<span class="text-[11px] text-[#5b6b68]">円</span>'
+            +   '<select onchange="handleCategoryCycle(\'' + c.id + '\', this.value)" class="h-7 px-1.5 border border-[#c8d3cf] rounded text-[11.5px] bg-white text-[#182220]">'
+            +     buildCycleOptionsHtml(c.cycleMonths)
+            +   '</select>'
+            +   '<span id="cat-mon-' + c.id + '" class="text-[10.5px] text-[#0f766e] tabular whitespace-nowrap">' + monSub + '</span>'
+            + '</div>'
+            + '<div class="text-right shrink-0 w-20 ml-auto">'
+            +   '<span class="text-[10px] text-[#5b6b68] block leading-none">月負担</span>'
+            +   '<span id="cat-share-' + c.id + '" class="text-[12px] font-semibold text-[#114b42] tabular">' + fmtYen(myAmt) + '</span>'
+            + '</div>'
+            + '<button type="button" onclick="handleRemoveCategory(\'' + c.id + '\')" class="text-[#94a39e] hover:text-[#b91c1c] px-1 text-[12px]" title="削除">✕</button>'
+            + '</div>';
+        }
+        bodyHtml = '<div class="divide-y divide-[#eef2f0]">' + rowsHtml + '</div>';
+      } else {
+        bodyHtml = '<div class="py-1">'
+          + '<label class="block text-[12px] font-semibold mb-1">月間生活費（合計）</label>'
+          + '<div class="flex items-center gap-1.5 max-w-xs">'
+          +   '<input type="number" value="' + b.simpleMonthly + '" oninput="handleSimpleMonthly(this.value)" class="flex-1 h-8 px-2.5 border border-[#c8d3cf] rounded-md text-[13px] text-right tabular" />'
+          +   '<span class="text-[12px] text-[#5b6b68]">円 / 月</span>'
+          + '</div>'
+          + '</div>';
+      }
+
+      var manualTakehomeHtml = '';
+      if (!b.autoLinkTakehome) {
+        manualTakehomeHtml = '<div class="flex items-center gap-2">'
+          + '<span class="text-[12px] text-[#5b6b68]">手動手取り（月）</span>'
+          + '<input type="number" value="' + b.manualTakehome + '" oninput="handleManualTakehome(this.value)" class="w-32 h-8 px-2.5 border border-[#c8d3cf] rounded-md text-[13px] text-right tabular" />'
+          + '<span class="text-[12px] text-[#5b6b68]">円</span>'
+          + '</div>';
+      }
+
+      return ''
+        + '<section class="bg-white border border-[#dfe6e3] rounded-lg p-3 space-y-2">'
+        +   '<div class="flex items-center justify-between gap-2 flex-wrap">'
+        +     '<div class="inline-flex rounded-md border border-[#dfe6e3] overflow-hidden">'
+        +       '<button type="button" onclick="handleBudgetMode(\'detail\')" class="px-3 py-1 text-[12px] ' + (b.mode === 'detail' ? 'bg-[#114b42] text-white font-semibold' : 'bg-white text-[#182220]') + '">詳細集計</button>'
+        +       '<button type="button" onclick="handleBudgetMode(\'simple\')" class="px-3 py-1 text-[12px] ' + (b.mode === 'simple' ? 'bg-[#114b42] text-white font-semibold' : 'bg-white text-[#182220]') + '">簡易集計</button>'
+        +     '</div>'
+        +     '<div class="text-[11.5px] text-[#5b6b68] flex items-center">'
+        +       '<span>周期・月割り</span>' + helpButton('bdg-cycle')
+        +     '</div>'
+        +   '</div>'
+        +   helpBox('bdg-cycle', '数千円〜数万円の通院・年払いなど、毎月の余りからあらかじめ差し引いておきたいものはここで周期設定（貯金表のイベントとは二重計上しない）。')
+        +   bodyHtml
+        + '</section>'
+        + '<details class="accordion">'
+        +   '<summary><span>負担割合（倍率補正：現在 ' + b.shareRate + '%）</span><span class="chev">▾</span></summary>'
+        +   '<div class="p-3 space-y-2">'
+        +     '<div class="flex items-center gap-2 flex-wrap">'
+        +       '<button type="button" onclick="handleShareRatePreset(100)" class="px-3 py-1 rounded-md text-[12px] border ' + (b.shareRate === 100 ? 'bg-[#114b42] text-white border-[#114b42] font-semibold' : 'bg-white border-[#c8d3cf]') + '">ひとり 100%</button>'
+        +       '<button type="button" onclick="handleShareRatePreset(50)" class="px-3 py-1 rounded-md text-[12px] border ' + (b.shareRate === 50 ? 'bg-[#114b42] text-white border-[#114b42] font-semibold' : 'bg-white border-[#c8d3cf]') + '">折半 50%</button>'
+        +       '<div class="flex items-center gap-1 ml-auto">'
+        +         '<span class="text-[11.5px] text-[#5b6b68]">任意</span>'
+        +         '<input type="number" min="0" max="100" value="' + b.shareRate + '" oninput="handleShareRateInput(this.value)" class="w-16 h-7 px-2 border border-[#c8d3cf] rounded text-[12.5px] text-right tabular" />'
+        +         '<span class="text-[11.5px] text-[#5b6b68]">%</span>'
+        +         helpButton('bdg-share')
+        +       '</div>'
+        +     '</div>'
+        +     helpBox('bdg-share', '同棲などで生活費を分担する場合の自分の負担割合です。100%なら全額自分負担、50%なら折半として計算します。')
+        +   '</div>'
+        + '</details>'
+        + '<details class="accordion">'
+        +   '<summary><span>費目の追加</span><span class="chev">▾</span></summary>'
+        +   '<div class="p-3 flex items-center gap-2 flex-wrap">'
+        +     '<input id="new-cat-name" type="text" placeholder="例：サブスク" class="flex-1 min-w-[110px] h-8 px-2.5 border border-[#c8d3cf] rounded-md text-[12.5px]" />'
+        +     '<input id="new-cat-amt" type="number" placeholder="金額" class="w-24 h-8 px-2 border border-[#c8d3cf] rounded-md text-[12.5px] text-right tabular" />'
+        +     '<select id="new-cat-cycle" class="h-8 px-2 border border-[#c8d3cf] rounded-md text-[12px] bg-white">' + buildCycleOptionsHtml(1) + '</select>'
+        +     '<button type="button" onclick="handleAddCategory()" class="h-8 px-3 bg-[#114b42] hover:bg-[#0d3b34] text-white rounded-md text-[12px] font-semibold">追加</button>'
+        +   '</div>'
+        + '</details>'
+        + '<details class="accordion">'
+        +   '<summary><span>手取り連携設定（現在：' + (b.autoLinkTakehome ? '自動連携' : '手動上書き') + '）</span><span class="chev">▾</span></summary>'
+        +   '<div class="p-3 space-y-2">'
+        +     '<label class="inline-flex items-center gap-2 cursor-pointer text-[12.5px]">'
+        +       '<input type="checkbox" ' + (b.autoLinkTakehome ? 'checked' : '') + ' onchange="handleAutoLinkTakehome(this.checked)" class="accent-[#114b42] w-4 h-4" />'
+        +       '手取り計算の結果（' + fmtYen(calc.takehome.monthlyTakehome) + '）を自動連携する'
+        +     '</label>'
+        +     manualTakehomeHtml
+        +   '</div>'
+        + '</details>';
+    }
+
+    function handleBudgetMode(mode) {
+      state.budget.mode = mode;
+      renderScreen();
+    }
+
+    function handleCategoryAmount(id, val) {
+      for (var i = 0; i < state.budget.categories.length; i++) {
+        if (state.budget.categories[i].id === id) {
+          state.budget.categories[i].amount = Math.max(0, Number(val) || 0);
+          break;
+        }
+      }
+      syncLiveDisplays();
+    }
+
+    function handleCategoryCycle(id, val) {
+      for (var i = 0; i < state.budget.categories.length; i++) {
+        if (state.budget.categories[i].id === id) {
+          state.budget.categories[i].cycleMonths = Math.max(1, Number(val) || 1);
+          break;
+        }
+      }
+      syncLiveDisplays();
+    }
+
+    function handleSimpleMonthly(val) {
+      state.budget.simpleMonthly = Math.max(0, Number(val) || 0);
+      syncLiveDisplays();
+    }
+
+    function handleShareRatePreset(rate) {
+      state.budget.shareRate = rate;
+      renderScreen();
+    }
+
+    function handleShareRateInput(val) {
+      state.budget.shareRate = Math.min(100, Math.max(0, Number(val) || 0));
+      syncLiveDisplays();
+    }
+
+    function handleAddCategory() {
+      var nameEl = document.getElementById('new-cat-name');
+      var amtEl = document.getElementById('new-cat-amt');
+      var cycEl = document.getElementById('new-cat-cycle');
+      var name = nameEl ? nameEl.value.trim() : '';
+      if (!name) {
+        showToast('費目名を入力してください');
+        return;
+      }
+      state.budget.categories.push({
+        id: 'c' + Date.now(),
+        name: name,
+        amount: Math.max(0, Number(amtEl ? amtEl.value : 0) || 0),
+        cycleMonths: Math.max(1, Number(cycEl ? cycEl.value : 1) || 1)
+      });
+      renderScreen();
+      showToast('「' + name + '」を追加しました');
+    }
+
+    function handleRemoveCategory(id) {
+      var next = [];
+      for (var i = 0; i < state.budget.categories.length; i++) {
+        if (state.budget.categories[i].id !== id) next.push(state.budget.categories[i]);
+      }
+      state.budget.categories = next;
+      renderScreen();
+    }
+
+    function handleAutoLinkTakehome(checked) {
+      state.budget.autoLinkTakehome = checked;
+      renderScreen();
+    }
+
+    function handleManualTakehome(val) {
+      state.budget.manualTakehome = Math.max(0, Number(val) || 0);
+      syncLiveDisplays();
+    }
+
+    // --- ④ NISA計画 ---
+    function renderNisaSvg(nisa) {
+      var pts = nisa.points;
+      var lastPt = pts.length > 0 ? pts[pts.length - 1] : { evalVal: 1000000, year: 20 };
+      var maxVal = Math.max(1000000, lastPt.evalVal || 1000000);
+      var maxYear = Math.max(1, lastPt.year || 20);
+      var W = 600, H = 155, padL = 48, padR = 14, padT = 12, padB = 22;
+      var plotW = W - padL - padR;
+      var plotH = H - padT - padB;
+
+      function xOf(y) { return padL + (y / maxYear) * plotW; }
+      function yOf(v) { return padT + plotH - (v / maxVal) * plotH; }
+
+      var evalPath = '';
+      var prinPath = '';
+      for (var i = 0; i < pts.length; i++) {
+        var cmd = i === 0 ? 'M' : 'L';
+        evalPath += cmd + xOf(pts[i].year).toFixed(1) + ',' + yOf(pts[i].evalVal).toFixed(1) + ' ';
+        prinPath += cmd + xOf(pts[i].year).toFixed(1) + ',' + yOf(pts[i].principal).toFixed(1) + ' ';
+      }
+
+      var ratios = [0, 0.5, 1];
+      var yTicks = '';
+      for (var ri = 0; ri < ratios.length; ri++) {
+        var ratio = ratios[ri];
+        var valMan = Math.round((maxVal * ratio) / 10000);
+        var yPos = yOf(maxVal * ratio);
+        yTicks += '<line x1="' + padL + '" y1="' + yPos + '" x2="' + (W - padR) + '" y2="' + yPos + '" stroke="#e7eeec" stroke-width="1" />'
+          + '<text x="' + (padL - 6) + '" y="' + (yPos + 3) + '" text-anchor="end" font-size="10" fill="#5b6b68">' + valMan + '万</text>';
+      }
+
+      var xYears = [0, Math.round(maxYear / 2), maxYear];
+      var xTicks = '';
+      for (var xi = 0; xi < xYears.length; xi++) {
+        var yr = xYears[xi];
+        xTicks += '<text x="' + xOf(yr) + '" y="' + (H - 5) + '" text-anchor="middle" font-size="10" fill="#5b6b68">' + (yr === 0 ? '開始' : yr + '年') + '</text>';
+      }
+
+      return '<svg viewBox="0 0 ' + W + ' ' + H + '" class="w-full h-auto block">'
+        + yTicks + xTicks
+        + '<path d="' + prinPath + '" fill="none" stroke="#c86a2b" stroke-width="2" stroke-dasharray="5 4" />'
+        + '<path d="' + evalPath + '" fill="none" stroke="#114b42" stroke-width="2.5" />'
+        + '</svg>'
+        + '<div class="flex items-center gap-4 text-[11px] text-[#5b6b68] mt-1">'
+        + '<span class="inline-flex items-center gap-1.5"><span class="w-4 h-0.5 bg-[#114b42] inline-block"></span>将来の評価額</span>'
+        + '<span class="inline-flex items-center gap-1.5"><span class="w-4 h-0.5 border-t-2 border-dashed border-[#c86a2b] inline-block"></span>積立元本</span>'
+        + '</div>';
+    }
+
+    function viewNisa(calc) {
+      var n = state.nisa;
+      return ''
+        + '<section class="bg-white border border-[#dfe6e3] rounded-lg p-3 space-y-3">'
+        +   '<div id="nisa-chart-wrap">' + renderNisaSvg(calc.nisa) + '</div>'
+        +   '<div class="grid-2-responsive grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-[#eef2f0]">'
+        +     '<div>'
+        +       '<label class="block text-[12px] font-semibold mb-1">毎月の積立額（円）' + helpButton('nisa-m') + '</label>'
+        +       '<input type="number" value="' + n.monthly + '" oninput="handleNisaInput(\'monthly\', this.value)" class="w-full h-8 px-2.5 border border-[#c8d3cf] rounded-md text-[13px] text-right tabular" />'
+        +       helpBox('nisa-m', 'この金額がそのまま毎月の支出として貯金表へ連動します。')
+        +     '</div>'
+        +     '<div>'
+        +       '<label class="block text-[12px] font-semibold mb-1">開始時評価額（円）</label>'
+        +       '<input type="number" value="' + n.initial + '" oninput="handleNisaInput(\'initial\', this.value)" class="w-full h-8 px-2.5 border border-[#c8d3cf] rounded-md text-[13px] text-right tabular" />'
+        +     '</div>'
+        +     '<div>'
+        +       '<label class="block text-[12px] font-semibold mb-1">仮定利回り（年率・%）' + helpButton('nisa-r') + '</label>'
+        +       '<input type="number" step="0.5" value="' + n.annualRate + '" oninput="handleNisaInput(\'annualRate\', this.value)" class="w-full h-8 px-2.5 border border-[#c8d3cf] rounded-md text-[13px] text-right tabular" />'
+        +       helpBox('nisa-r', '全世界株・S&P500の長期想定なら 4〜5% が控えめで現実的な目安です。')
+        +     '</div>'
+        +     '<div>'
+        +       '<label class="block text-[12px] font-semibold mb-1">積立期間（年）</label>'
+        +       '<input type="number" min="1" max="50" value="' + n.years + '" oninput="handleNisaInput(\'years\', this.value)" class="w-full h-8 px-2.5 border border-[#c8d3cf] rounded-md text-[13px] text-right tabular" />'
+        +     '</div>'
+        +   '</div>'
+        + '</section>'
+        + '<details class="accordion">'
+        +   '<summary><span>計算の前提</span><span class="chev">▾</span></summary>'
+        +   '<div class="p-3 text-[12px] text-[#5b6b68]">毎月複利で一定利回りが継続した場合の試算です。将来の運用成果を保証するものではありません。</div>'
+        + '</details>';
+    }
+
+    function handleNisaInput(key, val) {
+      var num = Number(val) || 0;
+      if (key === 'years') num = Math.min(50, Math.max(1, num));
+      else num = Math.max(0, num);
+      state.nisa[key] = num;
+      syncLiveDisplays();
+    }
+
+    // --- ⑤ 返済計画 ---
+    function renderRepaymentScheduleRows(rows) {
+      if (!rows.length) {
+        return '<tr><td colspan="4" class="py-3 text-center text-[#5b6b68]">返済予定はありません</td></tr>';
+      }
+      var html = '';
+      for (var i = 0; i < rows.length; i++) {
+        var r = rows[i];
+        html += '<tr class="border-t border-[#eef2f0]">'
+          + '<td class="py-1.5 px-2">' + r.ym + '</td>'
+          + '<td class="py-1.5 px-2 text-right tabular">' + fmtYen(r.pay) + '</td>'
+          + '<td class="py-1.5 px-2 text-right tabular text-[#5b6b68]">' + fmtYen(r.interest) + '</td>'
+          + '<td class="py-1.5 px-2 text-right tabular font-semibold">' + fmtYen(r.balance) + '</td>'
+          + '</tr>';
+      }
+      return html;
+    }
+
+    function viewRepayment(calc) {
+      var loans = state.repayment.loans;
+      var listHtml = '';
+      if (loans.length === 0) {
+        listHtml = '<div class="py-5 text-center text-[12.5px] text-[#5b6b68] bg-[#fafcfb] rounded border border-dashed border-[#dfe6e3]">借入先は登録されていません（返済月額 0円）</div>';
+      } else {
+        listHtml = '<div class="space-y-2">';
+        for (var i = 0; i < loans.length; i++) {
+          var l = loans[i];
+          listHtml += '<div class="border border-[#dfe6e3] rounded-md p-2 bg-[#fafcfb] flex flex-wrap sm:flex-nowrap items-center gap-2">'
+            + '<input type="text" value="' + escapeHtml(l.name) + '" oninput="handleLoanInput(\'' + l.id + '\', \'name\', this.value)" placeholder="借入先名" class="w-full sm:w-32 h-7 px-2 border border-[#c8d3cf] rounded text-[12.5px] font-semibold bg-white" />'
+            + '<div class="flex items-center gap-1 flex-1 min-w-[90px]">'
+            +   '<span class="text-[10.5px] text-[#5b6b68] shrink-0">残高</span>'
+            +   '<input type="number" value="' + l.balance + '" oninput="handleLoanInput(\'' + l.id + '\', \'balance\', this.value)" class="w-full h-7 px-1.5 border border-[#c8d3cf] rounded text-[12px] text-right tabular bg-white" />'
+            + '</div>'
+            + '<div class="flex items-center gap-1 flex-1 min-w-[90px]">'
+            +   '<span class="text-[10.5px] text-[#5b6b68] shrink-0">月額</span>'
+            +   '<input type="number" value="' + l.monthly + '" oninput="handleLoanInput(\'' + l.id + '\', \'monthly\', this.value)" class="w-full h-7 px-1.5 border border-[#c8d3cf] rounded text-[12px] text-right tabular bg-white" />'
+            + '</div>'
+            + '<div class="flex items-center gap-1 w-20">'
+            +   '<span class="text-[10.5px] text-[#5b6b68] shrink-0">金利</span>'
+            +   '<input type="number" step="0.1" value="' + l.rate + '" oninput="handleLoanInput(\'' + l.id + '\', \'rate\', this.value)" class="w-full h-7 px-1 border border-[#c8d3cf] rounded text-[12px] text-right tabular bg-white" />'
+            + '</div>'
+            + '<button type="button" onclick="handleRemoveLoan(\'' + l.id + '\')" class="text-[12px] text-[#94a39e] hover:text-[#b91c1c] px-1">✕</button>'
+            + '</div>';
+        }
+        listHtml += '</div>';
+      }
+
+      return ''
+        + '<section class="bg-white border border-[#dfe6e3] rounded-lg p-3 space-y-2.5">'
+        +   '<div class="flex items-center justify-between">'
+        +     '<span class="text-[12.5px] font-bold">借入先リスト</span>'
+        +     '<button type="button" onclick="handleAddLoan()" class="h-7 px-2.5 bg-[#114b42] hover:bg-[#0d3b34] text-white rounded-md text-[11.5px] font-semibold">＋ 借入先を追加</button>'
+        +   '</div>'
+        +   listHtml
+        + '</section>'
+        + '<details class="accordion">'
+        +   '<summary><span>臨時返済（繰上返済）</span><span class="chev">▾</span></summary>'
+        +   '<div class="p-3 flex items-center gap-2 flex-wrap">'
+        +     '<label class="text-[12px] font-medium">臨時返済額</label>'
+        +     '<input type="number" value="' + state.repayment.extraRepayment + '" oninput="handleExtraRepayment(this.value)" class="w-36 h-8 px-2.5 border border-[#c8d3cf] rounded-md text-[13px] text-right tabular" />'
+        +     '<span class="text-[11.5px] text-[#5b6b68]">円（完済予定へ即時反映）</span>'
+        +   '</div>'
+        + '</details>'
+        + '<details class="accordion">'
+        +   '<summary><span>返済スケジュール表（直近12か月）</span><span class="chev">▾</span></summary>'
+        +   '<div class="overflow-x-auto">'
+        +     '<table class="w-full text-[12px]">'
+        +       '<thead class="bg-[#fafcfb] text-[#5b6b68]"><tr>'
+        +         '<th class="py-1.5 px-2 text-left font-medium">年月</th>'
+        +         '<th class="py-1.5 px-2 text-right font-medium">返済額</th>'
+        +         '<th class="py-1.5 px-2 text-right font-medium">うち利息</th>'
+        +         '<th class="py-1.5 px-2 text-right font-medium">残高</th>'
+        +       '</tr></thead>'
+        +       '<tbody id="repayment-schedule-body">' + renderRepaymentScheduleRows(calc.repayment.repaymentSchedule) + '</tbody>'
+        +     '</table>'
+        +   '</div>'
+        + '</details>';
+    }
+
+    function handleLoanInput(id, key, val) {
+      for (var i = 0; i < state.repayment.loans.length; i++) {
+        if (state.repayment.loans[i].id === id) {
+          state.repayment.loans[i][key] = key === 'name' ? val : Math.max(0, Number(val) || 0);
+          break;
+        }
+      }
+      syncLiveDisplays();
+    }
+
+    function handleAddLoan() {
+      state.repayment.loans.push({
+        id: 'l' + Date.now(),
+        name: '新しい借入',
+        balance: 300000,
+        monthly: 10000,
+        rate: 1.0
+      });
+      renderScreen();
+    }
+
+    function handleRemoveLoan(id) {
+      var next = [];
+      for (var i = 0; i < state.repayment.loans.length; i++) {
+        if (state.repayment.loans[i].id !== id) next.push(state.repayment.loans[i]);
+      }
+      state.repayment.loans = next;
+      renderScreen();
+    }
+
+    function handleExtraRepayment(val) {
+      state.repayment.extraRepayment = Math.max(0, Number(val) || 0);
+      syncLiveDisplays();
+    }
+
+    // --- ⑥ 貯金表（月末確定統合 ＋ 将来の変動・イベント予定） ---
+    function viewSavings(calc) {
+      var rows = calc.savings.savingsRows;
+      var trsHtml = '';
+
+      for (var i = 0; i < rows.length; i++) {
+        var r = rows[i];
+        var rowBg = r.isWarning ? 'bg-red-50' : (r.hasActual ? 'bg-[#eef6f4]' : '');
+        var predColor = r.isWarning ? 'text-[#b91c1c]' : '';
+        var badgeHidden = r.hasActual ? '' : 'hidden';
+
+        var tagsHtml = '';
+        for (var ti = 0; ti < r.tags.length; ti++) {
+          var tg = r.tags[ti];
+          var tgCls = tg.kind === 'change'
+            ? 'bg-amber-100 text-amber-800 border-amber-200'
+            : 'bg-sky-100 text-sky-800 border-sky-200';
+          tagsHtml += '<span class="inline-block ml-1 px-1.5 py-0.2 text-[9.5px] font-semibold rounded border ' + tgCls + '">' + escapeHtml(tg.label) + '</span>';
+        }
+
+        trsHtml += '<tr id="sav-row-' + r.key + '" class="' + rowBg + '">'
+          + '<td class="py-1.5 px-2 whitespace-nowrap font-medium">'
+          +   '<span>' + r.label + '</span>'
+          +   '<span id="sav-badge-' + r.key + '" class="' + badgeHidden + ' inline-flex items-center gap-0.5 ml-1 px-1.5 py-0.5 text-[9.5px] font-bold rounded bg-[#d5ede7] text-[#0f766e]">✓ 実績</span>'
+          +   tagsHtml
+          + '</td>'
+          + '<td class="py-1.5 px-2 text-right tabular whitespace-nowrap">' + fmtYen(r.income) + '</td>'
+          + '<td class="py-1.5 px-2 text-right tabular whitespace-nowrap text-[#5b6b68]">' + fmtYen(r.expense) + '</td>'
+          + '<td id="sav-pred-' + r.key + '" class="py-1.5 px-2 text-right tabular whitespace-nowrap font-semibold ' + predColor + '">' + fmtYen(r.predicted) + '</td>'
+          + '<td class="py-1 px-2 text-right whitespace-nowrap">'
+          +   '<input type="number" value="' + (r.hasActual ? r.actualVal : '') + '" placeholder="未入力" oninput="handleActualBalance(\'' + r.key + '\', this.value)" class="w-24 sm:w-28 h-7 px-2 border border-[#c8d3cf] rounded text-[12px] text-right tabular bg-white focus:outline-none focus:border-[#114b42]" />'
+          + '</td>'
+          + '</tr>';
+      }
+
+      // 登録済みイベント一覧
+      var evListHtml = '';
+      if (state.savings.events.length === 0) {
+        evListHtml = '<div class="text-[12px] text-[#5b6b68] py-1">登録されている変動・イベントはありません。</div>';
+      } else {
+        evListHtml = '<div class="divide-y divide-[#eef2f0] border border-[#dfe6e3] rounded-md bg-[#fafcfb]">';
+        for (var ei = 0; ei < state.savings.events.length; ei++) {
+          var ev = state.savings.events[ei];
+          var typeLbl = ev.type === 'living_change' ? '生活費変更' : (ev.type === 'recurring' ? '周期イベント' : '単発イベント');
+          var detailStr = ev.type === 'living_change'
+            ? ev.startYm + '〜 月額 ' + fmtYen(ev.amount)
+            : ev.startYm + (ev.type === 'recurring' ? '（' + ev.cycleMonths + 'か月ごと）' : '') + ' ' + fmtSignedYen(ev.amount);
+          evListHtml += '<div class="px-2.5 py-1.5 flex items-center justify-between gap-2 text-[12px]">'
+            + '<div class="min-w-0">'
+            +   '<span class="inline-block text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#eef6f4] text-[#114b42] mr-1.5">' + typeLbl + '</span>'
+            +   '<span class="font-semibold mr-1.5">' + escapeHtml(ev.title) + '</span>'
+            +   '<span class="text-[#5b6b68] tabular">' + detailStr + '</span>'
+            + '</div>'
+            + '<button type="button" onclick="handleRemoveEvent(\'' + ev.id + '\')" class="text-[#94a39e] hover:text-[#b91c1c] px-1 shrink-0">✕</button>'
+            + '</div>';
+        }
+        evListHtml += '</div>';
+      }
+
+      var nt = state.savings.newEventType;
+      var amtPlaceholder = nt === 'living_change' ? '変更後の月額(例: 95000)' : '金額(支出はマイナス 例: -120000)';
+      var cycleInputHtml = nt === 'recurring'
+        ? '<input id="new-ev-cycle" type="number" value="24" min="1" placeholder="周期(月)" class="w-20 h-8 px-2 border border-[#c8d3cf] rounded-md text-[12px] text-right tabular" />'
+        : '';
+
+      return ''
+        + '<section class="bg-white border border-[#dfe6e3] rounded-lg overflow-hidden">'
+        +   '<div class="overflow-x-auto">'
+        +     '<table class="w-full text-[12px] border-collapse">'
+        +       '<thead class="bg-[#fafcfb] text-[#5b6b68] border-b border-[#dfe6e3]"><tr>'
+        +         '<th class="py-2 px-2 text-left font-semibold whitespace-nowrap">年月</th>'
+        +         '<th class="py-2 px-2 text-right font-semibold whitespace-nowrap">収入</th>'
+        +         '<th class="py-2 px-2 text-right font-semibold whitespace-nowrap">支出</th>'
+        +         '<th class="py-2 px-2 text-right font-semibold whitespace-nowrap">予測残高</th>'
+        +         '<th class="py-2 px-2 text-right font-semibold whitespace-nowrap">実績残高' + helpButton('sav-act') + '</th>'
+        +       '</tr></thead>'
+        +       '<tbody class="divide-y divide-[#eef2f0]">' + trsHtml + '</tbody>'
+        +     '</table>'
+        +   '</div>'
+        +   '<div class="px-3 pb-2">'
+        +     helpBox('sav-act', '月末の実残高を直接入力すると「実績」として確定され、翌月以降の予測残高がその金額を起点に自動再計算されます。')
+        +   '</div>'
+        + '</section>'
+        + '<details class="accordion">'
+        +   '<summary><span>将来の変動・イベント予定（' + state.savings.events.length + '件）</span><span class="chev">▾</span></summary>'
+        +   '<div class="p-3 space-y-2.5">'
+        +     '<div class="flex items-center justify-between">'
+        +       '<span class="text-[12px] font-semibold">登録済みの予定' + helpButton('sav-ev') + '</span>'
+        +     '</div>'
+        +     helpBox('sav-ev', '10万円超の車検・引越し・生活費の切り替わりなど、出た月の残高の凹みを確認したいものを登録（家計簿の月割りと二重計上しない）。')
+        +     evListHtml
+        +     '<div class="pt-2 border-t border-[#eef2f0] space-y-2">'
+        +       '<div class="text-[11.5px] font-semibold text-[#5b6b68]">予定を追加</div>'
+        +       '<div class="flex items-center gap-2 flex-wrap">'
+        +         '<select id="new-ev-type" onchange="handleNewEventType(this.value)" class="h-8 px-2 border border-[#c8d3cf] rounded-md text-[12px] bg-white">'
+        +           '<option value="onetime" ' + (nt === 'onetime' ? 'selected' : '') + '>単発イベント</option>'
+        +           '<option value="recurring" ' + (nt === 'recurring' ? 'selected' : '') + '>周期イベント</option>'
+        +           '<option value="living_change" ' + (nt === 'living_change' ? 'selected' : '') + '>生活費の変更</option>'
+        +         '</select>'
+        +         '<input id="new-ev-ym" type="month" value="2027-08" class="h-8 px-2 border border-[#c8d3cf] rounded-md text-[12px] bg-white" />'
+        +         '<input id="new-ev-title" type="text" placeholder="名称(例: 引越し)" class="flex-1 min-w-[100px] h-8 px-2 border border-[#c8d3cf] rounded-md text-[12px]" />'
+        +         '<input id="new-ev-amount" type="number" placeholder="' + amtPlaceholder + '" class="w-40 h-8 px-2 border border-[#c8d3cf] rounded-md text-[12px] text-right tabular" />'
+        +         cycleInputHtml
+        +         '<button type="button" onclick="handleAddEvent()" class="h-8 px-3 bg-[#114b42] hover:bg-[#0d3b34] text-white rounded-md text-[12px] font-semibold">追加</button>'
+        +       '</div>'
+        +     '</div>'
+        +   '</div>'
+        + '</details>'
+        + '<details class="accordion">'
+        +   '<summary><span>開始残高・警告ラインの設定</span><span class="chev">▾</span></summary>'
+        +   '<div class="p-3 grid-2-responsive grid grid-cols-1 md:grid-cols-2 gap-3">'
+        +     '<div>'
+        +       '<label class="block text-[12px] font-semibold mb-1">開始残高（円）</label>'
+        +       '<input type="number" value="' + state.savings.startBalance + '" oninput="handleSavingsSetting(\'startBalance\', this.value)" class="w-full h-8 px-2.5 border border-[#c8d3cf] rounded-md text-[13px] text-right tabular" />'
+        +     '</div>'
+        +     '<div>'
+        +       '<label class="block text-[12px] font-semibold mb-1">警告ライン（円）</label>'
+        +       '<input type="number" value="' + state.savings.warningLine + '" oninput="handleSavingsSetting(\'warningLine\', this.value)" class="w-full h-8 px-2.5 border border-[#c8d3cf] rounded-md text-[13px] text-right tabular" />'
+        +     '</div>'
+        +   '</div>'
+        + '</details>';
+    }
+
+    function handleActualBalance(key, val) {
+      if (val === '' || val === null) {
+        delete state.savings.actuals[key];
+      } else {
+        state.savings.actuals[key] = Number(val);
+      }
+      syncLiveDisplays();
+    }
+
+    function handleSavingsSetting(key, val) {
+      state.savings[key] = Math.max(0, Number(val) || 0);
+      syncLiveDisplays();
+    }
+
+    function handleNewEventType(val) {
+      state.savings.newEventType = val;
+      renderScreen();
+    }
+
+    function handleAddEvent() {
+      var typeEl = document.getElementById('new-ev-type');
+      var ymEl = document.getElementById('new-ev-ym');
+      var titleEl = document.getElementById('new-ev-title');
+      var amtEl = document.getElementById('new-ev-amount');
+      var cycEl = document.getElementById('new-ev-cycle');
+
+      var type = typeEl ? typeEl.value : 'onetime';
+      var ym = ymEl ? ymEl.value : '2027-08';
+      var title = titleEl ? titleEl.value.trim() : '';
+      var amt = Number(amtEl ? amtEl.value : 0) || 0;
+      var cyc = cycEl ? Math.max(1, Number(cycEl.value) || 12) : 0;
+
+      if (!title) {
+        showToast('名称を入力してください');
+        return;
+      }
+
+      state.savings.events.push({
+        id: 'ev' + Date.now(),
+        type: type,
+        startYm: ym,
+        title: title,
+        amount: amt,
+        cycleMonths: cyc
+      });
+      renderScreen();
+      showToast('予定「' + title + '」を追加しました');
+    }
+
+    function handleRemoveEvent(id) {
+      var next = [];
+      for (var i = 0; i < state.savings.events.length; i++) {
+        if (state.savings.events[i].id !== id) next.push(state.savings.events[i]);
+      }
+      state.savings.events = next;
+      renderScreen();
+    }
+
+    // --- ⑦ ホーム ---
+    function viewHome(calc) {
+      var flowCards = [
+        { screen: 'takehome', title: '月手取り', value: fmtYen(calc.budget.effectiveTakehome), sub: '年収 ' + fmtYen(calc.salary.annualGross) },
+        { screen: 'budget', title: '生活費（月）', value: fmtYen(calc.budget.myLivingCost), sub: '負担割合 ' + state.budget.shareRate + '%' },
+        { screen: 'budget', title: '月の余り', value: fmtYen(calc.budget.monthlySurplus), sub: '投資・返済・貯金の原資', accent: true }
+      ];
+
+      var destCards = [
+        { screen: 'nisa', title: 'NISA積立', value: fmtYen(state.nisa.monthly), sub: state.nisa.years + '年後 ' + fmtYen(calc.nisa.nisaFinalEval) },
+        { screen: 'repayment', title: '返済月額', value: fmtYen(calc.repayment.totalLoanMonthly), sub: calc.repayment.payoffLabel },
+        { screen: 'savings', title: '貯金増減（月）', value: fmtSignedYen(calc.savings.monthlyNetSave), sub: '1年後予測 ' + fmtYen(calc.savings.savingsAfter1Year), accent: true }
+      ];
+
+      function renderCards(list) {
+        var html = '';
+        for (var i = 0; i < list.length; i++) {
+          var c = list[i];
+          var cls = c.accent ? 'text-[#114b42]' : 'text-[#182220]';
+          html += '<button type="button" onclick="navigate(\'' + c.screen + '\')" class="text-left bg-white border border-[#dfe6e3] hover:border-[#114b42] rounded-lg p-3 transition">'
+            + '<div class="text-[11px] text-[#5b6b68]">' + c.title + '</div>'
+            + '<div class="text-[17px] font-bold tabular mt-0.5 ' + cls + '">' + c.value + '</div>'
+            + '<div class="text-[11px] text-[#5b6b68] mt-0.5">' + c.sub + '</div>'
+            + '</button>';
+        }
+        return html;
+      }
+
+      return ''
+        + '<section class="space-y-2.5">'
+        +   '<div class="text-[11.5px] font-semibold text-[#5b6b68]">月の収支フロー（タップで各画面へ）</div>'
+        +   '<div class="grid grid-cols-1 sm:grid-cols-3 gap-2">' + renderCards(flowCards) + '</div>'
+        +   '<div class="text-[11.5px] font-semibold text-[#5b6b68] pt-1">余りの行き先</div>'
+        +   '<div class="grid grid-cols-1 sm:grid-cols-3 gap-2">' + renderCards(destCards) + '</div>'
+        + '</section>'
+        + '<details class="accordion">'
+        +   '<summary><span>データ履歴・復元</span><span class="chev">▾</span></summary>'
+        +   '<div class="p-3 flex items-center gap-2 flex-wrap">'
+        +     '<select class="h-8 px-2.5 border border-[#c8d3cf] rounded-md text-[12.5px] bg-white">'
+        +       '<option value="v20">自動スナップショット 12/25 10:48 (v20)</option>'
+        +       '<option value="v19">自動スナップショット 12/24 21:15 (v19)</option>'
+        +     '</select>'
+        +     '<button type="button" onclick="handleRestoreDummy()" class="h-8 px-3 bg-[#114b42] hover:bg-[#0d3b34] text-white rounded-md text-[12px] font-semibold">復元</button>'
+        +   '</div>'
+        + '</details>';
+    }
+
+    function handleRestoreDummy() {
+      showToast('選択したスナップショットを復元しました（モック挙動）');
+    }
+
+    // --- ⑧ 端末設定 ---
+    function viewSettings() {
+      var on = state.settings.offlineMode;
+      var trackCls = on ? 'bg-[#114b42]' : 'bg-[#cbd5d1]';
+      var knobCls = on ? 'translate-x-5' : 'translate-x-0.5';
+      return ''
+        + '<section class="bg-white border border-[#dfe6e3] rounded-lg p-3">'
+        +   '<div class="flex items-center justify-between gap-3">'
+        +     '<div>'
+        +       '<div class="text-[13px] font-semibold">オフライン閲覧' + helpButton('set-off') + '</div>'
+        +       '<div class="text-[11.5px] text-[#5b6b68]">現在：' + (on ? 'オン（この端末に保存）' : 'オフ') + '</div>'
+        +     '</div>'
+        +     '<button type="button" onclick="toggleOfflineMode()" class="w-11 h-6 rounded-full transition relative ' + trackCls + '" aria-pressed="' + (on ? 'true' : 'false') + '">'
+        +       '<span class="block w-5 h-5 bg-white rounded-full shadow transform transition ' + knobCls + '"></span>'
+        +     '</button>'
+        +   '</div>'
+        +   helpBox('set-off', '本人専用端末（自分のiPhone・PC）でのみオンにしてください。オフライン中は認証を取り消しても端末内のキャッシュは遠隔消去できません。')
+        + '</section>';
+    }
+
+    function toggleOfflineMode() {
+      state.settings.offlineMode = !state.settings.offlineMode;
+      renderScreen();
+      showToast(state.settings.offlineMode ? 'オフライン閲覧を有効にしました' : 'オフライン閲覧をオフにしました');
+    }
+
+    // =========================================================================
+    // 7. 初期化
+    // =========================================================================
+    function initApp() {
+      try {
+        renderNavigation();
+        renderScreen();
+      } catch (err) {
+        var root = document.getElementById('screen-container');
+        if (root) {
+          root.innerHTML = '<div class="p-4 bg-red-50 border border-red-200 rounded text-red-800 text-xs">初期化エラー: ' + escapeHtml(err.message) + '</div>';
+        }
+      }
+    }
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', initApp);
+    } else {
+      initApp();
+    }
+  </script>
+</body>
+</html>
