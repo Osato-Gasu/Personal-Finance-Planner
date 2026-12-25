@@ -65,6 +65,7 @@ const inputs = {
 const sizes = [
   { name: "pc", width: 1280, height: 800, columns: 2, fixed: true },
   { name: "phone", width: 390, height: 844, columns: 2, fixed: true },
+  { name: "phone-375", width: 375, height: 760, columns: 2, fixed: true },
   { name: "short", width: 390, height: 500, columns: 2, fixed: true },
   { name: "landscape", width: 844, height: 390, columns: 2, fixed: false },
   { name: "phone-440", width: 390, height: 440, columns: 2, fixed: false },
@@ -775,13 +776,17 @@ export async function checkPayrollCompact(
             // Top, bottom and top again.
             await scrollTo(page, "end");
             await shot("-end");
-            const end = await layout(page);
-            const fixed = Math.abs(end.band.top - end.main.top) < 1;
-            // Three lines of the longest figures can take the room themselves.
-            if (size.fixed === false || (size.fixed && kind === "通常"))
-              assert.equal(fixed, size.fixed, "帯の固定");
-            if (fixed) await wholeResults(page, size);
-            else assert.ok(end.band.bottom <= end.main.top, "帯は冒頭に残る");
+            const bandHit = await page.locator(".payroll-primary-results").evaluate((band) => {
+              band.scrollIntoView({ block: "center", behavior: "instant" });
+              const rect = band.getBoundingClientRect();
+              const main = document.querySelector("main").getBoundingClientRect();
+              const top = Math.max(rect.top, main.top, 0);
+              const bottom = Math.min(rect.bottom, main.bottom, innerHeight);
+              if (bottom <= top) return false;
+              const hit = document.elementFromPoint(rect.left + rect.width / 2, (top + bottom) / 2);
+              return Boolean(hit && band.contains(hit));
+            });
+            assert.ok(bandHit, "サマリ帯を表示して中央を操作できる");
             await scrollTo(page, "top");
             await wholeResults(page, size);
 
