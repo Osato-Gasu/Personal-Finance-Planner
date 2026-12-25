@@ -331,8 +331,9 @@ export function createBudgetRenderer(options: {
     sort: "purpose",
   };
   const isLocked = () => options.store.isWritePending();
+  let refreshPublished = () => {};
+  options.store.subscribe(() => refreshPublished());
   return (main: HTMLElement): void => {
-    const state = options.store.getState();
     let referenceDate = options.getReferenceDate();
     let retry: HTMLButtonElement | undefined;
     const perform = (action: AppAction): void => {
@@ -383,7 +384,10 @@ export function createBudgetRenderer(options: {
     if (!layout) main.append(status);
     let summarySection: Element | null = null;
     const refreshSummary = () => {
-      const summaryResult = tryCalculateBudgetSummary(state, referenceDate);
+      const summaryResult = tryCalculateBudgetSummary(
+        options.store.getState(),
+        referenceDate,
+      );
       if (layout) main.append(layout.summary(summaryResult, status));
       else if (summaryResult.status === "calculated")
         renderSummary(main, summaryResult.summary);
@@ -391,6 +395,9 @@ export function createBudgetRenderer(options: {
       const next = main.lastElementChild;
       if (next) summarySection?.replaceWith(next);
       summarySection = next;
+    };
+    refreshPublished = () => {
+      if (main.isConnected) refreshSummary();
     };
     refreshSummary();
     const refreshIncome = renderHousehold(main, perform, referenceDate);

@@ -191,14 +191,34 @@ export async function checkBudgetLayout(browser, origin, writeState, read) {
     await page.locator('[name="expense-sort"]').selectOption("purpose");
     assert.equal(await page.locator(".budget-matches").count(), 0);
     assert.deepEqual(posts, []);
-    const amount = page.locator('[name="expense-amount"]:visible');
+    await row(page, "住居").click();
+    await row(page, "家賃").click();
+    const rentRow = page
+      .locator(".budget-row")
+      .filter({ has: row(page, "家賃") });
+    await rentRow.locator('[name="expense-memo"]').fill("未保存のメモ");
+    const amount = page
+      .locator(".budget-row")
+      .filter({ has: row(page, "食材") })
+      .locator('[name="expense-amount"]');
     await amount.fill("41000");
-    await page.getByRole("button", { name: "費目編集を保存" }).click();
+    await page
+      .locator(".budget-row")
+      .filter({ has: row(page, "食材") })
+      .getByRole("button", { name: "費目編集を保存" })
+      .click();
     await page
       .getByTestId("household-expense")
       .getByText("141,000円")
       .waitFor();
     assert.equal(await amount.inputValue(), "41000");
+    assert.equal(
+      await rentRow.locator('[name="expense-memo"]').inputValue(),
+      "未保存のメモ",
+    );
+    const deadline = Date.now() + 5000;
+    while (posts.length === 0 && Date.now() < deadline)
+      await page.waitForTimeout(50);
     assert.equal(posts.length, 1);
     await context.close();
   }
