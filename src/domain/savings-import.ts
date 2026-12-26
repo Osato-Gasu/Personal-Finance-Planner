@@ -1,3 +1,4 @@
+import type { RationalAmount } from "./checked-arithmetic";
 import { calculateBudgetSummary } from "./budget";
 import { calculatePayroll } from "./payroll";
 import type { AppState } from "./state";
@@ -24,14 +25,30 @@ export const labels = {
   salary: "給与（月額総支給）",
   repayment: "返済（月別支払）",
 };
+// Same-read evidence only. Never reconstruct an imported sum from today's budget.
+const portions = new WeakMap<Source, ReadonlyMap<string, RationalAmount>>();
+export function importedExpenses(source: Source) {
+  return portions.get(source);
+}
 export function sources(state: AppState, s: SavingsScenario) {
   const result: Source[] = [];
   try {
-    const b = calculateBudgetSummary(state);
+    const parts = new Map<string, RationalAmount>();
+    const b = calculateBudgetSummary(state, null, (item, value) =>
+      parts.set(item.id, value),
+    );
     const m = [b.self, b.partner].find(
       (x) => x.memberId === s.memberId && x.active,
     );
-    if (m) result.push({ kind: "budget", id: m.memberId, yen: m.expenseYen });
+    if (m) {
+      const source: Source = {
+        kind: "budget",
+        id: m.memberId,
+        yen: m.expenseYen,
+      };
+      if (m === b.self && b.mode === "detailed") portions.set(source, parts);
+      result.push(source);
+    }
   } catch {
     /* 計算不能な予算は採用しない */
   }
@@ -165,6 +182,9 @@ export function adopt(
         o.ruleId === rule.id && o.month >= from && (!until || o.month < until),
     )
     .map((o) => o.month);
+  const snapshot = structuredClone(source);
+  const parts = portions.get(source);
+  if (parts) portions.set(snapshot, parts);
   next.imports = [
     ...(next.imports ?? []).filter(
       (a) =>
@@ -173,7 +193,7 @@ export function adopt(
     ),
     {
       ruleId: rule.id,
-      source: structuredClone(source),
+      source: snapshot,
       from,
       day,
       at:

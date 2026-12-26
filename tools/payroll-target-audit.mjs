@@ -72,21 +72,28 @@ export const auditTargets = (page) =>
             `寸法 ${one.name} ${one.width.toFixed(1)}x${one.height.toFixed(1)}`,
           );
         for (const other of targets.slice(index + 1)) {
-          let a = one.box, b = other.box;
+          let a = one.box,
+            b = other.box;
           if (main.contains(one.node) !== main.contains(other.node)) {
             const clip = main.getBoundingClientRect();
-            const intersect = (box) => ({left: Math.max(box.left, clip.left), right: Math.min(box.right, clip.right), top: Math.max(box.top, clip.top), bottom: Math.min(box.bottom, clip.bottom)});
-            if (main.contains(one.node)) a = intersect(a); else b = intersect(b);
-            if (a.right <= a.left || a.bottom <= a.top || b.right <= b.left || b.bottom <= b.top) continue;
+            const intersect = (box) => ({
+              left: Math.max(box.left, clip.left),
+              right: Math.min(box.right, clip.right),
+              top: Math.max(box.top, clip.top),
+              bottom: Math.min(box.bottom, clip.bottom),
+            });
+            if (main.contains(one.node)) a = intersect(a);
+            else b = intersect(b);
+            if (
+              a.right <= a.left ||
+              a.bottom <= a.top ||
+              b.right <= b.left ||
+              b.bottom <= b.top
+            )
+              continue;
           }
-          const across = Math.max(
-            b.left - a.right,
-            a.left - b.right,
-          );
-          const down = Math.max(
-            b.top - a.bottom,
-            a.top - b.bottom,
-          );
+          const across = Math.max(b.left - a.right, a.left - b.right);
+          const down = Math.max(b.top - a.bottom, a.top - b.bottom);
           const apart = Math.max(across, down);
           if (apart < -0.01 && !one.node.contains(other.node))
             problems.push(`重なり ${one.name} と ${other.name}`);
@@ -111,7 +118,11 @@ export const auditTargets = (page) =>
         const missed = [];
         for (const dx of [-half, 0, half])
           for (const dy of [-half, 0, half])
-            if ((dx === 0 || dy === 0 || !node.matches(".screen-menu")) && !hit(x + dx, y + dy)) missed.push(`${dx},${dy}`);
+            if (
+              (dx === 0 || dy === 0 || !node.matches(".screen-menu")) &&
+              !hit(x + dx, y + dy)
+            )
+              missed.push(`${dx},${dy}`);
         for (const [px, py] of [
           [box.left + 1, y],
           [box.right - 1, y],

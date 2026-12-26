@@ -22,9 +22,11 @@ import "./nisa-simulator.css";
 import { showSavings } from "./savings-view";
 import { showRepaymentPlans } from "./repayment-plans-view";
 import { showNisaPlans } from "./nisa-plans-view";
-import { showNisaSimulator } from "./nisa-simulator-view";
+import { activeCashflow } from "./plan-display";
+import type { NisaScenarioInput } from "../../domain/nisa-scenario";
+import { showDevice, showHome } from "./home-view";
 import { editCashflowSource } from "./cashflow-sources-view";
-import { emptyCashflow } from "../../domain/cashflow";
+import { type RepaymentTerms } from "../../domain/cashflow";
 import { linkedPlan } from "../../domain/cashflow-projection";
 import { refreshApprovedBudget } from "../../domain/cashflow-sources";
 import type { PayrollPlan } from "../../domain/payroll";
@@ -39,7 +41,7 @@ import {
   restoreArchive,
   maxPortableArchiveBytes,
 } from "../../data/portable-storage";
-import { reduceState } from "../../domain/state";
+
 import { businessState, limit } from "../../sync/state";
 import {
   establish,
@@ -329,7 +331,7 @@ function updateNavSummaries(state: ReturnType<typeof businessState>) {
     // Summary values are optional visual hints; never block navigation.
   }
   try {
-    const plan = linkedPlan(state.cashflow ?? emptyCashflow);
+    const plan = linkedPlan(activeCashflow(state).visible);
     if (plan) {
       const total = plan.loans.reduce((sum, loan) => sum + loan.principal, 0);
       values.set(
@@ -537,6 +539,7 @@ function button(label: string, act: () => void | Promise<void>) {
       fail(e);
     }
   };
+  return b;
 }
 function showPending(awaiting: SaveView, message = unconfirmed) {
   setStatus(message, message === unconfirmed);
@@ -712,6 +715,13 @@ interface TakeHomePayrollWatch {
 let takeHomePayroll: TakeHomePayrollWatch | null = null;
 /** Kept across the redraws of the take-home screen, until it is left. */
 let takeHomeDisplayMemory = createTakeHomeDisplayMemory();
+let nisaDraft: Partial<NisaScenarioInput> = {};
+let debtDraft: { preview?: RepaymentTerms; edited?: Set<string> } = {};
+function discardPreviews() {
+  nisaDraft = {};
+  debtDraft = {};
+}
+
 for (const event of ["input", "change"])
   details.addEventListener(event, () => {
     if (takeHomePayroll?.epoch === epoch) takeHomePayroll.touched = true;
@@ -1068,20 +1078,19 @@ async function display(
   renderSyncMeta(activeSyncedAt, localFirst.ownConfirmedRevision());
   if (location.hash === "#/device") {
     const enabled = !!localStorage.getItem(key);
-    add("p", "オフライン閲覧 " + (enabled ? "オン" : "オフ"));
-    if (enabled)
-      button("無効化して副本を消去", async () => {
+
+    const selected = localStorage.getItem(invalidation);
+    showDevice(
+      enabled,
+      online,
+      (text) => add("p", text),
+      button,
+      () => load({ selected }),
+      async () => {
         await forget(localStorage);
-        return load();
-      });
-    else if (online) {
-      add(
-        "p",
-        "本人専用端末にのみ保存してください。切断中は認証を取り消しても遠隔で消去できません。",
-      );
-      const selected = localStorage.getItem(invalidation);
-      button("この端末で有効化", () => load({ selected }));
-    }
+        await load();
+      },
+    );
     return;
   }
   const currentSnapshot = () =>
@@ -1363,6 +1372,7 @@ async function display(
             );
           }
         : null,
+      debtDraft,
     );
     return;
   }
@@ -1370,13 +1380,6 @@ async function display(
     const id = epoch;
     const nisaBaseRevision = current.revision;
     const nisaBaseState = state;
-    showNisaSimulator(details, () => {
-      formalHeading.focus({ preventScroll: true });
-      formalHeading.scrollIntoView({ block: "start" });
-    });
-    const formalHeading = add("h2", "正式なNISA計画");
-    formalHeading.className = "nisa-formal-heading";
-    formalHeading.tabIndex = -1;
     showNisaPlans(
       details,
       state,
@@ -1443,6 +1446,7 @@ async function display(
             void save("save", nisaBaseRevision, JSON.stringify(next));
           }
         : null,
+      nisaDraft,
     );
     return;
   }
@@ -1566,67 +1570,18 @@ async function display(
     return;
   }
   const homeBaseRevision = current.revision;
-  for (const member of state.members) {
-    add("p", member.displayName);
-    if (editable) {
-      const name = add("input");
-      name.value = member.displayName;
-      name.setAttribute("aria-label", member.displayName + "の表示名");
-      button("表示名を保存", () => {
-        if (localFirst.ownConfirmedRevision() > homeBaseRevision) {
-          const latest = currentSnapshot();
-          const latestMember = latest.members.find((m) => m.id === member.id);
-          if (latestMember && latestMember.displayName === member.displayName) {
-            return save(
-              "save",
-              localFirst.ownConfirmedRevision(),
-              JSON.stringify(
-                reduceState(latest, {
-                  type: "rename-member",
-                  memberId: member.id,
-                  displayName: name.value,
-                }),
-              ),
-            );
-          }
-          // Concurrent rename on the same member: submit against homeBaseRevision so Worker CAS returns 409.
-          return save(
-            "save",
-            homeBaseRevision,
-            JSON.stringify(
-              reduceState(state, {
-                type: "rename-member",
-                memberId: member.id,
-                displayName: name.value,
-              }),
-            ),
-          );
-        }
-        return save(
-          "save",
-          homeBaseRevision,
-          JSON.stringify(
-            reduceState(currentSnapshot(), {
-              type: "rename-member",
-              memberId: member.id,
-              displayName: name.value,
-            }),
-          ),
-        );
-      });
-    }
-  }
+
+  const historyBox = showHome(details, state, nisaDraft, debtDraft);
   const inventory = migrationInventory(state);
-  add(
-    "p",
-    "確定月 " + String(inventory.確定月) + " ・ 訂正 " + String(inventory.訂正),
+  historyBox.append(
+    add(
+      "p",
+      "確定月 " +
+        String(inventory.確定月) +
+        " ・ 訂正 " +
+        String(inventory.訂正),
+    ),
   );
-  const summary = add("details");
-  const label = document.createElement("summary");
-  label.textContent = "確定した全項目を見る";
-  const data = document.createElement("pre");
-  data.textContent = JSON.stringify(state, null, 2);
-  summary.append(label, data);
   if (!online) return;
   // The same control as before; on an explicit press it also resumes a halted
   // result lookup.
@@ -1636,34 +1591,39 @@ async function display(
   });
   if (stale) return;
   if (current.history.length) {
-    add("p", "復元すると現在の内容も履歴に残ります。");
+    historyBox.append(add("p", "復元すると現在の内容も履歴に残ります。"));
     const list = add("select");
+    historyBox.append(list);
     list.setAttribute("aria-label", "復元する版");
     for (const revision of current.history)
       list.add(new Option("確定版 " + String(revision), String(revision)));
-    button("選択した版を復元", () => {
-      const impact = [
-        state.cashflow?.link ? "返済計画と収支連携" : "",
-        state.cashflow?.nisaLink || state.cashflow?.nisaPlans?.length
-          ? "NISA計画、現金・評価の連携"
-          : "",
-      ].filter(Boolean);
-      const restoreImpact = impact.length
-        ? "\n" +
-          impact.join("、") +
-          "が復元先の内容に置き換わります。連携のない版へ戻すと現在の連携は解除されます。"
-        : "";
-      if (
-        confirm(
-          "版 " +
-            list.value +
-            " を新しい確定版として保存しますか？" +
-            restoreImpact,
-        )
-      )
-        return save("restore", homeBaseRevision, list.value);
-      return load();
-    });
+    historyBox.append(
+      button("選択した版を復元", () => {
+        const impact = [
+          state.cashflow?.link ? "返済計画と収支連携" : "",
+          state.cashflow?.nisaLink || state.cashflow?.nisaPlans?.length
+            ? "NISA計画、現金・評価の連携"
+            : "",
+        ].filter(Boolean);
+        const restoreImpact = impact.length
+          ? "\n" +
+            impact.join("、") +
+            "が復元先の内容に置き換わります。連携のない版へ戻すと現在の連携は解除されます。"
+          : "";
+        if (
+          confirm(
+            "版 " +
+              list.value +
+              " を新しい確定版として保存しますか？" +
+              restoreImpact,
+          )
+        ) {
+          discardPreviews();
+          return save("restore", homeBaseRevision, list.value);
+        }
+        return load();
+      }),
+    );
   }
 }
 // Edge can misreport connectivity after a cached navigation or a network
@@ -1672,6 +1632,7 @@ let cachedStart = document.documentElement.hasAttribute("data-offline-shell");
 let retry: number | undefined;
 let pendingProbe: Promise<boolean> | undefined;
 onRevoke(() => {
+  discardPreviews();
   const alreadyRevoked = isAuthRevoked();
   clearSyncMeta();
   if (!alreadyRevoked) {
@@ -1829,6 +1790,7 @@ async function load(
     signOutBtn.hidden = false;
     signOutBtn.disabled = false;
     signOutBtn.onclick = () => {
+      discardPreviews();
       signOutBtn.disabled = true;
       clearSyncMeta();
       clear("サインアウト中");
@@ -1877,6 +1839,7 @@ document.addEventListener("visibilitychange", () => {
   else void localFirst.flushNow();
 });
 window.addEventListener("pagehide", () => {
+  discardPreviews();
   // Leaving the page ends the confirmations, also when Back restores it.
   takeHomeDisplayMemory = createTakeHomeDisplayMemory();
   void localFirst.flushNow();
@@ -1890,6 +1853,7 @@ window.addEventListener("storage", (e) => {
     (e.key === key && !e.newValue)
   ) {
     if (isAuthRevoked()) return;
+    discardPreviews();
     clearSyncMeta();
     const revokeEpoch = clear(
       "端末設定が変更されました。再読込してください。",

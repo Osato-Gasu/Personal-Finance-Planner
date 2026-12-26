@@ -69,6 +69,7 @@ const initialCategoryIds = new Set(
 
 // The provisional 130,000 yen applies only while simpleMonthlyExpenseEdited is false
 // and the saved simple amount is 0, independent of detailed items or save timestamps.
+export const initialSimpleExpenseYen = 130000;
 export function canPreviewSimple(state: Readonly<AppState>) {
   return (
     !state.budget.simpleMonthlyExpenseEdited &&

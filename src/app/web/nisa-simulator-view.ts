@@ -1,5 +1,5 @@
+import { modelNotice } from "./plan-display";
 import {
-  nisaScenarioExample,
   nisaScenarioLimits,
   parseNisaScenarioInteger,
   parseNisaScenarioRate,
@@ -7,6 +7,13 @@ import {
   type NisaScenarioInput,
   type NisaScenarioResult,
 } from "../../domain/nisa-scenario";
+
+export const nisaModel: NisaScenarioInput = {
+  openingYen: 0,
+  monthlyYen: 30000,
+  annualRateTenths: 30,
+  years: 10,
+};
 
 function element<K extends keyof HTMLElementTagNameMap>(
   parent: HTMLElement,
@@ -108,18 +115,18 @@ const fieldDefinitions: readonly {
 ];
 
 /**
- * A scratch pad above the formal plans. It takes neither the state nor a way
- * to save: nothing typed here can reach a plan, a store or the network.
+ * Empty-plan preview. Only explicitly edited valid values can prefill the
+ * formal editor. The preview itself has no writer.
  */
-export function showNisaSimulator(root: HTMLElement, openFormal: () => void) {
+export function showNisaSimulator(
+  root: HTMLElement,
+  openFormal: (() => void) | null,
+  draft: Partial<NisaScenarioInput> = {},
+) {
   const box = element(root, "div", "nisa-simulator");
   box.setAttribute("role", "region");
   box.setAttribute("aria-label", "積立の試算");
-  const heading = element(box, "div", "nisa-simulator-heading");
-  element(heading, "h2", "", "積立の試算");
-  const jump = element(heading, "button", "quiet", "正式なNISA計画へ");
-  jump.type = "button";
-  jump.onclick = openFormal;
+  const model = element(box, "p", "model-note");
   const band = element(box, "div", "nisa-simulator-band");
   band.setAttribute("role", "group");
   band.setAttribute("aria-label", "試算結果");
@@ -137,13 +144,6 @@ export function showNisaSimulator(root: HTMLElement, openFormal: () => void) {
   notice.setAttribute("role", "status");
 
   const chart = element(box, "div", "nisa-simulator-chart");
-  element(
-    box,
-    "p",
-    "nisa-simulator-note",
-    "利回りが毎年一定と仮定した試算です。正式なNISA計画には反映せず、保存もしません。NISAの投資枠は判定せず、将来の成果を保証するものでもありません。",
-  );
-
   const inputs = element(box, "div", "nisa-simulator-inputs");
   inputs.setAttribute("role", "group");
   inputs.setAttribute("aria-label", "試算の条件");
@@ -163,8 +163,15 @@ export function showNisaSimulator(root: HTMLElement, openFormal: () => void) {
     error.id = id + "-error";
     error.hidden = true;
     input.setAttribute("aria-describedby", error.id);
-    input.oninput = update;
-    return { ...definition, input, error };
+    const mark = element(cell, "small", "", "仮・未編集（初期値）");
+    input.oninput = () => {
+      const value = definition.parse(input.value);
+      if (value !== null) {
+        Object.assign(draft, { [definition.key]: value });
+      }
+      update();
+    };
+    return { ...definition, input, error, mark };
   });
   const tooLarge = element(
     box,
@@ -173,17 +180,16 @@ export function showNisaSimulator(root: HTMLElement, openFormal: () => void) {
     "結果が大きすぎて1円単位で表示できません。金額・利回り・期間を小さくしてください。",
   );
   tooLarge.hidden = true;
-  const reset = element(box, "button", "quiet", "入力例に戻す");
-  reset.type = "button";
-  reset.onclick = () => {
-    fill();
-    update();
-  };
+  if (openFormal) {
+    const start = element(box, "button", "quiet", "正式計画の条件を入力");
+    start.type = "button";
+    start.onclick = openFormal;
+  }
   const help = element(box, "details");
   element(help, "summary", "", "入力の範囲と計算の前提");
   const list = element(help, "ul");
   for (const text of [
-    "最初の値は入力例です。登録済みの計画や人物の情報は使いません。",
+    "仮の試算は正式な取引や連携には反映しません。",
     "金額は0以上の整数、仮定利回りは年率-30〜30%（0.1%刻み）、積立期間は1〜50年です。",
     "毎月末に同じ額を積み立て、年率を月あたりに換算した率（12か月で入力した年率になる率）で増減させます。",
     "開始時評価額を入れると、開始時評価額と積立額の合計を「比較元本」として運用益を計算します。開始前の取得費や損益は含みません。",
@@ -207,12 +213,19 @@ export function showNisaSimulator(root: HTMLElement, openFormal: () => void) {
 
   function fill() {
     for (const field of fields)
-      field.input.value = field.text(nisaScenarioExample[field.key]);
+      field.input.value = field.text(draft[field.key] ?? nisaModel[field.key]);
   }
 
   function update() {
-    const read: Record<FieldKey, number> = { ...nisaScenarioExample };
+    const read: Record<FieldKey, number> = { ...nisaModel };
     let valid = true;
+    for (const { key, input, mark } of fields) {
+      mark.hidden = draft[key] !== undefined;
+      input.classList.toggle("model-value", !mark.hidden);
+    }
+    model.textContent = fields.some((f) => !f.mark.hidden)
+      ? modelNotice
+      : "試算・未採用";
     for (const { key, parse, input, error, message } of fields) {
       const parsed = parse(input.value);
       if (parsed === null) valid = false;
@@ -251,7 +264,7 @@ export function showNisaSimulator(root: HTMLElement, openFormal: () => void) {
   }
 }
 
-function drawChart(
+export function drawChart(
   chart: HTMLElement,
   result: NisaScenarioResult,
   principalLabel: string,
@@ -265,7 +278,7 @@ function drawChart(
     ),
   );
   const top = ticks.at(-1) ?? 1;
-  const months = years * 12;
+  const months = result.points.at(-1)?.month || 1;
   const x = (month: number) => (month / months) * 1000;
   const y = (amount: number) => (1 - amount / top) * 1000;
 
@@ -277,8 +290,8 @@ function drawChart(
     role: "img",
     "aria-label":
       "0年から" +
-      String(years) +
-      "年後までの推移。評価額は" +
+      String(months) +
+      "か月後までの推移。評価額は" +
       yen(result.points[0]?.valueYen ?? 0) +
       "から" +
       yen(result.valueYen) +
@@ -303,7 +316,11 @@ function drawChart(
       xAxis,
       "span",
       "",
-      year === 0 ? "開始" : String(year) + "年",
+      year === 0
+        ? "開始"
+        : Number.isInteger(year)
+          ? String(year) + "年"
+          : String(months) + "か月",
     );
     label.style.left = String(x(year * 12) / 10) + "%";
   }

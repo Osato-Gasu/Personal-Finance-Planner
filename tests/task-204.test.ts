@@ -1,0 +1,729 @@
+import { showDevice, showHome } from "../src/app/web/home-view";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createInitialState, type AppState } from "../src/domain/state";
+import { initialSavings, simulateSavings } from "../src/domain/savings";
+import { adopt, sources } from "../src/domain/savings-import";
+import { changeActual } from "../src/domain/savings-actuals";
+import {
+  emptyCashflow,
+  projectRepayment,
+  type CashflowState,
+} from "../src/domain/cashflow";
+import {
+  deriveScheduledBudget,
+  saveUpstreamSchedule,
+} from "../src/domain/cashflow-sources";
+import { confirmSourceLink } from "../src/domain/cashflow-projection";
+import {
+  calculateNisaSavings,
+  validateNisaLink,
+} from "../src/domain/cashflow-nisa-projection";
+import { adultNisaRule2024 } from "../src/rules/jp/nisa/rules-2024";
+import {
+  projectNisaCash,
+  type NisaCashPlan,
+} from "../src/domain/nisa-cashflow";
+import { modelRows } from "../src/modules/initial-projection";
+import { showSavings } from "../src/app/web/savings-view";
+import { showNisaPlans } from "../src/app/web/nisa-plans-view";
+import { showRepaymentPlans } from "../src/app/web/repayment-plans-view";
+import {
+  activeCashflow,
+  modelDebt,
+  single,
+  household,
+  modelNotice,
+} from "../src/app/web/plan-display";
+import {
+  plannedMonths,
+  type MonthlyProjection,
+} from "../src/app/web/monthly-forecast";
+
+// Minimal DOM for driving the production renderers and their input handlers.
+function required<T>(v: T | null | undefined): T {
+  if (v === undefined || v === null) throw Error("missing fixture");
+  return v;
+}
+class NodeStub {
+  children: NodeStub[] = [];
+  parentElement?: NodeStub;
+  attrs: Record<string, string> = {};
+  dataset: Record<string, string> = {};
+  style = {};
+  classList = { add: vi.fn(), remove: vi.fn(), toggle: vi.fn() };
+  className = "";
+  textContent = "";
+  value = "";
+  id = "";
+  hidden = false;
+  open = false;
+  isConnected = true;
+  onclick?: () => void;
+  onchange?: () => void;
+  oninput?: () => void;
+  onblur?: () => void;
+  listeners = new Map<string, ((e: { target: NodeStub }) => void)[]>();
+  constructor(public tag: string) {}
+  append(...nodes: (NodeStub | string)[]) {
+    for (const value of nodes) {
+      const child =
+        typeof value === "string"
+          ? Object.assign(new NodeStub("text"), { textContent: value })
+          : value;
+      child.remove();
+      child.parentElement = this;
+      this.children.push(child);
+    }
+  }
+  remove() {
+    if (this.parentElement)
+      this.parentElement.children = this.parentElement.children.filter(
+        (c) => c !== this,
+      );
+  }
+  replaceChildren(...nodes: NodeStub[]) {
+    this.children = [];
+    this.append(...nodes);
+  }
+  setAttribute(key: string, value: string) {
+    this.attrs[key] = value;
+  }
+  get valueAsNumber() {
+    return this.value === "" ? NaN : Number(this.value);
+  }
+  get options() {
+    return this.children;
+  }
+  add(value: NodeStub) {
+    this.append(value);
+    if (this.children.length === 1) this.value = value.value;
+  }
+  addEventListener(key: string, fn: (e: { target: NodeStub }) => void) {
+    const f = this.listeners.get(key) ?? [];
+    f.push(fn);
+    this.listeners.set(key, f);
+  }
+  emit(key: string) {
+    if (key === "change") this.onchange?.();
+    if (key === "input") this.oninput?.();
+    this.bubble(key, this);
+  }
+  bubble(key: string, target: NodeStub) {
+    for (const fn of this.listeners.get(key) ?? []) fn({ target });
+    this.parentElement?.bubble(key, target);
+  }
+  focus() {}
+  select() {}
+  closest() {
+    return null;
+  }
+  all(): NodeStub[] {
+    return [this, ...this.children.flatMap((n) => n.all())];
+  }
+  find(title: string) {
+    const n = this.all().find(
+      (n) => n.textContent === title || n.attrs["aria-label"] === title,
+    );
+    if (!n) throw Error("missing " + title + ": " + this.text().slice(0, 400));
+    return n;
+  }
+  text() {
+    return this.all()
+      .map((n) => n.textContent)
+      .join(" ");
+  }
+  get root() {
+    return this as unknown as HTMLElement;
+  }
+}
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2027-01-05T04:00:00Z"));
+  vi.stubGlobal("document", {
+    createElement: (tag: string) => new NodeStub(tag),
+    createElementNS: (_: string, tag: string) => new NodeStub(tag),
+  });
+  vi.stubGlobal(
+    "Option",
+    class extends NodeStub {
+      constructor(label: string, value: string) {
+        super("option");
+        this.textContent = label;
+        this.value = value;
+      }
+    },
+  );
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+    },
+  );
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+const memberId = "member-self";
+const opening = { date: "2026-12-31", yen: 100000 };
+const jan = "2027-01",
+  feb = "2027-02";
+function setup(amounts = [3000, 7000]) {
+  const state = createInitialState();
+  const [scenario] = initialSavings(memberId);
+  scenario.opening = { mode: "manual", ...opening };
+  state.savingsScenarios = [scenario];
+  state.budget.mode = "detailed";
+  for (const [i, row] of modelRows(state).slice(0, amounts.length).entries()) {
+    state.budget.categories.push(row.category);
+    state.budget.items.push({
+      ...row.item,
+      origin: "actual",
+      id: "e" + String(i),
+      amountYen: amounts[i] ?? 0,
+    });
+  }
+  return state;
+}
+const item = (num = 4000, id = "e0", from = jan, den = 1) => ({
+  expenseId: id,
+  appliesFromMonth: from,
+  monthlyYen: { num: BigInt(num), den: BigInt(den) },
+});
+function input(state: AppState, expenses = [item()]): MonthlyProjection {
+  const scenario = state.savingsScenarios?.[0];
+  if (!scenario) throw Error();
+  return {
+    memberId,
+    scenario,
+    expenses,
+    expenseIds: new Set(["e0", "e1", "e2"]),
+  };
+}
+function table(state: AppState, context?: MonthlyProjection) {
+  const root = new NodeStub("root");
+  const save = vi.fn(async () => {});
+  showSavings(root.root, state, null, null, save, false, undefined, context);
+  expect(save).not.toHaveBeenCalled();
+  const rows = root
+    .find("貯金表")
+    .all()
+    .filter((r) => r.tag === "tr");
+  expect(rows[0]?.children.map((c) => c.textContent)).toEqual([
+    "年月",
+    "収入",
+    "支出",
+    "予測残高",
+    "実績残高",
+  ]);
+  expect(root.find("計算条件").parentElement?.open).toBe(false);
+  return (key = jan) => {
+    const row = rows.find((r) => r.children[0]?.textContent.startsWith(key));
+    if (!row) throw Error(key + " " + root.text().slice(0, 250));
+    const amounts = row.children
+      .slice(1, 4)
+      .map((c) => Number(c.textContent.replaceAll(",", "")));
+    return {
+      row,
+      save,
+      income: amounts[0],
+      expense: amounts[1],
+      closing: amounts[2],
+    };
+  };
+}
+function aggregate() {
+  const state = setup();
+  const [s] = required(state.savingsScenarios);
+  const source = sources(state, s).find((s) => s.kind === "budget");
+  if (!source) throw Error();
+  state.savingsScenarios = [adopt(s, source, jan, 10).scenario];
+  return state;
+}
+it.each([
+  [[], 10000],
+  [[item()], 11000],
+  [[item(0)], 7000],
+  [[item(4000, "e2")], 14000],
+  [[item(), item()], 11000],
+  [[item(), item(0)], 10000],
+  [[item(-1)], 10000],
+  [[item(1, "unknown")], 10000],
+  [[item(1, "e0", jan, 0)], 10000],
+  [[item(1, "e0", "2027-13")], 10000],
+  [[item(1, "e0", jan, 3), item(1, "e1", jan, 3)], 1],
+] as const)(
+  "uses adopted expense IDs and rounds the total once %#",
+  (changes, total) => {
+    const state = aggregate();
+    const before = structuredClone(state);
+    const result = table(state, input(state, [...changes]))();
+    expect(result.expense).toBe(total);
+    expect(result.closing).toBe(100000 - total);
+    expect(state).toEqual(before);
+  },
+);
+it("does not derive evidence for a serialized aggregate, foreign owner or another scenario", () => {
+  const state = aggregate();
+  const old = structuredClone(state);
+  for (const [target, context] of [
+    [old, input(old)],
+    [state, { ...input(state), memberId: "other" }],
+    [state, input(old)],
+  ] as const)
+    expect(table(target, context)()).toMatchObject({
+      expense: 10000,
+      closing: 90000,
+    });
+});
+function scheduled() {
+  const state = setup([4000]);
+  const [s] = required(state.savingsScenarios);
+  const schedule = deriveScheduledBudget(
+    state,
+    memberId,
+    jan,
+    new Map([["initial-category-0", jan + "-21"]]),
+    "schedule",
+    "v1",
+  );
+  const data = saveUpstreamSchedule(emptyCashflow, schedule);
+  state.cashflow = confirmSourceLink(
+    state,
+    s,
+    opening,
+    data,
+    [schedule],
+    jan + "-05",
+  );
+  return state;
+}
+it("only blocks actual postings of the selected version and requires evidence of disjointness", () => {
+  const state = scheduled();
+  const other = item(4000, "e1");
+  expect(table(state, input(state))()).toMatchObject({
+    expense: 4000,
+    closing: 96000,
+  });
+  expect(table(state, input(state, [other]))()).toMatchObject({
+    expense: 8000,
+    closing: 92000,
+  });
+  const old = structuredClone(state);
+  const get = table(old, input(old, [other]));
+  expect(get()).toMatchObject({ expense: 4000, closing: 96000 });
+  expect(get(feb)).toMatchObject({ expense: 4000, closing: 92000 });
+  delete old.cashflow?.link;
+  expect(table(old, input(old))()).toMatchObject({
+    expense: 4000,
+    closing: 96000,
+  });
+});
+it("leaves formal non-monthly payment conversion blocked without blocking a projected amount", () => {
+  const state = setup([6000]);
+  Object.assign(required(state.budget.items[0]), {
+    cycleValue: 3,
+    occurrencesPerCycle: 2,
+  });
+  expect(() =>
+    deriveScheduledBudget(state, memberId, jan, new Map(), "s", "v"),
+  ).toThrow("推定できない");
+  expect(table(state, input(state))()).toMatchObject({
+    expense: 4000,
+    closing: 96000,
+  });
+});
+it("anchors at the latest zero, ignores past dates and carries only the latest eligible amount", () => {
+  const state = changeActual(setup(), memberId, feb, 0);
+  const get = table(state, input(state, [item(4500, "e0", "2027-04"), item()]));
+  expect(get()).toMatchObject({ expense: 0, closing: 100000 });
+  expect(get(feb)).toMatchObject({
+    expense: 0,
+    closing: 100000,
+    row: { className: "recorded" },
+  });
+  expect(get("2027-03")).toMatchObject({ expense: 4000, closing: -4000 });
+  expect(get("2027-04")).toMatchObject({ expense: 4500, closing: -8500 });
+  const cleared = changeActual(state, memberId, feb, null);
+  expect(table(cleared, input(cleared))(feb)).toMatchObject({
+    expense: 4000,
+    closing: 92000,
+  });
+});
+it("uses the inline actual editor including zero and leaves other rows unchanged", () => {
+  const state = setup();
+  const { row, save } = table(state)();
+  row.find(jan + " 月末残高").onclick?.();
+  const field = required(row.all().find((n) => n.dataset.actualDraft === jan));
+  field.value = "-1";
+  field.onblur?.();
+  expect(save).not.toHaveBeenCalled();
+  field.value = "0";
+  field.onblur?.();
+  expect(save).toHaveBeenCalledWith(jan, 0);
+});
+it("keeps the dated ledger and daily minimum, respects current and requested months", () => {
+  const state = aggregate(),
+    [s] = required(state.savingsScenarios);
+  const months = simulateSavings(s, "2027-04").months;
+  expect(plannedMonths(months, s, emptyCashflow, jan, undefined)).toBe(months);
+  for (const [now, from] of [
+    [jan, feb],
+    [feb, jan],
+  ] as const) {
+    const result = plannedMonths(
+      months,
+      s,
+      emptyCashflow,
+      now,
+      undefined,
+      input(state, [item(4000, "e0", from)]),
+    );
+    expect(result[1]).toEqual(months[1]);
+    expect(result[2]?.closing).toBe(79000);
+    expect(result[3]?.closing).toBe(68000);
+    expect(result[2]?.rows).toBe(months[2]?.rows);
+    expect(result[2]?.minimum).toBe(months[2]?.minimum);
+  }
+});
+
+const basis = { ...opening, yen: 1000 };
+const zero = { marketYen: 0, bookYen: 0, boughtYen: 0, waitingYen: 0 };
+const plan: NisaCashPlan = {
+  id: "A-plan",
+  memberId,
+  version: "v1",
+  name: "現行",
+  resident: true,
+  birthDate: "1990-01-01",
+  cutoff: basis.date,
+  targetMonth: feb,
+  ruleId: adultNisaRule2024.metadata.id,
+  rates: {
+    annualReturnBasisPoints: 0,
+    annualFeeBasisPoints: 0,
+    annualInflationBasisPoints: 0,
+  },
+  opening: {
+    tsumitate: { ...zero, marketYen: 500, bookYen: 400 },
+    growth: zero,
+  },
+  orders: [
+    {
+      id: "A",
+      kind: "buy",
+      date: jan + "-05",
+      cadence: "once",
+      timing: "beginning",
+      bucket: "tsumitate",
+      yen: 100,
+    },
+    {
+      id: "B",
+      kind: "buy",
+      date: jan + "-20",
+      cadence: "once",
+      timing: "end",
+      bucket: "growth",
+      yen: 200,
+    },
+    { id: "S", kind: "sell", date: feb + "-28", bucket: "tsumitate", yen: 50 },
+  ],
+};
+function nisaState() {
+  const state = setup();
+  required(state.members[0]).birthDate = plan.birthDate;
+  required(state.savingsScenarios)[0].opening = { mode: "manual", ...basis };
+  state.cashflow = {
+    ...emptyCashflow,
+    nisaPlans: [plan],
+    nisaLink: {
+      memberId,
+      opening: basis,
+      planId: plan.id,
+      version: plan.version,
+      noDebtConfirmed: true,
+      offsets: [],
+    },
+  };
+  return state;
+}
+it("edits only order A, uses formal graph points, and switches the approved version only after revalidation", () => {
+  const state = nisaState();
+  const before = structuredClone(state);
+  const root = new NodeStub("root");
+  const commit = vi.fn<(next: AppState) => void>();
+  showNisaPlans(root.root, state, commit);
+  const graph = () =>
+    root.all().find((n) => n.tag === "svg")?.attrs["aria-label"];
+  expect(graph()).toContain("750円");
+  expect(commit).not.toHaveBeenCalled();
+  const select = required(root.find("編集する積立").children[0]);
+  expect(select.text()).toContain("2027-01-05 つみたて枠 単発 A");
+  const amount = required(root.find("積立額（円）").children[0]);
+  amount.value = "150";
+  amount.emit("change");
+  expect(commit).not.toHaveBeenCalled();
+  select.value = "A";
+  select.emit("change");
+  expect(commit).not.toHaveBeenCalled();
+  amount.value = "";
+  amount.emit("change");
+  expect(commit).not.toHaveBeenCalled();
+  amount.value = "150";
+  amount.emit("input");
+  expect(graph()).toContain("800円");
+  expect(commit).not.toHaveBeenCalled();
+  amount.emit("change");
+  expect(commit).toHaveBeenCalledOnce();
+  const next = required(commit.mock.calls[0])[0];
+  expect(state).toEqual(before);
+  const data = required(next.cashflow);
+  const changed = required(required(data.nisaPlans).at(-1));
+  expect(changed.version).not.toBe(plan.version);
+  expect(changed).toEqual({
+    ...plan,
+    version: changed.version,
+    orders: plan.orders.map((o) => (o.id === "A" ? { ...o, yen: 150 } : o)),
+  });
+  expect(data.nisaPlans?.[0]).toEqual(plan);
+  expect(data.nisaLink).toEqual(state.cashflow?.nisaLink);
+  expect(projectNisaCash(changed).points.at(-1)?.marketYen).toBe(800);
+  const previous = table(next);
+  expect(previous().closing).toBe(700);
+  expect(previous(feb).closing).toBe(750);
+  const confirmed = {
+    ...data,
+    nisaLink: { ...required(data.nisaLink), version: changed.version },
+  };
+  const [scenario] = required(next.savingsScenarios);
+  validateNisaLink(next, scenario, basis, confirmed, true);
+  const current = table({ ...next, cashflow: confirmed });
+  expect(current().closing).toBe(650);
+  expect(current(feb)).toMatchObject({ income: 50, closing: 700 });
+  expect(
+    calculateNisaSavings(scenario, feb, basis, confirmed).netAssets.at(-1)
+      ?.netYen,
+  ).toBe(1500);
+});
+it("cannot shorten a plan past a sale or write on disclosure", () => {
+  const state = nisaState();
+  const root = new NodeStub("root"),
+    save = vi.fn();
+  showNisaPlans(root.root, state, save);
+  root
+    .all()
+    .filter((n) => n.tag === "details")
+    .forEach((n) => (n.open = true));
+  const end = required(root.find("NISA試算終了月").children[0]);
+  end.value = jan;
+  end.emit("change");
+  expect(save).not.toHaveBeenCalled();
+  expect(state.cashflow?.nisaPlans).toEqual([plan]);
+});
+it("ranks formal, real timestamps and canonical IDs after version resolution", () => {
+  const a = { id: "A", updatedAt: "bad" },
+    b = { id: "B", updatedAt: "2026-12-25T00:00:00+09:00" },
+    c = { id: "C", updatedAt: "2026-12-24T16:00:00Z" };
+  expect(single([c, b, a])).toEqual([c]);
+  expect(single([a, b, c])).toEqual([c]);
+  expect(single([b, c, { ...a, formal: true }])[0]?.id).toBe("A");
+  const state = nisaState();
+  required(state.cashflow).nisaPlans = [
+    plan,
+    { ...plan, id: "0", version: "1" },
+    { ...plan, id: "0", version: "2" },
+    { ...plan, id: "!", memberId: "partner" },
+  ];
+  const before = structuredClone(state);
+  const { visible, nisa, hidden } = activeCashflow(state);
+  expect(nisa?.version).toBe("2");
+  expect(hidden).toBe(true);
+  expect(visible.nisaLink).toBeNull();
+  expect(table(state)().closing).toBe(1000);
+  expect(state).toEqual(before);
+});
+it("uses shared household estimates and the exact initial plan models without writes", () => {
+  const state = createInitialState();
+  const write = vi.fn();
+  const budget = household(state);
+  const root = new NodeStub("root");
+  showNisaPlans(root.root, state, write);
+  expect(
+    root
+      .all()
+      .filter((n) => n.tag === "input")
+      .map((n) => n.value),
+  ).toEqual(["0", "30000", "3", "10"]);
+  expect(root.text()).toContain(modelNotice);
+  expect(root.text()).not.toContain("NISA案を作る");
+  const debt = new NodeStub("root");
+  showRepaymentPlans(debt.root, state, write);
+  expect(debt.text()).not.toContain("返済案を作る");
+  expect(debt.find("開始元本（円）").children[0]?.value).toBe("500000");
+  expect(debt.find("年利（bp）").children[0]?.value).toBe("300");
+  expect(debt.find("毎月の返済設定額（円）").children[0]?.value).toBe("20000");
+  expect(debt.find("臨時返済").parentElement?.open).toBe(false);
+  expect(debt.find("返済スケジュール表").parentElement?.open).toBe(false);
+  expect(debt.text()).toContain(projectRepayment(modelDebt(memberId)).payoff);
+  expect(table(state)()).toMatchObject({
+    income: budget.incomeYen,
+    expense: budget.expenseYen,
+    closing: 200000 + required(budget.remainingYen),
+  });
+  expect(state).toEqual(createInitialState());
+  expect(write).not.toHaveBeenCalled();
+});
+it("uses one current loan list and appends a version without dropping older data", () => {
+  const state = setup(),
+    current = { ...modelDebt(memberId), id: "b", version: "v2" };
+  const plans = [
+    { ...current, id: "z", name: "old" },
+    { ...current, version: "v1" },
+    current,
+  ];
+  state.cashflow = { ...emptyCashflow, repaymentPlans: plans };
+  const root = new NodeStub("root"),
+    save = vi.fn<(c: CashflowState) => void>();
+  showRepaymentPlans(root.root, state, save);
+  const amount = required(root.find("毎月の返済設定額（円）").children[0]);
+  amount.value = "";
+  amount.emit("change");
+  expect(save).not.toHaveBeenCalled();
+  amount.value = "35000";
+  amount.emit("input");
+  expect(root.text()).toContain("35,000円");
+  amount.emit("change");
+  const saved = required(save.mock.calls[0])[0];
+  expect(saved.repaymentPlans.slice(0, -1)).toEqual(plans);
+  expect(saved.repaymentPlans.at(-1)?.loans[0]?.monthly).toBe(35000);
+  expect(saved.link).toBeUndefined();
+});
+
+it("keeps the home figures in step with the actual owner and the approved plan, with recovery folded", () => {
+  const state = nisaState();
+  const previous = required(state.cashflow);
+  previous.nisaPlans = [plan, { ...plan, version: "v2", orders: [] }];
+  const before = structuredClone(state);
+  const root = new NodeStub("root");
+  const history = showHome(root.root, state);
+  expect(history.open).toBe(false);
+  const links = root
+    .all()
+    .filter((n) => n.tag === "a")
+    .map((n) => n.text());
+  expect(links.map((t) => t.split(" ")[1])).toEqual([
+    "手取り",
+    "生活費",
+    "余り",
+    "NISA",
+    "初月返済（未採用）",
+    "貯金（開始残高）",
+  ]);
+  expect(links[3]).toContain("750円");
+  expect(root.text()).not.toContain("表示名");
+  expect(state).toEqual(before);
+});
+it("keeps the empty model preview intact with a rejected monthly source and after a zero balance", () => {
+  const state = createInitialState();
+  const budget = household(state);
+  const ctx = {
+    memberId,
+    scenario: undefined,
+    expenseIds: new Set(["x"]),
+    expenses: [item(4000, "unknown")],
+  };
+  expect(table(state, ctx)().closing).toBe(
+    200000 + required(budget.remainingYen),
+  );
+  const actual = changeActual(state, memberId, jan, 0);
+  expect(table(actual)(feb).closing).toBe(budget.remainingYen);
+});
+it("uses only the selected opening bucket and keeps the last confirmed snapshot on write failure", () => {
+  const state = nisaState();
+  const original = structuredClone(state);
+  const root = new NodeStub("root");
+  const commit = vi.fn<(next: AppState) => void>(() => {
+    throw Error("保存失敗");
+  });
+  showNisaPlans(root.root, state, commit);
+  const pick = required(root.find("編集する積立").children[0]);
+  pick.value = "B";
+  pick.emit("change");
+  const bucket = required(root.find("開始評価額の枠").children[0]);
+  bucket.value = "growth";
+  bucket.emit("change");
+  const value = required(root.find("基準日時価（円）").children[0]);
+  value.value = "80";
+  value.emit("change");
+
+  expect(
+    required(commit.mock.calls[0])[0].cashflow?.nisaPlans?.at(-1)?.opening,
+  ).toEqual({
+    tsumitate: plan.opening.tsumitate,
+    growth: { ...zero, marketYen: 80 },
+  });
+  expect(root.text()).toContain("保存失敗");
+  expect(state).toEqual(original);
+});
+it("does not create a debt on a partial preview or after an invalid amount", () => {
+  const state = createInitialState();
+  const save = vi.fn();
+  const root = new NodeStub("root");
+  showRepaymentPlans(root.root, state, save);
+  const monthly = required(root.find("毎月の返済設定額（円）").children[0]);
+  monthly.value = "25000";
+  monthly.oninput?.();
+  monthly.emit("input");
+  monthly.emit("change");
+  root.find("入力した借入条件を確定").onclick?.();
+  expect(save).not.toHaveBeenCalled();
+  expect(root.text()).toContain("25,000円");
+});
+it("does not publish an unedited warning or starting balance", () => {
+  const state = createInitialState();
+  const save = vi.fn();
+  const root = new NodeStub("root");
+  showSavings(root.root, state, save);
+  const start = required(root.find("開始残高（円）").children[0]);
+  const warning = required(root.find("警告ライン（円）").children[0]);
+  expect([start.value, warning.value]).toEqual(["200000", "100000"]);
+  start.value = "300000";
+  start.emit("input");
+  start.emit("change");
+  expect(save).not.toHaveBeenCalled();
+  warning.value = "0";
+  warning.emit("input");
+  warning.emit("change");
+  expect(save).toHaveBeenCalledWith(
+    expect.objectContaining({
+      opening: { date: "2026-12-31", mode: "manual", yen: 300000 },
+      warningYen: 0,
+    }),
+  );
+});
+
+it.each([
+  [true, true],
+  [false, true],
+  [true, false],
+  [false, false],
+] as const)(
+  "uses offline device state without changing it on read %#",
+  async (enabled, online) => {
+    const text = vi.fn(),
+      button = vi.fn<(title: string, run: () => Promise<void>) => void>(),
+      enable = vi.fn(async () => {}),
+      disable = vi.fn(async () => {});
+    showDevice(enabled, online, text, button, enable, disable);
+    expect(text).toHaveBeenCalledWith(
+      "オフライン閲覧 " + (enabled ? "オン" : "オフ"),
+    );
+    expect(enable).not.toHaveBeenCalled();
+    expect(disable).not.toHaveBeenCalled();
+    expect(button).toHaveBeenCalledTimes(enabled || online ? 1 : 0);
+    await button.mock.calls[0]?.[1]();
+    expect(enable).toHaveBeenCalledTimes(!enabled && online ? 1 : 0);
+    expect(disable).toHaveBeenCalledTimes(enabled ? 1 : 0);
+  },
+);

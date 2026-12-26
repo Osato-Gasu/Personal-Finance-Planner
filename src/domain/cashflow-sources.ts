@@ -1,3 +1,4 @@
+import type { RationalAmount } from "./checked-arithmetic";
 import { calculateBudgetSummary } from "./budget";
 import {
   validateUpstreamSchedule,
@@ -138,8 +139,12 @@ export function refreshApprovedBudget(
     : { ...next, cashflow: { ...data, link: { ...link, sources } } };
 }
 
-export function budgetPaymentsBasis(state: AppState, memberId: string) {
-  const budget = calculateBudgetSummary(state);
+export function budgetPaymentsBasis(
+  state: AppState,
+  memberId: string,
+  onExpense?: Parameters<typeof calculateBudgetSummary>[2],
+) {
+  const budget = calculateBudgetSummary(state, null, onExpense);
   const member = [budget.self, budget.partner].find(
     ({ memberId: id, active }) => id === memberId && active,
   );
@@ -207,6 +212,16 @@ export function deriveScheduledReceipts(
   return event;
 }
 
+// Keep the expense IDs only while the original approved objects are in memory.
+// Serialized schedules contain category IDs and cannot prove non-overlap.
+type ScheduledEntry = UpstreamSchedule["entries"][number];
+const scheduledParts = new WeakMap<
+  ScheduledEntry,
+  ReadonlyMap<string, RationalAmount>
+>();
+export function scheduledExpenses(entry: ScheduledEntry) {
+  return scheduledParts.get(entry);
+}
 export function deriveScheduledBudget(
   state: AppState,
   memberId: string,
@@ -215,12 +230,25 @@ export function deriveScheduledBudget(
   id: string,
   version: string,
 ): UpstreamSchedule {
-  const basis = budgetPaymentsBasis(state, memberId);
+  const portions = new Map<string, Map<string, RationalAmount>>();
+  const basis = budgetPaymentsBasis(state, memberId, (item, amount) => {
+    const items =
+      portions.get(item.categoryId) ?? new Map<string, RationalAmount>();
+    items.set(item.id, amount);
+    portions.set(item.categoryId, items);
+  });
   const entries = basis.categories.map((category) => {
     const date = dates.get(category.id);
     if (!date || date.slice(0, 7) !== month)
       throw Error("各費目の支払日を同じ適用月で指定してください。");
-    return { ...category, date };
+    const entry = { ...category, date };
+    const parts = portions.get(category.id);
+    if (
+      parts &&
+      state.members.some((m) => m.id === memberId && m.role === "self")
+    )
+      scheduledParts.set(entry, parts);
+    return entry;
   });
   const plan: UpstreamSchedule = {
     id,

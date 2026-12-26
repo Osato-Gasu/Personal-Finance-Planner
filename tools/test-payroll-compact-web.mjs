@@ -776,16 +776,27 @@ export async function checkPayrollCompact(
             // Top, bottom and top again.
             await scrollTo(page, "end");
             await shot("-end");
-            const bandHit = await page.locator(".payroll-primary-results").evaluate((band) => {
-              band.scrollIntoView({ block: "center", behavior: "instant" });
-              const rect = band.getBoundingClientRect();
-              const main = document.querySelector("main").getBoundingClientRect();
-              const top = Math.max(rect.top, main.top, 0);
-              const bottom = Math.min(rect.bottom, main.bottom, innerHeight);
-              if (bottom <= top) return false;
-              const hit = document.elementFromPoint(rect.left + rect.width / 2, (top + bottom) / 2);
-              return Boolean(hit && band.contains(hit));
-            });
+            const bandHit = await page
+              .locator(".payroll-primary-results")
+              .evaluate((band) => {
+                band.scrollIntoView({ block: "center", behavior: "instant" });
+                const rect = band.getBoundingClientRect();
+                const main = document
+                  .querySelector("main")
+                  .getBoundingClientRect();
+                const top = Math.max(rect.top, main.top, 0);
+                const bottom = Math.min(
+                  rect.bottom,
+                  main.bottom,
+                  window.innerHeight,
+                );
+                if (bottom <= top) return false;
+                const hit = document.elementFromPoint(
+                  rect.left + rect.width / 2,
+                  (top + bottom) / 2,
+                );
+                return Boolean(hit && band.contains(hit));
+              });
             assert.ok(bandHit, "サマリ帯を表示して中央を操作できる");
             await scrollTo(page, "top");
             await wholeResults(page, size);
