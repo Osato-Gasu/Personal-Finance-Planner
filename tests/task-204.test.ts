@@ -788,6 +788,20 @@ it("keeps the household forecast intact with a rejected monthly source and after
   const actual = changeActual(state, memberId, jan, 0);
   expect(table(actual)(feb).closing).toBe(budget.remainingYen);
 });
+it("TASK-210: home's provisional-expense badge is a bare 仮, never literal （仮）", () => {
+  const state = createInitialState();
+  const self = required(state.members.find((m) => m.role === "self"));
+  self.birthDate = "1990-01-01";
+  self.residencePrefecture = "JP-13";
+  expect(household(state, "2026-06-15").provisionalExpense).toBe(true);
+  const root = new NodeStub("root");
+  showHome(root.root, state);
+  expect(root.text()).not.toContain("（仮）");
+  const badge = root
+    .all()
+    .find((n) => n.tag === "small" && n.textContent === "仮");
+  expect(badge).toBeTruthy();
+});
 it("TASK-210裁定1: a production-like state with only a payroll plan registered (no saved take-home plan) never shows household income as 未計算", () => {
   const state = createInitialState();
   const self = required(state.members.find((m) => m.role === "self"));
