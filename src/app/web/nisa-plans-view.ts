@@ -18,10 +18,7 @@ import {
 } from "../../domain/nisa-simple-plan";
 import type { NisaPlan } from "../../domain/nisa";
 import type { AppState } from "../../domain/state";
-import {
-  exactStorageInteger,
-  formatStepValue,
-} from "../numeric-input";
+import { exactStorageInteger, formatStepValue } from "../numeric-input";
 import { resolveAdultNisaRule } from "../../rules/jp/nisa/rules-2024";
 
 function element<K extends keyof HTMLElementTagNameMap>(
@@ -68,9 +65,10 @@ export function showNisaPlans(
   const draftPlan = single(latestNisaPlans(data, member.id))[0];
   // TASK-210 判断B: the once-linked version is the single source of truth on
   // first display; a diverging unlinked draft never silently replaces it.
-  const old =
-    linked && linked.memberId === member.id ? linked : draftPlan;
-  const legacy = single(state.nisaPlans.filter((p) => p.memberId === member.id))[0];
+  const old = linked && linked.memberId === member.id ? linked : draftPlan;
+  const legacy = single(
+    state.nisaPlans.filter((p) => p.memberId === member.id),
+  )[0];
   const legacyScenario = state.investmentScenarios.find(
     ({ id }) => id === legacy?.activeScenarioId,
   );
@@ -85,7 +83,11 @@ export function showNisaPlans(
     form.replaceChildren();
     const summary = band(form);
     const showUnused = () =>
-      summary(["毎月の積立額", "0円"], ["積立元本", "0円"], ["将来の評価額", "0円"]);
+      summary(
+        ["毎月の積立額", "0円"],
+        ["積立元本", "0円"],
+        ["将来の評価額", "0円"],
+      );
     if (!current) showUnused();
     const chart = element(form, "div");
     chart.className = "nisa-simulator-chart";
@@ -119,16 +121,12 @@ export function showNisaPlans(
       formatStepValue(initial.assumedAnnualReturnBasisPoints, 100),
     );
     rate.inputMode = "decimal";
-    const period = input(
-      panel,
-      "積立期間年",
-      "number",
-      initial.periodYears,
-    );
+    const period = input(panel, "積立期間年", "number", initial.periodYears);
 
     const version = crypto.randomUUID();
     const planId = current?.id ?? crypto.randomUUID();
-    const cutoff = current?.cutoff ?? nisaMonthEnd(shiftMonth(today().slice(0, 7), -1));
+    const cutoff =
+      current?.cutoff ?? nisaMonthEnd(shiftMonth(today().slice(0, 7), -1));
 
     function readInput(): SimpleNisaInput {
       const monthlyValue = monthly.valueAsNumber;

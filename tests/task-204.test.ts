@@ -1352,7 +1352,9 @@ it("keeps NISA unused when birth is missing", () => {
   const amount = control(root, "毎月積立額（円）");
   amount.value = "3000";
   amount.finish();
-  expect(root.text()).toContain("手取り計算で本人の生年月日を登録してください。");
+  expect(root.text()).toContain(
+    "手取り計算で本人の生年月日を登録してください。",
+  );
   expect(save).not.toHaveBeenCalled();
   expect(state.cashflow?.nisaPlans ?? []).toEqual([]);
 });

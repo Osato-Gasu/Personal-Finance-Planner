@@ -1403,6 +1403,23 @@ main:has(.take-home-summary) {
   border-color: var(--planner-outline);
   color: var(--planner-accent);
 }
+/* A plain solid button is this app's one primary-action style; every screen's
+   保存/追加/確定/オン等 buttons use it, so it is the one that must follow the
+   4 device themes. Buttons with their own distinct look keep it. */
+.sync-shell[data-theme]
+  button:not(
+    .quiet,
+    .app-signout-btn,
+    [aria-pressed],
+    .device-theme-options button
+  ) {
+  background: var(--planner-accent);
+}
+.sync-shell[data-theme] input:focus-visible,
+.sync-shell[data-theme] select:focus-visible,
+.sync-shell[data-theme] button:focus-visible {
+  outline-color: var(--planner-accent);
+}
 @media (max-width: 47.99rem) {
   .sync-editor .take-home-figure > strong {
     font-size: clamp(0.82rem, 3.55vw, 1.08rem);

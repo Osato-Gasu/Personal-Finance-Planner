@@ -5135,6 +5135,16 @@ async function checkTask209Themes(context, origin, read) {
             await page.screenshot({
               path: join(output, "impl-" + file + "-" + suffix + ".png"),
             });
+          if (process.env.TASK_210_WIDTHS && theme === "slate")
+            console.log(
+              "WIDTH",
+              suffix,
+              file,
+              await page
+                .locator("#details")
+                .first()
+                .evaluate((el) => el.getBoundingClientRect().width),
+            );
           checked++;
         }
       }

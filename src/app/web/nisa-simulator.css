@@ -166,11 +166,11 @@ main:has(.nisa-simulator) {
   stroke: #dbe6e1;
 }
 .nisa-simulator-value {
-  stroke: #154f49;
+  stroke: var(--planner-accent, #154f49);
   stroke-width: 3;
 }
 .nisa-simulator-principal {
-  stroke: #c0681a;
+  stroke: var(--planner-header, #c0681a);
   stroke-width: 2;
   stroke-dasharray: 6 4;
 }
