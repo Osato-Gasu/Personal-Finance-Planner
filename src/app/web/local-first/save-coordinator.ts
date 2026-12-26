@@ -1,12 +1,116 @@
 import { SaveConflict, SaveRejected } from "../../../sync/client";
-import { sameBurdenRatio, type BurdenRatio } from "../../../domain/state";
+import {
+  readBurdenRatio,
+  sameBurdenRatio,
+  type AppState,
+  type BurdenRatio,
+} from "../../../domain/state";
 import { businessState } from "../../../sync/state";
-import type { OutboxOperation } from "./types";
+import { upgradeLegacyRatioDiff } from "../../../sync/diff-api";
 import type {
+  DomainDiff,
+  LocalFirstDocument,
+  OutboxOperation,
+  SyncMeta,
+} from "./types";
+import type {
+  OperationCheckResult,
   OutboxSendOutcome,
+  OutboxStepResult,
   OutboxTransport,
   SingleFlightOutbox,
 } from "./outbox";
+
+const isLegacyRatio = (diff: DomainDiff) =>
+  diff.path === "assumptions.budget.globalSelfShareBasisPoints";
+
+export function needsLegacyRatioCheck(op: OutboxOperation | null) {
+  return op?.diffs?.some(isLegacyRatio) === true;
+}
+
+// A receipt newer than the copy being reconciled requires another read.
+// In particular, an unchanged revision is not proof of a missed POST.
+export function operationResult(
+  op: OutboxOperation,
+  receipt: OperationCheckResult | null,
+  revision?: number,
+) {
+  if (!receipt) return null;
+  if (
+    receipt.found &&
+    needsLegacyRatioCheck(op) &&
+    (receipt.newRevision !== op.baseRevision + 1 ||
+      (revision !== undefined && revision < receipt.newRevision))
+  )
+    return null;
+  return receipt.found;
+}
+
+// Only the queue is known never to have left the device. An open operation
+// stays in its original format until the gated lookup settles its own ID.
+// For a hit, replay the old projection for comparison, never a new adoption.
+export function restoredLocalDocument(
+  local: LocalFirstDocument,
+  meta: SyncMeta,
+  committed: boolean | null = null,
+): LocalFirstDocument {
+  const budget = local.assumptions.budget;
+  if (!budget) return local;
+  const queued = meta.queuedDiffs.find(isLegacyRatio);
+  const pending = queued ?? meta.inFlight?.diffs?.find(isLegacyRatio);
+  if (!pending || typeof pending.value !== "number") return local;
+  if (meta.queuedDiffs.some((d) => d.path === "assumptions.budget.burdenRatio"))
+    return local;
+
+  const legacy = budget.globalSelfShareBasisPoints;
+  const projected = (budget.burdenRatio as BurdenRatio | undefined)
+    ?.burdenRatioBps;
+  if ((legacy ?? projected) !== pending.value) return local;
+
+  let burdenRatio: unknown;
+  if (queued || committed === false) {
+    const upgraded = upgradeLegacyRatioDiff(pending);
+    if (upgraded === pending) return local;
+    burdenRatio = upgraded.value;
+  } else {
+    // Leave an unresolved old snapshot untouched. A previous attempt may
+    // already have persisted the conversion before losing its response.
+    if (committed === null && legacy !== undefined) return local;
+    burdenRatio = readBurdenRatio({
+      globalSelfShareBasisPoints: pending.value,
+    });
+  }
+  return {
+    ...local,
+    assumptions: { ...local.assumptions, budget: { burdenRatio } },
+  };
+}
+
+// A read-only fallback is not a valid "confirm" diff. Display the frozen
+// copy at its own ratio so unrelated edits can still be checked and shown
+// while its operation is unresolved.
+export function pendingDisplayBase(
+  server: AppState,
+  shown: LocalFirstDocument,
+  op: OutboxOperation | null,
+) {
+  const budget = shown.assumptions.budget;
+  if (!budget || !needsLegacyRatioCheck(op)) return server;
+  const ratio =
+    "globalSelfShareBasisPoints" in budget
+      ? readBurdenRatio(budget)
+      : (budget.burdenRatio as BurdenRatio | undefined);
+  return ratio?.burdenRatioAdopted === false
+    ? {
+        ...server,
+        budget: {
+          ...server.budget,
+          burdenRatioBps: ratio.burdenRatioBps,
+          burdenRatioAdopted: false,
+        },
+      }
+    : server;
+}
 
 /** One sender per controller. The outbox owns both the CAS base and the
  * outstanding operation, including across reloads and lost responses. */
@@ -31,6 +135,29 @@ export class SaveCoordinator {
     return this.#sendingId;
   }
 
+  // A flush can beat the first canonical read. Carry the outcome of the
+  // outbox's own lookup through the existing reflection gate. A confirmed
+  // step alone cannot distinguish an old receipt from a successful resend.
+  async step(
+    op: OutboxOperation | null,
+    transport: OutboxTransport,
+  ): Promise<{ result: OutboxStepResult; receipt: boolean | null }> {
+    const owner = this.outbox;
+    if (!op || !needsLegacyRatioCheck(op))
+      return { result: await owner.step(transport), receipt: null };
+    owner.checkFirst();
+    let receipt: boolean | null = null;
+    const result = await owner.step({
+      async checkOperation(id, operation) {
+        const check = await transport.checkOperation(id, operation);
+        receipt = operationResult(op, check);
+        return receipt === null ? null : check;
+      },
+      send: (operation) => transport.send(operation),
+    });
+    return { result, receipt };
+  }
+
   // Keep lock acquisition and operation lookups independent of POSTs.
   async send(
     op: OutboxOperation,
@@ -39,7 +166,11 @@ export class SaveCoordinator {
     if (this.#sendingId !== null) return { kind: "superseded" };
     this.#sendingId = op.operationId;
     try {
-      return await transport.send(op);
+      return await transport.send(
+        op.kind !== "full" && needsLegacyRatioCheck(op)
+          ? { ...op, diffs: op.diffs.map(upgradeLegacyRatioDiff) }
+          : op,
+      );
     } finally {
       this.#sendingId = null;
     }
