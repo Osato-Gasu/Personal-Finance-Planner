@@ -273,36 +273,125 @@ it("an unresolved diff blocks full saves and later diffs until its receipt is kn
   }
 });
 
-it("a real 409 and negative operation lookup do not rebase or repeat a full save", async () => {
+it.each([1, 2])(
+  "keeps a full 409 after a negative lookup across restart at revision %i, and only retries the original on resume",
+  async (revision) => {
+    const backend = new MemoryLocalFirstBackend();
+    const events: string[] = [];
+    const sent: OutboxOperation[] = [];
+    const transport: OutboxTransport = {
+      send(op) {
+        events.push("POST " + String(op.baseRevision));
+        sent.push(op);
+        return Promise.resolve(
+          sent.length === 1 || revision === 2
+            ? { kind: "failed", status: 409, message: "HTTP 409" }
+            : { kind: "confirmed", newRevision: 2 },
+        );
+      },
+      checkOperation(id) {
+        expect(id).toBe(sent[0]?.operationId);
+        events.push("lookup");
+        return Promise.resolve({ found: false });
+      },
+    };
+    const payload = editedPayload();
+    const before = new LocalFirstController({ backend, transport });
+    try {
+      await before.reconcileServerState(1, syntheticHistory());
+      await expect(before.submitFullWrite(payload, 1)).rejects.toThrow(
+        /別の端末/,
+      );
+      expect(events).toEqual(["POST 1", "lookup"]);
+      const stored = await backend.readAll();
+      console.log(
+        "FULL_409",
+        JSON.stringify({
+          events,
+          retained: !!stored?.syncMeta.inFlight,
+          revision: stored?.syncMeta.serverRevision,
+        }),
+      );
+      expect(stored?.syncMeta.inFlight).toMatchObject({
+        kind: "full",
+        operationId: sent[0]?.operationId,
+        payload,
+        baseRevision: 1,
+      });
+      expect(stored?.syncMeta.serverRevision).toBe(1);
+      expect(before.currentState()).toEqual(syntheticHistory());
+    } finally {
+      before.dispose();
+    }
+    const after = new LocalFirstController({ backend, transport });
+    try {
+      const restored = await after.hydrateFromLocal();
+      expect(restored?.syncMeta.inFlight).toMatchObject({
+        kind: "full",
+        operationId: sent[0]?.operationId,
+        payload,
+        baseRevision: 1,
+      });
+      await after.reconcileServerState(revision, syntheticHistory());
+      await after.flushNow();
+      await expect(after.submitFullWrite(payload, revision)).rejects.toThrow();
+      expect(sent).toHaveLength(1);
+      expect((await backend.readAll())?.syncMeta.inFlight).toEqual(
+        restored?.syncMeta.inFlight,
+      );
+      expect(after.isOperationCheckHalted()).toBe(true);
+      await after.resumeOperationCheck();
+      expect(events.slice(revision === 2 ? -3 : -2)).toEqual(
+        revision === 2 ? ["lookup", "POST 1", "lookup"] : ["lookup", "POST 1"],
+      );
+      expect(sent).toHaveLength(2);
+      expect(sent[1]).toEqual(sent[0]);
+      console.log(
+        "FULL_RESTART",
+        JSON.stringify({
+          events,
+          sameId: sent[0]?.operationId === sent[1]?.operationId,
+          sameBody: sent[0]?.payload === sent[1]?.payload,
+          base: sent[1]?.baseRevision,
+        }),
+      );
+      if (revision === 2) {
+        expect((await backend.readAll())?.syncMeta.inFlight).toEqual(
+          restored?.syncMeta.inFlight,
+        );
+        expect(after.isOperationCheckHalted()).toBe(true);
+      } else checkFullSnapshot(await backend.readAll());
+    } finally {
+      after.dispose();
+    }
+  },
+);
+
+it("a positive full 409 lookup confirms the operation without resending", async () => {
   const backend = new MemoryLocalFirstBackend();
-  const events: string[] = [];
+  const sends: OutboxOperation[] = [];
   const c = new LocalFirstController({
     backend,
     transport: {
       send(op) {
-        events.push("POST " + String(op.baseRevision));
+        sends.push(op);
         return Promise.resolve({
           kind: "failed",
           status: 409,
           message: "HTTP 409",
         });
       },
-      checkOperation() {
-        events.push("lookup");
-        return Promise.resolve({ found: false });
+      checkOperation(id) {
+        expect(id).toBe(sends[0]?.operationId);
+        return Promise.resolve({ found: true, newRevision: 2 });
       },
     },
   });
   try {
     await c.reconcileServerState(1, syntheticHistory());
-    await expect(c.submitFullWrite(editedPayload(), 1)).rejects.toThrow(
-      /別の端末/,
-    );
-    await c.reconcileServerState(2, syntheticHistory());
-    await c.flushNow();
-    expect(events).toEqual(["POST 1", "lookup"]);
-    expect(c.currentState()).toEqual(syntheticHistory());
-    expect((await backend.readAll())?.syncMeta.inFlight).toBeNull();
+    await expect(c.submitFullWrite(editedPayload(), 1)).resolves.toBe(2);
+    expect(sends).toHaveLength(1);
+    checkFullSnapshot(await backend.readAll());
   } finally {
     c.dispose();
   }

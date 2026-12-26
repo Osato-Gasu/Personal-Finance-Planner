@@ -1,3 +1,4 @@
+import { checked } from "../../../sync/client";
 import { SaveCoordinator } from "./save-coordinator";
 import { businessState as parseFullOperation } from "../../../sync/state";
 import { comparableJson } from "../../../data/file-storage";
@@ -275,10 +276,41 @@ async function isFormalRefusal(
   }
 }
 
+// Main accepts a cashflow stamp only inside the full payload. Its ID is
+// visible in /api/state, not in the diff receipt index.
+function usesCashflowStamp(op: OutboxOperation): boolean {
+  return (
+    op.kind === "full" &&
+    !!(JSON.parse(op.payload) as Partial<AppState>).cashflow
+  );
+}
+
+function checkFullStamp(
+  data: unknown,
+  op: OutboxOperation,
+): OperationCheckResult {
+  const current = checked(data);
+  const stamp = usesCashflowStamp(op)
+    ? parseFullOperation(current.payload).cashflow?.operation
+    : current.operation;
+  const expected = op.baseRevision + 1;
+  if (
+    current.revision >= expected &&
+    stamp?.id === op.operationId &&
+    stamp.revision === expected
+  )
+    return { found: true, newRevision: expected };
+  // A later version may replace the stamp. Its absence there cannot
+  // establish that this operation missed its own revision.
+  if (current.revision > expected || current.revision < op.baseRevision)
+    throw new OperationCheckError("full-operation-unconfirmed", true);
+  return { found: false };
+}
+
 /**
  * Default HTTP transport targeting Phase 2 Worker endpoints:
  * - POST /api/diff or /api/save
- * - GET /api/ops/<operationId>
+ * - GET /api/ops/<operationId> for diffs, /api/state for full writes
  */
 export function createHttpDiffTransport(
   fetchImpl: typeof fetch = fetch,
@@ -295,7 +327,7 @@ export function createHttpDiffTransport(
             headers: {
               "Content-Type": "application/json",
               "X-Pfp-Contract": "2",
-              ...(op.kind === "full"
+              ...(op.kind === "full" && !usesCashflowStamp(op)
                 ? { "X-Pfp-Operation-Id": op.operationId }
                 : {}),
               "If-Match": `"${String(op.baseRevision)}"`,
@@ -347,15 +379,20 @@ export function createHttpDiffTransport(
       }
     },
 
-    async checkOperation(operationId: string) {
-      const res = await fetchImpl(`/api/ops/${operationId}`, {
-        method: "GET",
-        signal: AbortSignal.timeout(30_000),
-        headers: { Accept: "application/json" },
-        cache: "no-store",
-        credentials: "same-origin",
-        redirect: "manual",
-      });
+    async checkOperation(operationId, operation) {
+      if (operation && operation.operationId !== operationId) return null;
+      const full = operation?.kind === "full" ? operation : undefined;
+      const res = await fetchImpl(
+        full ? "/api/state" : `/api/ops/${operationId}`,
+        {
+          method: "GET",
+          signal: AbortSignal.timeout(30_000),
+          headers: { Accept: "application/json" },
+          cache: "no-store",
+          credentials: "same-origin",
+          redirect: "manual",
+        },
+      );
       if (isAuthRevokedResponse(res)) {
         onAuthRevoked?.();
         throw new Error("HTTP 403");
@@ -366,7 +403,10 @@ export function createHttpDiffTransport(
           !classifySyncFailure({ status: res.status }).retryable,
         );
       }
-      return parseOperationCheck(await res.json(), operationId);
+      const data: unknown = await res.json();
+      return full
+        ? checkFullStamp(data, full)
+        : parseOperationCheck(data, operationId);
     },
   };
 }
@@ -827,7 +867,7 @@ export class LocalFirstController {
     operationId: string,
     key: AnswerKey,
     kind: "post" | "lookup" | "reconcile",
-    start: () => Promise<T>,
+    start: (operation: OutboxOperation) => Promise<T>,
     resend: FrozenSeries | null = null,
     attempt: SendAttempt | null = null,
     mayStart: () => boolean = () => true,
@@ -843,6 +883,7 @@ export class LocalFirstController {
           this.#revokeEpoch !== epoch ||
           !this.#hasActiveSessionOwnership() ||
           !mayStart() ||
+          !saved?.syncMeta.inFlight ||
           // Read-only reconciliation needs the operation's fate to show
           // the conflict choices. Sending and recovery still wait for them.
           (kind !== "reconcile" && this.#pendingConflicts !== null) ||
@@ -856,7 +897,7 @@ export class LocalFirstController {
         }
         if (isPost) {
           const isSameSession = (item: { sessionToken: string | null }) =>
-            item.sessionToken === (saved?.syncMeta.sessionToken ?? null);
+            item.sessionToken === (saved.syncMeta.sessionToken ?? null);
           // Also without an edit series, and whatever this tab remembers.
           if (
             pending.rejected.some(
@@ -921,7 +962,7 @@ export class LocalFirstController {
             }
             attempt.previous = right;
             attempt.repeats = right !== undefined;
-            started = start();
+            started = start(saved.syncMeta.inFlight);
             return {
               rights: {
                 ...rights,
@@ -937,7 +978,7 @@ export class LocalFirstController {
           if (right?.attemptId !== attempt?.id || right?.state === "reserved")
             return false;
         }
-        started = start();
+        started = start(saved.syncMeta.inFlight);
         // Awaited after the transaction; keep a rejection handled until then.
         started.catch(() => undefined);
         return true;
@@ -2418,7 +2459,7 @@ export class LocalFirstController {
       // user's to confirm. A tab that is still sending will tell itself.
       const isUserCase =
         found === false &&
-        this.#isResendUsed(operationId) &&
+        (inFlight.kind === "full" || this.#isResendUsed(operationId)) &&
         this.#outbox.meta().lastErrorKind !== "permanent" &&
         !this.#awaitsUser({ operationId });
       const current = isUserCase
@@ -3774,8 +3815,10 @@ export class LocalFirstController {
       // Resumed by the user: a formal answer settles it at the next read.
       try {
         const check = await transport.checkOperation(op.operationId);
-        if (check?.found === false)
-          await this.#reflect(op.operationId, key, "rejected");
+        if (check?.found === false) {
+          if (op.kind === "full") await this.#stopForUser(op.operationId, key);
+          else await this.#reflect(op.operationId, key, "rejected");
+        }
       } catch {
         // Unknown: the next read asks again.
       }
@@ -4326,6 +4369,10 @@ export class LocalFirstController {
             : ("unknown" as const);
         }
         if (check === null) return "unknown" as const;
+        if (op.kind === "full" && !check.found)
+          return (await this.#stopForUser(op.operationId, key))
+            ? ("confirm" as const)
+            : ("unknown" as const);
       }
       let answer: "committed" | "rejected";
       if (outcome.kind === "confirmed" || check?.found) answer = "committed";
@@ -4381,7 +4428,7 @@ export class LocalFirstController {
         operationId,
         key,
         source === "reconcile" ? "reconcile" : "lookup",
-        () => inner.checkOperation(operationId),
+        (operation) => inner.checkOperation(operationId, operation),
         null,
         null,
         mayStart,
@@ -4685,13 +4732,10 @@ export class LocalFirstController {
           return { state: "idle" as const, retryAfterMs: null };
         }
         // Only a canonical read can show whether the base has really moved.
-        if (result.rejected) this.#sendOutlivedOutbox = true;
-        if (
-          sent?.kind === "full" &&
-          (result.rejected || result.state === "stopped")
-        ) {
-          // A definitive refusal (including a 409 followed by a negative ID
-          // lookup) leaves the previous document intact. Never rebase it.
+        if (result.rejected && sent?.kind !== "full")
+          this.#sendOutlivedOutbox = true;
+        if (sent?.kind === "full" && result.state === "stopped") {
+          // Only a permanent refusal can discard this full request.
           stepOutbox.discardRejectedFull(sent.operationId);
           this.#saves.unresolvedOperationId = null;
           await this.#persistAtomic();

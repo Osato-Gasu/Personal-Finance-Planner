@@ -38,7 +38,7 @@ export interface OutboxStepResult {
   retryAfterMs: number | null;
   /** The POST met 409 and the same id is still not on the server. */
   rejected?: boolean;
-  /** Resent once without a usable end: nothing more goes by itself. */
+  /** Automatic sending has ended. Only an explicit resume may repeat it. */
   exhausted?: true;
   /** Why the lookup cannot go on. */
   reason?: string;
@@ -50,7 +50,10 @@ export type OperationCheckResult =
 export interface OutboxTransport {
   send(op: OutboxOperation): Promise<OutboxSendOutcome>;
   /** null means dispatch was refused, never evidence of non-delivery. */
-  checkOperation(operationId: string): Promise<OperationCheckResult | null>;
+  checkOperation(
+    operationId: string,
+    operation?: OutboxOperation,
+  ): Promise<OperationCheckResult | null>;
 }
 
 /**
@@ -154,7 +157,12 @@ export class SingleFlightOutbox {
 
   discardRejectedFull(operationId: string): void {
     const op = this.#meta.inFlight;
-    if (op?.kind !== "full" || op.operationId !== operationId || this.#sending)
+    if (
+      this.#meta.lastErrorKind !== "permanent" ||
+      op?.kind !== "full" ||
+      op.operationId !== operationId ||
+      this.#sending
+    )
       return;
     this.#meta.inFlight = null;
     this.#meta.consecutiveFailures = 0;
@@ -189,6 +197,7 @@ export class SingleFlightOutbox {
       try {
         const check = await transport.checkOperation(
           this.#meta.inFlight.operationId,
+          this.#meta.inFlight,
         );
         if (check === null) return { state: "superseded", retryAfterMs: null };
         if (check.found) {
@@ -232,7 +241,10 @@ export class SingleFlightOutbox {
         this.checkFirst();
         let check: OperationCheckResult | null;
         try {
-          check = await transport.checkOperation(activeOp.operationId);
+          check = await transport.checkOperation(
+            activeOp.operationId,
+            activeOp,
+          );
         } catch (error) {
           return this.#lookupFailed(error);
         }
@@ -249,6 +261,15 @@ export class SingleFlightOutbox {
         this.#meta.consecutiveFailures += 1;
         this.#meta.lastErrorKind = "transient";
         this.#meta.lastErrorMessage = outcome.message;
+        // A full CAS conflict must wait for explicit resume, with the same ID,
+        // payload and precondition even if the document has advanced.
+        if (activeOp.kind === "full")
+          return {
+            state: "retry",
+            retryAfterMs: null,
+            rejected: true,
+            exhausted: true,
+          };
         return {
           state: "retry",
           retryAfterMs: computeBackoffMs(this.#meta.consecutiveFailures),
