@@ -3,11 +3,17 @@ schema: 1
 id: TASK-211
 title: "世帯の相手収入を家計簿・貯金表の予測へ反映"
 kind: fix
-status: READY
+status: REVIEW
 mode: strict
 risk: high
-base: 1e46b1e755d877a90503aa8e14c079a3cd464c60
-branch: design/TASK-211-household-partner-income
+owner: Codex gpt-6.2-sol（実装）・Codex gpt-6.2-astra（独立実装レビュー）・Claude Code（統合・取りまとめ）
+branch: work/TASK-211
+touches_paths: ["docs/ai/tasks/TASK-211.md","src/app/web/monthly-forecast.ts","src/app/web/plan-display.ts","src/app/web/savings-edit.ts","src/app/web/savings-view.ts","src/domain/savings-actuals.ts","src/modules/budget/budget-sync-layout.ts","tests/task-211.test.ts"]
+verification: PASS
+runtime: PENDING
+ci: PENDING_REMOTE_CI
+next_action: governance frontmatter是正後にCIを再実行し、合格後にMain統合→統合後スモーク→本番配備→DONE記録。
+shared:
 ---
 
 # TASK-211｜世帯の相手収入を家計簿・貯金表の予測へ反映
