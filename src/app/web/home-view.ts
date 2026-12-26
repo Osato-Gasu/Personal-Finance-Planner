@@ -117,6 +117,7 @@ export function showHome(details: HTMLElement, state: AppState) {
     title: string,
     amount: string,
     highlight = false,
+    provisional = false,
   ) {
     const link = document.createElement("a");
     link.href = "#/" + route;
@@ -124,6 +125,12 @@ export function showHome(details: HTMLElement, state: AppState) {
     const number = document.createElement("strong");
     number.textContent = amount;
     link.append(title, number);
+    if (provisional) {
+      const badge = document.createElement("small");
+      badge.textContent = "仮";
+      badge.title = "未入力の項目は仮の目安値で計算中";
+      link.append(badge);
+    }
     parent.append(link);
   }
   function operator(parent: HTMLElement, text: string) {
@@ -142,8 +149,10 @@ export function showHome(details: HTMLElement, state: AppState) {
     tile(
       flow,
       "budget",
-      budget.provisionalExpense ? "生活費（仮）" : "生活費",
+      "生活費",
       yen(budget.expenseYen),
+      false,
+      budget.provisionalExpense,
     );
     operator(flow, "＝");
     tile(flow, "budget", "月の余り", yen(budget.remainingYen), true);
