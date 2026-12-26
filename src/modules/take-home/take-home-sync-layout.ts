@@ -722,6 +722,37 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
     // Only the way to what is missing, placed right below the summary. Why it
     // is missing is read in the help panel, unless that way cannot lift it.
     layout.append(summary);
+    // A linked payroll's headline figures, always visible right below the
+    // summary (mock's "給与計算から自動連携" line): the "給与から" fold below
+    // still holds the full breakdown and the edit controls.
+    if (parts.payrollLinked && calculated) {
+      const bonusYen = calculated.compensation.bonuses.reduce(
+        (sum, bonus) => sum + bonus.grossYen,
+        0,
+      );
+      const banner = node("p", "take-home-payroll-link-summary");
+      banner.dataset.testid = "take-home-payroll-link-summary";
+      banner.append(
+        node(
+          "span",
+          "",
+          "給与計算から自動連携： 課税月額 " +
+            yen(calculated.compensation.monthlyTaxableSalaryYen) +
+            " / 通勤手当 " +
+            yen(calculated.compensation.monthlyNonTaxableCommutingYen) +
+            " / 賞与 " +
+            yen(bonusYen),
+        ),
+      );
+      const change = node(
+        "a",
+        "take-home-payroll-link-change",
+        "給与計算で変更 →",
+      );
+      change.href = "#/payroll";
+      banner.append(change);
+      layout.append(banner);
+    }
     let goToMissing: ((key?: string) => void) | null = null;
     const located = locate();
     const first = located[0];
