@@ -87,7 +87,7 @@ describe("TASK-054 numeric storage units", () => {
   it("steps using the authoritative minute instead of its rounded hours", () => {
     const overtime = numericFields["payroll-overtime"];
     const scheduled = numericFields["payroll-scheduled"];
-    expect(readNumericStep(overtime, String(31 / 60), 31, 1)).toBe(32);
+    expect(readNumericStep(overtime, String(31 / 60), 31, 1)).toBe(91);
     expect(readNumericStep(scheduled, String(61 / 60), 61, -1)).toBe(60);
     expect(readNumericStep(overtime, "0.51", undefined, 1)).toMatch(/整数分/u);
     expect(readNumericStep(overtime, "0", undefined, -1)).toMatch(/範囲外/u);

@@ -81,7 +81,6 @@ export function household(state: AppState, date = today()) {
           },
         }
       : current,
-    date,
   );
   const portions = new Map<string, RationalAmount>();
   const { self } = calculateBudgetSummary(projected, date, (item, amount) =>
@@ -117,9 +116,9 @@ export function modelDebt(
       {
         id: "preview",
         name: "借入先",
-        principal: 500000,
-        monthly: 20000,
-        rateBasisPoints: 300,
+        principal: 0,
+        monthly: 0,
+        rateBasisPoints: 0,
         day: 1,
         firstDate: month + "-01",
         confirmedInterest: 0,

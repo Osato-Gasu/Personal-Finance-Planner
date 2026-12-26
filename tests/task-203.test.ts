@@ -21,14 +21,14 @@ import { businessState } from "../src/sync/state";
 import worker, { type Env } from "../src/sync/worker";
 
 const date = "2026-12-26";
-it("projects an empty model without writing and follows salary", () => {
+it("keeps the fixed example on the take-home screen without writing", () => {
   const state = createInitialState();
   const model = initialTakeHome(state, date);
   expect(model?.averageMonthlyTakeHomeYen).toBeGreaterThan(0);
-  const projected = initialBudget(state, date);
+  const projected = initialBudget(state);
   expect(calculateBudgetSummary(projected, date).self).toMatchObject({
     expenseYen: 130000,
-    incomeYen: model?.averageMonthlyTakeHomeYen,
+    incomeYen: null,
   });
   expect(state).toEqual(createInitialState());
   const plan = samplePayrollPlan("member-self", 2026);
@@ -63,7 +63,7 @@ it("keeps the original simple amount across adoption including zero", () => {
   }
 });
 it("honors scopes and overrides without enabling a partner", () => {
-  const state = initialBudget(createInitialState(), date);
+  const state = initialBudget(createInitialState());
   Object.assign(state.budget, {
     burdenRatioAdopted: true,
     burdenRatioBps: 3000,

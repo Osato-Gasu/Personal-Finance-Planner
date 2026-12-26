@@ -76,6 +76,32 @@ export function resolveIncomeTarget(
         candidate.memberId === target.memberId &&
         candidate.targetYear === year,
     );
+    if (sources.length === 0) {
+      const self = state.members.find(
+        (candidate) =>
+          candidate.id === target.memberId && candidate.role === "self",
+      );
+      const context = self?.birthDate
+        ? resolveCurrentTakeHomeContext(state, referenceDate)
+        : null;
+      if (
+        context?.status === "transient-preview" &&
+        context.bonusInput.bonuses.some(({ grossYen }) => grossYen > 0) &&
+        context.result.status === "complete" &&
+        context.result.averageMonthlyTakeHomeYen !== null &&
+        state.payrollPlans.some(
+          (plan) =>
+            plan.id === context.payrollPlanId &&
+            (!plan.origin || plan.origin.baseMonthlyYen === "actual"),
+        )
+      ) {
+        return {
+          status: "selected",
+          sourceId: context.payrollPlanId,
+          valueYen: context.result.averageMonthlyTakeHomeYen,
+        };
+      }
+    }
     if (sources.length !== 1)
       return {
         status: "broken-link",

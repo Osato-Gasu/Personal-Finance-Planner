@@ -732,10 +732,6 @@ export async function checkCashflowRepayment(
     await text("月末借金 150円");
     assert.equal(saves, 3);
     const base = readState().revision;
-    await page
-      .locator("article")
-      .getByRole("button", { name: "2026-12 月末残高", exact: true })
-      .click();
     const balance = field("2026-12 月末残高（円）");
     await balance.fill("0");
     await balance.press("Tab");

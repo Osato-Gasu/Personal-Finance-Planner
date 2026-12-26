@@ -134,6 +134,28 @@ export function confirmedBonusInsuranceTreatment(
     : null;
 }
 
+export function withDefaultBonusInsuranceTreatment(
+  plan: Readonly<CalculatedTakeHomePlan>,
+  input: BonusInsuranceInput,
+): Readonly<CalculatedTakeHomePlan> {
+  if (
+    plan.socialInsurance.mode !== "kyokai-auto" ||
+    plan.bonusInsuranceConfirmation !== undefined ||
+    (plan.socialInsurance.healthBonusPriorFiscalYearCumulativeYen === 0 &&
+      input.bonuses.some(
+        (row) =>
+          row.grossYen > 0 &&
+          row.socialInsuranceEligible &&
+          Number(row.paymentDate.slice(5, 7)) <= 3,
+      ))
+  )
+    return plan;
+  return {
+    ...plan,
+    bonusInsuranceConfirmation: { scope: input.scope, treatment: "ordinary" },
+  };
+}
+
 export function needsActualBonusPayment(
   row: Readonly<BonusPayment>,
   rows: readonly Readonly<BonusPayment>[],

@@ -2,6 +2,7 @@ import type { AppAction, AppState, HouseholdMember } from "./state";
 import {
   bonusInsuranceInput,
   bonusInsuranceInputFromState,
+  withDefaultBonusInsuranceTreatment,
   type BonusInsuranceInput,
 } from "./take-home-bonus-insurance";
 import type {
@@ -253,10 +254,14 @@ export function calculatePlanWithResidentTaxEstimate(
     workingPlan.residentTax.assessmentYear === currentYear;
   let residentTaxMode: TakeHomeEstimateProvenance["residentTax"];
   let baseResult: TakeHomeResult;
+  const withBonusDefault = (candidate: CalculatedTakeHomePlan) =>
+    bonusInput
+      ? withDefaultBonusInsuranceTreatment(candidate, bonusInput)
+      : candidate;
   if (hasMatchingManualResidentTax) {
     baseResult = calculateTakeHomeFromState(
       state,
-      workingPlan,
+      withBonusDefault(workingPlan),
       member,
       referenceDate,
       bonusInput,
@@ -282,7 +287,7 @@ export function calculatePlanWithResidentTaxEstimate(
     };
     baseResult = calculateTakeHomeFromState(
       state,
-      zeroResidentPlan,
+      withBonusDefault(zeroResidentPlan),
       member,
       referenceDate,
       bonusInput,
@@ -353,7 +358,7 @@ export function calculatePlanWithResidentTaxEstimate(
   };
   const result = calculateTakeHomeFromState(
     state,
-    estimatedPlan,
+    withBonusDefault(estimatedPlan),
     member,
     referenceDate,
     bonusInput,

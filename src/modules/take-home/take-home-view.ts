@@ -16,6 +16,7 @@ import {
 import {
   bonusInsuranceBlockReason,
   bonusInsuranceInputFromState,
+  withDefaultBonusInsuranceTreatment,
   confirmedBonusInsuranceTreatment,
   needsActualBonusPayment,
   singleBonusState,
@@ -286,7 +287,7 @@ function bonusTreatmentSelect(
   placeholder.disabled = true;
   select.append(
     placeholder,
-    new Option("通常の賞与のみ（確認済み）", "ordinary"),
+    new Option("通常の社会保険対象の賞与", "ordinary"),
     new Option("標準報酬月額に入る賞与等がある", "included-in-monthly"),
     new Option("未確認・混在・年度途中で扱いが異なる", "unknown-or-mixed"),
   );
@@ -632,7 +633,7 @@ export function createTakeHomeRenderer(
     label.append(
       bonusTreatmentSelect(
         document,
-        question.treatment ?? "",
+        question.treatment ?? "ordinary",
         "選択してください",
         (value) => {
           memory.confirmations.treatment = {
@@ -1008,7 +1009,13 @@ export function createTakeHomeRenderer(
           : null;
     const bonusBlock =
       calculatedContextPlan && bonusInput
-        ? bonusInsuranceBlockReason(calculatedContextPlan, bonusInput)
+        ? bonusInsuranceBlockReason(
+            withDefaultBonusInsuranceTreatment(
+              calculatedContextPlan,
+              bonusInput,
+            ),
+            bonusInput,
+          )
         : null;
     const positiveContextBonuses =
       bonusInput?.bonuses.filter((item) => item.grossYen > 0) ?? [];
@@ -1047,7 +1054,8 @@ export function createTakeHomeRenderer(
       const bonusSelect = bonusTreatmentSelect(
         document,
         confirmedBonusInsuranceTreatment(calculatedContextPlan, bonusInput) ??
-          "",
+          calculatedContextPlan.bonusInsuranceConfirmation?.treatment ??
+          "ordinary",
         replacement ? "選択してください" : "選択してください（未確認）",
         (treatment) => {
           const confirmation: BonusInsuranceConfirmation = {

@@ -3,7 +3,14 @@ import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { mkdtemp, writeFile, rm, readFile, readdir } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  writeFile,
+  rm,
+  readFile,
+  readdir,
+} from "node:fs/promises";
 import { stageEntries } from "./web-cutover.mjs";
 import { tmpdir } from "node:os";
 import { pathToFileURL, URL } from "node:url";
@@ -78,6 +85,7 @@ function waitNavConfirmed(tab, timeout = 10000) {
 const recoveryPayrollPlanId = "payroll-self-recovery-2026";
 const repaymentOnly = process.argv.includes("--actual-repayment");
 const actualOnly = process.argv.includes("--savings-actuals");
+const task209Only = process.argv.includes("--task-209");
 const chainOnly = process.argv.includes("--upstream-chain");
 const takeHomeLayoutOnly = process.argv.includes("--take-home-layout");
 const budgetLayoutOnly =
@@ -105,6 +113,7 @@ const pendingCase = pendingTrial
 try {
   const pendingEditsOnly =
     repaymentOnly ||
+    task209Only ||
     actualOnly ||
     pendingOnly ||
     pendingCutsOnly ||
@@ -777,6 +786,10 @@ async function check(kind, layouts = false) {
         return;
       }
       const initial = current;
+      if (task209Only) {
+        await checkTask209Themes(context, origin, () => current);
+        return;
+      }
       if (layouts) {
         const write = (state) => {
           current = { ...initial, payload: JSON.stringify(state) };
@@ -1470,10 +1483,6 @@ async function check(kind, layouts = false) {
       for (const [index, value] of ["0", "10000", ""].entries()) {
         const month = "2025-02";
         await openActualMonth(page, month);
-        const button = page
-          .getByRole("button", { name: month + " 月末残高", exact: true })
-          .first();
-        await button.press("Enter");
         const input = page.getByLabel(month + " 月末残高（円）").first();
         await input.fill(value);
         if (!value) page.once("dialog", (dialog) => dialog.accept());
@@ -4776,10 +4785,6 @@ async function checkSavingsActuals(browser, origin, read) {
   const months = () => JSON.parse(read().payload).savingsActuals?.[0].months;
   async function open(page, month) {
     await openActualMonth(page, month);
-    const b = page
-      .getByRole("button", { name: month + " 月末残高", exact: true })
-      .first();
-    await b.press("Enter");
     return page.getByLabel(month + " 月末残高（円）").first();
   }
   async function commit(input, value, revision, page) {
@@ -4873,9 +4878,12 @@ async function checkSavingsActuals(browser, origin, read) {
     assert.deepEqual(months(), { [march]: 0 });
     await second.reload();
     await second
+      .locator('.month-grid tr.recorded input[value="0"]')
+      .and(second.getByLabel(march + " 月末残高（円）"))
+      .waitFor();
+    await second
       .locator(".month-grid tr.recorded")
-      .getByText("0円", { exact: true })
-      .first()
+      .getByText(march + " 実績", { exact: true })
       .waitFor();
     await commit(await open(second, march), "", 6, second);
     assert.deepEqual(months(), {});
@@ -4905,13 +4913,12 @@ async function checkSavingsActuals(browser, origin, read) {
         await Promise.race([held.promise, delay(6500).then(() => null)]),
         200,
       );
-      assert.equal(
-        await second
-          .locator(".month-grid tr.recorded")
-          .getByText("123円", { exact: true })
-          .count(),
-        0,
-      );
+      const pendingRow = second
+        .locator(".month-grid tr.recorded")
+        .getByLabel(march + " 月末残高（円）");
+      assert.equal(await pendingRow.getAttribute("value"), "100");
+      assert.equal(await updating.inputValue(), "123");
+      assert.ok(await updating.isDisabled());
       await commit(stale, "0", 9, first);
     } finally {
       release.resolve();
@@ -4919,9 +4926,12 @@ async function checkSavingsActuals(browser, origin, read) {
     await second.getByLabel("実績の対象月").waitFor({ state: "attached" });
     await second.reload();
     await second
+      .locator('.month-grid tr.recorded input[value="0"]')
+      .and(second.getByLabel(march + " 月末残高（円）"))
+      .waitFor();
+    await second
       .locator(".month-grid tr.recorded")
-      .getByText("0円", { exact: true })
-      .first()
+      .getByText(march + " 実績", { exact: true })
       .waitFor();
     assert.deepEqual(months(), { [march]: 0 });
     const sent = Promise.withResolvers(),
@@ -4944,17 +4954,19 @@ async function checkSavingsActuals(browser, origin, read) {
         await Promise.race([sent.promise, delay(6500).then(() => null)]),
         200,
       );
-      await second
+      const target = second
         .locator(".month-grid")
-        .getByRole("button", { name: april + " 月末残高", exact: true })
-        .click();
-      await second.getByLabel(april + " 月末残高（円）").fill("777");
+        .getByLabel(april + " 月末残高（円）");
+      await target.focus();
+      await target.fill("777");
     } finally {
       resume.resolve();
     }
     await waitNavVersion(second, 10);
     await second.getByLabel("実績の対象月").waitFor({ state: "attached" });
-    const draft = second.getByLabel(april + " 月末残高（円）");
+    const draft = second
+      .locator(".month-grid")
+      .getByLabel(april + " 月末残高（円）");
     assert.deepEqual(
       await draft.evaluateAll((nodes) =>
         nodes.map((n) => [n.value, n === document.activeElement]),
@@ -4973,5 +4985,167 @@ async function checkSavingsActuals(browser, origin, read) {
   } finally {
     await first.close();
     await second.close();
+  }
+}
+
+async function checkTask209Themes(context, origin, read) {
+  const before = read();
+  const output = process.env.TASK_209_SCREENSHOTS;
+  if (output) await mkdir(output, { recursive: true });
+  const themes = [
+    ["slate", "スレート × エメラルド", "rgb(15, 23, 42)"],
+    ["navy", "ネイビー × ブルー", "rgb(30, 41, 59)"],
+    ["mono", "モノトーン × アンバー", "rgb(24, 24, 27)"],
+    ["forest", "深緑", "rgb(15, 61, 53)"],
+  ];
+  const screens = [
+    ["salary", "payroll", "給与計算"],
+    ["takehome", "take-home", "手取り計算"],
+    ["budget", "budget", "家計簿"],
+    ["nisa", "nisa-plans", "NISA計画"],
+    ["repayment", "repayment-plans", "返済計画"],
+    ["savings", "savings", "貯金表"],
+    ["home", "", "ホーム"],
+    ["settings", "device", "端末設定"],
+  ];
+  let checked = 0;
+  const page = await context.newPage();
+  try {
+    for (const [width, height, suffix] of [
+      [1280, 800, "pc"],
+      [390, 844, "390"],
+    ]) {
+      await page.setViewportSize({ width, height });
+      for (const [theme, name, header] of themes) {
+        await page.goto(origin + "/#/device");
+        const control = page.getByRole("button", { name, exact: true });
+        await control.click();
+        await page.reload();
+        await control.waitFor();
+        assert.equal(await control.getAttribute("aria-pressed"), "true");
+        for (const [file, route, title] of screens) {
+          await page.goto(origin + "/#/" + route);
+          await page
+            .getByRole("heading", { name: title, exact: true })
+            .first()
+            .waitFor();
+          await page
+            .locator("#details > *")
+            .first()
+            .waitFor({ state: "attached" });
+          assert.equal(
+            await page.locator("body").getAttribute("data-theme"),
+            theme,
+          );
+          assert.equal(
+            await page
+              .locator(".app-header")
+              .evaluate((el) => window.getComputedStyle(el).backgroundColor),
+            header,
+          );
+          assert.ok(
+            await page.evaluate(
+              () =>
+                document.documentElement.scrollWidth <=
+                document.documentElement.clientWidth,
+            ),
+          );
+          if (file === "budget") {
+            const segments = await page
+              .locator(".budget-presets button")
+              .evaluateAll((buttons) =>
+                buttons.map((button) => {
+                  const { top, height, width } = button.getBoundingClientRect();
+                  const style = window.getComputedStyle(button);
+                  return {
+                    top,
+                    height,
+                    width,
+                    color: style.backgroundColor,
+                    pressed: button.getAttribute("aria-pressed"),
+                  };
+                }),
+              );
+            assert.equal(segments.length, 3);
+            assert.ok(
+              segments.every(
+                ({ top, height, width }) =>
+                  top === segments[0].top && height <= 56 && width >= 65,
+              ),
+            );
+            const active = segments.filter(({ pressed }) => pressed === "true");
+            assert.equal(active.length, 1);
+            assert.ok(
+              segments
+                .filter(({ pressed }) => pressed === "false")
+                .every(({ color }) => color !== active[0].color),
+            );
+          }
+          if (width === 390 && ["nisa", "repayment"].includes(file)) {
+            assert.ok(
+              await page.locator(".plan-band").evaluate((band) => {
+                const card = band.closest(".savings").getBoundingClientRect();
+                const inside = band.getBoundingClientRect();
+                return inside.left >= card.left && inside.right <= card.right;
+              }),
+            );
+          }
+          if (width === 390 && file === "takehome") {
+            assert.ok(
+              await page
+                .locator(".take-home-figure > strong")
+                .evaluateAll((figures) =>
+                  figures.every((figure) => {
+                    const value = document.createRange();
+                    value.selectNodeContents(figure);
+                    const text = value.getBoundingClientRect();
+                    const card = figure.parentElement.getBoundingClientRect();
+                    return text.left > card.left && text.right < card.right;
+                  }),
+                ),
+            );
+            const correction = page.locator(".take-home-identity-correction");
+            if (await correction.isVisible()) {
+              assert.ok(
+                await correction.evaluate((label) => {
+                  const text = document.createRange();
+                  text.selectNodeContents(label.firstChild);
+                  return (
+                    text.getBoundingClientRect().bottom <=
+                    label.querySelector("input").getBoundingClientRect().top
+                  );
+                }),
+              );
+            }
+          }
+          if (file === "settings") {
+            assert.ok(
+              await page.locator(".device-settings").evaluate((settings) => {
+                const offline = settings
+                  .querySelector(".device-offline-card")
+                  .getBoundingClientRect();
+                const themes = settings
+                  .querySelector(".device-theme-card")
+                  .getBoundingClientRect();
+                return offline.bottom < themes.top;
+              }),
+            );
+          }
+          if (output && theme === "slate")
+            await page.screenshot({
+              path: join(output, "impl-" + file + "-" + suffix + ".png"),
+            });
+          checked++;
+        }
+      }
+    }
+    assert.deepEqual(read(), before);
+    console.log(
+      "TASK-209 theme, reload, layout and zero writes PASS (" +
+        String(checked) +
+        " screen checks)",
+    );
+  } finally {
+    await page.close();
   }
 }

@@ -96,7 +96,10 @@ const car = "車通勤ONまたは旧月額方式（OFFでは保持してロッ�
 export const numericFields = {
   "payroll-base": payroll("円／月"),
   "payroll-allowance": payroll("円／月"),
-  "payroll-overtime": payroll("時間／月", "給与計画フォーム", 60, 0, "zero"),
+  "payroll-overtime": {
+    ...payroll("時間／月", "給与計画フォーム", 60, 0, "zero"),
+    step: 60,
+  },
   "payroll-workdays": payroll("日／月", car, 10, 0, "null"),
   "payroll-annual-bonus": payroll("円／年"),
   "payroll-scheduled": payroll("時間／月", "詳細", 60, 1),

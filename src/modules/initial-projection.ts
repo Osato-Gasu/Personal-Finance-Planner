@@ -115,36 +115,10 @@ export function modelRows(state: Readonly<AppState>) {
   });
 }
 
-export function initialBudget(
-  state: Readonly<AppState>,
-  date: string | null,
-): Readonly<AppState> {
+export function initialBudget(state: Readonly<AppState>): Readonly<AppState> {
   const rows = modelRows(state);
-  const result = initialTakeHome(state, date);
-  const target = state.incomeTargets.find(
-    (t) => t.memberId === state.members.find((m) => m.role === "self")?.id,
-  );
-  const income =
-    result &&
-    target &&
-    state.budgetIncomePolicies.some(
-      (p) => p.targetId === target.id && p.mode === "auto-take-home",
-    ) &&
-    !state.links.some((l) => l.targetId === target.id && l.active)
-      ? result.averageMonthlyTakeHomeYen
-      : null;
   return {
     ...state,
-    ...(income !== null && target
-      ? {
-          budgetIncomePolicies: state.budgetIncomePolicies.filter(
-            (p) => p.targetId !== target.id,
-          ),
-          incomeTargets: state.incomeTargets.map((t) =>
-            t === target ? { ...t, manualYen: income } : t,
-          ),
-        }
-      : {}),
     budget: {
       ...state.budget,
       categories: [...state.budget.categories, ...rows.map((r) => r.category)],

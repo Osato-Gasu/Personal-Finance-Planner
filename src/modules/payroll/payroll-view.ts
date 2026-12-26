@@ -1240,7 +1240,8 @@ export function createPayrollRenderer(
       "実際の勤務先の給与計算規程と異なる場合があります。",
     ].forEach((text) => list.append(node(document, "li", text)));
     disclosure.append(list);
-    output.append(disclosure);
+    if (compact) advanced.append(list);
+    else output.append(disclosure);
     layout.append(output, inputCard);
     if (planManagement) layout.append(planManagement);
     container.append(layout);

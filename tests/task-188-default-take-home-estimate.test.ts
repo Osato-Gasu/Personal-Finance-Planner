@@ -223,13 +223,7 @@ describe("TASK-188 受入1: 開いた時点の概算", () => {
         bonuses: [bonus("a", "2026-06-30"), bonus("b", "2026-12-10")],
       }),
     );
-    const first = show(state);
-    if (first.kind !== "example" || !first.question)
-      throw new Error("expected a bonus question");
-    const confirmed: DisplayConfirmations = {
-      treatment: { key: first.question.treatmentKey, value: "ordinary" },
-    };
-    const bySalary = estimateOf(show(state, confirmed));
+    const bySalary = estimateOf(show(state));
     expect(bySalary.remunerationSource).toBe("salary");
     expect(
       bySalary.figures.socialInsuranceBasis
@@ -237,14 +231,7 @@ describe("TASK-188 受入1: 開いた時点の概算", () => {
     ).toBe(300_000);
     const plan = planOf(state);
     plan.socialInsurance.monthlyRemunerationYen = 410_000;
-    const again = show(state);
-    if (again.kind !== "example" || !again.question)
-      throw new Error("expected a bonus question");
-    const byRecord = estimateOf(
-      show(state, {
-        treatment: { key: again.question.treatmentKey, value: "ordinary" },
-      }),
-    );
+    const byRecord = estimateOf(show(state));
     expect(byRecord.remunerationSource).toBe("record");
     expect(
       byRecord.figures.socialInsuranceBasis
@@ -299,7 +286,7 @@ describe("TASK-188 受入1: 開いた時点の概算", () => {
     const state = annual((plan) => {
       plan.compensation.bonuses = structuredClone(entered);
     });
-    const display = estimateOf(confirmTreatment(state));
+    const display = estimateOf(show(state));
     expect(display.remunerationSource).toBe("annual-split");
     expect(display.plan.socialInsurance.monthlyRemunerationYen).toBe(310_000);
     expect(display.figures.annualTaxableSalaryYen).toBe(4_400_000);

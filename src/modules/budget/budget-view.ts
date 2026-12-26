@@ -441,9 +441,7 @@ export function createBudgetRenderer(options: {
     let summarySection: Element | null = null;
     const refreshSummary = () => {
       const summaryResult = tryCalculateBudgetSummary(
-        layout
-          ? initialBudget(displayed(), referenceDate)
-          : options.store.getState(),
+        layout ? initialBudget(displayed()) : options.store.getState(),
         referenceDate,
       );
       const { budget, members } = options.store.getState();
@@ -646,7 +644,15 @@ export function createBudgetRenderer(options: {
         );
       members.append(card);
     }
-    section.append(grid, members);
+    section.append(grid);
+    if (options.layout) {
+      const people = node(options.document, "details");
+      people.append(
+        node(options.document, "summary", "本人・同居人の内訳"),
+        members,
+      );
+      section.append(people);
+    } else section.append(members);
     if (summary.mode === "detailed" && summary.categories.length > 0) {
       const table = node(options.document, "table");
       table.className = "summary-table";
@@ -857,6 +863,8 @@ export function createBudgetRenderer(options: {
     if (options.layout) {
       const presets = node(options.document, "div");
       presets.className = "budget-presets";
+      presets.setAttribute("role", "group");
+      presets.setAttribute("aria-label", "本人の既定負担割合");
       for (const [label, value] of [
         ["ひとり100%", 100],
         ["折半50%", 50],
@@ -864,6 +872,15 @@ export function createBudgetRenderer(options: {
       ] as const) {
         const button = node(options.document, "button", label);
         button.type = "button";
+        const savedRatio = state.budget.burdenRatioBps;
+        button.setAttribute(
+          "aria-pressed",
+          String(
+            value === null
+              ? savedRatio !== 5_000 && savedRatio !== 10_000
+              : savedRatio === value * 100,
+          ),
+        );
         button.addEventListener("click", () => {
           if (value === null) {
             globalShare.input.focus();

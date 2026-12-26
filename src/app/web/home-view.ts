@@ -1,121 +1,186 @@
-import {
-  activeCashflow,
-  fold,
-  household,
-  modelDebt,
-  modelNotice,
-  savingsModel,
-  owner,
-  yen,
-} from "./plan-display";
-import { nisaModel } from "./nisa-simulator-view";
-import {
-  projectNisaScenario,
-  type NisaScenarioInput,
-} from "../../domain/nisa-scenario";
+import { activeCashflow, fold, household, today, yen } from "./plan-display";
 import { projectNisaCash } from "../../domain/nisa-cashflow";
-import { latestActual } from "../../domain/savings-actuals";
+import { linkedNisaPlan, projectRepayment } from "../../domain/cashflow";
 import {
-  linkedNisaPlan,
-  projectRepayment,
-  type RepaymentTerms,
-} from "../../domain/cashflow";
-import { linkedPlan } from "../../domain/cashflow-projection";
-import { resolveStart } from "../../domain/savings-import";
+  linkedPlan,
+  projectedSchedules,
+} from "../../domain/cashflow-projection";
+import { verifySourceBasis } from "../../domain/cashflow-sources";
 import { savingsFor, type AppState } from "../../domain/state";
 
-export function showHome(
-  details: HTMLElement,
-  state: AppState,
-  nisaDraft: Partial<NisaScenarioInput> = {},
-  debtDraft: { preview?: RepaymentTerms; edited?: Set<string> } = {},
-) {
+export function monthlyHomeAllocation(state: AppState, date = today()) {
+  const budget = household(state, date);
+  const { visible } = activeCashflow(state);
+  const month = date.slice(0, 7);
+  const nisa = linkedNisaPlan(visible);
+  const repayment = linkedPlan(visible);
+  const current = ({ date }: { date: string }) => date.startsWith(month);
+  const monthlyOrders = new Set(
+    nisa?.orders.flatMap((order) =>
+      order.kind === "buy" && order.cadence === "monthly" ? [order.id] : [],
+    ),
+  );
+  const contributions = nisa
+    ? projectNisaCash(nisa).events.filter(
+        (item) =>
+          item.kind === "nisa-contribution" &&
+          current(item) &&
+          monthlyOrders.has(item.orderId),
+      )
+    : [];
+  const payments = repayment
+    ? projectRepayment(repayment).events.filter(
+        (item) => item.kind === "regular" && current(item),
+      )
+    : [];
+
+  const schedules = visible.link
+    ? projectedSchedules(visible, visible.link)
+    : [];
+  function included(sourceId: string, entryId: string) {
+    const schedule = schedules.find(({ id }) => id === sourceId);
+    if (!schedule || schedule.kind !== "budget") return false;
+    verifySourceBasis(state, schedule);
+    return schedule.entries.some(
+      (item) => item.id === entryId && current(item),
+    );
+  }
+  const allocatedDebt = payments.reduce((total, payment) => {
+    const match = visible.link?.includedPayments?.find(
+      ({ repaymentId }) => repaymentId === payment.id,
+    );
+    return (
+      total +
+      (match && included(match.sourceId, match.entryId) ? 0n : payment.paid)
+    );
+  }, 0n);
+  const [scenario] = savingsFor(state);
+  const activeExpenseIds = budget.portions;
+  let unresolvedOverlap = false;
+  let allocatedNisa = 0n;
+  for (const contribution of contributions) {
+    const match = visible.nisaLink?.offsets.find(
+      ({ eventId }) => eventId === contribution.id,
+    );
+    if (!match || match.direction !== "expense") {
+      allocatedNisa += BigInt(contribution.yen);
+      continue;
+    }
+    if (
+      match.source === "linked" &&
+      schedules.some(({ id, memberId, entries }) =>
+        entries.some(
+          ({ id: entryId }) =>
+            match.rowId === JSON.stringify([memberId, id, entryId]) &&
+            included(id, entryId),
+        ),
+      )
+    )
+      continue;
+    if (scenario.memberId === budget.memberId && match.source !== "linked") {
+      const revision = scenario.rules
+        .find(({ id }) => id === match.rowId)
+        ?.revisions.filter(({ effectiveFrom }) => effectiveFrom <= month)
+        .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))[0];
+      const expenseId =
+        match.source === "rule"
+          ? revision?.isActive
+            ? revision.budgetExpenseId
+            : undefined
+          : scenario.singles.find(
+              ({ id, date }) => id === match.rowId && date === match.date,
+            )?.budgetExpenseId;
+      if (expenseId && activeExpenseIds?.has(expenseId)) continue;
+      if (expenseId) unresolvedOverlap = true;
+    } else {
+      unresolvedOverlap = true;
+    }
+    allocatedNisa += BigInt(contribution.yen);
+  }
+  const remaining =
+    budget.remainingYen === null || budget.provisional || unresolvedOverlap
+      ? null
+      : BigInt(budget.remainingYen) - allocatedNisa - allocatedDebt;
+  return { budget, allocatedNisa, allocatedDebt, remaining };
+}
+
+export function showHome(details: HTMLElement, state: AppState) {
   function add<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
     const item = document.createElement(tag);
     item.textContent = text;
     details.append(item);
     return item;
   }
-  const flow = add("div");
-  flow.className = "home-flow";
-  function tile(route: string, title: string, amount: string, example = false) {
+  function tile(
+    parent: HTMLElement,
+    route: string,
+    title: string,
+    amount: string,
+    highlight = false,
+  ) {
     const link = document.createElement("a");
     link.href = "#/" + route;
+    if (highlight) link.className = "home-highlight";
     const number = document.createElement("strong");
     number.textContent = amount;
-    link.append(title + (example ? " ・仮" : ""), number);
-    flow.append(link);
+    link.append(title, number);
+    parent.append(link);
   }
+  function operator(parent: HTMLElement, text: string) {
+    const line = document.createElement("span");
+    line.textContent = text;
+    parent.append(line);
+  }
+
   try {
-    const budget = household(state);
-    const { visible, nisa, repayment, hidden } = activeCashflow(state);
-    const approvedNisa = linkedNisaPlan(visible);
-    const approvedDebt = linkedPlan(visible);
-    const [scenario] = savingsFor(state);
-    const self = owner(state);
-    const anchor = latestActual(
-      state.savingsActuals?.find((a) => a.memberId === self.id),
+    const { budget, allocatedNisa, allocatedDebt, remaining } =
+      monthlyHomeAllocation(state);
+    const flow = add("div");
+    flow.className = "home-flow";
+    tile(flow, "take-home", "月手取り", yen(budget.incomeYen));
+    operator(flow, "−");
+    tile(
+      flow,
+      "budget",
+      budget.provisionalExpense ? "生活費（仮）" : "生活費",
+      yen(budget.expenseYen),
     );
-    const approvedOpening = visible.link?.opening ?? visible.nisaLink?.opening;
-    const start =
-      scenario.memberId !== self.id
-        ? null
-        : approvedOpening
-          ? { mode: "manual" as const, ...approvedOpening }
-          : resolveStart(state, scenario);
-    const provisionalNisa = !nisa && Object.keys(nisaDraft).length < 4;
-    const provisionalDebt = !repayment && (debtDraft.edited?.size ?? 0) < 4;
+    operator(flow, "＝");
+    tile(flow, "budget", "月の余り", yen(budget.remainingYen), true);
+
+    const section = add("section");
+    section.className = "home-allocation";
+    const heading = document.createElement("h2");
+    heading.textContent = "余りの配分";
+    section.append(heading);
+    const parts = [
+      ["nisa-plans", "NISA積立月額", allocatedNisa],
+      ["repayment-plans", "定例返済月額", allocatedDebt],
+      ["savings", "配分後の貯金額", remaining],
+    ] as const;
     if (
-      budget.provisional ||
-      provisionalNisa ||
-      provisionalDebt ||
-      (!anchor && start?.mode === "auto")
-    )
-      add("p", modelNotice);
-    tile(
-      "take-home",
-      "手取り",
-      yen(budget.incomeYen),
-      budget.provisionalIncome,
-    );
-    tile("budget", "生活費", yen(budget.expenseYen), budget.provisionalExpense);
-    tile("budget", "余り", yen(budget.remainingYen), budget.provisional);
-    const investment = approvedNisa ?? nisa;
-    tile(
-      "nisa-plans",
-      "NISA 評価額" + (approvedNisa ? "（採用済み）" : "（未採用）"),
-      yen(
-        investment
-          ? (projectNisaCash(investment).points.at(-1)?.marketYen ?? null)
-          : (projectNisaScenario({ ...nisaModel, ...nisaDraft })?.valueYen ??
-              null),
-      ),
-      provisionalNisa,
-    );
-    const debt =
-      approvedDebt ?? repayment ?? debtDraft.preview ?? modelDebt(self.id);
-    tile(
-      "repayment-plans",
-      "初月返済" + (approvedDebt ? "（採用済み）" : "（未採用）"),
-      yen(projectRepayment(debt).months[0]?.paid ?? 0n),
-      provisionalDebt,
-    );
-    tile(
-      "savings",
-      "貯金" + (anchor ? "（実績）" : "（開始残高）"),
-      yen(
-        anchor?.yen ??
-          (start?.mode === "manual"
-            ? start.yen
-            : start
-              ? savingsModel.opening
-              : null),
-      ),
-      !anchor && start?.mode === "auto",
-    );
-    if (hidden) add("p", "選定外の計画との連携は現行には未反映です。");
+      remaining !== null &&
+      remaining >= 0n &&
+      (budget.remainingYen ?? 0) > 0
+    ) {
+      const bar = document.createElement("div");
+      bar.className = "home-allocation-bar";
+      bar.setAttribute("aria-hidden", "true");
+      for (const [, , amount] of parts) {
+        const segment = document.createElement("span");
+        segment.style.flexBasis =
+          String((100 * Number(amount)) / Number(budget.remainingYen)) + "%";
+        bar.append(segment);
+      }
+      section.append(bar);
+    }
+    const tiles = document.createElement("div");
+    tiles.className = "home-flow home-allocation-tiles";
+    for (const [route, label, amount] of parts)
+      tile(tiles, route, label, yen(amount), route === "savings");
+    section.append(tiles);
   } catch {
-    add("p", "計算条件と連携を確認してください。");
+    add("p", "当月の収支と連携を確認してください。");
   }
   return fold(details, "履歴・復元");
 }

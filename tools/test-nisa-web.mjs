@@ -187,10 +187,6 @@ export async function checkNisaCashflow(browser, origin, readState, interrupt) {
       .waitFor();
     await page.reload();
     await net("2027-02").getByText("月末純資産 1,500円").waitFor();
-    await page
-      .locator("article")
-      .getByRole("button", { name: "2026-12 月末残高", exact: true })
-      .click();
     const actual = label("2026-12 月末残高（円）");
     await actual.fill("0");
     await actual.press("Tab");

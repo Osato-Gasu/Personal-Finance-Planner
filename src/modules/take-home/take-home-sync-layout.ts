@@ -763,6 +763,33 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
       }
       layout.append(line);
     }
+    if (formula && formula.grossYen > 0) {
+      const parts = [
+        ["手取り", formula.takeHomeYen, "net"],
+        ["社会保険等", formula.socialYen, "social"],
+        ["税金", formula.incomeTaxYen + formula.residentTaxYen, "tax"],
+      ] as const;
+      if (
+        formula.incomeTaxYen >= 0 &&
+        formula.residentTaxYen >= 0 &&
+        parts.every(([, amount]) => amount >= 0)
+      ) {
+        const composition = node("section", "take-home-composition");
+        const heading = node("h3", "", "年間総支給の内訳構成比");
+        const bar = node("div", "take-home-composition-bar");
+        bar.setAttribute("aria-hidden", "true");
+        const labels = node("ul", "take-home-composition-labels");
+        for (const [label, amount, type] of parts) {
+          const segment = node("span", type);
+          segment.style.flexBasis =
+            String((100 * amount) / formula.grossYen) + "%";
+          bar.append(segment);
+          labels.append(node("li", type, label + " " + yen(amount)));
+        }
+        composition.append(heading, bar, labels);
+        layout.append(composition);
+      }
+    }
     layout.append(breakdown, card, dialog);
     parts.main.append(layout);
 

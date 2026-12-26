@@ -20,7 +20,7 @@ import {
   type NisaCashPlan,
 } from "../../domain/nisa-cashflow";
 import type { InvestmentScenario, NisaPlan } from "../../domain/nisa";
-import { reduceState, type AppState } from "../../domain/state";
+import type { AppState } from "../../domain/state";
 import { resolveAdultNisaRule } from "../../rules/jp/nisa/rules-2024";
 
 function element<K extends keyof HTMLElementTagNameMap>(
@@ -43,6 +43,7 @@ function input(
   const field = element(element(parent, "label", label), "input");
   field.type = type;
   if (type === "number") field.step = "1";
+  field.defaultValue = String(value);
   field.value = String(value);
   return field;
 }
@@ -192,13 +193,16 @@ export function showNisaPlans(
   )[0];
   const form = element(box, "div");
   form.className = "nisa-simulator";
-  if (nisa) edit(nisa);
-  else if (legacy) edit(undefined, legacy);
-  else showNisaSimulator(form, commit ? () => edit() : null, draft);
+  edit(nisa, nisa ? undefined : legacy);
+  if (!nisa && !legacy)
+    showNisaSimulator(fold(box, "NISAを試算する"), null, draft);
 
   function edit(old?: NisaCashPlan, legacy?: NisaPlan) {
     form.replaceChildren();
     const summary = band(form);
+    const showUnused = () =>
+      summary(["毎月の積立額", "0円"], ["NISA計画", "未利用"]);
+    if (!old) showUnused();
     const chart = element(form, "div");
     chart.className = "nisa-simulator-chart";
     const message = element(form, "p");
@@ -217,7 +221,7 @@ export function showNisaPlans(
       "date",
       old?.birthDate ?? member.birthDate ?? "",
     );
-    birth.readOnly = !!old || !!member.birthDate;
+    birth.readOnly = true;
     const resident = input(
       panel,
       "日本国内の居住者であることを確認",
@@ -236,7 +240,7 @@ export function showNisaPlans(
       "month",
       old?.targetMonth ??
         legacy?.targetMonth ??
-        (draft.years ? shiftMonth(from.slice(0, 7), draft.years * 12) : ""),
+        shiftMonth(from.slice(0, 7), 12),
     );
     const legacyScenario = state.investmentScenarios.find(
       ({ id }) => id === legacy?.activeScenarioId,
@@ -259,12 +263,7 @@ export function showNisaPlans(
         panel,
         label,
         "number",
-        old?.rates[key] ??
-          legacyScenario?.[key] ??
-          (key === "annualReturnBasisPoints" &&
-          draft.annualRateTenths !== undefined
-            ? draft.annualRateTenths * 10
-            : ""),
+        old?.rates[key] ?? legacyScenario?.[key] ?? 0,
       ),
     ) as [HTMLInputElement, HTMLInputElement, HTMLInputElement];
     element(
@@ -287,27 +286,26 @@ export function showNisaPlans(
         group,
         "基準日時価（円）",
         "number",
-        opening?.marketYen ??
-          (bucket === "tsumitate" ? (draft.openingYen ?? "") : ""),
+        opening?.marketYen ?? (legacy ? "" : 0),
       );
       markets.set(bucket, market);
       const book = input(
         group,
         "基準日簿価（円）",
         "number",
-        opening?.bookYen ?? "",
+        opening?.bookYen ?? (legacy ? "" : 0),
       );
       const annual = input(
         group,
         "基準年の買付使用額（円）",
         "number",
-        opening?.boughtYen ?? "",
+        opening?.boughtYen ?? (legacy ? "" : 0),
       );
       const reuse = input(
         group,
         "翌年再利用待ち簿価（円）",
         "number",
-        opening?.waitingYen ?? "",
+        opening?.waitingYen ?? (legacy ? "" : 0),
       );
       return () => ({
         marketYen: integer(market),
@@ -327,7 +325,7 @@ export function showNisaPlans(
     >();
     for (const order of old?.orders ?? (legacy ? legacyOrders(legacy) : []))
       addOrder(order.kind, order);
-    if (!old && !legacy && draft.monthlyYen !== undefined)
+    if (!old && !legacy)
       addOrder("buy", {
         id: crypto.randomUUID(),
         kind: "buy",
@@ -335,7 +333,7 @@ export function showNisaPlans(
         bucket: "tsumitate",
         timing: "end",
         date: nisaMonthEnd(today().slice(0, 7)),
-        yen: draft.monthlyYen,
+        yen: 0,
       });
     if (commit) {
       button(panel, "積立予定を追加", () => {
@@ -511,9 +509,16 @@ export function showNisaPlans(
       const end = points.at(-1);
       if (!end) throw Error("期間を確認してください。");
       const gainYen = end.valueYen - end.principalYen;
+      const monthly = plan.orders.reduce(
+        (sum, order) =>
+          order.kind === "buy" && order.cadence === "monthly"
+            ? sum + order.yen
+            : sum,
+        0,
+      );
       summary(
-        ["簿価", yen(end.principalYen)],
-        ["評価損益", yen(gainYen)],
+        ["毎月の積立額", yen(monthly)],
+        ["積立元本", yen(end.principalYen)],
         ["将来の評価額", yen(end.valueYen)],
       );
       drawChart(chart, { ...end, gainYen, points }, "簿価", end.month / 12);
@@ -522,6 +527,8 @@ export function showNisaPlans(
     function update(publish: boolean) {
       message.textContent = "";
       try {
+        if (!old && !member.birthDate)
+          throw Error("手取り計算で本人の生年月日を登録してください。");
         if (!resident.checked)
           throw Error("日本国内の居住者であることを確認してください。");
         const startYear =
@@ -535,7 +542,7 @@ export function showNisaPlans(
           version,
           name: old && name.value === old.name ? old.name : name.value.trim(),
           memberId: member.id,
-          birthDate: old?.birthDate ?? birth.value,
+          birthDate: old?.birthDate ?? member.birthDate ?? "",
           resident: true,
           cutoff: cutoff.value,
           targetMonth: target.value,
@@ -549,18 +556,8 @@ export function showNisaPlans(
           opening: { tsumitate: tsumitate(), growth: growth() },
           orders: Array.from(readers.values(), (read) => read()),
         };
-        render(plan);
+        if (old || publish) render(plan);
         if (publish && commit) {
-          const withMember =
-            old || member.birthDate
-              ? state
-              : reduceState(state, {
-                  type: "update-member-profile",
-                  memberId: member.id,
-                  birthDate: birth.value,
-                  residencePrefecture: member.residencePrefecture,
-                });
-
           if (
             old &&
             JSON.stringify({ ...plan, version: old.version }) ===
@@ -569,7 +566,7 @@ export function showNisaPlans(
             return;
           const saved = storeNisaPlan(data, plan);
           commit({
-            ...withMember,
+            ...state,
             cashflow: {
               ...saved,
               nisaPlans: [...(data.nisaPlans ?? []), plan],
@@ -578,7 +575,8 @@ export function showNisaPlans(
         }
       } catch (error) {
         chart.replaceChildren();
-        summary();
+        if (old) summary();
+        else showUnused();
         output.replaceChildren();
         message.textContent =
           error instanceof Error ? error.message : "計画を確認してください。";
@@ -602,7 +600,17 @@ export function showNisaPlans(
         if (e.target !== pick && e.target !== bucket) update(false);
       });
       onPlanChange(area, (e) => {
-        if (e.target !== pick && e.target !== bucket) update(!!old);
+        const field = e.target as HTMLInputElement | null;
+        if (!field || e.target === pick || e.target === bucket) return;
+        if (!old && !legacy && field.type === "number") {
+          if (!member.birthDate || !resident.checked)
+            field.value = field.defaultValue;
+          update(true);
+        } else if (field !== resident || old) {
+          update(!!old);
+        } else {
+          update(false);
+        }
       });
     }
     if (old) {
@@ -612,7 +620,13 @@ export function showNisaPlans(
         message.textContent =
           error instanceof Error ? error.message : "計画を確認してください。";
       }
-    } else if (commit)
-      button(form, "入力した条件で正式計画を確定", () => update(true));
+    } else if (commit) {
+      button(
+        form,
+        legacy ? "入力した条件で正式計画を確定" : "NISAをオンにする",
+        () => update(true),
+      );
+      update(false);
+    }
   }
 }

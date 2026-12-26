@@ -26,8 +26,8 @@ import { activeCashflow, household, owner, today } from "./plan-display";
 import type { MonthlyProjection } from "./monthly-forecast";
 import type { NisaScenarioInput } from "../../domain/nisa-scenario";
 import { showDevice, showHome } from "./home-view";
+import { applyDeviceTheme, showDeviceThemes } from "./theme";
 import { editCashflowSource } from "./cashflow-sources-view";
-import { type RepaymentTerms } from "../../domain/cashflow";
 import { linkedPlan } from "../../domain/cashflow-projection";
 import { refreshApprovedBudget } from "../../domain/cashflow-sources";
 import type { PayrollPlan } from "../../domain/payroll";
@@ -64,6 +64,7 @@ function element(selector: string) {
   if (!node) throw Error();
   return node;
 }
+applyDeviceTheme();
 const status = element("#status"),
   details = element("#details"),
   headerActions = element("#header-actions");
@@ -717,10 +718,8 @@ let takeHomePayroll: TakeHomePayrollWatch | null = null;
 /** Kept across the redraws of the take-home screen, until it is left. */
 let takeHomeDisplayMemory = createTakeHomeDisplayMemory();
 let nisaDraft: Partial<NisaScenarioInput> = {};
-let debtDraft: { preview?: RepaymentTerms; edited?: Set<string> } = {};
 function discardPreviews() {
   nisaDraft = {};
-  debtDraft = {};
 }
 
 for (const event of ["input", "change"])
@@ -1081,17 +1080,23 @@ async function display(
     const enabled = !!localStorage.getItem(key);
 
     const selected = localStorage.getItem(invalidation);
+    const settings = add("div");
+    settings.className = "device-settings";
+    const offline = document.createElement("section");
+    offline.className = "device-offline-card";
+    settings.append(offline);
     showDevice(
       enabled,
       online,
-      (text) => add("p", text),
-      button,
+      (text) => offline.append(add("p", text)),
+      (label, action) => offline.append(button(label, action)),
       () => load({ selected }),
       async () => {
         await forget(localStorage);
         await load();
       },
     );
+    showDeviceThemes(settings);
     return;
   }
   const currentSnapshot = () =>
@@ -1373,7 +1378,6 @@ async function display(
             );
           }
         : null,
-      debtDraft,
     );
     return;
   }
@@ -1645,7 +1649,7 @@ async function display(
   }
   const homeBaseRevision = current.revision;
 
-  const historyBox = showHome(details, state, nisaDraft, debtDraft);
+  const historyBox = showHome(details, state);
   const inventory = migrationInventory(state);
   historyBox.append(
     add(

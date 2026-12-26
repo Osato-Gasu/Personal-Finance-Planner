@@ -1006,64 +1006,60 @@ export function showSavings(
       return;
     }
     const saveActual = commitActual;
-    const cell = el(parent, "div");
-    const button = action(
-      cell,
-      label,
-      () => {
-        button.hidden = true;
-        const input = field(
-          cell,
-          title + "（円）",
-          value === undefined ? "" : String(value),
-        );
-        input.inputMode = "numeric";
-        input.dataset.actualDraft = month;
-        const error = el(cell, "span", "", "alert");
-        error.setAttribute("role", "alert");
-        const close = () => {
-          input.parentElement?.remove();
-          error.remove();
-          button.hidden = false;
-          onDraftClosed?.();
-        };
-        input.onkeydown = (e) => {
-          if (e.isComposing) return;
-          if (e.key === "Enter") input.blur();
-          if (e.key === "Escape") {
-            input.onblur = null;
-            close();
-            button.focus();
-          }
-        };
-        input.onblur = () => {
-          const text = input.value.trim();
-          const next = text === "" ? null : Number(text);
-          if (next !== null && (!/^[0-9]+$/.test(text) || !validAmount(next))) {
-            error.textContent = "0以上の整数で入力してください。";
-            return;
-          }
-          if (
-            next === (value ?? null) ||
-            (next === null &&
-              !window.confirm(month + " の実績を消去しますか？"))
-          ) {
-            close();
-            return;
-          }
-          input.disabled = true;
-          error.textContent = "同期中…";
-          void saveActual(month, next).catch(() => {
-            input.disabled = false;
-            error.textContent = "同期の結果を確認してください。";
-          });
-        };
-        input.focus();
-        input.select();
-      },
-      "quiet",
-    );
-    button.setAttribute("aria-label", title);
+    const cell = el(parent, "div", "", "savings-actual-field");
+    const original = value === undefined ? "" : String(value);
+    const input = el(cell, "input");
+    input.type = "text";
+    input.inputMode = "numeric";
+    input.placeholder = "実績入力";
+    input.setAttribute("aria-label", title + "（円）");
+    input.defaultValue = original;
+    input.value = original;
+    const unit = el(cell, "span", "円", "savings-actual-unit");
+    unit.setAttribute("aria-hidden", "true");
+    const error = el(cell, "span", "", "alert");
+    error.setAttribute("role", "alert");
+
+    const close = () => {
+      input.value = original;
+      input.removeAttribute("aria-invalid");
+      delete input.dataset.actualDraft;
+      error.textContent = "";
+      onDraftClosed?.();
+    };
+    input.oninput = () => {
+      input.dataset.actualDraft = month;
+      input.removeAttribute("aria-invalid");
+      error.textContent = "";
+    };
+    input.onkeydown = (event) => {
+      if (event.isComposing) return;
+      if (event.key === "Enter") input.blur();
+      if (event.key === "Escape") close();
+    };
+    input.onblur = () => {
+      if (input.dataset.actualDraft === undefined) return;
+      const text = input.value.trim();
+      const next = text === "" ? null : Number(text);
+      if (next !== null && (!/^[0-9]+$/.test(text) || !validAmount(next))) {
+        input.setAttribute("aria-invalid", "true");
+        error.textContent = "0以上の整数で入力してください。";
+        return;
+      }
+      if (
+        next === (value ?? null) ||
+        (next === null && !window.confirm(month + " の実績を消去しますか？"))
+      ) {
+        close();
+        return;
+      }
+      input.disabled = true;
+      error.textContent = "同期中…";
+      void saveActual(month, next).catch(() => {
+        input.disabled = false;
+        error.textContent = "同期の結果を確認してください。";
+      });
+    };
   }
   if (commitActual) {
     const picker = el(content, "div");
@@ -2281,10 +2277,20 @@ export function showSavings(
       );
     if (trial || nisaTrial) el(grid, "p", "試算中・未採用");
     const last = months.at(-1);
-    if (last)
+    const forecast =
+      months.find(({ month }) => month === shiftMonth(current, 11)) ?? last;
+    const currentRow = months.find(({ month }) => month === current);
+    const totals = currentRow ? monthTotals(currentRow) : null;
+    if (forecast)
       summary(
         ["現在残高", money(anchor?.yen ?? months[0]?.opening ?? 0)],
-        [last.month + " 予測", money(last.closing)],
+        [forecast.month + " 予測残高", money(forecast.closing)],
+        [
+          "当月の純増額",
+          totals && !missingIncome
+            ? money(totals.income - totals.expense)
+            : "未計算",
+        ],
       );
     const wrap = el(grid, "div", "", "month-wrap");
     const monthly = el(wrap, "table", "", "month-grid");

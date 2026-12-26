@@ -1,3 +1,4 @@
+import { exactStorageInteger, formatStepValue } from "../numeric-input";
 import {
   owner,
   activeCashflow,
@@ -6,7 +7,6 @@ import {
   fold,
   band,
   yen,
-  modelNotice,
 } from "./plan-display";
 import {
   emptyCashflow,
@@ -68,7 +68,6 @@ export function showRepaymentPlans(
   root: HTMLElement,
   state: AppState,
   commit: ((cashflow: CashflowState) => void) | null,
-  memory: { preview?: RepaymentTerms; edited?: Set<string> } = {},
 ) {
   const data = state.cashflow ?? emptyCashflow;
   const box = el(root, "section");
@@ -77,13 +76,7 @@ export function showRepaymentPlans(
   const memberId = owner(state).id;
   const { repayment } = activeCashflow(state);
   const form = el(box, "div");
-  const edited = (memory.edited ??= new Set<string>());
-  edit(
-    repayment ??
-      (memory.preview?.memberId === memberId
-        ? memory.preview
-        : modelDebt(memberId)),
-  );
+  edit(repayment ?? modelDebt(memberId));
   function edit(old: RepaymentTerms) {
     const editable = !!commit;
     const summary = band(form);
@@ -130,10 +123,10 @@ export function showRepaymentPlans(
       );
       const rate = field(
         item,
-        "年利（bp）",
-        loan?.rateBasisPoints ?? 0,
-        "number",
+        "年利（%）",
+        formatStepValue(loan?.rateBasisPoints ?? 0, 100),
       );
+      rate.inputMode = "decimal";
       const drawDate = field(
         detail,
         "これから借りる日（既存債務は空欄）",
@@ -167,35 +160,6 @@ export function showRepaymentPlans(
 
       item.className = "loan-row";
       item.append(detail);
-      if (!repayment && id === "preview") {
-        for (const [key, input] of Object.entries({
-          lender,
-          principal,
-          rate,
-          monthly,
-        })) {
-          const mark = el(
-            input.parentElement ?? item,
-            "small",
-            "仮・未編集（初期値）",
-          );
-          const refresh = () => {
-            mark.hidden = edited.has(key);
-            input.classList.toggle("model-value", !mark.hidden);
-          };
-          refresh();
-          input.oninput = () => {
-            if (
-              input.value.trim() &&
-              (input === lender ||
-                (/^\d+$/.test(input.value) &&
-                  Number.isSafeInteger(Number(input.value))))
-            )
-              edited.add(key);
-            refresh();
-          };
-        }
-      }
       const months = el(detail, "div");
 
       const overrides: ReturnType<typeof overrideEditor>[] = [];
@@ -226,6 +190,11 @@ export function showRepaymentPlans(
           throw Error("同じ借入先と月の返済設定が重複しています。");
         if (!drawDate.value && integer(drawAmount))
           throw Error("借入実行日を入力してください。");
+        const rateBasisPoints = /^\d+(?:\.\d{1,2})?$/.test(rate.value)
+          ? exactStorageInteger(rate.value, 100)
+          : null;
+        if (rateBasisPoints === null)
+          throw Error("年利（%）は小数第2位まで入力してください。");
         return {
           id,
           name:
@@ -235,7 +204,7 @@ export function showRepaymentPlans(
           principal: integer(principal),
           confirmedInterest: integer(interest),
           accruedInterest: integer(accrued),
-          rateBasisPoints: integer(rate),
+          rateBasisPoints,
           firstDate: first.value,
           day: integer(day),
           monthly: integer(monthly),
@@ -322,17 +291,17 @@ export function showRepaymentPlans(
 
         validateRepaymentTerms(proposed);
         const result = projectRepayment(proposed);
-        const model =
-          proposed.loans.some((l) => l.id === "preview") &&
-          !repayment &&
-          edited.size < 4;
-        notice.textContent = model
-          ? modelNotice
-          : repayment
-            ? ""
-            : "試算・未採用";
+        notice.textContent = repayment || publish ? "" : "未利用";
         summary(
-          ["初月の返済", yen(result.months[0]?.paid ?? 0n)],
+          [
+            "毎月の返済合計",
+            yen(
+              proposed.loans.reduce(
+                (sum, loan) => sum + BigInt(loan.monthly),
+                0n,
+              ),
+            ),
+          ],
           [
             "総元本",
             yen(proposed.loans.reduce((a, l) => a + BigInt(l.principal), 0n)),
@@ -355,13 +324,7 @@ export function showRepaymentPlans(
             el(tr, "td", value);
           if (result.payoff?.startsWith(month.month)) break;
         }
-        if (!repayment) memory.preview = proposed;
         if (publish && commit) {
-          if (model) {
-            message.textContent =
-              "借入先名、元本、年利、月額をすべて入力してください。";
-            return;
-          }
           if (
             repayment &&
             JSON.stringify({ ...proposed, version: old.version }) ===
@@ -383,10 +346,17 @@ export function showRepaymentPlans(
       }
     }
     panel.addEventListener("input", () => update(false));
-    onPlanChange(panel, () => update(!!repayment));
+    onPlanChange(panel, (event) => {
+      const field = event.target as HTMLInputElement | null;
+      update(
+        !!repayment ||
+          field?.type === "number" ||
+          field?.inputMode === "decimal",
+      );
+    });
 
     if (!repayment && commit)
-      button(form, "入力した借入条件を確定", () => update(true));
+      button(form, "返済計画をオンにする", () => update(true));
     update(false);
     if (!editable) el(form, "p", "編集はオンラインで行えます。");
   }
