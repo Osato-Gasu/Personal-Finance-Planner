@@ -2,7 +2,7 @@ import {
   activeCashflow,
   band,
   fold,
-  household,
+  readLiveBudget,
   modelNotice,
   savingsModel,
   owner,
@@ -10,12 +10,14 @@ import {
   today,
 } from "./plan-display";
 import {
+  hasLivingExpenseReplacement,
   monthTotals,
   plannedMonths,
   type MonthlyProjection,
 } from "./monthly-forecast";
 import {
   latestActual,
+  householdActualYen,
   forecastCash,
   validAmount,
 } from "../../domain/savings-actuals";
@@ -407,7 +409,8 @@ export function showSavings(
     commit = null;
     commitFuture = undefined;
   }
-  const current = today().slice(0, 7);
+  const referenceDate = today();
+  const current = referenceDate.slice(0, 7);
   const preview =
     currentOpening.mode === "auto" &&
     !anchor &&
@@ -433,25 +436,42 @@ export function showSavings(
           }
         : currentOpening;
   // An adopted ledger or an explicit scenario projection supplies its own base.
-  const useHousehold =
+  const useLiveBudget =
     !savedOpening &&
     !hidden &&
     !s.imports?.length &&
     !(state.savingsScenarios && projectionInput);
-  let budget: ReturnType<typeof household> | undefined;
-  function projectCash(table: Table) {
+  const partner = useLiveBudget
+    ? state.members.find((member) => member.role === "partner" && member.active)
+    : undefined;
+  const actualDate = anchor ? monthEndDate(anchor.month) : "";
+  const personalDate =
+    currentOpening.mode === "manual" ? currentOpening.date : "";
+  const householdDate =
+    (personalDate > actualDate ? personalDate : actualDate) ||
+    monthEndDate(shiftMonth(current, -1));
+  const householdOpening = partner
+    ? {
+        date: householdDate,
+        yen: householdActualYen(state, s.memberId, partner.id, householdDate),
+      }
+    : undefined;
+  let budget: ReturnType<typeof readLiveBudget> | undefined;
+  function projectCash(table: Table, opening?: typeof householdOpening) {
     // An automatic opening from actuals has no forecast for the anchor itself.
-    const forecast =
-      !savedOpening && currentOpening.mode === "auto" && anchor
+    const forecast = opening
+      ? table.filter((m) => monthEndDate(m.month) > opening.date)
+      : !savedOpening && currentOpening.mode === "auto" && anchor
         ? table.filter((m) => m.month > anchor.month)
         : table;
 
-    const months = forecastCash(forecast, anchor, warning);
+    const months = opening ? forecast : forecastCash(forecast, anchor, warning);
 
-    if (useHousehold) {
-      budget = household(state);
-      const { incomeYen, expenseYen } = budget;
-      const income = incomeYen ?? 0;
+    if (useLiveBudget) {
+      budget = readLiveBudget(state, referenceDate);
+      const { self, partner, householdIncomeYen, householdExpenseYen } =
+        budget.summary;
+      let unknownBalance = opening?.yen === null;
       let carry = 0n;
       function withCarry(yen: number) {
         const balance = Number(BigInt(yen) + carry);
@@ -465,11 +485,25 @@ export function showSavings(
           if (
             m.month < current ||
             (anchor && m.month <= anchor.month) ||
-            (start.mode === "manual" && monthEndDate(m.month) <= start.date)
+            (!opening &&
+              start.mode === "manual" &&
+              monthEndDate(m.month) <= start.date)
           )
-            return m;
-          // Only prior months' household cash affects dated balances.
-          const opening = withCarry(m.opening);
+            return unknownBalance ? { ...m, unknownBalance } : m;
+          const manualIncome =
+            !!opening &&
+            m.rows.some(
+              (row) =>
+                row.direction === "income" &&
+                (row.source === "single" || row.source === "rule"),
+            );
+          const automaticIncome =
+            opening && !manualIncome ? householdIncomeYen : self.incomeYen;
+          const unknownIncome = !!opening && automaticIncome === null;
+          const income = automaticIncome ?? self.incomeYen ?? 0;
+          unknownBalance ||= unknownIncome;
+          // Only prior months' live cash affects dated balances.
+          const openingBalance = withCarry(m.opening);
           const minimum = withCarry(m.minimum);
           const rows = m.rows.map((row) => ({
             ...row,
@@ -478,22 +512,25 @@ export function showSavings(
           const previewIncome = monthTotals(m).income + income;
           if (!Number.isSafeInteger(previewIncome))
             throw Error("予測金額が範囲外です。");
-          const replacement = m.rows.some(
-            (row) =>
-              row.source === "rule" &&
-              s.rules.some(
-                (rule) => rule.id === row.id && rule.householdLiving,
-              ),
-          );
-          carry += BigInt(income) - BigInt(replacement ? 0 : expenseYen);
+          const replacement = hasLivingExpenseReplacement(m, s);
+          const expense = opening
+            ? replacement
+              ? partner.expenseYen
+              : householdExpenseYen
+            : replacement
+              ? 0
+              : self.expenseYen;
+          carry += BigInt(income) - BigInt(expense);
           return {
             ...m,
-            opening,
+            opening: openingBalance,
             rows,
             minimum,
             warning: minimum < warning,
             closing: withCarry(m.closing),
             previewIncome,
+            unknownIncome,
+            unknownBalance,
           };
         });
       return plannedMonths(
@@ -503,7 +540,11 @@ export function showSavings(
         current,
         anchor?.month,
         projectionInput,
-        budget,
+        {
+          expenseYen: self.expenseYen,
+          portions: budget.portions,
+          household: !!opening,
+        },
       );
     }
     return plannedMonths(
@@ -541,6 +582,8 @@ export function showSavings(
   if (preview) end = shiftMonth(current, 11);
   if (anchor && anchor.month >= end)
     end = initialEnd(monthEndDate(anchor.month));
+  if (householdOpening && householdOpening.date.slice(0, 7) >= end)
+    end = initialEnd(householdOpening.date);
   function cancel() {
     editor.replaceChildren();
     editor.hidden = true;
@@ -1082,10 +1125,12 @@ export function showSavings(
     el(
       content,
       "p",
-      anchor.month +
-        " の月末残高" +
-        money(anchor.yen) +
-        "を翌月からの予測に使用します。",
+      householdOpening
+        ? anchor.month + " の本人月末実績 " + money(anchor.yen)
+        : anchor.month +
+            " の月末残高" +
+            money(anchor.yen) +
+            "を翌月からの予測に使用します。",
     );
   if (start.mode === "auto") {
     el(
@@ -1098,25 +1143,28 @@ export function showSavings(
   el(
     content,
     "p",
-    start.date +
-      " 終了時 " +
-      money(start.yen) +
+    (householdOpening
+      ? householdOpening.date +
+        " 世帯の開始残高 " +
+        (householdOpening.yen === null ? "未入力" : money(householdOpening.yen))
+      : start.date + " 終了時 " + money(start.yen)) +
       " ｜ 警告 " +
       money(warning) +
       " 未満",
   );
   const first = start.date.slice(0, 7);
-  el(
-    content,
-    "p",
-    preview
-      ? "仮の開始残高"
-      : s.opening.mode === "auto"
-        ? currentOpening.mode === "auto"
-          ? "月末残高から自動開始：" + first
-          : "最新の確定月末を自動参照：" + first
-        : "手動の開始残高",
-  );
+  if (!householdOpening)
+    el(
+      content,
+      "p",
+      preview
+        ? "仮の開始残高"
+        : s.opening.mode === "auto"
+          ? currentOpening.mode === "auto"
+            ? "月末残高から自動開始：" + first
+            : "最新の確定月末を自動参照：" + first
+          : "手動の開始残高",
+    );
   const available = sources(state, s);
   const section = el(content, "details", "", "imports");
   el(section, "summary", "予算・給与・返済の取り込み");
@@ -2058,7 +2106,7 @@ export function showSavings(
             rule = s.rules.find((row) =>
               adopted ? row.id === adopted.ruleId : row.householdLiving,
             );
-            if (!rule && !useHousehold)
+            if (!rule && !useLiveBudget)
               throw Error(
                 "置き換える生活費を確認できません。採用済みの計上予定は現在の連携から管理してください。",
               );
@@ -2221,7 +2269,21 @@ export function showSavings(
           projection?.cash.months ??
             (cashflow.link && start.mode === "manual"
               ? calculateSourceSavings(s, through, start, cashflow).cash.months
-              : simulateSavings({ ...s, opening: start }, through).months),
+              : simulateSavings(
+                  {
+                    ...s,
+                    // A neutral offset allows monthly flows to render without a known balance.
+                    opening: householdOpening
+                      ? {
+                          mode: "manual",
+                          date: householdOpening.date,
+                          yen: householdOpening.yen ?? 0,
+                        }
+                      : start,
+                  },
+                  through,
+                ).months),
+          householdOpening,
         );
       for (const month of months) monthTotals(month);
       end = through;
@@ -2267,12 +2329,20 @@ export function showSavings(
 
     if (preview || !state.savingsScenarios || budget?.provisional)
       el(grid, "p", modelNotice, "model-note");
-    const missingIncome = budget?.incomeYen === null;
+    const missingIncome =
+      !householdOpening && budget?.summary.self.incomeYen === null;
     if (missingIncome)
       el(
         grid,
         "p",
         "手取りを確認してください。残高の試算には未計算の手取りを含めていません。",
+        "alert",
+      );
+    if (householdOpening?.yen === null)
+      el(
+        grid,
+        "p",
+        "世帯の開始残高には同じ基準日の本人と相手の月末実績が必要です。",
         "alert",
       );
     if (trial || nisaTrial) el(grid, "p", "試算中・未採用");
@@ -2283,11 +2353,21 @@ export function showSavings(
     const totals = currentRow ? monthTotals(currentRow) : null;
     if (forecast)
       summary(
-        ["現在残高", money(anchor?.yen ?? months[0]?.opening ?? 0)],
-        [forecast.month + " 予測残高", money(forecast.closing)],
+        householdOpening
+          ? [
+              "世帯の開始残高",
+              householdOpening.yen === null
+                ? "未入力"
+                : money(householdOpening.yen),
+            ]
+          : ["現在残高", money(anchor?.yen ?? months[0]?.opening ?? 0)],
+        [
+          forecast.month + (householdOpening ? " 世帯予測残高" : " 予測残高"),
+          forecast.unknownBalance ? "未計算" : money(forecast.closing),
+        ],
         [
           "当月の純増額",
-          totals && !missingIncome
+          totals && !missingIncome && !currentRow?.unknownIncome
             ? money(totals.income - totals.expense)
             : "未計算",
         ],
@@ -2296,8 +2376,10 @@ export function showSavings(
     const monthly = el(wrap, "table", "", "month-grid");
     monthly.setAttribute("aria-label", "貯金表");
     const head = el(el(monthly, "thead"), "tr");
-    for (const label of ["年月", "収入", "支出", "予測残高", "実績残高"])
-      el(head, "th", label);
+    const headings = householdOpening
+      ? ["年月", "世帯収入", "世帯支出", "世帯予測残高", "本人実績残高"]
+      : ["年月", "収入", "支出", "予測残高", "実績残高"];
+    for (const label of headings) el(head, "th", label);
     const body = el(monthly, "tbody");
     const rows = new Map(months.map((m) => [m.month, m]));
     for (const key of [
@@ -2335,18 +2417,22 @@ export function showSavings(
       el(
         row,
         "td",
-        missingIncome && m && "previewIncome" in m && !totals?.income
-          ? "未計算"
-          : totals
-            ? totals.income.toLocaleString("ja-JP")
-            : "—",
+        m?.unknownIncome
+          ? totals?.income
+            ? "未計算（計上済み " + money(totals.income) + "）"
+            : "未計算"
+          : missingIncome && m && "previewIncome" in m && !totals?.income
+            ? "未計算"
+            : totals
+              ? totals.income.toLocaleString("ja-JP")
+              : "—",
       );
       el(row, "td", totals ? totals.expense.toLocaleString("ja-JP") : "—");
       el(
         row,
         "td",
-        m ? m.closing.toLocaleString("ja-JP") : "—",
-        m && m.closing < warning ? "alert" : "",
+        m && !m.unknownBalance ? m.closing.toLocaleString("ja-JP") : "—",
+        m && !m.unknownBalance && m.closing < warning ? "alert" : "",
       );
       actualCell(el(row, "td"), key);
     }
@@ -2356,18 +2442,22 @@ export function showSavings(
       el(
         panel,
         "p",
-        "最低 " +
-          money(m.minimum) +
-          "（" +
-          m.minimumDate +
-          "）" +
-          (m.warning ? " ・ 警告ライン未満" : ""),
-        m.warning ? "alert" : "",
+        m.unknownBalance
+          ? "最低 未計算"
+          : "最低 " +
+              money(m.minimum) +
+              "（" +
+              m.minimumDate +
+              "）" +
+              (m.warning ? " ・ 警告ライン未満" : ""),
+        !m.unknownBalance && m.warning ? "alert" : "",
       );
       el(
         panel,
         "p",
-        "月初 " + money(m.opening) + " ／ 月末 " + money(m.closing),
+        m.unknownBalance
+          ? "月初 — ／ 月末 —"
+          : "月初 " + money(m.opening) + " ／ 月末 " + money(m.closing),
       );
 
       showNisaMonth(panel, nisaMonths.get(m.month));
@@ -2480,7 +2570,11 @@ export function showSavings(
             row.yen.toLocaleString("ja-JP"),
           row.direction,
         );
-        el(tr, "td", row.balance.toLocaleString("ja-JP"));
+        el(
+          tr,
+          "td",
+          m.unknownBalance ? "—" : row.balance.toLocaleString("ja-JP"),
+        );
       }
       if (!m.rows.length)
         el(

@@ -3,11 +3,17 @@ schema: 1
 id: TASK-211
 title: "世帯の相手収入を家計簿・貯金表の予測へ反映"
 kind: fix
-status: READY
+status: REVIEW
 mode: strict
 risk: high
-base: 1e46b1e755d877a90503aa8e14c079a3cd464c60
-branch: design/TASK-211-household-partner-income
+owner: Codex gpt-6.2-sol（実装）・Codex gpt-6.2-astra（独立実装レビュー）・Claude Code（統合・取りまとめ）
+branch: work/TASK-211
+touches_paths: ["docs/ai/tasks/TASK-211.md","src/app/web/monthly-forecast.ts","src/app/web/plan-display.ts","src/app/web/savings-edit.ts","src/app/web/savings-view.ts","src/domain/savings-actuals.ts","src/modules/budget/budget-sync-layout.ts","tests/task-211.test.ts"]
+verification: PASS
+runtime: PENDING
+ci: PENDING_REMOTE_CI
+next_action: governance frontmatter是正後にCIを再実行し、合格後にMain統合→統合後スモーク→本番配備→DONE記録。
+shared:
 ---
 
 # TASK-211｜世帯の相手収入を家計簿・貯金表の予測へ反映
@@ -44,3 +50,25 @@ TASK-210のコード・設計・候補・試験の変更、他の計算式・税
 - 共通規定の最新読取・適用版 `Osato-Gasu/ai-dev-workflow@971b7aa2bfbd0c268278f0a2c7d99c476e57b066` の AGENTS.md / RULES.md、Project AGENTS.md / PROJECT.md / BACKLOG.md を照合。READY前に独立設計レビュー（本件の正式経路 GPT-6.2 Astra／Medium）。DEV-04の独立実装レビュー要（世帯の基点と予測額、重複排除、既存取り込みと実績の非破壊、同一試験済みSHA）。本人GOと実装手配は運航側。実装・試験・統合・配備の承認ではない。
 
 独立設計レビュー：`eade9e6d58b91853161c55d8ed76cef7f0bfeb12` の差分再レビューは必須0・任意0。[照合記録](../evidence/TASK-211-primary-audit.md)。
+
+
+## 実装着手の記録
+
+- Project Main `a07c58a2ca24dd8d6d5df1aa5cda956141b8263c` の AGENTS.md、PROJECT.md、BACKLOG.md と作業枝 `work/TASK-211` の着手点 `1921230c490ce3bf2a8eab9ca3e08bbc49a7253c` を GitHub と照合。共通規定の今回の最新読取版は `971b7aa2bfbd0c268278f0a2c7d99c476e57b066` の AGENTS.md／RULES.md。固定した適用版と一致。
+- 同期家計簿と現行家計による貯金表で、有効な相手を含む収支・開始残高を一貫して扱う。実効の手入力収入がある月は本人分と手入力を採用し、相手自動分を除く。基点不足は未算出とし、個人の実績、取込、費目の本人記録を保つ。合成台帳の画面数値と全試験で確認する。
+- 進行役から指定された独立クローン `D:\Development\work\TASK-211-impl` で実装担当がローカル候補を固定する。Git メタデータ・依存・一時ファイルは同クローン内。操作許可は実装・合成データでの自動試験・ローカルコミットまで。独立実装レビューは同一 SHA を対象に進行役が手配する。
+
+## ローカル実装と確認
+
+- 正式試験前にも GitHub の Project Main と共通 Main を照合。着手時と同じ SHA の Project AGENTS.md／PROJECT.md／BACKLOG.md、共通 AGENTS.md／RULES.md を確認した。
+- 修正前に専用表示試験を実行して 4 件失敗（終了コード 1）。同期家計簿は 300,000 円／60,000 円／240,000 円。貯金表は手入力なしの当月収入 300,000 円、支出 60,000 円、月末 440,000 円。
+- 修正後の合成台帳では家計簿が 500,000 円／120,000 円／380,000 円。貯金表の開始残高 300,000 円に対し、当月のみ手入力 200,000 円ありと手入力なしの双方で、当月収入 500,000 円・支出 120,000 円・月末 680,000 円、翌月初 680,000 円・月末 1,060,000 円。手入力 150,000 円の場合は当月収入 450,000 円・月末 630,000 円、翌月初 630,000 円・月末 1,010,000 円。
+- 専用試験 23 件、全体 83 ファイル 1,808 件（専用試験を含む）が合格。npm run typecheck、npm run lint、npm run format:check、npm test、npm run verify:launcher、git diff --check、npm run build:sync は終了コード 0。同期 Web ビルドではバンドルサイズの警告が出た。
+- 合成台帳で本番の表示関数を実行し、描画された値と CSV を確認。ブラウザー実機試験と独立実装レビューは未実施。ローカルで再検証できるよう専用クローン内の node_modules、dist、.git/task-211-tmp を保持する。
+
+## 独立実装レビュー後の自力修正
+
+- 初回候補 `b74b0c75ad36490ae6cfc3dda05d36b2df8f3d06` は独立実装レビュー（GPT-6.2 Astra／Medium）で必須1件、重大度は高。生活費の置換を月別収入に変更した月に本人の生活費が抜けた。この親候補から自力修正1回を実施。
+- 再開時と正式試験前に Project Main `a07c58a2ca24dd8d6d5df1aa5cda956141b8263c` の AGENTS.md／PROJECT.md／BACKLOG.md と、共通 Main `971b7aa2bfbd0c268278f0a2c7d99c476e57b066` の AGENTS.md／RULES.md を照合。共通規定の最新読取版・固定適用版は同じ。
+- 生活費の置換と費目重複除外で、当月の実効行が支出かを共通に判定。実効行が収入の場合は手入力収入として計上する。修正前の再現は終了コード1で、1月の支出60,000円、月末690,000円。修正後は1月の収入450,000円・支出120,000円・月末630,000円、2月初630,000円・収入500,000円・支出110,000円・月末1,020,000円。
+- 専用回帰24件、全83ファイル1,809件が合格。Project の merge_check と npm run build:sync はすべて終了コード0。同期 Web ビルドはバンドルサイズの警告あり。修正候補の独立再レビューは進行役の手配待ち。

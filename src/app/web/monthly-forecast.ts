@@ -67,6 +67,18 @@ function updates(input: MonthlyProjection, current: string) {
   return groups;
 }
 
+export function hasLivingExpenseReplacement(
+  month: Table[number],
+  scenario: SavingsScenario,
+) {
+  return month.rows.some(
+    (row) =>
+      row.direction === "expense" &&
+      row.source === "rule" &&
+      scenario.rules.some((rule) => rule.id === row.id && rule.householdLiving),
+  );
+}
+
 export function plannedMonths(
   months: Table,
   scenario: SavingsScenario,
@@ -74,7 +86,11 @@ export function plannedMonths(
   current: string,
   anchor: string | undefined,
   input?: MonthlyProjection,
-  live?: { expenseYen: number; portions: Breakdown | null },
+  live?: {
+    expenseYen: number;
+    portions: Breakdown | null;
+    household?: boolean;
+  },
 ) {
   const groups =
     input?.scenario === scenario &&
@@ -93,17 +109,19 @@ export function plannedMonths(
     if (m.month < current || (anchor && m.month <= anchor)) return m;
     const duplicateRows = new Set<Table[number]["rows"][number]>();
     const delta = () => {
-      if (
-        live &&
-        m.rows.some(
-          (row) =>
-            row.source === "rule" &&
-            scenario.rules.some(
-              (rule) => rule.id === row.id && rule.householdLiving,
-            ),
-        )
-      )
+      if (live && hasLivingExpenseReplacement(m, scenario)) {
+        if (live.household) {
+          for (const row of m.rows) {
+            if (
+              row.direction === "expense" &&
+              row.budgetExpenseId &&
+              live.portions?.has(row.budgetExpenseId)
+            )
+              duplicateRows.add(row);
+          }
+        }
         return 0;
+      }
       if (live && (!live.portions || sum(live.portions) !== live.expenseYen))
         return 0;
       let base: Breakdown = live?.portions ?? new Map();
@@ -228,9 +246,8 @@ export function plannedMonths(
 }
 export function monthTotals(m: Table[number]) {
   const income =
-    "previewIncome" in m && typeof m.previewIncome === "number"
-      ? m.previewIncome
-      : m.rows.reduce((a, r) => (r.direction === "income" ? a + r.yen : a), 0);
+    m.previewIncome ??
+    m.rows.reduce((a, r) => (r.direction === "income" ? a + r.yen : a), 0);
   const expense = Number(
     BigInt(income) + BigInt(m.opening) - BigInt(m.closing),
   );
