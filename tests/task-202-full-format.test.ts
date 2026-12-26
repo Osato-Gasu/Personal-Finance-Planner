@@ -20,7 +20,7 @@ it("retains old records without inventing a kind", async () => {
     committedBase: createEmptyDocument(),
     syncMeta: meta,
   });
-  expect((await backend.readAll())!.syncMeta.inFlight).toEqual(op);
+  expect((await backend.readAll())?.syncMeta.inFlight).toEqual(op);
 });
 it("retains full payload in a new reader", async () => {
   const backend = new MemoryLocalFirstBackend();
@@ -39,5 +39,5 @@ it("retains full payload in a new reader", async () => {
     committedBase: createEmptyDocument(),
     syncMeta: meta,
   });
-  expect((await backend.readAll())!.syncMeta.inFlight).toEqual(op);
+  expect((await backend.readAll())?.syncMeta.inFlight).toEqual(op);
 });

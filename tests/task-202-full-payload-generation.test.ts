@@ -21,12 +21,17 @@ it("advances storage generation when full payload changes", async () => {
     committedBase: createEmptyDocument(),
     syncMeta: meta,
   };
+  const readGeneration = async () => {
+    const gate = (await backend.readAll())?.gate;
+    if (!gate) throw new Error("Missing operation gate");
+    return gate.saveGeneration;
+  };
   await backend.writeAtomic(snapshot);
-  const before = (await backend.readAll())!.gate!.saveGeneration;
+  const before = await readGeneration();
   await backend.writeAtomic({
     ...snapshot,
     syncMeta: { ...meta, inFlight: { ...op, payload: "second" } },
   });
-  const after = (await backend.readAll())!.gate!.saveGeneration;
+  const after = await readGeneration();
   expect(after).toBeGreaterThan(before);
 });
