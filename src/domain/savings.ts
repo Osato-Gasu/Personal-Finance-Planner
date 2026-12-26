@@ -11,12 +11,34 @@ export type Schedule = {
   day: number;
   amount: Amount;
 };
+export type SavingsCycle = {
+  start: string;
+  interval: number;
+  end?: string;
+};
 export type Revision = { effectiveFrom: string } & (
-  { isActive: false } | { isActive: true; schedule: Schedule }
+  | { isActive: false }
+  | {
+      isActive: true;
+      schedule: Schedule;
+      cycle?: SavingsCycle;
+      livingChange?: true;
+      budgetExpenseId?: string;
+    }
 );
-export type Rule = { id: string; revisions: Revision[] };
+export type Rule = {
+  id: string;
+  revisions: Revision[];
+  householdLiving?: true;
+};
 type Override = { ruleId: string; month: string; schedule: Schedule };
-type Single = Item & { id: string; date: string; direction: Direction };
+type Single = Item & {
+  id: string;
+  date: string;
+  direction: Direction;
+  monthSpecified?: true;
+  budgetExpenseId?: string;
+};
 export type Payments = {
   memberId: string;
   plan: "基準案" | "比較案";
@@ -114,7 +136,7 @@ function opening(value: unknown) {
   date(value.date);
   integer(value.yen);
 }
-function schedule(value: unknown) {
+function schedule(value: unknown): asserts value is Schedule {
   shape(value, "label direction day amount");
   text(value.label);
   direction(value.direction);
@@ -171,8 +193,18 @@ export function validateSavings(
   const ids = new Set<string>();
   const first = new Map<string, string>();
   const periods = new Map<string, Set<string>>();
+  let householdLiving = false;
   for (const r of list(s.rules)) {
-    shape(r, "id revisions");
+    record(r);
+    shape(
+      r,
+      "id revisions" +
+        (Object.hasOwn(r, "householdLiving") ? " householdLiving" : ""),
+    );
+    if (Object.hasOwn(r, "householdLiving")) {
+      check(r.householdLiving === true && !householdLiving);
+      householdLiving = true;
+    }
     unique(ids, r.id);
     const dates = new Set<string>();
     for (const rev of list(r.revisions)) {
@@ -181,12 +213,42 @@ export function validateSavings(
       shape(
         rev,
         rev.isActive
-          ? "effectiveFrom isActive schedule"
+          ? "effectiveFrom isActive schedule" +
+              (Object.hasOwn(rev, "cycle") ? " cycle" : "") +
+              (Object.hasOwn(rev, "livingChange") ? " livingChange" : "") +
+              (Object.hasOwn(rev, "budgetExpenseId") ? " budgetExpenseId" : "")
           : "effectiveFrom isActive",
       );
       month(rev.effectiveFrom);
       unique(dates, rev.effectiveFrom);
-      if (rev.isActive) schedule(rev.schedule);
+      if (rev.isActive) {
+        schedule(rev.schedule);
+        if (Object.hasOwn(rev, "cycle")) {
+          record(rev.cycle);
+          shape(
+            rev.cycle,
+            "start interval" + (Object.hasOwn(rev.cycle, "end") ? " end" : ""),
+          );
+          month(rev.cycle.start);
+          integer(rev.cycle.interval);
+          check(rev.cycle.interval >= 1);
+          if (Object.hasOwn(rev.cycle, "end")) {
+            month(rev.cycle.end);
+            check(rev.cycle.end >= rev.cycle.start);
+          }
+        }
+        if (Object.hasOwn(rev, "livingChange"))
+          check(
+            rev.livingChange === true &&
+              !rev.cycle &&
+              rev.schedule.direction === "expense",
+          );
+        if (Object.hasOwn(rev, "budgetExpenseId")) {
+          text(rev.budgetExpenseId);
+          check(rev.cycle && rev.schedule.direction === "expense");
+        }
+        if (r.householdLiving) check(rev.livingChange);
+      }
     }
     const earliest = [...dates].sort()[0];
     check(earliest);
@@ -239,12 +301,27 @@ export function validateSavings(
   }
   const singleIds = new Set<string>();
   for (const e of list(s.singles)) {
-    shape(e, "id label direction date yen");
+    record(e);
+    shape(
+      e,
+      "id label direction date yen" +
+        (Object.hasOwn(e, "monthSpecified") ? " monthSpecified" : "") +
+        (Object.hasOwn(e, "budgetExpenseId") ? " budgetExpenseId" : ""),
+    );
     unique(singleIds, e.id);
     text(e.label);
     direction(e.direction);
     date(e.date);
     yen(e.yen);
+    if (Object.hasOwn(e, "monthSpecified"))
+      check(
+        e.monthSpecified === true &&
+          Number(e.date.slice(8)) === lastDay(e.date.slice(0, 7)),
+      );
+    if (Object.hasOwn(e, "budgetExpenseId")) {
+      text(e.budgetExpenseId);
+      check(e.direction === "expense");
+    }
   }
 }
 
@@ -268,7 +345,7 @@ export function validatePayments(
   }
 }
 
-function at(rule: Rule, ym: string) {
+export function ruleRevision(rule: Rule, ym: string) {
   let selected: Revision | undefined;
   for (const rev of rule.revisions)
     if (
@@ -277,6 +354,13 @@ function at(rule: Rule, ym: string) {
     )
       selected = rev;
   return selected;
+}
+
+function occurs(cycle: SavingsCycle, ym: string) {
+  if (ym < cycle.start || (cycle.end && ym > cycle.end)) return false;
+  const index = (value: string) =>
+    Number(value.slice(0, 4)) * 12 + Number(value.slice(5));
+  return (index(ym) - index(cycle.start)) % cycle.interval === 0;
 }
 
 // The following scheduled change is an exclusive boundary. Snapshots survive edits.
@@ -374,13 +458,27 @@ export function simulateSavings(
         rows.push({ ...event, source: "single", balance: 0 });
     for (const rule of s.rules) {
       if (stop?.ruleIds.includes(rule.id)) continue;
-      const revision = at(rule, ym);
+      if (
+        rule.householdLiving &&
+        (rows.some((row) => row.linked?.kind === "expense") ||
+          s.imports?.some((a) => a.source.kind === "budget" && a.from <= ym))
+      )
+        continue;
+      const revision = ruleRevision(rule, ym);
+      const override = overrides.get(ym + rule.id);
+      const cycle =
+        !override && revision?.isActive ? revision.cycle : undefined;
+      if (cycle && !occurs(cycle, ym)) continue;
       const entry =
-        overrides.get(ym + rule.id) ??
-        (revision?.isActive ? revision.schedule : undefined);
+        override ?? (revision?.isActive ? revision.schedule : undefined);
       if (!entry) continue;
       const when =
-        ym + "-" + String(Math.min(lastDay(ym), entry.day)).padStart(2, "0");
+        ym +
+        "-" +
+        String(cycle ? lastDay(ym) : Math.min(lastDay(ym), entry.day)).padStart(
+          2,
+          "0",
+        );
       if (when <= start.date) continue;
       const a = entry.amount;
       rows.push({
@@ -391,6 +489,9 @@ export function simulateSavings(
         direction: entry.direction,
         yen:
           a.mode === "direct" ? a.yen : a.items.reduce((n, i) => n + i.yen, 0),
+        ...(cycle && revision?.isActive && revision.budgetExpenseId
+          ? { budgetExpenseId: revision.budgetExpenseId }
+          : {}),
         balance: 0,
       });
     }

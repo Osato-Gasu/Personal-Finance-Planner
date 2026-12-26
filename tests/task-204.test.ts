@@ -19,7 +19,11 @@ import {
   deriveScheduledBudget,
   saveUpstreamSchedule,
 } from "../src/domain/cashflow-sources";
-import { confirmSourceLink } from "../src/domain/cashflow-projection";
+import {
+  calculateSourceSavings,
+  confirmSourceLink,
+  validateSavingsLinkChange,
+} from "../src/domain/cashflow-projection";
 import {
   calculateNisaSavings,
   validateNisaLink,
@@ -44,6 +48,8 @@ import {
   plannedMonths,
   type MonthlyProjection,
 } from "../src/app/web/monthly-forecast";
+import type { SavingsScenario } from "../src/domain/savings";
+import { putLivingChange } from "../src/app/web/savings-plans";
 
 // Minimal DOM for driving the production renderers and their input handlers.
 function required<T>(v: T | null | undefined): T {
@@ -369,6 +375,45 @@ function scheduled() {
   );
   return state;
 }
+it("TASK-206 retains an approved dated budget when changing the imported monthly amount", () => {
+  const state = setup([4000]);
+  const initial = required(state.savingsScenarios)[0];
+  const base = adopt(
+    initial,
+    { kind: "budget", id: memberId, yen: 4000 },
+    jan,
+    18,
+  ).scenario;
+  const scheduled = deriveScheduledBudget(
+    state,
+    memberId,
+    feb,
+    new Map([["initial-category-0", feb + "-21"]]),
+    "schedule",
+    "v1",
+  );
+  const approvals = confirmSourceLink(
+    state,
+    base,
+    opening,
+    saveUpstreamSchedule(emptyCashflow, scheduled),
+    [scheduled],
+    jan + "-05",
+  );
+  const next = putLivingChange(base, required(base.rules[0]), feb, 5000);
+  expect(() =>
+    validateSavingsLinkChange(base, next, approvals, opening),
+  ).not.toThrow();
+  expect(
+    calculateSourceSavings(next, "2027-03", opening, approvals)
+      .cash.months.slice(1)
+      .map((m) => m.rows.map((r) => [r.date, r.yen])),
+  ).toEqual([
+    [[jan + "-18", 4000]],
+    [[feb + "-21", 4000]],
+    [["2027-03-18", 5000]],
+  ]);
+});
 it("only blocks actual postings of the selected version and requires evidence of disjointness", () => {
   const state = scheduled();
   const other = item(4000, "e1");
@@ -839,6 +884,150 @@ it.each([
 function control(root: NodeStub, label: string) {
   return required(root.find(label).children[0]);
 }
+
+it("TASK-206 shows one event editor from the schedule and its monthly detail", () => {
+  const state = setup([3000]);
+  const root = new NodeStub("root");
+  const edit = vi.fn((_before: SavingsScenario, next: SavingsScenario) => {
+    state.savingsScenarios = [next];
+  });
+  const render = () =>
+    showSavings(
+      root.root,
+      state,
+      vi.fn(),
+      null,
+      null,
+      false,
+      undefined,
+      undefined,
+      edit,
+    );
+  render();
+  const summary = root.find("将来の変動・イベント予定（0件）");
+  expect(summary.parentElement?.open).toBe(false);
+  control(root, "適用月").value = feb;
+  control(root, "名称").value = "車検";
+  control(root, "金額（円、支出はマイナス）").value = "-400";
+  root.find("追加").onclick?.();
+  expect(edit).toHaveBeenCalledTimes(1);
+  expect(state.savingsScenarios?.[0].singles[0]?.date).toBe("2027-02-28");
+  const tag = required(
+    root.all().find((item) => item.className === "future-tag"),
+  );
+  expect(tag.parentElement?.textContent).toBe(feb);
+  expect(tag.textContent).toBe("車検");
+  expect(table(state)(feb).expense).toBe(household(state).expenseYen + 400);
+  root.find("2027-02-28　単発イベント　車検　-400円").onclick?.();
+  expect(control(root, "適用月").value).toBe(feb);
+  expect(edit).toHaveBeenCalledTimes(1);
+  const detail = root.find("2027-02 の収支");
+  detail.find("車検").onclick?.();
+  expect(control(root, "適用月").value).toBe(feb);
+  const cost = control(root, "金額（円、支出はマイナス）");
+  cost.value = "-500";
+  cost.emit("input");
+  expect(state.savingsScenarios?.[0].singles[0]?.yen).toBe(500);
+  root.find("予定を削除").onclick?.();
+  expect(state.savingsScenarios?.[0].singles).toEqual([]);
+  expect(root.all().some((item) => item.className === "future-tag")).toBe(
+    false,
+  );
+  root.replaceChildren();
+  render();
+  expect(root.find("将来の変動・イベント予定（0件）").parentElement?.open).toBe(
+    false,
+  );
+  expect(edit).toHaveBeenCalledTimes(3);
+});
+
+it("TASK-206 replaces the live household amount after an actual and keeps it on reload", () => {
+  const state = changeActual(setup([3000]), memberId, feb, 0);
+  const root = new NodeStub("root");
+  const before = table(state);
+  const incomes = household(state).incomeYen ?? 0;
+  const edit = vi.fn((_before: SavingsScenario, next: SavingsScenario) => {
+    state.savingsScenarios = [next];
+  });
+  showSavings(
+    root.root,
+    state,
+    vi.fn(),
+    null,
+    null,
+    false,
+    undefined,
+    undefined,
+    edit,
+  );
+  const kind = control(root, "予定の種類");
+  kind.value = "living";
+  kind.emit("change");
+  const date = control(root, "適用月");
+  date.value = feb;
+  date.emit("input");
+  expect(root.text()).toContain("2027-03 から適用します。");
+  control(root, "変更後の月額（円）").value = "700";
+  root.find("追加").onclick?.();
+  expect(edit).toHaveBeenCalledOnce();
+  const after = table(parseAppState(state));
+  for (const month of [jan, feb]) {
+    const { income, expense, closing } = before(month);
+    expect(after(month)).toMatchObject({ income, expense, closing });
+  }
+  expect(after("2027-03")).toMatchObject({
+    expense: 700,
+    closing: incomes - 700,
+  });
+  expect(after("2027-04")).toMatchObject({
+    expense: 700,
+    closing: (incomes - 700) * 2,
+  });
+  expect(state.savingsActuals?.[0]?.months).toEqual({ [feb]: 0 });
+});
+
+it("TASK-206 shows cycle tags only on projected dates and reads one saved rule", () => {
+  const state = setup([3000]);
+  const root = new NodeStub("root");
+  const edit = vi.fn((_before: SavingsScenario, next: SavingsScenario) => {
+    state.savingsScenarios = [next];
+  });
+  showSavings(
+    root.root,
+    state,
+    vi.fn(),
+    null,
+    null,
+    false,
+    undefined,
+    undefined,
+    edit,
+  );
+  const kind = control(root, "予定の種類");
+  kind.value = "cycle";
+  kind.emit("change");
+  control(root, "起点年月").value = "2027-04";
+  control(root, "周期（月）").value = "24";
+  control(root, "終了月（任意）").value = "2029-04";
+  control(root, "名称").value = "車検";
+  root.find("追加").onclick?.();
+  expect(edit).not.toHaveBeenCalled();
+  control(root, "金額（円、支出はマイナス）").value = "-120000";
+  root.find("追加").onclick?.();
+  expect(edit).toHaveBeenCalledOnce();
+  const horizon = control(root, "表示終了月");
+  horizon.value = "2029-05";
+  horizon.emit("input");
+  expect(
+    root
+      .all()
+      .filter((node) => node.className === "future-tag")
+      .map((tag) => tag.parentElement?.textContent),
+  ).toEqual(["2027-04", "2029-04"]);
+  const read = parseAppState(JSON.parse(JSON.stringify(state)));
+  expect(read.savingsScenarios?.[0].rules).toHaveLength(1);
+  expect(read.savingsScenarios?.[0].singles).toHaveLength(0);
+});
 it("C-1 retains household forecasts after saving the opening and warning", () => {
   const state = createInitialState();
   const budget = household(state);

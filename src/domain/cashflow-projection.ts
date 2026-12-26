@@ -840,15 +840,60 @@ export function validateSavingsLinkChange(
   if (!previous || !link.stops.length) return;
   const last = link.stops.at(-1)?.month;
   if (!last) return;
+  const budgetMonths = new Set(
+    projectedSourceSchedules(data, link)
+      .filter((schedule) => schedule.kind === "budget")
+      .flatMap((schedule) => coveredMonths(schedule)),
+  );
   const manualOpening = { mode: "manual" as const, ...opening };
-  const captured = (scenario: SavingsScenario) =>
-    simulateSavings(
+  const captured = (scenario: SavingsScenario) => {
+    const budgetIds = new Set(
+      scenario.imports
+        ?.filter((item) => item.source.kind === "budget")
+        .map((item) => item.ruleId),
+    );
+    // An approved dated budget masks later monthly living-cost revisions.
+    // Check the stopped rows against the underlying imported budget.
+    const approvedBudgetBasis =
+      budgetMonths.size && budgetIds.size
+        ? simulateSavings(
+            {
+              ...scenario,
+              opening: manualOpening,
+              rules: scenario.rules.map((rule) =>
+                budgetIds.has(rule.id)
+                  ? {
+                      ...rule,
+                      revisions: rule.revisions.filter(
+                        (r) => !r.isActive || !r.livingChange,
+                      ),
+                    }
+                  : rule,
+              ),
+            },
+            last,
+          )
+        : undefined;
+    return simulateSavings(
       { ...scenario, opening: manualOpening },
       last,
     ).months.flatMap((month) => {
       const stop = link.stops.find((row) => row.month === month.month);
       if (!stop) return [];
-      return month.rows
+      const approvedRows =
+        approvedBudgetBasis && budgetMonths.has(month.month)
+          ? (approvedBudgetBasis.months.find(
+              (period) => period.month === month.month,
+            )?.rows ?? [])
+          : month.rows;
+      return [
+        ...month.rows.filter(
+          (row) => row.source !== "rule" || !budgetIds.has(row.id),
+        ),
+        ...approvedRows.filter(
+          (row) => row.source === "rule" && budgetIds.has(row.id),
+        ),
+      ]
         .filter((row) =>
           row.source === "rule"
             ? stop.ruleIds.includes(row.id)
@@ -863,6 +908,7 @@ export function validateSavingsLinkChange(
           source,
         }));
     });
+  };
   if (JSON.stringify(captured(previous)) !== JSON.stringify(captured(next)))
     throw Error("連携済みの返済行・月別設定を確認してください。");
 }

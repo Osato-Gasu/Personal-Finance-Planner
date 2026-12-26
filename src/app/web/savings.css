@@ -270,6 +270,40 @@
 .savings .month-grid input {
   min-width: 7rem;
 }
+.savings .future-plans {
+  margin-block: 0.6rem;
+  padding: 0.4rem 0.7rem;
+  border: 1px solid #dbe6e1;
+  border-radius: 0.5rem;
+}
+.savings .future-plan {
+  border-bottom: 1px solid #dbe6e1;
+}
+.savings .future-plan button {
+  min-height: 2.75rem;
+}
+.savings .future-editor {
+  padding-block: 0.4rem;
+}
+.savings .future-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 0.35rem 0.6rem;
+}
+.savings .future-tag {
+  width: fit-content;
+  max-width: 8em;
+  white-space: normal;
+  margin-block: 0.12rem;
+  padding: 0.1rem 0.25rem;
+  border-radius: 0.25rem;
+  background: #e7f3fa;
+  color: #145577;
+}
+.savings .living-tag {
+  background: #fff2cf;
+  color: #714b00;
+}
 .savings input[type="checkbox"] {
   appearance: auto;
   width: 1.25rem;

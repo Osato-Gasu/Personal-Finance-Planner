@@ -126,6 +126,15 @@ export function adopt(
     id: crypto.randomUUID(),
     revisions: [],
   };
+  if (
+    source.kind === "budget" &&
+    rule.revisions.some(
+      (r) => r.effectiveFrom === from && r.isActive && r.livingChange,
+    )
+  )
+    throw Error(
+      "同じ月に生活費の変更予定があります。将来の変動・イベント予定から編集してください。",
+    );
   if (!existing) next.rules.push(rule);
   const label = labels[source.kind];
   const schedule = (yen: number) => ({

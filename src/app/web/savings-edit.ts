@@ -124,7 +124,7 @@ export function validateSavingsForSave(
   for (const single of s.singles) include(single.date.slice(0, 7));
   simulateSavings(s, through);
 }
-export function signed(row: SavingsRow) {
+export function signed(row: Pick<SavingsRow, "direction" | "yen">) {
   return row.direction === "expense" ? -row.yen : row.yen;
 }
 

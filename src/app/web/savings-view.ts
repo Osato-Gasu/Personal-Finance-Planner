@@ -72,7 +72,15 @@ import {
   type SavingsScenario,
   type Schedule,
   type Rule,
+  type Revision,
 } from "../../domain/savings";
+import {
+  isCycle,
+  planMonth,
+  putCycle,
+  putLivingChange,
+  putSingle,
+} from "./savings-plans";
 import {
   changeRule,
   initialEnd,
@@ -81,6 +89,7 @@ import {
   origin,
   repaymentComparisonRows,
   savingsCsv,
+  signed,
   type Scope,
   type Table,
 } from "./savings-edit";
@@ -374,8 +383,9 @@ export function showSavings(
   pending = false,
   onDraftClosed?: () => void,
   projectionInput?: MonthlyProjection,
+  commitFuture?: (previous: SavingsScenario, next: SavingsScenario) => void,
 ) {
-  const [s] = savingsFor(state);
+  let [s] = savingsFor(state);
   if (projectionInput && !state.savingsScenarios && !projectionInput.scenario)
     projectionInput = { ...projectionInput, scenario: s };
   const actual = state.savingsActuals?.find((r) => r.memberId === s.memberId);
@@ -395,6 +405,7 @@ export function showSavings(
     el(root, "p", "選定外の計画との連携は現行には未反映です。");
     commitLink = null;
     commit = null;
+    commitFuture = undefined;
   }
   const current = today().slice(0, 7);
   const preview =
@@ -467,7 +478,14 @@ export function showSavings(
           const previewIncome = monthTotals(m).income + income;
           if (!Number.isSafeInteger(previewIncome))
             throw Error("予測金額が範囲外です。");
-          carry += BigInt(income) - BigInt(expenseYen);
+          const replacement = m.rows.some(
+            (row) =>
+              row.source === "rule" &&
+              s.rules.some(
+                (rule) => rule.id === row.id && rule.householdLiving,
+              ),
+          );
+          carry += BigInt(income) - BigInt(replacement ? 0 : expenseYen);
           return {
             ...m,
             opening,
@@ -513,6 +531,8 @@ export function showSavings(
   const front = el(box, "div");
   const summary = band(front);
   const grid = el(front, "div");
+  const future = el(box, "details", "", "future-plans");
+  const futureSummary = el(future, "summary", "将来の変動・イベント予定");
   const top = fold(box, "計算条件");
   const editor = el(box, "div", "", "editor");
   editor.hidden = true;
@@ -527,16 +547,38 @@ export function showSavings(
     content.hidden = false;
     top.hidden = false;
     front.hidden = false;
+    future.hidden = false;
   }
   function begin(title: string) {
     editor.replaceChildren();
     top.hidden = true;
     front.hidden = true;
     content.hidden = true;
+    future.hidden = true;
     editor.hidden = false;
     el(editor, "h2", title);
 
     editor.scrollIntoView({ block: "start" });
+  }
+  function checkPlan(next: SavingsScenario) {
+    const opening = resolveStart(state, next);
+    const sameOpening =
+      JSON.stringify(s.opening) === JSON.stringify(next.opening);
+    validateSavingsForSave(next, end, sameOpening ? start : opening);
+    if (approved) {
+      const basis = sameOpening
+        ? approved.opening
+        : opening.mode === "manual"
+          ? opening
+          : null;
+      if (!basis) throw Error("連携の基準残高を確認してください。");
+      validateSavingsLinkChange(s, next, cashflow, basis);
+    }
+    if (cashflow.nisaLink) {
+      if (opening.mode !== "manual")
+        throw Error("NISA連携の基準日と開始残高を確認してください。");
+      validateNisaLink(state, next, opening, cashflow, false);
+    }
   }
   function submit(parent: HTMLElement, proposal: () => Proposal) {
     const impact = el(parent, "p", "", "impact");
@@ -551,27 +593,7 @@ export function showSavings(
           (s.imports?.length || s.comparison)
         )
           throw Error("取込済みデータの対象は変更できません。");
-        validateSavingsForSave(
-          plan.scenario,
-          end,
-          resolveStart(state, plan.scenario),
-        );
-        const opening = resolveStart(state, plan.scenario);
-        if (approved) {
-          const basis =
-            JSON.stringify(plan.scenario.opening) === JSON.stringify(s.opening)
-              ? approved.opening
-              : opening.mode === "manual"
-                ? opening
-                : null;
-          if (!basis) throw Error("連携の基準残高を確認してください。");
-          validateSavingsLinkChange(s, plan.scenario, cashflow, basis);
-        }
-        if (cashflow.nisaLink) {
-          if (opening.mode !== "manual")
-            throw Error("NISA連携の基準日と開始残高を確認してください。");
-          validateNisaLink(state, plan.scenario, opening, cashflow, false);
-        }
+        checkPlan(plan.scenario);
         error.textContent = "";
         impact.textContent = plan.impact;
         if (confirm(plan.impact + "\nこの内容で保存しますか？"))
@@ -709,6 +731,29 @@ export function showSavings(
   }
   function edit(entry: Entry) {
     const { month } = entry;
+    if (entry.kind === "single" && commitFuture) {
+      showPlanEditor(entry);
+      return;
+    }
+    if (entry.kind === "rule" && commitFuture) {
+      const revision = origin(entry.rule, month);
+      const exception = s.overrides.some(
+        (row) => row.ruleId === entry.rule.id && row.month === month,
+      );
+      if (
+        !exception &&
+        revision?.isActive &&
+        (revision.cycle || revision.livingChange)
+      ) {
+        showPlanEditor({
+          kind: revision.cycle ? "cycle" : "living",
+          month,
+          rule: entry.rule,
+          revision,
+        });
+        return;
+      }
+    }
     begin(
       entry.kind === "single"
         ? "単発の収支"
@@ -835,6 +880,22 @@ export function showSavings(
         : "";
       const proposal = (): Proposal => {
         const scenario = structuredClone(s);
+        if (
+          anchor &&
+          ((entry.kind === "rule" &&
+            (month <= anchor.month ||
+              (range === "original" &&
+                base &&
+                base.effectiveFrom <= anchor.month))) ||
+            (from && from.value <= anchor.month))
+        )
+          throw Error("実績月より後の月を選んでください。");
+        if (
+          rule &&
+          range === "forward" &&
+          rule.revisions.some((r) => r.effectiveFrom === month)
+        )
+          throw Error("同じ月に予約があります。元ルールから編集してください。");
         if (rule && active?.value !== "set")
           return changeRule(s, rule.id, month, range, null);
         if (single && remove?.value === "remove") {
@@ -1779,6 +1840,341 @@ export function showSavings(
   }
   const period = commit ? field(content, "表示終了月", end, "month") : null;
   if (period) period.min = first;
+  const plansList = el(future, "div", "", "future-list");
+  const planForm = el(future, "div", "", "future-editor");
+  type PlanEntry =
+    | { kind: "single"; month: string; single?: Single }
+    | { kind: "cycle"; month: string; rule: Rule; revision: Revision }
+    | { kind: "living"; month: string; rule: Rule; revision: Revision };
+  const planKinds = [
+    ["single", "単発イベント"],
+    ["cycle", "周期イベント"],
+    ["living", "生活費の変更"],
+  ];
+  const labelFor = (kind: string) =>
+    planKinds.find(([key]) => key === kind)?.[1] ?? "";
+  function resetPlanForm() {
+    planForm.replaceChildren();
+    if (!commitFuture) return;
+    const kind = choice(planForm, "予定の種類", planKinds, "single");
+    const body = el(planForm, "div");
+    function render() {
+      body.replaceChildren();
+      renderPlanForm(body, kind.value);
+    }
+    kind.onchange = render;
+    render();
+  }
+  function showPlanEditor(entry: PlanEntry) {
+    future.open = true;
+    planForm.replaceChildren();
+    el(planForm, "h2", labelFor(entry.kind));
+    renderPlanForm(planForm, entry.kind, entry);
+    planForm.scrollIntoView({ block: "nearest" });
+  }
+  function renderPlanForm(
+    parent: HTMLElement,
+    kind: string,
+    entry?: PlanEntry,
+  ) {
+    const single = entry?.kind === "single" ? entry.single : undefined;
+    let rule = entry && entry.kind !== "single" ? entry.rule : undefined;
+    let revision =
+      entry && entry.kind !== "single" ? entry.revision : undefined;
+    const editing = !!(single || revision);
+    const schedule = revision?.isActive ? revision.schedule : undefined;
+    const cycle = isCycle(revision) ? revision.cycle : undefined;
+    const legacyDate = !!single && !single.monthSpecified;
+    const guess = entry?.month ?? (first > current ? first : current);
+    const initial = legacyDate
+      ? single.date
+      : (cycle?.start ??
+        (revision
+          ? revision.effectiveFrom
+          : (single?.date.slice(0, 7) ?? planMonth(guess, anchor?.month))));
+    const fields = el(parent, "div", "", "future-fields");
+    const when = field(
+      fields,
+      legacyDate ? "取引日" : kind === "cycle" ? "起点年月" : "適用月",
+      initial,
+      legacyDate ? "date" : "month",
+    );
+    if (
+      revision &&
+      (kind === "living" || !!(anchor && cycle && cycle.start <= anchor.month))
+    )
+      when.disabled = true;
+    const name =
+      kind === "living"
+        ? null
+        : field(fields, "名称", single?.label ?? schedule?.label ?? "");
+    const oldAmount = single?.yen ?? (schedule && amount(schedule.amount));
+    const oldDirection = single?.direction ?? schedule?.direction;
+    const cost = field(
+      fields,
+      kind === "living" ? "変更後の月額（円）" : "金額（円、支出はマイナス）",
+      oldAmount === undefined
+        ? ""
+        : String(
+            oldDirection === "expense" && kind !== "living"
+              ? -oldAmount
+              : oldAmount,
+          ),
+      "number",
+    );
+    const interval =
+      kind === "cycle"
+        ? field(fields, "周期（月）", String(cycle?.interval ?? 24), "number")
+        : null;
+    if (interval) interval.min = "1";
+    const until =
+      kind === "cycle"
+        ? field(fields, "終了月（任意）", cycle?.end ?? "", "month")
+        : null;
+    const previousSource =
+      single?.budgetExpenseId ??
+      (isCycle(revision) ? revision.budgetExpenseId : undefined);
+    const knownExpenses = new Set(
+      state.budget.items
+        .filter(
+          (item) =>
+            item.active && !item.archived && item.origin !== "provisional",
+        )
+        .map((item) => item.id),
+    );
+    if (previousSource) knownExpenses.add(previousSource);
+    const source =
+      kind !== "living" && knownExpenses.size
+        ? choice(
+            fields,
+            "同じ支出の家計簿費目（任意）",
+            [
+              ["", "なし"],
+              ...[...knownExpenses].map((id) => [
+                id,
+                state.budget.items.find((item) => item.id === id)?.purpose ||
+                  id,
+              ]),
+            ],
+            previousSource ?? "",
+          )
+        : null;
+    const message = el(parent, "p");
+    const error = el(parent, "p", "", "alert");
+    error.setAttribute("role", "alert");
+    const controls = el(parent, "div", "", "actions");
+    const readOnly = !!(
+      single &&
+      anchor &&
+      single.date.slice(0, 7) <= anchor.month
+    );
+    fields.inert = readOnly;
+    const itemId = single?.id ?? rule?.id ?? crypto.randomUUID();
+    function describe() {
+      message.textContent = readOnly ? "実績月以前の予定です。" : "";
+      if (
+        kind === "living" &&
+        when.value &&
+        anchor &&
+        when.value <= anchor.month
+      )
+        message.textContent =
+          anchor.month === "9999-12"
+            ? "実績月より後の月がありません。"
+            : planMonth(when.value, anchor.month) + " から適用します。";
+    }
+    function apply(remove = false) {
+      try {
+        if (!commitFuture) return;
+        const yen = remove ? 0 : number(cost.value);
+        const direction =
+          yen < 0
+            ? "expense"
+            : yen > 0
+              ? "income"
+              : (oldDirection ?? "expense");
+        const expenseId = source?.value;
+        if (expenseId && direction === "income" && !remove)
+          throw Error("家計簿の費目を指定する場合は支出額を入力してください。");
+        const reference = expenseId ? { budgetExpenseId: expenseId } : {};
+        const month = when.value.slice(0, 7);
+        let next: SavingsScenario;
+        let applied = month;
+        if (kind === "single") {
+          const date = remove
+            ? ""
+            : legacyDate
+              ? when.value
+              : monthEndDate(month);
+          if (!remove && start.mode === "manual" && date <= start.date)
+            throw Error("単発は基準日より後の日付を指定してください。");
+          next = putSingle(
+            s,
+            remove
+              ? null
+              : {
+                  id: itemId,
+                  date,
+                  direction,
+                  label: name?.value ?? "",
+                  yen: Math.abs(yen),
+                  ...(!legacyDate ? { monthSpecified: true as const } : {}),
+                  ...reference,
+                },
+            s.singles.find((row) => row.id === itemId),
+            anchor?.month,
+          );
+        } else if (kind === "cycle") {
+          if (
+            isCycle(revision) &&
+            (revision.cycle.start === month ||
+              (anchor && revision.effectiveFrom <= anchor.month))
+          )
+            applied = planMonth(revision.effectiveFrom, anchor?.month);
+          next = putCycle(
+            s,
+            itemId,
+            remove
+              ? null
+              : {
+                  schedule: {
+                    label: name?.value ?? "",
+                    direction,
+                    day: 31,
+                    amount: { mode: "direct", yen: Math.abs(yen) },
+                  },
+                  cycle: {
+                    start: month,
+                    interval: number(interval?.value ?? ""),
+                    ...(until?.value ? { end: until.value } : {}),
+                  },
+                  ...reference,
+                },
+            revision,
+            anchor?.month,
+          );
+        } else {
+          applied = planMonth(month, anchor?.month);
+          if (!rule) {
+            const adopted = s.imports?.find(
+              (row) => row.source.kind === "budget",
+            );
+            rule = s.rules.find((row) =>
+              adopted ? row.id === adopted.ruleId : row.householdLiving,
+            );
+            if (!rule && !useHousehold)
+              throw Error(
+                "置き換える生活費を確認できません。採用済みの計上予定は現在の連携から管理してください。",
+              );
+          }
+          next = putLivingChange(
+            s,
+            rule ?? { id: itemId, revisions: [], householdLiving: true },
+            month,
+            remove ? null : yen,
+            revision,
+            anchor?.month,
+          );
+        }
+        if (JSON.stringify(next) === JSON.stringify(s)) return;
+        checkPlan(next);
+        commitFuture(s, next);
+        if (projectionInput?.scenario === s)
+          projectionInput = { ...projectionInput, scenario: next };
+        s = next;
+        if (!remove && period && applied > period.value) period.value = applied;
+        draw();
+        if (!editing || remove) resetPlanForm();
+        else if (rule && revision) {
+          rule = s.rules.find((row) => row.id === rule?.id);
+          revision = rule && origin(rule, applied);
+        }
+        error.textContent = "";
+      } catch (e) {
+        error.textContent =
+          e instanceof Error ? e.message : "入力を確認してください。";
+      }
+    }
+    fields.addEventListener("input", () => {
+      describe();
+      if (editing && !readOnly) apply();
+    });
+    if (editing) {
+      if (!readOnly) {
+        fields.addEventListener("change", () => apply());
+        action(
+          controls,
+          kind === "cycle" ? "周期イベントを停止" : "予定を削除",
+          () => apply(true),
+          "quiet",
+        );
+      }
+      action(controls, "予定一覧に戻る", resetPlanForm, "quiet");
+    } else {
+      action(controls, "追加", () => apply());
+    }
+    describe();
+  }
+  function drawPlans() {
+    plansList.replaceChildren();
+    const entries: {
+      entry: Entry | PlanEntry;
+      month: string;
+      label: string;
+    }[] = s.singles.map((single) => ({
+      entry: { kind: "single", single, month: single.date.slice(0, 7) },
+      month: single.date,
+      label:
+        labelFor("single") + "　" + single.label + "　" + money(signed(single)),
+    }));
+    for (const rule of s.rules) {
+      for (const revision of rule.revisions) {
+        const month = revision.effectiveFrom;
+        if (!revision.isActive) continue;
+        const { cycle, livingChange, schedule } = revision;
+        const kind = cycle ? "cycle" : livingChange ? "living" : "rule";
+        const cycleText = cycle
+          ? "　" +
+            String(cycle.interval) +
+            "か月ごと" +
+            (cycle.end ? " ／ " + cycle.end + "まで" : "")
+          : "";
+        entries.push({
+          month,
+          entry:
+            kind === "rule"
+              ? { kind, rule, month }
+              : { kind, rule, month, revision },
+          label:
+            (labelFor(kind) || "繰り返し") +
+            "　" +
+            schedule.label +
+            cycleText +
+            "　" +
+            money(amount(schedule.amount)),
+        });
+      }
+    }
+    futureSummary.textContent =
+      "将来の変動・イベント予定（" + String(entries.length) + "件）";
+    for (const { month, entry, label } of entries.sort((a, b) =>
+      a.month.localeCompare(b.month),
+    )) {
+      const row = el(plansList, "div", "", "future-plan");
+      if (commitFuture)
+        action(
+          row,
+          month + "　" + label,
+          () =>
+            entry.kind === "cycle" || entry.kind === "living"
+              ? showPlanEditor(entry)
+              : edit(entry),
+          "label-edit",
+        );
+      else el(row, "span", month + "　" + label);
+    }
+  }
+  resetPlanForm();
   showNisaSavingsControls(
     content,
     state,
@@ -1801,6 +2197,7 @@ export function showSavings(
   );
   const output = el(content, "div");
   function draw() {
+    drawPlans();
     output.replaceChildren();
     grid.replaceChildren();
     summary();
@@ -1904,7 +2301,30 @@ export function showSavings(
       const row = el(body, "tr");
       const recorded = actual?.months[key] !== undefined;
       if (recorded) row.className = "recorded";
-      el(row, "th", key + (recorded ? " 実績" : ""));
+      const monthCell = el(row, "th", key + (recorded ? " 実績" : ""));
+      if (!anchor || key > anchor.month) {
+        for (const event of m?.rows ?? []) {
+          const rule =
+            event.source === "rule"
+              ? s.rules.find((row) => row.id === event.id)
+              : undefined;
+          const revision = rule && origin(rule, key);
+          const exception =
+            rule &&
+            s.overrides.some(
+              (row) => row.ruleId === rule.id && row.month === key,
+            );
+          if (event.source === "single" || (!exception && isCycle(revision)))
+            el(monthCell, "small", event.label, "future-tag");
+          if (
+            !exception &&
+            revision?.isActive &&
+            revision.livingChange &&
+            revision.effectiveFrom === key
+          )
+            el(monthCell, "small", "生活費変更", "future-tag living-tag");
+        }
+      }
       const totals = m ? monthTotals(m) : null;
       el(
         row,

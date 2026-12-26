@@ -76,19 +76,34 @@ export function plannedMonths(
   input?: MonthlyProjection,
   live?: { expenseYen: number; portions: Breakdown | null },
 ) {
+  const groups =
+    input?.scenario === scenario &&
+    input.memberId === scenario.memberId &&
+    monthPattern.test(current)
+      ? updates(input, current)
+      : new Map<string, Map<string, RationalAmount>>();
   if (
-    !input?.expenses.length ||
-    input.scenario !== scenario ||
-    input.memberId !== scenario.memberId ||
-    !monthPattern.test(current)
+    !groups.size &&
+    !months.some((m) => m.rows.some((row) => row.budgetExpenseId))
   )
     return months;
-  const groups = updates(input, current);
-  if (!groups.size) return months;
   let carry = 0;
+  let restored = 0;
   return months.map((m) => {
     if (m.month < current || (anchor && m.month <= anchor)) return m;
+    const duplicateRows = new Set<Table[number]["rows"][number]>();
     const delta = () => {
+      if (
+        live &&
+        m.rows.some(
+          (row) =>
+            row.source === "rule" &&
+            scenario.rules.some(
+              (rule) => rule.id === row.id && rule.householdLiving,
+            ),
+        )
+      )
+        return 0;
       if (live && (!live.portions || sum(live.portions) !== live.expenseYen))
         return 0;
       let base: Breakdown = live?.portions ?? new Map();
@@ -136,7 +151,7 @@ export function plannedMonths(
           aggregate ||
           !parts ||
           adopted.source.kind !== "budget" ||
-          adopted.source.id !== input.memberId ||
+          adopted.source.id !== scenario.memberId ||
           adopted.source.yen !== row.yen ||
           !revision?.isActive ||
           revision.effectiveFrom !== adopted.from ||
@@ -160,7 +175,12 @@ export function plannedMonths(
         const value = from && versions.get(from);
         if (value) next.set(id, value);
       }
-      return sum(next) - previous;
+      const difference = sum(next) - previous;
+      for (const row of m.rows) {
+        const id = row.budgetExpenseId;
+        if (id && (next.has(id) || blocked.has(id))) duplicateRows.add(row);
+      }
+      return difference;
     };
     let amount = 0;
     try {
@@ -168,12 +188,42 @@ export function plannedMonths(
     } catch {
       /* Unverifiable provenance or arithmetic. Retain the original sources. */
     }
-    const opening = m.opening - carry;
+    const opening = m.opening - carry + restored;
+    let { minimum, minimumDate, rows } = m;
+    if (restored || duplicateRows.size) {
+      minimum = opening;
+      minimumDate = m.month + "-01";
+      rows = m.rows.flatMap((row) => {
+        if (duplicateRows.has(row)) {
+          restored += row.yen;
+          return [];
+        }
+        const balance = row.balance + restored - carry;
+        if (!Number.isSafeInteger(balance))
+          throw Error("予測金額が範囲外です。");
+        if (balance < minimum) {
+          minimum = balance;
+          minimumDate = row.date;
+        }
+        return [{ ...row, balance }];
+      });
+    }
     carry += amount;
-    const closing = m.closing - carry;
-    if (![carry, opening, closing].every(Number.isSafeInteger))
+    const closing = m.closing - carry + restored;
+    if (![carry, restored, opening, closing].every(Number.isSafeInteger))
       throw Error("予測金額が範囲外です。");
-    return { ...m, opening, closing };
+    return {
+      ...m,
+      opening,
+      closing,
+      minimum,
+      minimumDate,
+      rows,
+      warning:
+        rows === m.rows
+          ? m.warning
+          : Math.min(minimum, closing) < scenario.warningYen,
+    };
   });
 }
 export function monthTotals(m: Table[number]) {

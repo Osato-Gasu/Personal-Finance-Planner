@@ -1,4 +1,7 @@
-import { preserveCurrentMonths } from "../domain/savings-actuals";
+import {
+  preserveCurrentMonths,
+  preservesPlanHistory,
+} from "../domain/savings-actuals";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { businessState, limit, validOperationId } from "./state";
 import {
@@ -479,7 +482,19 @@ async function api(request: Request, env: Env, path: string) {
       return reply(413, { error: "Resulting document exceeds size limit" });
 
     try {
-      if (!validateStateTransition(currentAppState, applied.nextState)) {
+      const next = applied.nextState.savingsScenarios?.[0];
+      const actual = applied.nextState.savingsActuals?.find(
+        (row) => row.memberId === next?.memberId,
+      );
+      if (
+        (next &&
+          !preservesPlanHistory(
+            currentAppState.savingsScenarios?.[0],
+            next,
+            actual,
+          )) ||
+        !validateStateTransition(currentAppState, applied.nextState)
+      ) {
         return reply(422, {
           error: "Business transition validation failed",
           operationId,

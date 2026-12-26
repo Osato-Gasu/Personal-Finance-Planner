@@ -1,6 +1,6 @@
 import type { AppState } from "./state";
 import { monthEndDate } from "./month-end";
-import type { simulateSavings } from "./savings";
+import type { SavingsScenario, simulateSavings } from "./savings";
 
 export interface SavingsActuals {
   memberId: string;
@@ -173,6 +173,43 @@ export function latestActual(actual?: SavingsActuals) {
       .at(-1);
     if (latest) return { month: latest[0], yen: latest[1] };
   }
+}
+
+// Recheck against the persisted actuals when an outbox edit races another tab.
+export function preservesPlanHistory(
+  previous: SavingsScenario | undefined,
+  next: SavingsScenario,
+  actual: SavingsActuals | undefined,
+) {
+  const anchor = latestActual(actual)?.month;
+  if (!anchor) return true;
+  const plannedIds = new Set(
+    [...(previous?.rules ?? []), ...next.rules]
+      .filter((rule) =>
+        rule.revisions.some(
+          (rev) => rev.isActive && (rev.cycle || rev.livingChange),
+        ),
+      )
+      .map((rule) => rule.id),
+  );
+  const history = (scenario: SavingsScenario | undefined) => ({
+    singles: (scenario?.singles ?? [])
+      .filter((row) => row.date.slice(0, 7) <= anchor)
+      .sort((a, b) => a.id.localeCompare(b.id)),
+    rules: (scenario?.rules ?? [])
+      .filter((rule) => plannedIds.has(rule.id))
+      .flatMap((rule) =>
+        rule.revisions
+          .filter((rev) => rev.effectiveFrom <= anchor)
+          .map((rev) => [rule.id, rev] as const),
+      )
+      .sort(
+        ([a, revA], [b, revB]) =>
+          a.localeCompare(b) ||
+          revA.effectiveFrom.localeCompare(revB.effectiveFrom),
+      ),
+  });
+  return JSON.stringify(history(previous)) === JSON.stringify(history(next));
 }
 // Shift only cash after the anchor. Keep all original event dates and amounts.
 export function forecastCash(

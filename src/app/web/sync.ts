@@ -1454,7 +1454,7 @@ async function display(
   if (location.hash === "#/savings") {
     const id = epoch;
     const savingsBaseRevision = current.revision;
-    const savingsBaseState = state;
+    let savingsBaseState = state;
     let projectionInput: MonthlyProjection | undefined;
     if (state.budget.mode === "detailed" && state.budget.items.length) {
       const memberId = owner(state).id;
@@ -1610,6 +1610,36 @@ async function display(
         if (id === epoch && savingsRefreshDeferred) refreshSavings();
       },
       projectionInput,
+      editable
+        ? (previous, next) => {
+            if (id !== epoch || localFirst.hasFullWrite())
+              throw Error("最新版を確認してから編集してください。");
+            const latest = currentSnapshot();
+            if (
+              JSON.stringify(savingsFor(latest)[0]) !==
+                JSON.stringify(previous) ||
+              JSON.stringify(latest.savingsActuals) !==
+                JSON.stringify(state.savingsActuals) ||
+              JSON.stringify(cashflowBusiness(latest.cashflow)) !==
+                JSON.stringify(cashflowBusiness(state.cashflow))
+            )
+              throw Error(
+                "貯金表が更新されました。再読込してから編集してください。",
+              );
+            localFirst.applyStateEdit(
+              { ...latest, savingsScenarios: [next] },
+              "discrete-list",
+            );
+            const applied = currentSnapshot();
+            if (
+              JSON.stringify(applied.savingsScenarios?.[0]) !==
+              JSON.stringify(next)
+            )
+              throw Error("同期の状態を確認してから編集してください。");
+            savingsBaseState = applied;
+            updateNavSummaries(applied);
+          }
+        : undefined,
     );
     return;
   }
