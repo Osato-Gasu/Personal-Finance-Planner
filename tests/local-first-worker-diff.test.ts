@@ -1582,3 +1582,191 @@ it("202 regression historical binding survives archive and reload without becomi
     "unavailable",
   );
 });
+
+const fetchTask202Worker: typeof fetch = (url, init) => {
+  if (typeof url !== "string") throw Error("expected relative URL");
+  const headers = new Headers(init?.headers);
+  headers.set("Origin", env.ORIGIN);
+  headers.set("Cf-Access-Jwt-Assertion", validToken);
+  return worker.fetch(new Request(env.ORIGIN + url, { ...init, headers }), env);
+};
+
+it.each([false, true])(
+  "TASK-202 手取りの差分→全体→差分は同じ Worker の確定版を順に使う (全体の応答喪失 %s)",
+  async (lost) => {
+    const { LocalFirstController } =
+      await import("../src/app/web/local-first/controller");
+    const { MemoryLocalFirstBackend } =
+      await import("../src/app/web/local-first/idb-store");
+    const { emptyCashflow } = await import("../src/domain/cashflow");
+    const requests: [string, string | null, number][] = [];
+    const controller = new LocalFirstController({
+      backend: new MemoryLocalFirstBackend(),
+      fetchImpl: async (url, init) => {
+        if (typeof url !== "string") throw Error("expected relative URL");
+        const headers = new Headers(init?.headers);
+        const response = await fetchTask202Worker(url, init);
+        requests.push([url, headers.get("If-Match"), response.status]);
+        if (lost && url === "/api/save" && response.ok)
+          throw new TypeError("lost response");
+        return response;
+      },
+    });
+
+    try {
+      db.exec(
+        "DELETE FROM app_state; DELETE FROM app_state_history; DELETE FROM local_first_ops; DELETE FROM local_first_tombstones",
+      );
+      const plan = createCalculatedTakeHomePlan({
+        id: "plan",
+        memberId: "member-self",
+        targetYear: 2026,
+        birthDate: "1990-01-01",
+        residencePrefecture: "JP-13",
+      });
+      const initial = syntheticHistory();
+      initial.takeHomePlans = [plan];
+      expect(
+        (await callPost("/api/import", 0, JSON.stringify(initial))).status,
+      ).toBe(200);
+      await controller.reconcileServerState(1, initial);
+      const edit = async (yen: number) => {
+        const shown = controller.currentState();
+        if (!shown) throw Error("missing state");
+        const edited = structuredClone(shown);
+        const takeHome = edited.takeHomePlans[0];
+        if (takeHome?.mode !== "calculated") throw Error("plan missing");
+        takeHome.deductions.annualOtherIncomeDeductionsYen = yen;
+        expect(controller.applyEditorChange(shown, edited)).toBe(true);
+        await controller.flushNow();
+      };
+      await edit(10000);
+      const full = { ...controller.currentState(), cashflow: emptyCashflow };
+      const submit = controller.submitFullWrite(
+        JSON.stringify(full),
+        controller.ownConfirmedRevision(),
+      );
+      if (lost) {
+        await expect(submit).rejects.toThrow();
+        await controller.flushNow();
+      } else await expect(submit).resolves.toBe(3);
+      const stamp = controller.currentState()?.cashflow?.operation;
+      expect(stamp?.revision).toBe(3);
+      expect(
+        await (await callGet("/api/ops/" + String(stamp?.id))).json(),
+      ).toMatchObject({ found: false, operationId: stamp?.id });
+      const confirmed = (await (await callGet("/api/state")).json()) as Current;
+      expect(businessState(confirmed.payload).cashflow?.operation).toEqual(
+        stamp,
+      );
+      await edit(20000);
+      expect(
+        await (await callGet("/api/ops/" + String(stamp?.id))).json(),
+      ).toMatchObject({ found: false, operationId: stamp?.id });
+      console.log("TAKE_HOME_HTTP", JSON.stringify(requests));
+      expect(requests).toEqual([
+        ["/api/diff", '"1"', 200],
+        ["/api/save", '"2"', 200],
+        ...(lost ? [["/api/state", null, 200]] : []),
+        ["/api/diff", '"3"', 200],
+      ]);
+      const saved = (await (await callGet("/api/state")).json()) as Current;
+      expect(saved.revision).toBe(4);
+      expect(businessState(saved.payload).takeHomePlans).toEqual(
+        controller.currentState()?.takeHomePlans,
+      );
+      const stamped = {
+        ...full,
+        cashflow: {
+          ...emptyCashflow,
+          operation: { id: crypto.randomUUID(), revision: 5 },
+        },
+      };
+      for (const header of [
+        stamped.cashflow.operation.id,
+        crypto.randomUUID(),
+      ]) {
+        const rejected = await worker.fetch(
+          new Request(env.ORIGIN + "/api/save", {
+            method: "POST",
+            body: JSON.stringify(stamped),
+            headers: {
+              Origin: env.ORIGIN,
+              "Cf-Access-Jwt-Assertion": validToken,
+              "X-Pfp-Contract": "2",
+              "Content-Type": "application/json",
+              "If-Match": '"4"',
+              "X-Pfp-Operation-Id": header,
+            },
+          }),
+          env,
+        );
+        expect(rejected.status).toBe(400);
+      }
+    } finally {
+      controller.dispose();
+    }
+  },
+);
+
+it.each([false, true])(
+  "TASK-202 full の操作IDを現在版で照合し、後続の保存で消えたIDは未反映扱いしない (cashflow %s)",
+  async (cashflow) => {
+    const { createHttpDiffTransport } =
+      await import("../src/app/web/local-first/controller");
+    const { emptyCashflow } = await import("../src/domain/cashflow");
+    db.exec(
+      "DELETE FROM app_state; DELETE FROM app_state_history; DELETE FROM local_first_ops; DELETE FROM local_first_tombstones",
+    );
+    const initial = syntheticHistory();
+    expect(
+      (await callPost("/api/import", 0, JSON.stringify(initial))).status,
+    ).toBe(200);
+    const transport = createHttpDiffTransport(fetchTask202Worker);
+    const operation = (baseRevision: number) => {
+      const operationId = crypto.randomUUID();
+      return {
+        kind: "full" as const,
+        status: "in-flight" as const,
+        createdAt: new Date().toISOString(),
+        baseRevision,
+        operationId,
+        payload: JSON.stringify(
+          cashflow
+            ? {
+                ...initial,
+                cashflow: {
+                  ...emptyCashflow,
+                  operation: { id: operationId, revision: baseRevision + 1 },
+                },
+              }
+            : initial,
+        ),
+      };
+    };
+    const first = operation(1);
+    const stale = operation(1);
+    expect(await transport.send(first)).toEqual({
+      kind: "confirmed",
+      newRevision: 2,
+    });
+    expect(await transport.checkOperation(first.operationId, first)).toEqual({
+      found: true,
+      newRevision: 2,
+    });
+    expect(await transport.send(stale)).toMatchObject({
+      kind: "failed",
+      status: 409,
+    });
+    expect(await transport.checkOperation(stale.operationId, stale)).toEqual({
+      found: false,
+    });
+    expect(await transport.send(operation(2))).toEqual({
+      kind: "confirmed",
+      newRevision: 3,
+    });
+    await expect(
+      transport.checkOperation(first.operationId, first),
+    ).rejects.toMatchObject({ halt: true });
+  },
+);

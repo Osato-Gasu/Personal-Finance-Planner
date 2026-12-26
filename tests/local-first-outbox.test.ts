@@ -85,7 +85,10 @@ describe("local-first Single-Flight Outbox & error classification", () => {
         value: 390000,
       },
     ]);
-    expect(outbox.meta().inFlight?.diffs[0]?.value).toBe(350000);
+    const pending = outbox.meta().inFlight;
+    if (!pending || pending.kind === "full")
+      throw new Error("expected diff operation");
+    expect(pending.diffs[0]?.value).toBe(350000);
     expect(outbox.meta().queuedDiffs[0]?.value).toBe(390000);
 
     // Server DID commit op-fixed-1 -> checkOperation confirms without resending op-fixed-1

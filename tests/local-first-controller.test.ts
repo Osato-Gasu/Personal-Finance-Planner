@@ -1,3 +1,8 @@
+import type { OutboxOperation as TestOperation } from "../src/app/web/local-first/types";
+function testDiffs(op: TestOperation) {
+  if (op.kind === "full") throw new Error("expected diff operation");
+  return op.diffs;
+}
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { applyDomainDiffsToAppState } from "../src/sync/diff-api";
 import {
@@ -1317,7 +1322,7 @@ describe("LocalFirstController (Phase 3)", () => {
           send: (op) => {
             const applied = applyDomainDiffsToAppState(
               mockServerState,
-              op.diffs,
+              testDiffs(op),
               [],
             );
             if (!applied.ok) {
@@ -1416,7 +1421,11 @@ describe("LocalFirstController (Phase 3)", () => {
               message: "offline",
             });
           }
-          const applied = applyDomainDiffsToAppState(serverState, op.diffs, []);
+          const applied = applyDomainDiffsToAppState(
+            serverState,
+            testDiffs(op),
+            [],
+          );
           if (applied.ok) {
             serverState = applied.nextState;
             serverRev += 1;
@@ -1507,7 +1516,11 @@ describe("LocalFirstController (Phase 3)", () => {
               message: "offline",
             });
           }
-          const applied = applyDomainDiffsToAppState(serverState, op.diffs, []);
+          const applied = applyDomainDiffsToAppState(
+            serverState,
+            testDiffs(op),
+            [],
+          );
           if (applied.ok) {
             serverState = applied.nextState;
             serverRev += 1;
@@ -1598,7 +1611,11 @@ describe("LocalFirstController (Phase 3)", () => {
               message: "offline",
             });
           }
-          const applied = applyDomainDiffsToAppState(serverState, op.diffs, []);
+          const applied = applyDomainDiffsToAppState(
+            serverState,
+            testDiffs(op),
+            [],
+          );
           if (applied.ok) {
             serverState = applied.nextState;
             serverRev += 1;
@@ -1672,12 +1689,16 @@ describe("LocalFirstController (Phase 3)", () => {
       const sentPlans: PayrollPlan[] = [];
       const transport = makeFakeTransport({
         send: (op) => {
-          const applied = applyDomainDiffsToAppState(serverState, op.diffs, []);
+          const applied = applyDomainDiffsToAppState(
+            serverState,
+            testDiffs(op),
+            [],
+          );
           if (applied.ok) {
             serverState = applied.nextState;
             serverRev += 1;
           }
-          for (const d of op.diffs) {
+          for (const d of testDiffs(op)) {
             if (d.domain === "payroll" && d.op === "set") {
               sentPlans.push(d.value as PayrollPlan);
             }
@@ -2975,7 +2996,7 @@ describe("LocalFirstController (Phase 3)", () => {
         purgeStorage: readErrStorage,
         transport: makeFakeTransport({
           send: (op) => {
-            for (const d of op.diffs) {
+            for (const d of testDiffs(op)) {
               if (d.domain === "payroll" && d.op === "set") {
                 autoSentValues.push((d.value as PayrollPlan).baseMonthlyYen);
               }

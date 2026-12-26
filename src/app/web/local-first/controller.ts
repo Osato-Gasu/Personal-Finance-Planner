@@ -1,3 +1,6 @@
+import { checked } from "../../../sync/client";
+import { SaveCoordinator } from "./save-coordinator";
+import { businessState as parseFullOperation } from "../../../sync/state";
 import { comparableJson } from "../../../data/file-storage";
 import { isActualPath } from "../../../domain/savings-actuals";
 import type { PayrollPlan } from "../../../domain/payroll";
@@ -273,10 +276,41 @@ async function isFormalRefusal(
   }
 }
 
+// Main accepts a cashflow stamp only inside the full payload. Its ID is
+// visible in /api/state, not in the diff receipt index.
+function usesCashflowStamp(op: OutboxOperation): boolean {
+  return (
+    op.kind === "full" &&
+    !!(JSON.parse(op.payload) as Partial<AppState>).cashflow
+  );
+}
+
+function checkFullStamp(
+  data: unknown,
+  op: OutboxOperation,
+): OperationCheckResult {
+  const current = checked(data);
+  const stamp = usesCashflowStamp(op)
+    ? parseFullOperation(current.payload).cashflow?.operation
+    : current.operation;
+  const expected = op.baseRevision + 1;
+  if (
+    current.revision >= expected &&
+    stamp?.id === op.operationId &&
+    stamp.revision === expected
+  )
+    return { found: true, newRevision: expected };
+  // A later version may replace the stamp. Its absence there cannot
+  // establish that this operation missed its own revision.
+  if (current.revision > expected || current.revision < op.baseRevision)
+    throw new OperationCheckError("full-operation-unconfirmed", true);
+  return { found: false };
+}
+
 /**
  * Default HTTP transport targeting Phase 2 Worker endpoints:
- * - POST /api/diff
- * - GET /api/ops/<operationId>
+ * - POST /api/diff or /api/save
+ * - GET /api/ops/<operationId> for diffs, /api/state for full writes
  */
 export function createHttpDiffTransport(
   fetchImpl: typeof fetch = fetch,
@@ -285,21 +319,31 @@ export function createHttpDiffTransport(
   return {
     async send(op: OutboxOperation): Promise<OutboxSendOutcome> {
       try {
-        const res = await fetchImpl("/api/diff", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Pfp-Contract": "2",
-            "If-Match": `"${String(op.baseRevision)}"`,
+        const res = await fetchImpl(
+          op.kind === "full" ? "/api/save" : "/api/diff",
+          {
+            method: "POST",
+            signal: AbortSignal.timeout(30_000),
+            headers: {
+              "Content-Type": "application/json",
+              "X-Pfp-Contract": "2",
+              ...(op.kind === "full" && !usesCashflowStamp(op)
+                ? { "X-Pfp-Operation-Id": op.operationId }
+                : {}),
+              "If-Match": `"${String(op.baseRevision)}"`,
+            },
+            body:
+              op.kind === "full"
+                ? op.payload
+                : JSON.stringify({
+                    operationId: op.operationId,
+                    baseRevision: op.baseRevision,
+                    diffs: op.diffs,
+                  }),
+            credentials: "same-origin",
+            redirect: "manual",
           },
-          body: JSON.stringify({
-            operationId: op.operationId,
-            baseRevision: op.baseRevision,
-            diffs: op.diffs,
-          }),
-          credentials: "same-origin",
-          redirect: "manual",
-        });
+        );
         if (isAuthRevokedResponse(res)) {
           onAuthRevoked?.();
           return {
@@ -309,7 +353,15 @@ export function createHttpDiffTransport(
           };
         }
         if (res.ok) {
-          const data = (await res.json()) as { newRevision?: number };
+          const data = (await res.json()) as {
+            newRevision?: number;
+            revision?: number;
+          };
+          if (op.kind === "full")
+            return data.revision === op.baseRevision + 1
+              ? { kind: "confirmed", newRevision: data.revision }
+              : { kind: "ambiguous" };
+
           if (typeof data.newRevision === "number") {
             return { kind: "confirmed", newRevision: data.newRevision };
           }
@@ -322,26 +374,25 @@ export function createHttpDiffTransport(
           status: res.status,
           message: `HTTP ${String(res.status)}`,
         };
-      } catch (error) {
-        if (error instanceof TypeError) {
-          return { kind: "ambiguous" };
-        }
-        return {
-          kind: "failed",
-          offline: true,
-          message: error instanceof Error ? error.message : "network-error",
-        };
+      } catch {
+        return { kind: "ambiguous" };
       }
     },
 
-    async checkOperation(operationId: string) {
-      const res = await fetchImpl(`/api/ops/${operationId}`, {
-        method: "GET",
-        headers: { Accept: "application/json" },
-        cache: "no-store",
-        credentials: "same-origin",
-        redirect: "manual",
-      });
+    async checkOperation(operationId, operation) {
+      if (operation && operation.operationId !== operationId) return null;
+      const full = operation?.kind === "full" ? operation : undefined;
+      const res = await fetchImpl(
+        full ? "/api/state" : `/api/ops/${operationId}`,
+        {
+          method: "GET",
+          signal: AbortSignal.timeout(30_000),
+          headers: { Accept: "application/json" },
+          cache: "no-store",
+          credentials: "same-origin",
+          redirect: "manual",
+        },
+      );
       if (isAuthRevokedResponse(res)) {
         onAuthRevoked?.();
         throw new Error("HTTP 403");
@@ -352,7 +403,10 @@ export function createHttpDiffTransport(
           !classifySyncFailure({ status: res.status }).retryable,
         );
       }
-      return parseOperationCheck(await res.json(), operationId);
+      const data: unknown = await res.json();
+      return full
+        ? checkFullStamp(data, full)
+        : parseOperationCheck(data, operationId);
     },
   };
 }
@@ -427,7 +481,13 @@ export class LocalFirstController {
   #localDoc: LocalFirstDocument = createEmptyDocument();
   #committedBase: LocalFirstDocument = createEmptyDocument();
   #lastPersistedLocalDoc: LocalFirstDocument | null = null;
-  #outbox: SingleFlightOutbox;
+  readonly #saves: SaveCoordinator;
+  get #outbox(): SingleFlightOutbox {
+    return this.#saves.outbox;
+  }
+  set #outbox(value: SingleFlightOutbox) {
+    this.#saves.outbox = value;
+  }
   #localTimer: number | undefined;
   #serverTimer: number | undefined;
   #retryTimer: number | undefined;
@@ -447,8 +507,6 @@ export class LocalFirstController {
   #hydratePromise: Promise<LocalFirstSnapshot | null> | null = null;
   #localEditGen = 0;
   #persistedEditGen = 0;
-  #ownConfirmedRevision = 0;
-  #fullStateRevision = 0;
   #sendOutlivedOutbox = false;
   #resendAfterRefresh = false;
   #baseChanges = 0;
@@ -491,12 +549,11 @@ export class LocalFirstController {
   #pendingResendStopped = false;
   /** Stopped because the server refused the operation for good. */
   #pendingRejected = false;
-  #normalSendingId: string | null = null;
+
   #inheritedPendingSend: FrozenSeries | null = null;
   #pendingBusy = false;
   #abortPendingCommit: (() => void) | undefined;
   #pendingSupported = false;
-  #unresolvedOperationId: string | null = null;
 
   canContinueDuringLookup(): boolean {
     return (
@@ -582,7 +639,9 @@ export class LocalFirstController {
       now: this.#now,
     });
 
-    this.#outbox = this.#createOutbox(createEmptySyncMeta(0));
+    this.#saves = new SaveCoordinator(
+      this.#createOutbox(createEmptySyncMeta(0)),
+    );
 
     this.#tabs.onRemoteTabUpdate(() => {
       void this.reloadFromLocalStore();
@@ -595,13 +654,6 @@ export class LocalFirstController {
       now: this.#now,
       createId: this.#createId,
     });
-  }
-
-  /** An operation read from storage has an unknown fate: look it up first. */
-  #createStoredOutbox(meta: SyncMeta): SingleFlightOutbox {
-    const outbox = this.#createOutbox(meta);
-    outbox.checkFirst();
-    return outbox;
   }
 
   /** Takes over the gate of a version that this tab now reflects. */
@@ -815,7 +867,7 @@ export class LocalFirstController {
     operationId: string,
     key: AnswerKey,
     kind: "post" | "lookup" | "reconcile",
-    start: () => Promise<T>,
+    start: (operation: OutboxOperation) => Promise<T>,
     resend: FrozenSeries | null = null,
     attempt: SendAttempt | null = null,
     mayStart: () => boolean = () => true,
@@ -831,6 +883,7 @@ export class LocalFirstController {
           this.#revokeEpoch !== epoch ||
           !this.#hasActiveSessionOwnership() ||
           !mayStart() ||
+          !saved?.syncMeta.inFlight ||
           // Read-only reconciliation needs the operation's fate to show
           // the conflict choices. Sending and recovery still wait for them.
           (kind !== "reconcile" && this.#pendingConflicts !== null) ||
@@ -844,7 +897,7 @@ export class LocalFirstController {
         }
         if (isPost) {
           const isSameSession = (item: { sessionToken: string | null }) =>
-            item.sessionToken === (saved?.syncMeta.sessionToken ?? null);
+            item.sessionToken === (saved.syncMeta.sessionToken ?? null);
           // Also without an edit series, and whatever this tab remembers.
           if (
             pending.rejected.some(
@@ -909,7 +962,7 @@ export class LocalFirstController {
             }
             attempt.previous = right;
             attempt.repeats = right !== undefined;
-            started = start();
+            started = start(saved.syncMeta.inFlight);
             return {
               rights: {
                 ...rights,
@@ -925,7 +978,7 @@ export class LocalFirstController {
           if (right?.attemptId !== attempt?.id || right?.state === "reserved")
             return false;
         }
-        started = start();
+        started = start(saved.syncMeta.inFlight);
         // Awaited after the transaction; keep a rejection handled until then.
         started.catch(() => undefined);
         return true;
@@ -991,7 +1044,7 @@ export class LocalFirstController {
     this.#peerPending = true;
     this.#sendOutlivedOutbox = true;
     if (!this.#pendingSeries && openId) {
-      this.#unresolvedOperationId = openId;
+      this.#saves.unresolvedOperationId = openId;
       if (
         this.#localEditGen > this.#persistedEditGen &&
         main?.syncMeta.serverRevision === this.#outbox.meta().serverRevision
@@ -1136,11 +1189,11 @@ export class LocalFirstController {
     );
     const { inFlight } = main.syncMeta;
     // The same operation is still open, only its record moved on.
-    this.#unresolvedOperationId =
+    this.#saves.unresolvedOperationId =
       inFlight?.operationId === previousId && !conflicts.length
         ? (previousId ?? null)
         : null;
-    this.#outbox = this.#createStoredOutbox({
+    this.#outbox = this.#createOutbox({
       ...main.syncMeta,
       queuedDiffs: later.length
         ? this.#diffsBehind(inFlight)
@@ -1380,7 +1433,7 @@ export class LocalFirstController {
         syncMeta: {
           ...saved.syncMeta,
           queuedDiffs: computeDomainDiffs(
-            this.#advanceDocument(carrier, saved.committedBase, inFlight.diffs),
+            this.#advanceDocument(carrier, saved.committedBase, inFlight),
             merged,
           ),
           unsyncedSince: saved.syncMeta.unsyncedSince ?? this.#now(),
@@ -1445,11 +1498,11 @@ export class LocalFirstController {
   }
 
   ownConfirmedRevision(): number {
-    return this.#ownConfirmedRevision;
+    return this.#saves.documentRevision;
   }
 
   needsFullStateReload(): boolean {
-    return this.#outbox.meta().serverRevision > this.#fullStateRevision;
+    return this.#outbox.meta().serverRevision > this.#saves.documentRevision;
   }
 
   /** Take before reading the server; pass to reconcileServerState(). */
@@ -1707,7 +1760,7 @@ export class LocalFirstController {
   ): void {
     this.#lastStoredMain = saved;
     const { inFlight } = saved.syncMeta;
-    this.#unresolvedOperationId = inFlight?.operationId ?? null;
+    this.#saves.unresolvedOperationId = inFlight?.operationId ?? null;
     if (key !== null) {
       const [series] = eligible;
       if (
@@ -1745,7 +1798,7 @@ export class LocalFirstController {
     this.#noteAdoptedRevision(saved.syncMeta.serverRevision);
     this.#adoptGate(saved.gate, saved.syncMeta.editStamps);
     this.#ownEdits = new Map();
-    this.#outbox = this.#createStoredOutbox(saved.syncMeta);
+    this.#outbox = this.#createOutbox(saved.syncMeta);
     if (saved.syncMeta.pendingConflicts?.length) {
       this.#setPendingConflicts({
         conflicts: structuredClone(saved.syncMeta.pendingConflicts),
@@ -2130,7 +2183,7 @@ export class LocalFirstController {
     this.#lastPersistedLocalDoc = structuredClone(saved.localState);
     // Preserve persisted peer-tab conflicts verbatim (do not overwrite peer unsent values with committedBase).
     const allConflicts = structuredClone(saved.syncMeta.pendingConflicts ?? []);
-    this.#outbox = this.#createStoredOutbox({
+    this.#outbox = this.#createOutbox({
       ...saved.syncMeta,
       pendingConflicts: structuredClone(allConflicts),
     });
@@ -2161,7 +2214,7 @@ export class LocalFirstController {
     const { inFlight } = saved.syncMeta;
     const savedBase =
       inFlight && openCommitted && carrier
-        ? this.#advanceDocument(carrier, saved.committedBase, inFlight.diffs)
+        ? this.#advanceDocument(carrier, saved.committedBase, inFlight)
         : saved.committedBase;
     const own = persisted ?? this.#localDoc;
     const peer = mergeDocuments3Way(savedBase, own, saved.localState, true);
@@ -2316,7 +2369,7 @@ export class LocalFirstController {
     this.#authRevoked = false;
     this.#revokePromise = null;
     const revokeEpochAtStart = this.#revokeEpoch;
-    const appliedAtStart = this.#fullStateRevision;
+    const appliedAtStart = this.#saves.documentRevision;
     if (
       !this.#pendingSeries &&
       (this.#localStoreUnverified || this.#heldCopy !== null) &&
@@ -2368,7 +2421,7 @@ export class LocalFirstController {
       const { operationId } = inFlight;
       await this.#readGate();
       if (this.#isHalted(operationId)) break;
-      this.#unresolvedOperationId = operationId;
+      this.#saves.unresolvedOperationId = operationId;
       const key: AnswerKey = {
         foreign: this.#foreignAdvances,
         ticket: this.#ticketOf(operationId),
@@ -2406,7 +2459,7 @@ export class LocalFirstController {
       // user's to confirm. A tab that is still sending will tell itself.
       const isUserCase =
         found === false &&
-        this.#isResendUsed(operationId) &&
+        (inFlight.kind === "full" || this.#isResendUsed(operationId)) &&
         this.#outbox.meta().lastErrorKind !== "permanent" &&
         !this.#awaitsUser({ operationId });
       const current = isUserCase
@@ -2427,7 +2480,7 @@ export class LocalFirstController {
         return null;
       }
       if (failure !== null) break;
-      this.#unresolvedOperationId = null;
+      this.#saves.unresolvedOperationId = null;
       settled.set(operationId, found === true);
     }
     // An own edit was confirmed after this copy was read, or a newer copy was
@@ -2437,7 +2490,7 @@ export class LocalFirstController {
       !offlineCopy &&
       this.isAheadOf(serverRevision) &&
       ((readMark !== undefined && readMark !== this.#baseChanges) ||
-        appliedAtStart !== this.#fullStateRevision)
+        appliedAtStart !== this.#saves.documentRevision)
     )
       return null;
     // A saved offline copy can be older than what this device already synced. It
@@ -2470,13 +2523,12 @@ export class LocalFirstController {
       this.#emit();
       return this.#pendingConflicts;
     }
-    if (serverRevision !== this.#fullStateRevision) this.#baseChanges += 1;
+    if (serverRevision !== this.#saves.documentRevision) this.#baseChanges += 1;
     this.#committedServerState = structuredClone(serverState);
-    this.#fullStateRevision = serverRevision;
+    this.#saves.documentRevision = serverRevision;
     const resendAfterRefresh = this.#resendAfterRefresh;
     this.#sendOutlivedOutbox = false;
     this.#resendAfterRefresh = false;
-    this.#ownConfirmedRevision = serverRevision;
     const remoteDoc = appStateToLocalFirstDocument(serverState);
     const meta = this.#outbox.meta();
     const hasLocalPending =
@@ -2548,12 +2600,19 @@ export class LocalFirstController {
       meta.inFlight !== null && settled.get(meta.inFlight.operationId) === true;
     const mergeBase =
       meta.inFlight && sentCommitted
-        ? this.#advanceDocument(
-            serverState,
-            this.#committedBase,
-            meta.inFlight.diffs,
-          )
+        ? this.#advanceDocument(serverState, this.#committedBase, meta.inFlight)
         : this.#committedBase;
+    // A full request lives in the outbox until confirmed. The old projection
+    // must never be interpreted as an edit undoing that confirmation.
+    if (sentCommitted && meta.inFlight?.kind === "full") {
+      const behind = applyDomainDiffsToAppState(
+        parseFullOperation(meta.inFlight.payload),
+        meta.queuedDiffs,
+        [],
+      );
+      if (behind.ok)
+        this.#localDoc = appStateToLocalFirstDocument(behind.nextState);
+    }
     const merge = mergeDocuments3Way(mergeBase, this.#localDoc, remoteDoc);
     const openConflicts = [
       ...(meta.pendingConflicts ?? []),
@@ -2651,7 +2710,7 @@ export class LocalFirstController {
     const carrier = this.#committedServerState ?? this.#currentState;
     return computeDomainDiffs(
       inFlight && carrier
-        ? this.#advanceDocument(carrier, this.#committedBase, inFlight.diffs)
+        ? this.#advanceDocument(carrier, this.#committedBase, inFlight)
         : this.#committedBase,
       doc,
     );
@@ -2661,7 +2720,19 @@ export class LocalFirstController {
   #advanceDocument(
     carrier: AppState,
     base: LocalFirstDocument,
-    diffs: OutboxOperation["diffs"],
+    operation: OutboxOperation,
+  ): LocalFirstDocument {
+    if (operation.kind === "full")
+      return appStateToLocalFirstDocument(
+        structuredClone(parseFullOperation(operation.payload)),
+      );
+    return this.#advanceDiffs(carrier, base, operation.diffs);
+  }
+
+  #advanceDiffs(
+    carrier: AppState,
+    base: LocalFirstDocument,
+    diffs: readonly DomainDiff[],
   ): LocalFirstDocument {
     const atBase = applyDomainDiffsToAppState(
       carrier,
@@ -2934,7 +3005,7 @@ export class LocalFirstController {
     const openId = this.#isLookupHalted()
       ? null
       : (this.#heldSnapshot?.syncMeta.inFlight?.operationId ??
-        this.#unresolvedOperationId);
+        this.#saves.unresolvedOperationId);
     const isKept = Boolean(openId) || this.#pendingSeries !== null;
     if (this.#touchesConflict(nextDoc, diffs, isKept ? "none" : "server"))
       return;
@@ -3091,7 +3162,7 @@ export class LocalFirstController {
       outdated,
       main,
     };
-    if (this.#normalSendingId === operationId) {
+    if (this.#saves.sendingId === operationId) {
       this.#inheritedPendingSend = this.#pendingSeries;
     }
     this.#pendingRejected = main.syncMeta.lastErrorKind === "permanent";
@@ -3470,7 +3541,18 @@ export class LocalFirstController {
               [],
             );
             const committedOperation = originalBase.ok
-              ? applyDomainDiffsToAppState(originalBase.nextState, op.diffs, [])
+              ? op.kind === "full"
+                ? {
+                    ok: true as const,
+                    nextDocument: appStateToLocalFirstDocument(
+                      structuredClone(parseFullOperation(op.payload)),
+                    ),
+                  }
+                : applyDomainDiffsToAppState(
+                    originalBase.nextState,
+                    op.diffs,
+                    [],
+                  )
               : null;
             if (!committedOperation?.ok) return;
             mergeBase = committedOperation.nextDocument;
@@ -3597,8 +3679,7 @@ export class LocalFirstController {
         this.#lastPersistedLocalDoc = next.localState;
         this.#committedBase = remote;
         this.#committedServerState = serverState;
-        this.#fullStateRevision = serverRevision;
-        this.#ownConfirmedRevision = serverRevision;
+        this.#saves.documentRevision = serverRevision;
         this.#baseChanges += 1;
         this.#outbox = this.#createOutbox(meta);
         this.#setPendingConflicts(
@@ -3611,7 +3692,7 @@ export class LocalFirstController {
         this.#pendingSeries = null;
         this.#heldCopy = null;
         this.#heldSnapshot = null;
-        this.#unresolvedOperationId = null;
+        this.#saves.unresolvedOperationId = null;
         this.#pendingEdits = [];
         this.#pendingWriteFailed = false;
         this.#pendingResendStopped = false;
@@ -3734,8 +3815,10 @@ export class LocalFirstController {
       // Resumed by the user: a formal answer settles it at the next read.
       try {
         const check = await transport.checkOperation(op.operationId);
-        if (check?.found === false)
-          await this.#reflect(op.operationId, key, "rejected");
+        if (check?.found === false) {
+          if (op.kind === "full") await this.#stopForUser(op.operationId, key);
+          else await this.#reflect(op.operationId, key, "rejected");
+        }
       } catch {
         // Unknown: the next read asks again.
       }
@@ -3786,10 +3869,26 @@ export class LocalFirstController {
     this.applyStateEdit(next, kind, displayed);
   }
 
-  /**
-   * Immediately flushes pending local persistence and triggers a Single-Flight
-   * Outbox send (called on blur, route change, tab hidden, or online recovery).
-   */
+  hasFullWrite(): boolean {
+    return this.#saves.hasFullWrite();
+  }
+
+  async submitFullWrite(
+    payload: string,
+    baseRevision: number,
+  ): Promise<number> {
+    if (
+      this.#isStepBarred() ||
+      this.hasPendingEdits() ||
+      this.needsCanonicalRefresh()
+    )
+      throw new Error("先の変更を同期してから保存してください。");
+    return this.#saves.submitFull(payload, baseRevision, this.#createId(), () =>
+      this.#runOutboxStep(),
+    );
+  }
+
+  /** Persist local edits and request a sender step on blur, leave or reconnect. */
   async flushNow(): Promise<void> {
     if (this.#isAuthRevoked()) return;
     this.#clearTimers();
@@ -3959,12 +4058,11 @@ export class LocalFirstController {
     this.#pendingConflicts = null;
     this.#localEditGen = 0;
     this.#persistedEditGen = 0;
-    this.#ownConfirmedRevision = 0;
-    this.#fullStateRevision = 0;
+    this.#saves.documentRevision = 0;
     this.#heldCopy = null;
     this.#heldSnapshot = null;
     this.#lastStoredMain = null;
-    this.#unresolvedOperationId = null;
+    this.#saves.unresolvedOperationId = null;
     this.#pendingSeries = null;
     this.#unwritten = [];
     this.#pendingEdits = [];
@@ -4271,6 +4369,10 @@ export class LocalFirstController {
             : ("unknown" as const);
         }
         if (check === null) return "unknown" as const;
+        if (op.kind === "full" && !check.found)
+          return (await this.#stopForUser(op.operationId, key))
+            ? ("confirm" as const)
+            : ("unknown" as const);
       }
       let answer: "committed" | "rejected";
       if (outcome.kind === "confirmed" || check?.found) answer = "committed";
@@ -4326,7 +4428,7 @@ export class LocalFirstController {
         operationId,
         key,
         source === "reconcile" ? "reconcile" : "lookup",
-        () => inner.checkOperation(operationId),
+        (operation) => inner.checkOperation(operationId, operation),
         null,
         null,
         mayStart,
@@ -4389,13 +4491,7 @@ export class LocalFirstController {
         "post",
         async () => {
           // An edit made meanwhile freezes behind this very send.
-          if (!resend) this.#normalSendingId = op.operationId;
-          try {
-            return await inner.send(op);
-          } finally {
-            if (!resend && this.#normalSendingId === op.operationId)
-              this.#normalSendingId = null;
-          }
+          return this.#saves.send(op, inner);
         },
         resend,
         attempt,
@@ -4550,7 +4646,7 @@ export class LocalFirstController {
       };
       const before = stepOutbox.meta();
       const baseBeforeStep = before.serverRevision;
-      const sentDiffs = before.inFlight?.diffs ?? before.queuedDiffs;
+      const sent = before.inFlight;
       const result = await stepOutbox.step(
         this.#createGatedTransport(key, stepOutbox, mayStart),
       );
@@ -4626,7 +4722,7 @@ export class LocalFirstController {
         ) {
           // An answer or a candidate of an older version: apply none of it,
           // and leave the stored values and the booked retry alone.
-          this.#outbox = this.#createStoredOutbox({
+          this.#outbox = this.#createOutbox({
             ...before,
             queuedDiffs: stepOutbox.meta().queuedDiffs,
           });
@@ -4636,32 +4732,50 @@ export class LocalFirstController {
           return { state: "idle" as const, retryAfterMs: null };
         }
         // Only a canonical read can show whether the base has really moved.
-        if (result.rejected) this.#sendOutlivedOutbox = true;
+        if (result.rejected && sent?.kind !== "full")
+          this.#sendOutlivedOutbox = true;
+        if (sent?.kind === "full" && result.state === "stopped") {
+          // Only a permanent refusal can discard this full request.
+          stepOutbox.discardRejectedFull(sent.operationId);
+          this.#saves.unresolvedOperationId = null;
+          await this.#persistAtomic();
+          return { state: "idle" as const, retryAfterMs: null };
+        }
       }
       if (result.state === "confirmed") {
-        // Advance committedBase to match the confirmed server revision
-        // only when no newer local diffs remain queued.
+        // Advance only through the acknowledged operation, keeping later edits.
         const meta = stepOutbox.meta();
         this.#baseChanges += 1;
-        if (baseBeforeStep === this.#fullStateRevision) {
-          this.#fullStateRevision = meta.serverRevision;
-          this.#ownConfirmedRevision = meta.serverRevision;
+        if (
+          sent?.kind === "full" ||
+          baseBeforeStep === this.#saves.documentRevision
+        ) {
+          this.#saves.documentRevision = meta.serverRevision;
         }
-        if (meta.queuedDiffs.length === 0 && !meta.inFlight) {
+        if (sent?.kind === "full") {
+          const confirmed = parseFullOperation(sent.payload);
+          this.#committedServerState = confirmed;
+          this.#committedBase = appStateToLocalFirstDocument(confirmed);
+          const behind = meta.queuedDiffs.length
+            ? applyDomainDiffsToAppState(confirmed, meta.queuedDiffs, [])
+            : null;
+          this.#currentState = behind?.ok ? behind.nextState : confirmed;
+          this.#localDoc = appStateToLocalFirstDocument(this.#currentState);
+        } else if (meta.queuedDiffs.length === 0 && !meta.inFlight) {
           this.#committedBase = structuredClone(this.#localDoc);
         } else if (this.#currentState) {
-          this.#committedBase = this.#advanceDocument(
+          this.#committedBase = this.#advanceDiffs(
             this.#currentState,
             this.#committedBase,
-            sentDiffs,
+            sent?.diffs ?? before.queuedDiffs,
           );
         }
       }
       const after = stepOutbox.meta().inFlight;
       if (after?.status === "ambiguous") {
-        this.#unresolvedOperationId = after.operationId;
+        this.#saves.unresolvedOperationId = after.operationId;
       } else if (!after) {
-        this.#unresolvedOperationId = null;
+        this.#saves.unresolvedOperationId = null;
       }
       await this.#persistAtomic();
       return result;

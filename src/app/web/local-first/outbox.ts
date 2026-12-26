@@ -38,7 +38,7 @@ export interface OutboxStepResult {
   retryAfterMs: number | null;
   /** The POST met 409 and the same id is still not on the server. */
   rejected?: boolean;
-  /** Resent once without a usable end: nothing more goes by itself. */
+  /** Automatic sending has ended. Only an explicit resume may repeat it. */
   exhausted?: true;
   /** Why the lookup cannot go on. */
   reason?: string;
@@ -50,7 +50,10 @@ export type OperationCheckResult =
 export interface OutboxTransport {
   send(op: OutboxOperation): Promise<OutboxSendOutcome>;
   /** null means dispatch was refused, never evidence of non-delivery. */
-  checkOperation(operationId: string): Promise<OperationCheckResult | null>;
+  checkOperation(
+    operationId: string,
+    operation?: OutboxOperation,
+  ): Promise<OperationCheckResult | null>;
 }
 
 /**
@@ -74,6 +77,7 @@ export class SingleFlightOutbox {
     createId?: () => string;
   }) {
     this.#meta = structuredClone(options.initialMeta);
+    this.checkFirst();
     this.#now = options.now ?? (() => new Date().toISOString());
     this.#createId = options.createId ?? (() => crypto.randomUUID());
   }
@@ -123,6 +127,48 @@ export class SingleFlightOutbox {
     return true;
   }
 
+  /** Reserve a full write only when no other write or queued edit can be lost.
+   * The caller must persist the resulting meta before dispatching it.
+   */
+  prepareFull(
+    payload: string,
+    baseRevision = this.#meta.serverRevision,
+    operationId = this.#createId(),
+  ): boolean {
+    if (
+      this.#sending ||
+      this.#meta.lastErrorKind === "permanent" ||
+      this.#meta.inFlight ||
+      baseRevision !== this.#meta.serverRevision ||
+      this.#meta.queuedDiffs.length > 0
+    )
+      return false;
+    this.#meta.lastErrorMessage = null;
+    this.#meta.inFlight = {
+      kind: "full",
+      payload,
+      operationId,
+      baseRevision,
+      createdAt: this.#now(),
+      status: "in-flight",
+    };
+    return true;
+  }
+
+  discardRejectedFull(operationId: string): void {
+    const op = this.#meta.inFlight;
+    if (
+      this.#meta.lastErrorKind !== "permanent" ||
+      op?.kind !== "full" ||
+      op.operationId !== operationId ||
+      this.#sending
+    )
+      return;
+    this.#meta.inFlight = null;
+    this.#meta.consecutiveFailures = 0;
+    this.#meta.lastErrorKind = null;
+  }
+
   /** The next step looks the open operation up before any send. */
   checkFirst(): void {
     if (this.#meta.inFlight)
@@ -151,6 +197,7 @@ export class SingleFlightOutbox {
       try {
         const check = await transport.checkOperation(
           this.#meta.inFlight.operationId,
+          this.#meta.inFlight,
         );
         if (check === null) return { state: "superseded", retryAfterMs: null };
         if (check.found) {
@@ -194,7 +241,10 @@ export class SingleFlightOutbox {
         this.checkFirst();
         let check: OperationCheckResult | null;
         try {
-          check = await transport.checkOperation(activeOp.operationId);
+          check = await transport.checkOperation(
+            activeOp.operationId,
+            activeOp,
+          );
         } catch (error) {
           return this.#lookupFailed(error);
         }
@@ -211,6 +261,15 @@ export class SingleFlightOutbox {
         this.#meta.consecutiveFailures += 1;
         this.#meta.lastErrorKind = "transient";
         this.#meta.lastErrorMessage = outcome.message;
+        // A full CAS conflict must wait for explicit resume, with the same ID,
+        // payload and precondition even if the document has advanced.
+        if (activeOp.kind === "full")
+          return {
+            state: "retry",
+            retryAfterMs: null,
+            rejected: true,
+            exhausted: true,
+          };
         return {
           state: "retry",
           retryAfterMs: computeBackoffMs(this.#meta.consecutiveFailures),
@@ -218,7 +277,7 @@ export class SingleFlightOutbox {
           ...(outcome.exhausted ? { exhausted: true } : {}),
         };
       }
-      if (outcome.kind === "ambiguous") {
+      if (outcome.kind === "ambiguous" || outcome.timeout) {
         this.#meta.inFlight = { ...activeOp, status: "ambiguous" };
         this.#meta.consecutiveFailures += 1;
         this.#meta.lastErrorKind = "transient";
