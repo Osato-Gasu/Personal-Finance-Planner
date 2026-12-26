@@ -10,7 +10,11 @@ import {
 } from "../../domain/savings";
 
 export type Scope = "month" | "forward" | "original";
-export type Table = ReturnType<typeof simulateSavings>["months"];
+export type Table = (ReturnType<typeof simulateSavings>["months"][number] & {
+  previewIncome?: number;
+  unknownIncome?: boolean;
+  unknownBalance?: boolean;
+})[];
 
 export function repaymentComparisonRows(
   period: Table[number] | undefined,
@@ -141,9 +145,12 @@ export function savingsCsv(months: Table) {
   for (const m of months)
     for (const row of m.rows)
       lines.push(
-        [literal(row.date), literal(row.label), signed(row), row.balance].join(
-          ",",
-        ),
+        [
+          literal(row.date),
+          literal(row.label),
+          signed(row),
+          m.unknownBalance ? "" : row.balance,
+        ].join(","),
       );
   return "\uFEFF" + lines.join("\r\n") + "\r\n";
 }

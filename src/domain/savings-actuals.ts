@@ -175,6 +175,33 @@ export function latestActual(actual?: SavingsActuals) {
   }
 }
 
+export function householdActualYen(
+  state: Readonly<AppState>,
+  selfId: string,
+  partnerId: string,
+  date: string,
+): number | null {
+  const month = date.slice(0, 7);
+  if (monthEndDate(month) !== date) return null;
+  const balance = (memberId: string) => {
+    const actual = state.savingsActuals?.find(
+      (record) => record.memberId === memberId,
+    );
+    if (
+      !actual ||
+      actual.cleared[month] ||
+      !Object.hasOwn(actual.months, month)
+    )
+      return undefined;
+    return actual.months[month];
+  };
+  const self = balance(selfId);
+  const partner = balance(partnerId);
+  if (!validAmount(self) || !validAmount(partner)) return null;
+  const total = self + partner;
+  return Number.isSafeInteger(total) ? total : null;
+}
+
 // Recheck against the persisted actuals when an outbox edit races another tab.
 export function preservesPlanHistory(
   previous: SavingsScenario | undefined,

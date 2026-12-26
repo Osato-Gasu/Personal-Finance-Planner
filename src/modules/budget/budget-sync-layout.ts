@@ -216,21 +216,34 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
       const figures = node("div", "budget-figures");
       const tags = node("div", "budget-tags");
       const summary = result.status === "calculated" ? result.summary : null;
+      const household = summary?.partner.active;
       figures.append(
         figure(
           "household-income",
-          "手取り（月）",
-          yen(summary?.self.incomeYen ?? null),
+          household ? "世帯手取り（月）" : "手取り（月）",
+          yen(
+            (household
+              ? summary.householdIncomeYen
+              : summary?.self.incomeYen) ?? null,
+          ),
         ),
         figure(
           "household-expense",
-          "生活費合計",
-          yen(summary?.self.expenseYen ?? null),
+          household ? "世帯生活費合計" : "生活費合計",
+          yen(
+            (household
+              ? summary.householdExpenseYen
+              : summary?.self.expenseYen) ?? null,
+          ),
         ),
         figure(
           "household-remaining",
-          "月の余り",
-          yen(summary?.self.remainingYen ?? null),
+          household ? "世帯の月の余り" : "月の余り",
+          yen(
+            (household
+              ? summary.householdRemainingYen
+              : summary?.self.remainingYen) ?? null,
+          ),
         ),
       );
       if (summary) {
@@ -238,9 +251,20 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
           figures.children[1]?.append(
             tag("負担割合 " + String(ratio / 100) + "%（共有費の既定）"),
           );
-        if (summary.self.unresolvedIncome)
+        const missingIncome = household
+          ? summary.householdIncomeYen === null
+          : summary.self.unresolvedIncome;
+        if (missingIncome) {
           tags.append(tag("手取り未計算", true));
-        else if ((summary.self.remainingYen ?? 0) < 0)
+          if (household && summary.self.incomeYen !== null)
+            tags.append(
+              tag(
+                `本人 手取り ${yen(summary.self.incomeYen)} ／ 生活費 ${yen(summary.self.expenseYen)} ／ 余り ${yen(summary.self.remainingYen)}`,
+              ),
+            );
+        } else if (
+          household ? summary.overspent : (summary.self.remainingYen ?? 0) < 0
+        )
           tags.append(tag("支出超過", true));
       } else if (result.status === "out-of-range") {
         const warning = tag(outOfRange, true, "calculation-status");
@@ -290,7 +314,9 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
           ? new Map(
               detailed.summary.categories.map((category) => [
                 category.categoryId,
-                category.selfExpenseYen,
+                detailed.summary.partner.active
+                  ? category.householdExpenseYen
+                  : category.selfExpenseYen,
               ]),
             )
           : null;

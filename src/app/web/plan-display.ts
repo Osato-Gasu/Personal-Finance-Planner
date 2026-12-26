@@ -68,7 +68,7 @@ export function activeCashflow(state: AppState) {
   return { visible, nisa, repayment, hidden: hiddenNisa || hiddenDebt };
 }
 
-export function household(state: AppState, date = today()) {
+export function readLiveBudget(state: AppState, date = today()) {
   const current = visibleEditorState(state);
   const simple = current.budget.mode === "simple" && canPreviewSimple(current);
   const projected = initialBudget(
@@ -83,7 +83,7 @@ export function household(state: AppState, date = today()) {
       : current,
   );
   const portions = new Map<string, RationalAmount>();
-  const { self } = calculateBudgetSummary(projected, date, (item, amount) =>
+  const summary = calculateBudgetSummary(projected, date, (item, amount) =>
     portions.set(item.id, amount),
   );
   const provisionalIncome = projected.incomeTargets !== current.incomeTargets;
@@ -94,12 +94,16 @@ export function household(state: AppState, date = today()) {
         (i) => i.origin === "provisional" && i.active && !i.archived,
       ));
   return {
-    ...self,
+    summary,
     portions: projected.budget.mode === "detailed" ? portions : null,
     provisionalIncome,
     provisionalExpense,
     provisional: provisionalIncome || provisionalExpense,
   };
+}
+export function household(state: AppState, date = today()) {
+  const { summary, ...display } = readLiveBudget(state, date);
+  return { ...summary.self, ...display };
 }
 export function modelDebt(
   memberId: string,
