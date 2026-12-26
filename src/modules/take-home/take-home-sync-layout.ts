@@ -403,7 +403,6 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
         entry.setAttribute("aria-label", `${label}（計算の前提の説明）`);
       }
       const texts = [
-        ...(initial ? ["未入力の項目は仮の目安値で計算中"] : []),
         ...(estimate
           ? [
               estimate.manualIgnored
@@ -507,10 +506,6 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
       // A working payroll link is only reference. A broken link and the direct
       // inputs stay where they were.
       const linkedSource = parts.payrollLinked ? take("source-summary") : [];
-      if (initial && !parts.payrollLinked)
-        inherited.append(
-          node("p", "take-home-source-summary", "給与計算から（仮）"),
-        );
       inherited.append(
         heading("h4", "給与から", "payroll"),
         fold(

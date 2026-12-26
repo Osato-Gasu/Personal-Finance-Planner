@@ -317,11 +317,7 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
         ]),
       );
       const list = node("div", "budget-rows");
-      if (parts.initialRows.length)
-        list.append(
-          node("p", "budget-note", "未入力の項目は仮の目安値で計算中"),
-          ...parts.initialRows,
-        );
+      if (parts.initialRows.length) list.append(...parts.initialRows);
       for (const entry of parts.categories) {
         const { id, active } = entry.category;
         list.append(

@@ -885,7 +885,6 @@ export function createPayrollRenderer(
       [dailyCommutingAllowance, "nonTaxableCommutingAllowanceYenPerWorkday"],
     ] as const;
     const origin: NonNullable<PayrollPlan["origin"]> = { ...selected?.origin };
-    const notice = node(document, "p", "未入力の項目は仮の目安値で計算中");
     if (compact && !selected)
       origin.monthlyNonTaxableCommutingYen = "provisional";
     const badges = new Map<HTMLInputElement, HTMLElement>();
@@ -899,7 +898,6 @@ export function createPayrollRenderer(
         control.parentElement?.after(badge);
         badges.set(control, badge);
       }
-      if (badges.size) inputCard.prepend(notice);
     }
     const draftPlanId = selected?.id ?? options.createId();
     emitDraft = () => {
@@ -982,7 +980,6 @@ export function createPayrollRenderer(
               badges.delete(control);
               control.classList.remove("is-provisional");
             }
-          if (!badges.size) notice.remove();
           showHeldPlan(held);
         }
       } catch {

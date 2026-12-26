@@ -488,18 +488,14 @@ export function createBudgetRenderer(options: {
       state: displayed(),
       initialRows: modelRows(options.store.getState()).map(
         ({ category, item }) => {
-          const field = labeledInput(
-            options.document,
-            category.name + "（仮）",
-            {
-              type: "number",
-              name: item.id,
-              value: String(item.amountYen),
-              min: "0",
-              step: "1",
-              required: true,
-            },
-          );
+          const field = labeledInput(options.document, category.name, {
+            type: "number",
+            name: item.id,
+            value: String(item.amountYen),
+            min: "0",
+            step: "1",
+            required: true,
+          });
           field.input.classList.add("is-provisional");
           field.input.title = "未編集（初期値）";
           commitEditedInput(field.input, () => {

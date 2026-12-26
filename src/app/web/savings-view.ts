@@ -3,7 +3,6 @@ import {
   band,
   fold,
   household,
-  modelNotice,
   savingsModel,
   owner,
   single,
@@ -2265,8 +2264,6 @@ export function showSavings(
     }
     action(actions, "表示中の表をCSV保存", () => exportFile(months), "quiet");
 
-    if (preview || !state.savingsScenarios || budget?.provisional)
-      el(grid, "p", modelNotice, "model-note");
     const missingIncome = budget?.incomeYen === null;
     if (missingIncome)
       el(
