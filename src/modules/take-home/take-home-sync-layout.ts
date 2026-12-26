@@ -415,9 +415,6 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
           ? ["給与は暫定", "確定済み収支表には未反映"]
           : []),
         ...(payrollStatus === "stale" ? ["以前の給与", "再読込が必要"] : []),
-        ...(!initial && (context.status === "transient-preview" || estimate)
-          ? ["家計に未反映"]
-          : []),
         ...(plan?.mode === "legacy-manual" ? ["移行済み手入力"] : []),
       ];
       tags.replaceChildren(
