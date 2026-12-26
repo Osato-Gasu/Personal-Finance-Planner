@@ -187,6 +187,8 @@ export function showNisaPlans(
       try {
         if (!current && !member.birthDate)
           throw Error("手取り計算で本人の生年月日を登録してください。");
+        if (!current && !member.residencePrefecture)
+          throw Error("手取り計算で居住都道府県を登録してください。");
         const simple = readInput();
         const startYear =
           Number(cutoff.slice(0, 4)) + (cutoff.slice(5, 7) === "12" ? 1 : 0);
@@ -197,6 +199,9 @@ export function showNisaPlans(
           version,
           memberId: member.id,
           birthDate: current?.birthDate ?? member.birthDate ?? "",
+          resident: current
+            ? current.resident
+            : Boolean(member.residencePrefecture),
           cutoff,
           ruleId:
             current && current.cutoff === cutoff
@@ -217,7 +222,10 @@ export function showNisaPlans(
             ...state,
             cashflow: {
               ...saved,
-              nisaPlans: [...(data.nisaPlans ?? []), plan],
+              nisaLink:
+                data.nisaLink && data.nisaLink.planId === plan.id
+                  ? { ...data.nisaLink, version: plan.version }
+                  : (data.nisaLink ?? null),
             },
           });
         }
@@ -241,6 +249,7 @@ export function showNisaPlans(
             version,
             memberId: member.id,
             birthDate: current.birthDate,
+            resident: current.resident,
             cutoff,
             ruleId: current.ruleId,
             name: current.name,

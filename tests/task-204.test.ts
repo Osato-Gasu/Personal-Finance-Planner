@@ -16,6 +16,7 @@ import { adopt, sources } from "../src/domain/savings-import";
 import { changeActual } from "../src/domain/savings-actuals";
 import {
   emptyCashflow,
+  linkedNisaPlan,
   projectRepayment,
   type CashflowState,
 } from "../src/domain/cashflow";
@@ -644,7 +645,12 @@ it("TASK-210: edits only the unique opening value from an ambiguous legacy plan 
     growth: zero,
   });
   expect(data.nisaPlans?.[0]).toEqual(plan);
-  expect(data.nisaLink).toEqual(state.cashflow?.nisaLink);
+  // TASK-210 実害1修正: the save re-links to the new version (not the stale
+  // one), while the confirmed opening/no-debt state carries over untouched.
+  expect(data.nisaLink).toEqual({
+    ...state.cashflow?.nisaLink,
+    version: changed.version,
+  });
   expect(projectNisaCash(changed).points.at(-1)?.marketYen).toBe(650);
 });
 it("TASK-210: 積立期間年 must be a whole 1-100 year integer and never auto-saves on mount", () => {
@@ -1144,6 +1150,7 @@ it("C-2 keeps monthly actuals editable after formal NISA creation with missing t
   const save = vi.fn<(next: AppState) => void>();
   const state = createInitialState();
   required(state.members[0]).birthDate = plan.birthDate;
+  required(state.members[0]).residencePrefecture = "JP-13";
   showNisaPlans(root.root, state, save);
   const amount = control(root, "毎月積立額（円）");
   amount.value = "3000";
@@ -1201,6 +1208,54 @@ it("TASK-210 判断B: a linked plan version is the initial source of truth over 
   );
   const saved = required(next.cashflow?.nisaPlans?.at(-1));
   expect(saved.orders).toMatchObject([{ yen: 1000, cadence: "monthly" }]);
+});
+it("TASK-210 実害1修正: an edit to an already-linked NISA plan re-links to the new version, so home/savings read the new amount", () => {
+  const state = nisaState();
+  const root = new NodeStub("root");
+  const save = vi.fn<(next: AppState) => void>();
+  showNisaPlans(root.root, state, save);
+  const monthly = control(root, "毎月積立額（円）");
+  monthly.value = "1000";
+  monthly.finish();
+  expect(save).toHaveBeenCalledOnce();
+  const next = required(save.mock.calls[0])[0];
+  const cashflow = required(next.cashflow);
+  expect(cashflow.nisaLink?.planId).toBe(plan.id);
+  const savedPlan = required(cashflow.nisaPlans?.at(-1));
+  expect(cashflow.nisaLink?.version).toBe(savedPlan.version);
+  expect(cashflow.nisaLink?.version).not.toBe(plan.version);
+  const relinked = linkedNisaPlan(cashflow);
+  expect(relinked?.orders).toMatchObject([{ yen: 1000, cadence: "monthly" }]);
+  // the once-confirmed opening/no-debt state carries over untouched
+  expect(cashflow.nisaLink?.noDebtConfirmed).toBe(true);
+  expect(cashflow.nisaLink?.opening).toEqual(basis);
+});
+it("TASK-210 実害2修正: a brand-new NISA plan cannot be saved as a confirmed resident without a registered residence, and never fabricates confirmation", () => {
+  const state = createInitialState();
+  required(state.members[0]).birthDate = plan.birthDate;
+  const root = new NodeStub("root");
+  const save = vi.fn<(next: AppState) => void>();
+  showNisaPlans(root.root, state, save);
+  const amount = control(root, "毎月積立額（円）");
+  amount.value = "3000";
+  amount.finish();
+  expect(root.text()).toContain("手取り計算で居住都道府県を登録してください。");
+  expect(save).not.toHaveBeenCalled();
+  expect(state.cashflow?.nisaPlans ?? []).toEqual([]);
+});
+it("TASK-210 実害2修正: a new NISA plan saves resident:true only once residence is genuinely registered", () => {
+  const state = createInitialState();
+  required(state.members[0]).birthDate = plan.birthDate;
+  required(state.members[0]).residencePrefecture = "JP-13";
+  const root = new NodeStub("root");
+  const save = vi.fn<(next: AppState) => void>();
+  showNisaPlans(root.root, state, save);
+  const amount = control(root, "毎月積立額（円）");
+  amount.value = "3000";
+  amount.finish();
+  expect(save).toHaveBeenCalledOnce();
+  const saved = required(save.mock.calls[0])[0];
+  expect(saved.cashflow?.nisaPlans?.at(-1)?.resident).toBe(true);
 });
 function repaymentFixture(id: string, version: string) {
   const model = modelDebt(memberId);
@@ -1347,6 +1402,7 @@ it("carries household cash after an actual into dated balances, minimum and warn
 it("TASK-210 判断A: a legacy single-bucket plan migrates its unique monthly amount, never auto-saving before a real edit", () => {
   const state = createInitialState();
   required(state.members[0]).birthDate = plan.birthDate;
+  required(state.members[0]).residencePrefecture = "JP-13";
   state.investmentScenarios.push({
     id: "scenario",
     memberId,
@@ -1454,6 +1510,7 @@ function openingLink(planId: string, version: string) {
 it("adopts NISA on the first valid monthly amount, with no residency step and no ON button", () => {
   const state = createInitialState();
   required(state.members[0]).birthDate = plan.birthDate;
+  required(state.members[0]).residencePrefecture = "JP-13";
   const root = new NodeStub("root");
   const save = vi.fn<(next: AppState) => void>();
   showNisaPlans(root.root, state, save);

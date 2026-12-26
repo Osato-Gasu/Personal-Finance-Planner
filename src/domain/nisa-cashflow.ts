@@ -52,7 +52,7 @@ export interface NisaCashPlan {
   version: string;
   memberId: string;
   birthDate: string;
-  resident: true;
+  resident: boolean;
   name: string;
   cutoff: string;
   targetMonth: string;

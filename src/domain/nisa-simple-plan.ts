@@ -57,6 +57,7 @@ export function buildNisaCashPlanFromSimpleInput(
     version: string;
     memberId: string;
     birthDate: string;
+    resident: boolean;
     cutoff: string;
     ruleId: string;
     name?: string | undefined;
@@ -71,7 +72,7 @@ export function buildNisaCashPlanFromSimpleInput(
     version: base.version,
     memberId: base.memberId,
     birthDate: base.birthDate,
-    resident: true,
+    resident: base.resident,
     name: base.name ?? "NISA計画",
     cutoff: base.cutoff,
     targetMonth,
