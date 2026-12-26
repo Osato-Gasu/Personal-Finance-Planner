@@ -238,7 +238,7 @@ describe("TASK-164: A2/A3 計算・住民税4区分・M1・M3境界の保全", (
     expect(c4.result?.residentTaxYen).toBe(c1.result?.residentTaxYen);
   });
 
-  it("M3: 未登録の手取りプレビューは家計の正式な自動収入に採用されない", () => {
+  it("M3: 永続化済み手取りプランがなくても、賞与0円の計算済みプレビューは家計の正式な自動収入に採用される（TASK-210裁定1）", () => {
     const { state, member } = setupSelfState();
     const payroll: PayrollPlan = {
       id: "payroll-self-2026",
@@ -279,8 +279,15 @@ describe("TASK-164: A2/A3 計算・住民税4区分・M1・M3境界の保全", (
       incomeTarget.id,
       "2026-06-15",
     );
-    // 永続化済み手取りプランがないため、プレビュー額を正式採用しない
-    expect(resolvedBudgetIncome.status).not.toBe("selected");
+    // TASK-210裁定1: 概算初期値は初回表示から正式な計算値として扱い、
+    // 賞与0円・保存操作なしでも家計の自動収入として即採用する。
+    expect(resolvedBudgetIncome.status).toBe("selected");
+    if (resolvedBudgetIncome.status === "selected")
+      expect(resolvedBudgetIncome.valueYen).toBe(
+        context.result?.status === "complete"
+          ? context.result.averageMonthlyTakeHomeYen
+          : null,
+      );
   });
 
   it("前年4〜12月の賞与累計は、未確認なら未計算、確認額は計算・賞与確認・保存で同じ値になる", () => {
