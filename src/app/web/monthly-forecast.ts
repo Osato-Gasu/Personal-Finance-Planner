@@ -67,6 +67,18 @@ function updates(input: MonthlyProjection, current: string) {
   return groups;
 }
 
+export function hasLivingExpenseReplacement(
+  month: Table[number],
+  scenario: SavingsScenario,
+) {
+  return month.rows.some(
+    (row) =>
+      row.direction === "expense" &&
+      row.source === "rule" &&
+      scenario.rules.some((rule) => rule.id === row.id && rule.householdLiving),
+  );
+}
+
 export function plannedMonths(
   months: Table,
   scenario: SavingsScenario,
@@ -97,16 +109,7 @@ export function plannedMonths(
     if (m.month < current || (anchor && m.month <= anchor)) return m;
     const duplicateRows = new Set<Table[number]["rows"][number]>();
     const delta = () => {
-      const replacement =
-        live &&
-        m.rows.some(
-          (row) =>
-            row.source === "rule" &&
-            scenario.rules.some(
-              (rule) => rule.id === row.id && rule.householdLiving,
-            ),
-        );
-      if (replacement) {
+      if (live && hasLivingExpenseReplacement(m, scenario)) {
         if (live.household) {
           for (const row of m.rows) {
             if (

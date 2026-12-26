@@ -10,6 +10,7 @@ import {
   today,
 } from "./plan-display";
 import {
+  hasLivingExpenseReplacement,
   monthTotals,
   plannedMonths,
   type MonthlyProjection,
@@ -511,13 +512,7 @@ export function showSavings(
           const previewIncome = monthTotals(m).income + income;
           if (!Number.isSafeInteger(previewIncome))
             throw Error("予測金額が範囲外です。");
-          const replacement = m.rows.some(
-            (row) =>
-              row.source === "rule" &&
-              s.rules.some(
-                (rule) => rule.id === row.id && rule.householdLiving,
-              ),
-          );
+          const replacement = hasLivingExpenseReplacement(m, s);
           const expense = opening
             ? replacement
               ? partner.expenseYen

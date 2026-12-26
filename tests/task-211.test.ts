@@ -655,6 +655,47 @@ it("replaces only the personal living expense and excludes matching expense IDs"
   });
 });
 
+it("counts an income override without replacing the same month's living expenses", () => {
+  const state = detailed(ledger());
+  const [scenario] = initialSavings(self);
+  scenario.rules.push({
+    id: "living",
+    householdLiving: true,
+    revisions: [
+      {
+        effectiveFrom: jan,
+        isActive: true,
+        livingChange: true,
+        schedule: schedule("生活費変更", "expense", 50000),
+      },
+    ],
+  });
+  scenario.overrides.push({
+    ruleId: "living",
+    month: jan,
+    schedule: schedule("月別手入力収入", "income", 150000),
+  });
+  scenario.singles.push({
+    id: "duplicate-single",
+    date: jan + "-01",
+    label: "同費目単発",
+    direction: "expense",
+    yen: 60000,
+    budgetExpenseId: "shared-expense",
+  });
+  state.savingsScenarios = [scenario];
+  const display = savingsDisplay(parseAppState(state));
+  expect(display.row(jan)).toEqual(["450,000", "120,000", "630,000", "未入力"]);
+  expect(display.detail(jan)).toContain("月初 300,000円 ／ 月末 630,000円");
+  expect(display.row(feb)).toEqual([
+    "500,000",
+    "110,000",
+    "1,020,000",
+    "未入力",
+  ]);
+  expect(display.detail(feb)).toContain("月初 630,000円 ／ 月末 1,020,000円");
+});
+
 it("leaves formally imported income and its personal opening intact", () => {
   const state = ledger();
   const [scenario] = initialSavings(self);
