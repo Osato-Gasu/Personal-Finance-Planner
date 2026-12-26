@@ -1582,3 +1582,107 @@ it("202 regression historical binding survives archive and reload without becomi
     "unavailable",
   );
 });
+
+it("TASK-202 手取りの差分→全体→差分は同じ Worker の確定版を順に使う", async () => {
+  const { LocalFirstController } =
+    await import("../src/app/web/local-first/controller");
+  const { MemoryLocalFirstBackend } =
+    await import("../src/app/web/local-first/idb-store");
+  const { emptyCashflow } = await import("../src/domain/cashflow");
+  const requests: [string, string | null, number][] = [];
+  const controller = new LocalFirstController({
+    backend: new MemoryLocalFirstBackend(),
+    fetchImpl: async (url, init) => {
+      if (typeof url !== "string") throw Error("expected relative URL");
+      const headers = new Headers(init?.headers);
+      headers.set("Origin", env.ORIGIN);
+      headers.set("Cf-Access-Jwt-Assertion", validToken);
+      const response = await worker.fetch(
+        new Request(env.ORIGIN + url, { ...init, headers }),
+        env,
+      );
+      requests.push([url, headers.get("If-Match"), response.status]);
+      return response;
+    },
+  });
+
+  try {
+    db.exec(
+      "DELETE FROM app_state; DELETE FROM app_state_history; DELETE FROM local_first_ops; DELETE FROM local_first_tombstones",
+    );
+    const plan = createCalculatedTakeHomePlan({
+      id: "plan",
+      memberId: "member-self",
+      targetYear: 2026,
+      birthDate: "1990-01-01",
+      residencePrefecture: "JP-13",
+    });
+    const initial = syntheticHistory();
+    initial.takeHomePlans = [plan];
+    expect(
+      (await callPost("/api/import", 0, JSON.stringify(initial))).status,
+    ).toBe(200);
+    await controller.reconcileServerState(1, initial);
+    const edit = async (yen: number) => {
+      const shown = controller.currentState();
+      if (!shown) throw Error("missing state");
+      const edited = structuredClone(shown);
+      const takeHome = edited.takeHomePlans[0];
+      if (takeHome?.mode !== "calculated") throw Error("plan missing");
+      takeHome.deductions.annualOtherIncomeDeductionsYen = yen;
+      expect(controller.applyEditorChange(shown, edited)).toBe(true);
+      await controller.flushNow();
+    };
+    await edit(10000);
+    const full = { ...controller.currentState(), cashflow: emptyCashflow };
+    await controller.submitFullWrite(
+      JSON.stringify(full),
+      controller.ownConfirmedRevision(),
+    );
+    const stamp = controller.currentState()?.cashflow?.operation;
+    expect(stamp?.revision).toBe(3);
+    expect(
+      await (await callGet("/api/ops/" + String(stamp?.id))).json(),
+    ).toMatchObject({ found: true, newRevision: 3 });
+    await edit(20000);
+    expect(
+      await (await callGet("/api/ops/" + String(stamp?.id))).json(),
+    ).toMatchObject({ found: true, newRevision: 3 });
+    console.log("TAKE_HOME_HTTP", JSON.stringify(requests));
+    expect(requests).toEqual([
+      ["/api/diff", '"1"', 200],
+      ["/api/save", '"2"', 200],
+      ["/api/diff", '"3"', 200],
+    ]);
+    const saved = (await (await callGet("/api/state")).json()) as Current;
+    expect(saved.revision).toBe(4);
+    expect(businessState(saved.payload).takeHomePlans).toEqual(
+      controller.currentState()?.takeHomePlans,
+    );
+    const mismatch = {
+      ...full,
+      cashflow: {
+        ...emptyCashflow,
+        operation: { id: crypto.randomUUID(), revision: 5 },
+      },
+    };
+    const rejected = await worker.fetch(
+      new Request(env.ORIGIN + "/api/save", {
+        method: "POST",
+        body: JSON.stringify(mismatch),
+        headers: {
+          Origin: env.ORIGIN,
+          "Cf-Access-Jwt-Assertion": validToken,
+          "X-Pfp-Contract": "2",
+          "Content-Type": "application/json",
+          "If-Match": '"4"',
+          "X-Pfp-Operation-Id": crypto.randomUUID(),
+        },
+      }),
+      env,
+    );
+    expect(rejected.status).toBe(400);
+  } finally {
+    controller.dispose();
+  }
+});

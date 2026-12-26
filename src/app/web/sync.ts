@@ -40,12 +40,7 @@ import {
   maxPortableArchiveBytes,
 } from "../../data/portable-storage";
 import { reduceState } from "../../domain/state";
-import {
-  businessState,
-  limit,
-  type Current,
-  type SyncOperation,
-} from "../../sync/state";
+import { businessState, limit } from "../../sync/state";
 import {
   establish,
   exchange,
@@ -58,9 +53,6 @@ import {
   readLatest,
   remember,
   Revoked,
-  SessionChanged,
-  SaveConflict,
-  SaveRejected,
   type Copy,
 } from "../../sync/client";
 
@@ -374,33 +366,15 @@ function updateNavSummaries(state: ReturnType<typeof businessState>) {
 }
 let epoch = 0;
 let viewingOffline = false;
-type PendingWrite = SyncOperation & {
-  baseRevision: number;
-  requestFinished: boolean;
+type SaveView = {
   route: string;
   draft: Node[] | undefined;
   initialMonth: string | undefined;
   openTakeHomePlans: ReadonlySet<string> | undefined;
 };
-let pendingWrite: PendingWrite | undefined;
-let displayedPending: PendingWrite | undefined;
 const unconfirmed =
   "保存結果を確認できません。再読込して確定内容を確認してください。";
 
-function confirmation(current: Current) {
-  return (
-    current.operation ?? businessState(current.payload).cashflow?.operation
-  );
-}
-
-function matches(current: Current, awaiting: PendingWrite) {
-  const operation = confirmation(current);
-  return (
-    current.revision === awaiting.revision &&
-    operation?.id === awaiting.id &&
-    operation.revision === awaiting.revision
-  );
-}
 // A save acknowledges its own edit only. Wait for other live drafts before
 // replacing this view, and discard deferred refreshes on navigation.
 let savingsRefreshDeferred = false;
@@ -416,7 +390,6 @@ function clear(message: string, alert = false) {
   ++epoch;
   savingsRefreshDeferred = false;
   viewingOffline = false;
-  displayedPending = undefined;
   setStatus(message, alert);
   details.replaceChildren();
   return epoch;
@@ -440,12 +413,9 @@ function clearNavSummaries() {
 }
 function clearSyncMeta() {
   authRevoked = true;
-  pendingWrite = undefined;
-  displayedPending = undefined;
   signOutBtn.hidden = true;
   window.clearTimeout(retry);
   activeSyncedAt = "";
-  activeRevision = 0;
   syncMetaNode.textContent = "";
   clearNavSummaries();
 }
@@ -568,19 +538,24 @@ function button(label: string, act: () => void | Promise<void>) {
     }
   };
 }
-function showPending(awaiting: PendingWrite, message = unconfirmed) {
-  displayedPending = awaiting;
+function showPending(awaiting: SaveView, message = unconfirmed) {
   setStatus(message, message === unconfirmed);
   if (location.hash === awaiting.route && awaiting.draft) {
     const draft = add("div");
     draft.inert = true;
     draft.append(...awaiting.draft);
   }
-  button("再読込", load);
-  if (awaiting.draft && awaiting.requestFinished)
-    button("未確定の編集を閉じて最新版を開く", () =>
-      load(undefined, false, undefined, awaiting),
-    );
+  button("再読込", () =>
+    load(
+      undefined,
+      false,
+      awaiting.initialMonth,
+      awaiting,
+      awaiting.openTakeHomePlans,
+    ),
+  );
+  if (awaiting.draft && message === unconfirmed)
+    button("未確定の編集を閉じて最新版を開く", () => load());
 }
 async function submitWrite(
   action: "import" | "save" | "restore",
@@ -589,7 +564,7 @@ async function submitWrite(
   initialMonth?: string,
   trackLink = false,
 ) {
-  if (pendingWrite) throw Error(unconfirmed);
+  if (localFirst.hasFullWrite()) throw Error(unconfirmed);
   if (localFirst.pendingEditStatus() !== "none") {
     showPendingEditStatus();
     throw Error("同期の結果を確認してから保存してください。");
@@ -605,99 +580,24 @@ async function submitWrite(
   const openTakeHomePlans =
     route === "#/take-home" ? openTakeHomeDetails(details) : undefined;
   const id = clear("保存を確認しています。");
-  let operation: PendingWrite | undefined;
-  let operationId: string | undefined;
+  const view = { route, draft, initialMonth, openTakeHomePlans };
   try {
     if (action === "save") {
-      const state = businessState(body);
-      if (state.cashflow || upstream) {
-        const stamp = { id: crypto.randomUUID(), revision: revision + 1 };
-        operation = pendingWrite = {
-          ...stamp,
-          baseRevision: revision,
-          requestFinished: false,
-          route,
-          draft,
-          initialMonth,
-          openTakeHomePlans,
-        };
-        if (state.cashflow)
-          body = JSON.stringify({
-            ...state,
-            cashflow: { ...state.cashflow, operation: stamp },
-          });
-        else operationId = stamp.id;
-        if (draft) showPending(operation, "保存を確認しています。");
-      }
+      if (draft) showPending(view, "保存を確認しています。");
+      await localFirst.submitFullWrite(body, revision);
+    } else {
+      if (localFirst.hasPendingEdits()) throw Error(unconfirmed);
+      await exchange(localStorage, { action, revision, body });
     }
-    await exchange(localStorage, {
-      action,
-      revision,
-      body,
-      ...(operationId ? { operationId } : {}),
-    });
-  } catch (e) {
-    let failure = e;
-    if (operation && pendingWrite === operation) {
-      if (e instanceof SaveConflict)
-        failure = await settleConflict(e, operation);
-      else if (e instanceof SaveRejected) pendingWrite = undefined;
-    }
-    if (failure instanceof Revoked) pendingWrite = undefined;
-    // Denied before any write, by a session that no longer exists.
-    if (failure instanceof SessionChanged && pendingWrite === operation)
-      pendingWrite = undefined;
-    if (operation && pendingWrite === operation) {
-      operation.requestFinished = true;
-      if (id === epoch || displayedPending === operation) {
-        clear(unconfirmed);
-        showPending(operation);
-      }
-      throw Error(unconfirmed, { cause: e });
-    }
-    report(operation && displayedPending === operation ? epoch : id, failure);
+  } catch (failure) {
+    if (id === epoch && localFirst.hasFullWrite() && !isAuthRevoked()) {
+      clear(unconfirmed);
+      showPending(view);
+    } else report(id, failure);
     throw failure;
   }
-  if (operation) operation.requestFinished = true;
-  if (
-    !isAuthRevoked() &&
-    pendingWrite === operation &&
-    (operation || id === epoch)
-  )
-    await load(
-      undefined,
-      true,
-      location.hash === route ? initialMonth : undefined,
-    );
-  if (!isAuthRevoked() && operation && pendingWrite === operation)
-    throw Error(unconfirmed);
-}
-
-// Chromium resends a POST on a reused connection that closed before any
-// response byte. If the first attempt was committed, the resend meets 409.
-// Read once, never POST again, and reject only when the revision this write
-// would take is held by another operation or does not exist yet. Otherwise
-// the result stays unknown until a later GET matches the operation.
-async function settleConflict(
-  conflict: SaveConflict,
-  awaiting: NonNullable<typeof pendingWrite>,
-) {
-  try {
-    const latest = await exchange(localStorage);
-    if (latest && pendingWrite === awaiting) {
-      const operation = confirmation(latest);
-      if (
-        latest.revision <= awaiting.baseRevision ||
-        (latest.revision === awaiting.revision && operation?.id !== awaiting.id)
-      ) {
-        pendingWrite = undefined;
-        return conflict;
-      }
-    }
-  } catch (e) {
-    if (e instanceof Revoked || e instanceof SessionChanged) return e;
-  }
-  return conflict;
+  if (!isAuthRevoked() && id === epoch)
+    await load(undefined, true, initialMonth, view, openTakeHomePlans);
 }
 
 async function save(
@@ -770,7 +670,6 @@ function choose() {
     }
   });
 }
-let activeRevision = 0;
 let activeSyncedAt = "";
 
 function renderSyncMeta(syncedAt: string, revision: number) {
@@ -844,7 +743,7 @@ function followConfirmedPayroll() {
   watch.pendingIds.clear();
   if (
     !watch.touched &&
-    !pendingWrite &&
+    !localFirst.hasFullWrite() &&
     !details.contains(document.activeElement)
   )
     void load(
@@ -873,7 +772,7 @@ const canonicalRetry = createCanonicalRetry({
 
 async function refreshCanonicalInBackground() {
   if (isAuthRevoked() || refreshingCanonical) return;
-  if (pendingWrite) {
+  if (localFirst.hasFullWrite()) {
     canonicalRetry.schedule();
     return;
   }
@@ -900,9 +799,8 @@ async function refreshCanonicalInBackground() {
       localFirst.needsCanonicalRefresh()
     )
       return;
-    activeRevision = latest.revision;
     activeSyncedAt = new Date().toISOString();
-    renderSyncMeta(activeSyncedAt, activeRevision);
+    renderSyncMeta(activeSyncedAt, localFirst.ownConfirmedRevision());
     syncStateNode.textContent = "確定済み";
     syncStatusBox.classList.remove("is-alert");
     updateNavSummaries(committed);
@@ -978,10 +876,9 @@ localFirst.subscribe(() => {
     void refreshCanonicalInBackground();
     return;
   }
-  if (ownSyncedRev > activeRevision) {
-    activeRevision = ownSyncedRev;
+  if (ownSyncedRev && syncStateNode.textContent === "同期中...") {
     activeSyncedAt = new Date().toISOString();
-    renderSyncMeta(activeSyncedAt, activeRevision);
+    renderSyncMeta(activeSyncedAt, localFirst.ownConfirmedRevision());
     syncStateNode.textContent = "確定済み";
     syncStatusBox.classList.remove("is-alert");
   } else if (
@@ -1111,7 +1008,6 @@ async function display(
 ) {
   const { current, syncedAt } = copy;
   const renderEpoch = epoch;
-  activeRevision = current.revision;
   activeSyncedAt = syncedAt;
   const committedState = businessState(current.payload);
   await localFirst.reconcileServerState(
@@ -1169,7 +1065,7 @@ async function display(
       : committedState;
   updateNavSummaries(state);
   updateNavCurrent();
-  renderSyncMeta(activeSyncedAt, activeRevision);
+  renderSyncMeta(activeSyncedAt, localFirst.ownConfirmedRevision());
   if (location.hash === "#/device") {
     const enabled = !!localStorage.getItem(key);
     add("p", "オフライン閲覧 " + (enabled ? "オン" : "オフ"));
@@ -1253,22 +1149,31 @@ async function display(
           throw Error("同期の結果を確認してから保存してください。");
         }
         if (
-          !pendingWrite &&
+          !localFirst.hasFullWrite() &&
           !localFirst.pendingConflicts() &&
           (location.hash === "#/budget" || location.hash === "#/take-home")
         ) {
           const edited = businessState(body);
           if (localFirst.applyEditorChange(displayedState, edited)) {
             displayedState = localFirst.currentState() ?? displayedState;
+            if (location.hash === "#/take-home") await localFirst.flushNow();
             return;
           }
+        }
+        if (
+          location.hash === "#/take-home" &&
+          localFirst.hasPendingEdits() &&
+          !localFirst.hasFullWrite()
+        ) {
+          await localFirst.flushNow();
+          if (id !== epoch) throw Error("再読込してください。");
         }
         if (localFirst.hasPendingEdits())
           throw Error("同期の結果を確認してから保存してください。");
         const selectedMonth = details.querySelector<HTMLInputElement>(
           'input[type="month"]',
         )?.value;
-        if (activeRevision > editorBaseRevision) {
+        if (localFirst.ownConfirmedRevision() > editorBaseRevision) {
           const latest = currentSnapshot();
           const edited = businessState(body);
           if (
@@ -1302,7 +1207,7 @@ async function display(
             );
             await submitWrite(
               "save",
-              activeRevision,
+              localFirst.ownConfirmedRevision(),
               JSON.stringify(mergedState),
               selectedMonth,
             );
@@ -1310,14 +1215,18 @@ async function display(
           }
           if (
             location.hash === "#/take-home" &&
-            JSON.stringify(latest) === JSON.stringify(editorBaseState)
+            JSON.stringify(latest) === JSON.stringify(displayedState)
           ) {
-            // Only the payroll already shown here was confirmed meanwhile.
-            await submitWrite("save", activeRevision, body, selectedMonth);
+            // Only edits already represented by this editor were confirmed.
+            await submitWrite(
+              "save",
+              localFirst.ownConfirmedRevision(),
+              body,
+              selectedMonth,
+            );
             return;
           }
-          // Non-mergeable concurrent revision drift: submit against editorBaseRevision
-          // so Worker CAS returns 409 instead of silently rolling back peer changes.
+          // Preserve the original CAS precondition for a stale editor.
           await submitWrite("save", editorBaseRevision, body, selectedMonth);
           return;
         }
@@ -1388,7 +1297,7 @@ async function display(
     if (source && online && pendingStatus === "none")
       editCashflowSource(details, state, source, (cashflow) => {
         if (id !== epoch) return;
-        if (activeRevision > editorBaseRevision) {
+        if (localFirst.ownConfirmedRevision() > editorBaseRevision) {
           const latest = currentSnapshot();
           if (
             JSON.stringify(cashflowBusiness(latest.cashflow)) ===
@@ -1396,7 +1305,7 @@ async function display(
           ) {
             void save(
               "save",
-              activeRevision,
+              localFirst.ownConfirmedRevision(),
               JSON.stringify({ ...latest, cashflow }),
             );
             return;
@@ -1427,7 +1336,7 @@ async function display(
       editable
         ? (cashflow) => {
             if (id !== epoch) return;
-            if (activeRevision > repaymentBaseRevision) {
+            if (localFirst.ownConfirmedRevision() > repaymentBaseRevision) {
               const latest = currentSnapshot();
               if (
                 JSON.stringify(cashflowBusiness(latest.cashflow)) ===
@@ -1435,7 +1344,7 @@ async function display(
               ) {
                 void save(
                   "save",
-                  activeRevision,
+                  localFirst.ownConfirmedRevision(),
                   JSON.stringify({ ...latest, cashflow }),
                 );
                 return;
@@ -1474,7 +1383,7 @@ async function display(
       editable
         ? (next) => {
             if (id !== epoch) return;
-            if (activeRevision > nisaBaseRevision) {
+            if (localFirst.ownConfirmedRevision() > nisaBaseRevision) {
               const latest = currentSnapshot();
               const membersChangedLocally =
                 JSON.stringify(next.members) !==
@@ -1517,7 +1426,7 @@ async function display(
               if (canMergeNisa) {
                 void save(
                   "save",
-                  activeRevision,
+                  localFirst.ownConfirmedRevision(),
                   JSON.stringify({
                     ...latest,
                     cashflow: next.cashflow,
@@ -1547,7 +1456,7 @@ async function display(
       editable
         ? (scenario) => {
             if (id !== epoch) return;
-            if (activeRevision > savingsBaseRevision) {
+            if (localFirst.ownConfirmedRevision() > savingsBaseRevision) {
               const latest = currentSnapshot();
               if (
                 JSON.stringify(latest.savingsScenarios) ===
@@ -1555,7 +1464,7 @@ async function display(
               ) {
                 void save(
                   "save",
-                  activeRevision,
+                  localFirst.ownConfirmedRevision(),
                   JSON.stringify({
                     ...latest,
                     savingsScenarios: [scenario],
@@ -1590,7 +1499,7 @@ async function display(
               cashflow.link?.sources?.length ||
               state.cashflow?.link?.sources?.length
             );
-            if (activeRevision > savingsBaseRevision) {
+            if (localFirst.ownConfirmedRevision() > savingsBaseRevision) {
               const latest = currentSnapshot();
               const canMergeSavings =
                 JSON.stringify(cashflowBusiness(latest.cashflow)) ===
@@ -1600,7 +1509,7 @@ async function display(
               if (canMergeSavings) {
                 void save(
                   "save",
-                  activeRevision,
+                  localFirst.ownConfirmedRevision(),
                   JSON.stringify({
                     ...latest,
                     cashflow,
@@ -1664,13 +1573,13 @@ async function display(
       name.value = member.displayName;
       name.setAttribute("aria-label", member.displayName + "の表示名");
       button("表示名を保存", () => {
-        if (activeRevision > homeBaseRevision) {
+        if (localFirst.ownConfirmedRevision() > homeBaseRevision) {
           const latest = currentSnapshot();
           const latestMember = latest.members.find((m) => m.id === member.id);
           if (latestMember && latestMember.displayName === member.displayName) {
             return save(
               "save",
-              activeRevision,
+              localFirst.ownConfirmedRevision(),
               JSON.stringify(
                 reduceState(latest, {
                   type: "rename-member",
@@ -1860,7 +1769,7 @@ async function load(
   optIn?: { selected: string | null },
   reachable = false,
   initialMonth?: string,
-  resume?: PendingWrite,
+  view?: SaveView,
   openTakeHomePlans?: ReadonlySet<string>,
 ) {
   window.clearTimeout(retry);
@@ -1905,24 +1814,16 @@ async function load(
     const expected = localStorage.getItem(invalidation);
     if (optIn && expected !== optIn.selected)
       throw Error("端末設定が変更されました。再読込してください。");
+    if (view && localFirst.hasFullWrite()) await localFirst.flushNow();
+    if (id !== epoch) return;
     const startedAt = Date.now();
     const readMark = localFirst.readMark();
     const current = await exchange(localStorage);
     if (id !== epoch) return;
     establish(localStorage, expected, startedAt);
     authRevoked = false;
-    const awaiting = pendingWrite;
-    const matched = !awaiting || (!!current && matches(current, awaiting));
-    // A newer version rules out a future write against the old base, but
-    // cannot establish the outcome of the pending operation.
-    const resumed =
-      !matched &&
-      resume === awaiting &&
-      awaiting.requestFinished &&
-      !!current &&
-      current.revision >= awaiting.revision;
-    if (!matched && awaiting.draft && !resumed) {
-      showPending(awaiting);
+    if (view && localFirst.hasFullWrite()) {
+      showPending(view);
       return;
     }
     signOutBtn.hidden = false;
@@ -1954,36 +1855,10 @@ async function load(
     const copy = { current, syncedAt: new Date().toISOString() };
     await remember(localStorage, copy, expected, !!optIn);
     if (id !== epoch) return;
-    if (pendingWrite === awaiting) pendingWrite = undefined;
-    if (awaiting && matched)
-      void localFirst.reconcileServerState(
-        current.revision,
-        businessState(current.payload),
-        readMark,
-        false,
-        current.operation,
-      );
-    setStatus(
-      resumed
-        ? "最新版を表示しました。前の保存結果は確認できていません。"
-        : matched
-          ? "確定済み"
-          : unconfirmed,
-      !matched || resumed,
-    );
-    await display(
-      copy,
-      true,
-      initialMonth ??
-        (awaiting?.route === location.hash ? awaiting.initialMonth : undefined),
-      awaiting?.route === location.hash
-        ? awaiting.openTakeHomePlans
-        : openTakeHomePlans,
-      readMark,
-    );
+    setStatus("確定済み");
+    await display(copy, true, initialMonth, openTakeHomePlans, readMark);
   } catch (e) {
-    if (id === epoch && pendingWrite && !(e instanceof Revoked))
-      showPending(pendingWrite);
+    if (id === epoch && view && !(e instanceof Revoked)) showPending(view);
     else report(id, e);
   }
 }

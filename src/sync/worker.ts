@@ -370,6 +370,20 @@ async function api(request: Request, env: Env, path: string) {
         });
       }
     }
+    // A full save has the same atomic stamp after a subsequent write
+    // moves it to the existing version history.
+    const archived = await db
+      .prepare(
+        "SELECT revision FROM app_state_history WHERE substr(savedAt, -37) = '|' || ? ORDER BY revision DESC LIMIT 1",
+      )
+      .bind(opId)
+      .first<{ revision: number }>();
+    if (archived)
+      return reply(200, {
+        found: true,
+        operationId: opId,
+        newRevision: archived.revision,
+      });
     return reply(200, { found: false, operationId: opId });
   }
   if (request.method === "POST" && path === "/api/diff") {
@@ -616,7 +630,12 @@ async function api(request: Request, env: Env, path: string) {
     } else {
       const incoming = businessState(body);
       if (!extended && usesExtendedRecords(incoming)) return reply(409);
-      if (operationId && incoming.cashflow) return reply(400);
+      if (
+        operationId &&
+        incoming.cashflow &&
+        incoming.cashflow.operation?.id !== operationId
+      )
+        return reply(400);
       if (version !== 0) {
         if (
           incoming.cashflow &&

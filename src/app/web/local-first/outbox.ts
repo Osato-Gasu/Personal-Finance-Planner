@@ -74,6 +74,7 @@ export class SingleFlightOutbox {
     createId?: () => string;
   }) {
     this.#meta = structuredClone(options.initialMeta);
+    this.checkFirst();
     this.#now = options.now ?? (() => new Date().toISOString());
     this.#createId = options.createId ?? (() => crypto.randomUUID());
   }
@@ -121,6 +122,43 @@ export class SingleFlightOutbox {
     };
     this.#meta.queuedDiffs = [];
     return true;
+  }
+
+  /** Reserve a full write only when no other write or queued edit can be lost.
+   * The caller must persist the resulting meta before dispatching it.
+   */
+  prepareFull(
+    payload: string,
+    baseRevision = this.#meta.serverRevision,
+    operationId = this.#createId(),
+  ): boolean {
+    if (
+      this.#sending ||
+      this.#meta.lastErrorKind === "permanent" ||
+      this.#meta.inFlight ||
+      baseRevision !== this.#meta.serverRevision ||
+      this.#meta.queuedDiffs.length > 0
+    )
+      return false;
+    this.#meta.lastErrorMessage = null;
+    this.#meta.inFlight = {
+      kind: "full",
+      payload,
+      operationId,
+      baseRevision,
+      createdAt: this.#now(),
+      status: "in-flight",
+    };
+    return true;
+  }
+
+  discardRejectedFull(operationId: string): void {
+    const op = this.#meta.inFlight;
+    if (op?.kind !== "full" || op.operationId !== operationId || this.#sending)
+      return;
+    this.#meta.inFlight = null;
+    this.#meta.consecutiveFailures = 0;
+    this.#meta.lastErrorKind = null;
   }
 
   /** The next step looks the open operation up before any send. */
@@ -218,7 +256,7 @@ export class SingleFlightOutbox {
           ...(outcome.exhausted ? { exhausted: true } : {}),
         };
       }
-      if (outcome.kind === "ambiguous") {
+      if (outcome.kind === "ambiguous" || outcome.timeout) {
         this.#meta.inFlight = { ...activeOp, status: "ambiguous" };
         this.#meta.consecutiveFailures += 1;
         this.#meta.lastErrorKind = "transient";
