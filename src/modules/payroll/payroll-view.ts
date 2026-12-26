@@ -462,7 +462,6 @@ export function createPayrollRenderer(
     let showHeldPlan: (plan: Readonly<PayrollPlan>) => void = () => {};
     let showBonusRows: (bonuses: PayrollPlan["bonuses"]) => void = () => {};
     const valueInputs: HTMLInputElement[] = [];
-    const stepSettings: HTMLElement[] = [];
 
     const form = node(document, "form");
     form.className = "form-grid payroll-form";
@@ -515,12 +514,7 @@ export function createPayrollRenderer(
         const panel = quantity.group.querySelector<HTMLElement>(
           ":scope > .step-panel",
         );
-        const summary = panel?.querySelector("summary");
-        if (panel && summary) {
-          // Kept with the details, so its name has to say which field it is.
-          summary.textContent = summary.getAttribute("aria-label");
-          stepSettings.push(panel);
-        }
+        panel?.remove();
       }
       return quantity.group;
     };
@@ -528,7 +522,7 @@ export function createPayrollRenderer(
     const base = input(
       document,
       "number",
-      String(selected?.baseMonthlyYen ?? 0),
+      String(selected?.baseMonthlyYen ?? (compact ? 300_000 : 0)),
     );
     const allowance = input(
       document,
@@ -682,14 +676,7 @@ export function createPayrollRenderer(
       showBonusRows(selected?.bonuses ?? []);
       annualBonusField.firstElementChild?.append(toggle);
       block.append(annualBonusField, rows);
-      form.append(
-        baseField,
-        allowanceField,
-        overtimeField,
-        commutingToggle,
-        workdaysField,
-        block,
-      );
+      form.append(baseField, allowanceField, overtimeField, block);
     } else {
       form.append(
         baseField,
@@ -703,7 +690,9 @@ export function createPayrollRenderer(
 
     const advanced = node(document, "details");
     advanced.className = "payroll-details";
-    advanced.append(node(document, "summary", "詳細"));
+    advanced.append(
+      node(document, "summary", compact ? "車通勤・計算の前提" : "詳細"),
+    );
     const advancedGrid = node(document, "div");
     advancedGrid.className = "payroll-details-grid";
     const scheduled = input(
@@ -719,7 +708,10 @@ export function createPayrollRenderer(
     const dailyCommutingAllowance = input(
       document,
       "number",
-      String(selected?.nonTaxableCommutingAllowanceYenPerWorkday ?? 800),
+      String(
+        selected?.nonTaxableCommutingAllowanceYenPerWorkday ??
+          (compact ? 0 : 800),
+      ),
     );
     const price = input(
       document,
@@ -830,12 +822,7 @@ export function createPayrollRenderer(
       );
       advanced.append(legacyCommuting);
     }
-    if (compact) {
-      const settings = node(document, "div");
-      settings.className = "payroll-step-settings";
-      settings.append(...stepSettings);
-      advanced.append(settings);
-    }
+    if (compact) advancedGrid.prepend(commutingToggle, workdaysField);
     form.append(advanced);
     if (compact) followValueLength(form, valueInputs, annualBonus);
 
@@ -888,6 +875,31 @@ export function createPayrollRenderer(
         planManagement.setAttribute("aria-label", "給与計画の管理");
         planManagement.append(activate);
       } else form.append(activate);
+    }
+    const fields = [
+      [base, "baseMonthlyYen"],
+      [allowance, "taxableAllowanceMonthlyYen"],
+      [overtime, "averageMonthlyOvertimeMinutes"],
+      [scheduled, "scheduledMonthlyMinutes"],
+      [rate, "overtimeRateBasisPoints"],
+      [dailyCommutingAllowance, "nonTaxableCommutingAllowanceYenPerWorkday"],
+    ] as const;
+    const origin: NonNullable<PayrollPlan["origin"]> = { ...selected?.origin };
+    const notice = node(document, "p", "未入力の項目は仮の目安値で計算中");
+    if (compact && !selected)
+      origin.monthlyNonTaxableCommutingYen = "provisional";
+    const badges = new Map<HTMLInputElement, HTMLElement>();
+    if (compact) {
+      for (const [control, key] of fields) {
+        if (!selected) origin[key] = "provisional";
+        if (origin[key] !== "provisional") continue;
+        const badge = node(document, "small", "仮");
+        badge.title = "未編集（初期値）";
+        control.classList.add("is-provisional");
+        control.parentElement?.after(badge);
+        badges.set(control, badge);
+      }
+      if (badges.size) inputCard.prepend(notice);
     }
     const draftPlanId = selected?.id ?? options.createId();
     emitDraft = () => {
@@ -955,10 +967,22 @@ export function createPayrollRenderer(
           ),
           bonuses,
         };
+        const updated = { ...origin };
+        for (const [control, key] of fields)
+          if (unconfirmedControls.has(control)) updated[key] = "actual";
+        if (Object.keys(updated).length) draftPlan.origin = updated;
         // The figures follow the plan that is held, never the input alone.
         const held = options.onPayrollDraft(draftPlan);
         if (held) {
           validatePayrollPlan(held);
+          Object.assign(origin, updated);
+          for (const [control, key] of fields)
+            if (origin[key] === "actual") {
+              badges.get(control)?.remove();
+              badges.delete(control);
+              control.classList.remove("is-provisional");
+            }
+          if (!badges.size) notice.remove();
           showHeldPlan(held);
         }
       } catch {
@@ -1128,7 +1152,7 @@ export function createPayrollRenderer(
         const grid = node(document, "div");
         grid.className = "kpi-grid payroll-primary-results";
         if (sample) {
-          const label = node(document, "p", "入力例・税引前");
+          const label = node(document, "p", "仮・税引前");
           label.className = "payroll-sample-label";
           label.dataset.testid = "payroll-sample-label";
           grid.append(label);

@@ -18,24 +18,16 @@ export function samplePayrollPlan(memberId: string, year: number): PayrollPlan {
     memberId,
     targetYear: year,
     active: true,
-    baseMonthlyYen: 240_000,
-    taxableAllowanceMonthlyYen: 10_000,
-    averageMonthlyOvertimeMinutes: 960,
+    baseMonthlyYen: 300_000,
+    taxableAllowanceMonthlyYen: 0,
+    averageMonthlyOvertimeMinutes: 0,
     scheduledMonthlyMinutes: 9_600,
     overtimeRateBasisPoints: 12_500,
     monthlyNonTaxableCommutingYen: 0,
     commutingFuelEstimate: EMPTY_COMMUTING_FUEL_ESTIMATE,
     commutingAllowanceMode: "none",
-    nonTaxableCommutingAllowanceYenPerWorkday: 800,
-    bonuses: [
-      {
-        id: "payroll-sample-bonus",
-        paymentDate: `${String(year).padStart(4, "0")}-01-01`,
-        grossYen: 400_000,
-        socialInsuranceEligible: true,
-        employmentInsuranceEligible: true,
-      },
-    ],
+    nonTaxableCommutingAllowanceYenPerWorkday: 0,
+    bonuses: [],
   };
 }
 

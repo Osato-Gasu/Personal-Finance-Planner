@@ -140,6 +140,8 @@ export function calculateBudgetSummary(
   if (!selfMember || !partnerMember)
     throw new Error("household members are incomplete");
   const partnerActive = partnerMember.active;
+  // Explicit adoption enables shared allocation without enabling a partner.
+  const splitShared = partnerActive || state.budget.burdenRatioAdopted;
   const categoryAllocations = new Map<
     string,
     {
@@ -160,7 +162,7 @@ export function calculateBudgetSummary(
       total,
       "shared",
       state.budget.burdenRatioBps,
-      partnerActive,
+      splitShared,
     );
     if (!allocation) throw new Error("simple shared allocation is unavailable");
     householdUnrounded = allocation.total;
@@ -183,7 +185,7 @@ export function calculateBudgetSummary(
         monthly,
         item.scope,
         effectiveSelfShareBasisPoints(state, item, category),
-        partnerActive,
+        item.scope === "shared" ? splitShared : partnerActive,
       );
       if (!allocation) continue;
       householdUnrounded = checkedRationalSum(
@@ -219,7 +221,7 @@ export function calculateBudgetSummary(
     householdUnrounded,
     "household expense",
   );
-  const selfExpenseYen = partnerActive
+  const selfExpenseYen = splitShared
     ? checkedRoundRational(selfUnrounded, "self expense")
     : householdExpenseYen;
   const partnerExpenseYen = checkedIntegerDifference(
@@ -256,7 +258,7 @@ export function calculateBudgetSummary(
     .sort((left, right) => left.category.sortOrder - right.category.sortOrder)
     .map((entry) => {
       const total = checkedRoundRational(entry.total, "category expense");
-      const self = partnerActive
+      const self = splitShared
         ? checkedRoundRational(entry.self, "category self expense")
         : total;
       return {
