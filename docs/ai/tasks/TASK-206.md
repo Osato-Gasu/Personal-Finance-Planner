@@ -3,11 +3,11 @@ schema: 1
 id: TASK-206
 title: "UI刷新 Phase 2：貯金表の将来変動とイベント予定"
 kind: feature
-status: READY
+status: DONE
 mode: strict
 risk: high
-branch: design/TASK-206-savings-future-events
-verification: NOT_RUN
+branch: work/TASK-206
+verification: PASS
 runtime: PENDING
 ci: NOT_REQUESTED
 ---
@@ -66,6 +66,18 @@ Delta：原文§3 TASK-5／§5。新規は3種類の予定の入力・表示・�
 - 審査SHA `3ddc51d6f3e4a364ee3fa565978b4126ff5493f3`、初回DRAFT `ff7adc0cc8fbf97b7fda89a2955bbc21ee8ec032`、今回の実コード照合Main `e936ebfc97d77d7a2b307a86805c38fda7ce65f7`。設計票1ファイルの差分と必須4点を読み取り専用で審査。判定：READY可。確定実害0／解釈系実害0。
 - 実行対照：24か月周期で終了月に当たる場合とその前月で切る場合を分け、終了なしも確認。承認済みの除外 → 月別例外 → 最新改定の優先、2月末実績0円を基点に3月末−30円・4月末−60円、旧2月12日の維持と新規月末（閏年2月29日・4月30日）を確認。同じ予定の編集先も設計とMainの既存コードで照合。合成・抽出の対照であり、製品実装試験ではない。
 - READY化したのは設計のみ。Phase 1統合・動作確認、本人GO、製品試験・配備は別。実装発注・開始なし。
+
+## 完了記録（2026-12-27）
+- 速度モード（取りまとめ：Antigravity、実装：Codex `gpt-6.2-sol` / Medium・通常領域）で `main` `9c37a65` を基点に実装・検証を完了。
+- 実装コミット：`040e4e0654747da2dc32ee37971dc7cef9774559`（`work/TASK-206`）。
+- 取りまとめ側実測検証（すべて終了コード 0）：
+  - `npm run typecheck`：0
+  - `npm run lint`：0
+  - `npm run format:check`：0
+  - `npm test`：0（82 ファイル、1,781 件合格。`tests/task-206.test.ts` 16 件含む）
+  - `npm run verify:launcher`：0（`launcher freshness: PASS (517586 bytes)`）
+  - `git diff --check 9c37a65..HEAD`：0
+- 本番配備（Cloudflare）は開発PCに認証が無いため未実施（ノートPC経路で別途実施）。PC／iPhone Safari 390px の実機確認は配備後に実施。
 
 ## 実装担当の照合
 - 作業枝 `work/TASK-206` の基点は Project Main `9c37a65f80036376d5d5284f7d3e329cac18a3a6`。TASK-205 の統合を確認。着手と試験前に共通リポジトリの最新 Main `971b7aa2bfbd0c268278f0a2c7d99c476e57b066` の `AGENTS.md` と `RULES.md` を照合した。上記の設計照合版は維持する。
