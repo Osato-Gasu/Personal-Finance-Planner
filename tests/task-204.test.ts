@@ -49,6 +49,7 @@ import {
 } from "../src/app/web/monthly-forecast";
 import type { SavingsScenario } from "../src/domain/savings";
 import { putLivingChange } from "../src/app/web/savings-plans";
+import type { PayrollPlan } from "../src/domain/payroll";
 
 // Minimal DOM for driving the production renderers and their input handlers.
 function required<T>(v: T | null | undefined): T {
@@ -786,6 +787,38 @@ it("keeps the household forecast intact with a rejected monthly source and after
   );
   const actual = changeActual(state, memberId, jan, 0);
   expect(table(actual)(feb).closing).toBe(budget.remainingYen);
+});
+it("TASK-210裁定1: a production-like state with only a payroll plan registered (no saved take-home plan) never shows household income as 未計算", () => {
+  const state = createInitialState();
+  const self = required(state.members.find((m) => m.role === "self"));
+  self.birthDate = "1990-01-01";
+  self.residencePrefecture = "JP-13";
+  const payroll: PayrollPlan = {
+    id: "payroll-self-2026",
+    memberId: self.id,
+    targetYear: 2026,
+    active: true,
+    baseMonthlyYen: 300_000,
+    taxableAllowanceMonthlyYen: 0,
+    averageMonthlyOvertimeMinutes: 0,
+    scheduledMonthlyMinutes: 9_600,
+    overtimeRateBasisPoints: 12_500,
+    monthlyNonTaxableCommutingYen: 0,
+    commutingFuelEstimate: {
+      averageWorkdaysPerMonthTenths: null,
+      roundTripDistanceKmTenths: null,
+      fuelEfficiencyKmPerLiterTenths: null,
+      gasolinePriceYenPerLiter: null,
+    },
+    commutingAllowanceMode: "none",
+    nonTaxableCommutingAllowanceYenPerWorkday: 0,
+    bonuses: [],
+  };
+  state.payrollPlans.push(payroll);
+  const budget = household(state, "2026-06-15");
+  expect(budget.incomeYen).not.toBeNull();
+  const allocation = monthlyHomeAllocation(state, "2026-06-15");
+  expect(allocation.budget.incomeYen).not.toBeNull();
 });
 it("TASK-210: keeps the last confirmed snapshot on write failure", () => {
   const state = nisaState();
