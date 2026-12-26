@@ -2032,7 +2032,7 @@ export function createBudgetRenderer(options: {
       let amountYen: number | null = null;
       if (amountEdited) {
         if (amount.validity.badInput) return;
-        if (amount.value !== "") {
+        if (options.layout || amount.value !== "") {
           amountYen = integerValue(
             amount,
             "1回あたり出費",
