@@ -11,6 +11,7 @@ import { appStateToLocalFirstDocument } from "../../../sync/local-first-projecti
 import {
   applyDomainDiffs,
   applyDomainDiffsToAppState,
+  upgradeLegacyRatioDiff,
 } from "../../../sync/diff-api";
 export { appStateToLocalFirstDocument };
 import {
@@ -307,6 +308,30 @@ function checkFullStamp(
   return { found: false };
 }
 
+// Reconciliation regenerates queued diffs from the local document. Restore
+// the intent there too, but only when the pending edit matches that snapshot.
+function restoredLocalDocument({ localState, syncMeta }: LocalFirstSnapshot) {
+  const budget = localState.assumptions.budget;
+  if (!budget || !("globalSelfShareBasisPoints" in budget)) return localState;
+  const pending = [
+    ...syncMeta.queuedDiffs,
+    ...(syncMeta.inFlight?.diffs ?? []),
+  ].find(
+    (diff) => diff.path === "assumptions.budget.globalSelfShareBasisPoints",
+  );
+  if (!pending || pending.value !== budget.globalSelfShareBasisPoints)
+    return localState;
+  const upgraded = upgradeLegacyRatioDiff(pending);
+  if (upgraded === pending) return localState;
+  return {
+    ...localState,
+    assumptions: {
+      ...localState.assumptions,
+      budget: { burdenRatio: upgraded.value },
+    },
+  };
+}
+
 /**
  * Default HTTP transport targeting Phase 2 Worker endpoints:
  * - POST /api/diff or /api/save
@@ -341,7 +366,7 @@ export function createHttpDiffTransport(
                 : JSON.stringify({
                     operationId: op.operationId,
                     baseRevision: op.baseRevision,
-                    diffs: op.diffs,
+                    diffs: op.diffs.map(upgradeLegacyRatioDiff),
                   }),
             credentials: "same-origin",
             redirect: "manual",
@@ -653,7 +678,10 @@ export class LocalFirstController {
 
   #createOutbox(meta: SyncMeta): SingleFlightOutbox {
     return new SingleFlightOutbox({
-      initialMeta: meta,
+      initialMeta: {
+        ...meta,
+        queuedDiffs: meta.queuedDiffs.map(upgradeLegacyRatioDiff),
+      },
       now: this.#now,
       createId: this.#createId,
     });
@@ -1171,10 +1199,11 @@ export class LocalFirstController {
     const seenGeneration = this.#knownGeneration;
     this.#adoptGate(main.gate, main.syncMeta.editStamps);
     this.#committedBase = main.committedBase;
-    this.#lastPersistedLocalDoc = structuredClone(main.localState);
+    const local = restoredLocalDocument(main);
+    this.#lastPersistedLocalDoc = structuredClone(local);
     const kept = main.syncMeta.pendingConflicts ?? [];
     const merged = this.#outdatedPendingMerge(
-      { merged: main.localState, conflicts: kept, autoMergedPaths: [] },
+      { merged: local, conflicts: kept, autoMergedPaths: [] },
       groupPendingEdits(later),
     );
     this.#localDoc = merged.merged;
@@ -1795,9 +1824,9 @@ export class LocalFirstController {
         this.#pendingBlocked = true;
       }
     }
-    this.#localDoc = saved.localState;
+    this.#localDoc = restoredLocalDocument(saved);
     this.#committedBase = saved.committedBase;
-    this.#lastPersistedLocalDoc = structuredClone(saved.localState);
+    this.#lastPersistedLocalDoc = structuredClone(this.#localDoc);
     this.#noteAdoptedRevision(saved.syncMeta.serverRevision);
     this.#adoptGate(saved.gate, saved.syncMeta.editStamps);
     this.#ownEdits = new Map();
@@ -2181,9 +2210,9 @@ export class LocalFirstController {
       return;
     }
 
-    this.#localDoc = saved.localState;
+    this.#localDoc = restoredLocalDocument(saved);
     this.#committedBase = saved.committedBase;
-    this.#lastPersistedLocalDoc = structuredClone(saved.localState);
+    this.#lastPersistedLocalDoc = structuredClone(this.#localDoc);
     // Preserve persisted peer-tab conflicts verbatim (do not overwrite peer unsent values with committedBase).
     const allConflicts = structuredClone(saved.syncMeta.pendingConflicts ?? []);
     this.#outbox = this.#createOutbox({

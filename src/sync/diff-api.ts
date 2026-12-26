@@ -496,9 +496,32 @@ function mergeRecordById<T extends { id: string }>(
   return next;
 }
 
+// Main emitted this set only for an edited whole percentage. A legacy
+// snapshot alone does not carry the same evidence of explicit adoption.
+export function upgradeLegacyRatioDiff(diff: DomainDiff): DomainDiff {
+  if (
+    diff.path !== "assumptions.budget.globalSelfShareBasisPoints" ||
+    diff.domain !== "budget" ||
+    diff.layer !== "assumptions" ||
+    diff.op !== "set" ||
+    diff.burdenRatioIntent !== undefined ||
+    typeof diff.value !== "number" ||
+    !Number.isInteger(diff.value / 100) ||
+    diff.value < 0 ||
+    diff.value > 10000
+  )
+    return diff;
+  return {
+    ...diff,
+    path: "assumptions.budget.burdenRatio",
+    burdenRatioIntent: "confirm",
+    value: { burdenRatioBps: diff.value, burdenRatioAdopted: true },
+  };
+}
+
 export function applyDomainDiffsToAppState(
   currentState: AppState,
-  diffs: readonly DomainDiff[],
+  incoming: readonly DomainDiff[],
   existingTombstones: readonly TombstoneEntry[],
 ):
   | {
@@ -512,12 +535,16 @@ export function applyDomainDiffsToAppState(
       ok: false;
       error: DiffValidationError;
     } {
+  const diffs = incoming.map(upgradeLegacyRatioDiff);
+  // Both wire formats address the same atomic (value, adoption) pair.
+  let hasRatio = false;
   for (let i = 0; i < diffs.length; i++) {
     const diff = diffs[i];
     if (!diff) continue;
     if (diff.path.startsWith("assumptions.budget.")) {
       const value = diff.value;
       if (
+        hasRatio ||
         diff.path !== "assumptions.budget.burdenRatio" ||
         diff.op !== "set" ||
         diff.domain !== "budget" ||
@@ -538,6 +565,7 @@ export function applyDomainDiffsToAppState(
           ok: false,
           error: { status: 422, error: "invalid budget share" },
         };
+      hasRatio = true;
     }
     if (
       diff.domain === "ui" ||
@@ -620,7 +648,7 @@ export function applyDomainDiffsToAppState(
     nextState.takeHomePlans = merged;
   }
 
-  if (diffs.some((d) => d.path === "assumptions.budget.burdenRatio")) {
+  if (hasRatio) {
     const ratio = nextDocument.assumptions.budget?.burdenRatio;
     if (!isPlainObject(ratio))
       return {
