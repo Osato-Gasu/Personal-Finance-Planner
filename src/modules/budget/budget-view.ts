@@ -33,6 +33,7 @@ import type {
 } from "../../domain/state";
 
 export type EntityIdFactory = () => string;
+type PerformAction = (action: AppAction, onSaved?: () => void) => void;
 
 /** The settings of one person, built and wired by the renderer. */
 export interface BudgetPersonParts {
@@ -210,14 +211,19 @@ function yen(value: number | null): string {
   return value === null ? "未計算" : `${value.toLocaleString("ja-JP")}円`;
 }
 
-function integerValue(input: HTMLInputElement, label: string): number | null {
+function integerValue(
+  input: HTMLInputElement,
+  label: string,
+  minimum?: number,
+): number | null {
   const value = exactStorageInteger(input.value, 1);
-  if (value === null) {
+  if (value === null || (minimum !== undefined && value < minimum)) {
     input.setCustomValidity(
       `${label}は保存できる範囲の整数で入力してください。`,
     );
     input.reportValidity();
     input.setCustomValidity("");
+    return null;
   }
   return value;
 }
@@ -385,12 +391,13 @@ export function createBudgetRenderer(options: {
   return (main: HTMLElement): void => {
     let referenceDate = options.getReferenceDate();
     let retry: HTMLButtonElement | undefined;
-    const perform = (action: AppAction): void => {
+    const perform: PerformAction = (action, onSaved) => {
       ui.error = null;
       retry?.remove();
       retry = undefined;
       void options.store
         .dispatchFromUi(action, undefined, false, referenceDate)
+        .then(onSaved)
         .catch((error: unknown) => {
           ui.error =
             error instanceof Error ? error.message : "操作に失敗しました";
@@ -1496,7 +1503,7 @@ export function createBudgetRenderer(options: {
 
   function renderExpenseForm(
     activeCategories: readonly Readonly<BudgetCategory>[],
-    performAction: (action: AppAction) => void,
+    performAction: PerformAction,
     existing?: Readonly<ExpenseItem>,
     onAmountStep?: () => void,
   ): HTMLFormElement {
@@ -1596,6 +1603,9 @@ export function createBudgetRenderer(options: {
     const memo = labeledInput(options.document, "メモ", {
       name: "expense-memo",
     });
+    const monthCycle = options.layout
+      ? renderMonthCycle(performAction, existing)
+      : undefined;
     form.append(
       category.wrapper,
       purpose.wrapper,
@@ -1615,6 +1625,7 @@ export function createBudgetRenderer(options: {
         scope.wrapper,
       ])
         control.hidden = true;
+      if (monthCycle) amount.wrapper.after(monthCycle.fields);
     }
     const add = node(options.document, "button", "費目を追加");
     add.type = "submit";
@@ -1632,7 +1643,9 @@ export function createBudgetRenderer(options: {
       if (selfShareBasisPoints === null) return;
       const amountYen = integerValue(amount.input, "1回あたり出費");
       if (amountYen === null) return;
-      const cycleValue = integerValue(cycle.input, "周期値");
+      const cycleValue = monthCycle
+        ? monthCycle.readMonths()
+        : integerValue(cycle.input, "周期値");
       if (cycleValue === null) return;
       const occurrencesPerCycle = integerValue(occurrences.input, "周期内回数");
       if (occurrencesPerCycle === null) return;
@@ -1653,9 +1666,87 @@ export function createBudgetRenderer(options: {
       };
       if (selfShareBasisPoints !== undefined)
         item.selfShareBasisPoints = selfShareBasisPoints;
-      performAction({ type: "add-expense", item });
+      performAction(
+        { type: "add-expense", item },
+        options.layout ? options.requestRender : undefined,
+      );
     });
     return form;
+  }
+
+  function renderMonthCycle(
+    performAction: PerformAction,
+    existing?: Readonly<ExpenseItem>,
+  ) {
+    const fields = node(options.document, "div");
+    fields.className = "budget-month-cycle";
+    const choices: [string, string][] = [
+      ["monthly", "毎月"],
+      ["interval", "Nか月ごと"],
+    ];
+    const legacy = existing !== undefined && existing.cycleUnit !== "month";
+    if (legacy) choices.unshift(["legacy", formatFrequency(existing)]);
+    const hasInterval =
+      existing?.cycleUnit === "month" && existing.cycleValue > 1;
+    const mode = labeledSelect(
+      options.document,
+      "周期",
+      "expense-month-cycle",
+      legacy ? "legacy" : hasInterval ? "interval" : "monthly",
+      choices,
+    );
+    const months = labeledInput(options.document, "月数", {
+      name: "expense-month-count",
+      required: !existing,
+      value: hasInterval ? String(existing.cycleValue) : "",
+    });
+    months.input.inputMode = "numeric";
+    const updateVisibility = () => {
+      const hidden = mode.select.value !== "interval";
+      months.wrapper.hidden = hidden;
+      // Existing rows validate this draft independently of other edits.
+      months.input.disabled = hidden;
+    };
+    const readMonths = () =>
+      mode.select.value === "monthly"
+        ? 1
+        : integerValue(months.input, "月数", 1);
+    updateVisibility();
+    fields.append(mode.wrapper, months.wrapper);
+    mode.select.addEventListener("change", () => {
+      updateVisibility();
+      if (mode.select.value === "interval") months.input.focus();
+    });
+    if (existing) {
+      const commit = () => {
+        if (mode.select.value === "legacy") return;
+        const cycleValue = readMonths();
+        if (
+          cycleValue === null ||
+          (existing.cycleUnit === "month" && existing.cycleValue === cycleValue)
+        )
+          return;
+        performAction(
+          {
+            type: "update-expense",
+            itemId: existing.id,
+            amountUpdate: { kind: "unchanged" },
+            changes: { cycleUnit: "month", cycleValue },
+          },
+          options.requestRender,
+        );
+      };
+      mode.select.addEventListener("change", () => {
+        if (mode.select.value === "monthly") commit();
+      });
+      commitEditedInput(months.input, commit);
+      months.input.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter") return;
+        event.preventDefault();
+        months.input.blur();
+      });
+    }
+    return { fields, readMonths };
   }
 
   function renderExpenseFilters(): HTMLElement {
@@ -1811,7 +1902,7 @@ export function createBudgetRenderer(options: {
     item: Readonly<ExpenseItem>,
     category: Readonly<BudgetCategory>,
     activeCategories: readonly Readonly<BudgetCategory>[],
-    performAction: (action: AppAction) => void,
+    performAction: PerformAction,
   ): BudgetExpenseParts {
     const row = node(options.document, "div");
     row.className = "button-row";
@@ -1900,15 +1991,24 @@ export function createBudgetRenderer(options: {
     if (options.layout) {
       replacement.querySelector('button[type="submit"]')?.remove();
       let dirty = false;
-      replacement.addEventListener("input", () => {
+      const isCycleEditor = (event: Event) =>
+        event.target instanceof Element &&
+        event.target.closest(".budget-month-cycle") !== null;
+      replacement.addEventListener("input", (event) => {
+        if (isCycleEditor(event)) return;
         dirty = true;
       });
       replacement.addEventListener("change", (event) => {
-        if (event.target instanceof HTMLSelectElement)
+        if (!isCycleEditor(event) && event.target instanceof HTMLSelectElement)
           replacement.requestSubmit();
       });
       replacement.addEventListener("focusout", (event) => {
-        if (!dirty || !(event.target instanceof HTMLInputElement)) return;
+        if (
+          !dirty ||
+          isCycleEditor(event) ||
+          !(event.target instanceof HTMLInputElement)
+        )
+          return;
         dirty = false;
         replacement.requestSubmit();
       });
@@ -1933,7 +2033,11 @@ export function createBudgetRenderer(options: {
       if (amountEdited) {
         if (amount.validity.badInput) return;
         if (amount.value !== "") {
-          amountYen = integerValue(amount, "1回あたり出費");
+          amountYen = integerValue(
+            amount,
+            "1回あたり出費",
+            options.layout ? 1 : undefined,
+          );
           if (amountYen === null) return;
         }
       }
@@ -1988,25 +2092,28 @@ export function createBudgetRenderer(options: {
         replacement.querySelector<HTMLInputElement>('[name="expense-memo"]'),
         "memo control is missing",
       ).value;
-      performAction({
-        type: "update-expense",
-        itemId: item.id,
-        amountUpdate: amountEdited
-          ? { kind: "confirm", value: amountYen }
-          : { kind: "unchanged" },
-        changes: {
-          categoryId,
-          purpose,
-          scope,
-          cycleValue,
-          cycleUnit,
-          occurrencesPerCycle,
-          shareMode,
-          selfShareBasisPoints,
-          memo,
-          active: item.active,
+      performAction(
+        {
+          type: "update-expense",
+          itemId: item.id,
+          amountUpdate: amountEdited
+            ? { kind: "confirm", value: amountYen }
+            : { kind: "unchanged" },
+          changes: {
+            categoryId,
+            purpose,
+            scope,
+            cycleValue,
+            cycleUnit,
+            occurrencesPerCycle,
+            shareMode,
+            selfShareBasisPoints,
+            memo,
+            active: item.active,
+          },
         },
-      });
+        options.layout && amountEdited ? options.requestRender : undefined,
+      );
     });
     return { item, category, actions: row, form: replacement };
   }

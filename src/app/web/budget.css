@@ -459,6 +459,46 @@ main:has(.budget-page) {
 .budget-page .budget-expense .budget-row-amount {
   font-weight: 500;
 }
+.budget-page .budget-expense > summary {
+  min-height: 44px;
+  overflow-wrap: anywhere;
+}
+.budget-page .budget-expense > summary > span {
+  min-width: 0;
+}
+.budget-page .budget-cycle-help > summary {
+  width: fit-content;
+  min-width: 44px;
+  min-height: 44px;
+  align-content: center;
+  color: #154f49;
+}
+.budget-page .budget-cycle-help > p {
+  margin: 0 0 0.5rem;
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+.budget-page .budget-month-cycle {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.budget-page .budget-month-cycle > label {
+  margin: 0;
+}
+.budget-page .budget-month-cycle :is(select, input) {
+  width: 100%;
+  min-width: 44px;
+  min-height: 44px;
+}
+.sync-editor.budget-page
+  .expense-form
+  [data-numeric-key="budget-expense-amount"]
+  .numeric-control-row
+  > :is(input, button) {
+  min-width: 44px;
+  min-height: 44px;
+}
 .budget-page .budget-category > :not(summary) {
   margin-left: 0.6rem;
 }

@@ -1,6 +1,12 @@
 import { showDevice, showHome } from "../src/app/web/home-view";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createInitialState, type AppState } from "../src/domain/state";
+import {
+  createInitialState,
+  parseAppState,
+  reduceState,
+  type AppState,
+} from "../src/domain/state";
+import { calculateBudgetSummary } from "../src/domain/budget";
 import { initialSavings, simulateSavings } from "../src/domain/savings";
 import { adopt, sources } from "../src/domain/savings-import";
 import { changeActual } from "../src/domain/savings-actuals";
@@ -207,6 +213,64 @@ function input(state: AppState, expenses = [item()]): MonthlyProjection {
     expenseIds: new Set(["e0", "e1", "e2"]),
   };
 }
+
+it.each([
+  [3000, 1, 1, 3000],
+  [9000, 3, 1, 3000],
+  [24000, 12, 1, 2000],
+  [6000, 3, 2, 4000],
+  [3000, 1, 2, 6000],
+])(
+  "uses the saved amount per occurrence and saved monthly cycle %#",
+  (amount, cycleValue, occurrencesPerCycle, expected) => {
+    const state = setup([amount]);
+    Object.assign(required(state.budget.items[0]), {
+      cycleUnit: "month",
+      cycleValue,
+      occurrencesPerCycle,
+      scope: "self",
+    });
+    expect(
+      calculateBudgetSummary(parseAppState(state), null).self.expenseYen,
+    ).toBe(expected);
+  },
+);
+
+it("uses the stored simple monthly amount and requires a detailed cycle", () => {
+  const state = setup([6000]);
+  const budget = state.budget;
+  budget.mode = "simple";
+  budget.simpleMonthlyExpenseEdited = true;
+  budget.simpleMonthlyExpenseYen = 4321;
+  budget.burdenRatioAdopted = true;
+  budget.burdenRatioBps = 2500;
+  expect(
+    calculateBudgetSummary(parseAppState(state), null).self.expenseYen,
+  ).toBe(1080);
+  const { cycleValue, ...missingCycle } = required(budget.items[0]);
+  expect(cycleValue).toBe(1);
+  const malformed = {
+    ...state,
+    budget: { ...budget, mode: "detailed", items: [missingCycle] },
+  };
+  expect(() => parseAppState(malformed)).toThrow(/cycleValue/);
+});
+
+it("reads a legacy zero-yen expense and rejects an explicit cycle change", () => {
+  const state = setup([0]);
+  const legacy = required(state.budget.items[0]);
+  legacy.cycleUnit = "week";
+  expect(required(parseAppState(state).budget.items[0]).amountYen).toBe(0);
+  expect(() =>
+    reduceState(state, {
+      type: "update-expense",
+      itemId: legacy.id,
+      amountUpdate: { kind: "unchanged" },
+      changes: { cycleUnit: "month", cycleValue: 3 },
+    }),
+  ).toThrow(/1回あたり出費を1円以上/);
+  expect(legacy).toMatchObject({ cycleUnit: "week", amountYen: 0 });
+});
 function table(state: AppState, context?: MonthlyProjection) {
   const root = new NodeStub("root");
   const save = vi.fn(async () => {});
@@ -393,6 +457,43 @@ it("keeps the dated ledger and daily minimum, respects current and requested mon
     expect(result[2]?.minimum).toBe(months[2]?.minimum);
   }
 });
+
+it.each([
+  { current: "2027-05", from: jan, anchor: feb, applies: true },
+  { current: jan, from: "2027-05", anchor: feb, applies: true },
+  { current: jan, from: jan, anchor: "2027-04", applies: true },
+  { current: "2027-05", from: undefined, anchor: undefined, applies: true },
+  { current: jan, from: "2027-06", anchor: "2027-04", applies: false },
+  { current: "2027-06", from: jan, anchor: undefined, applies: false },
+  { current: jan, from: jan, anchor: "2027-05", applies: false },
+])(
+  "uses the latest start and includes the final existing month %#",
+  ({ current, from, anchor, applies }) => {
+    const state = setup([]);
+    const [scenario] = required(state.savingsScenarios);
+    const months = simulateSavings(scenario, "2027-05").months;
+    const { monthlyYen } = item(1, "e0", jan, 3);
+    const expenses = ["e0", "e1"].map((id) => ({
+      expenseId: id,
+      monthlyYen,
+      ...(from === undefined ? {} : { appliesFromMonth: from }),
+    }));
+    const result = plannedMonths(
+      months,
+      scenario,
+      emptyCashflow,
+      current,
+      anchor,
+      { ...input(state), expenses },
+    );
+    expect(result.slice(0, -1)).toEqual(months.slice(0, -1));
+    expect(result.at(-1)).toMatchObject({
+      month: "2027-05",
+      closing: opening.yen - (applies ? 1 : 0),
+    });
+    expect(result).toHaveLength(months.length);
+  },
+);
 
 const basis = { ...opening, yen: 1000 };
 const zero = { marketYen: 0, bookYen: 0, boughtYen: 0, waitingYen: 0 };

@@ -839,6 +839,7 @@ async function check(kind, layouts = false) {
           origin,
           JSON.parse(initial.payload),
           (state) => reset({ ...initial, payload: JSON.stringify(state) }),
+          () => current,
         );
         const blank = JSON.parse(initial.payload);
         blank.monthEnds = [];
@@ -4439,7 +4440,13 @@ async function openActualMonth(page, month) {
   await page.getByLabel("実績の対象月").fill(month);
 }
 
-async function checkSavingsMonthlyProjection(browser, origin, seed, write) {
+async function checkSavingsMonthlyProjection(
+  browser,
+  origin,
+  seed,
+  write,
+  read,
+) {
   const memberId = seed.members.find(({ role }) => role === "self").id;
   const opening = { date: "2026-11-30", yen: 14000 };
   const category = {
@@ -4477,12 +4484,14 @@ async function checkSavingsMonthlyProjection(browser, origin, seed, write) {
     budget: {
       ...seed.budget,
       mode: "detailed",
+      simpleMonthlyExpenseYen: 4321,
+      simpleMonthlyExpenseEdited: true,
       categories: [category],
       items: [expense],
     },
     savingsActuals: [{ memberId, months: { "2027-01": 14000 }, cleared: {} }],
   };
-  for (const existing of ["later", "linked", "rule", "household"]) {
+  for (const existing of ["edit", "later", "linked", "rule", "household"]) {
     const liveHousehold = existing === "household";
     const ruleId = "approved-rule";
     const scheduled = existing === "later" || existing === "linked";
@@ -4544,6 +4553,22 @@ async function checkSavingsMonthlyProjection(browser, origin, seed, write) {
     };
     write({
       ...state,
+      budget:
+        existing === "edit"
+          ? {
+              ...state.budget,
+              items: [
+                { ...expense, cycleUnit: "week", cycleValue: 2 },
+                {
+                  ...expense,
+                  id: "old-zero",
+                  purpose: "旧形式の0円費目",
+                  amountYen: 0,
+                  cycleUnit: "year",
+                },
+              ],
+            }
+          : state.budget,
       incomeTargets: state.incomeTargets.map((target) =>
         liveHousehold && target.memberId === memberId
           ? { ...target, manualYen: 1000 }
@@ -4564,10 +4589,16 @@ async function checkSavingsMonthlyProjection(browser, origin, seed, write) {
           }
         : { contractVersion: 1, repaymentPlans: [] },
     });
-    const page = await browser.newPage();
+    const page = await browser.newPage(
+      existing === "edit" ? { viewport: { width: 390, height: 844 } } : {},
+    );
     try {
       await page.clock.setFixedTime(new Date("2027-01-15T03:00:00.000Z"));
-      await page.goto(origin + "/#/savings");
+      if (existing === "edit") {
+        await page.goto(origin + "/#/budget");
+        await checkBudgetMonthCycle(page, read, expense);
+        await page.getByRole("link", { name: "貯金表", exact: true }).click();
+      } else await page.goto(origin + "/#/savings");
       const table = page.getByRole("table", { name: "貯金表", exact: true });
       await table.waitFor({ timeout: 8000 });
       for (const [month, expenseYen, balance] of [
@@ -4589,7 +4620,147 @@ async function checkSavingsMonthlyProjection(browser, origin, seed, write) {
     }
   }
   console.log(
-    "sync: monthly projection, approved linked/rule expenses and actual boundary OK (4 cases)",
+    "sync: monthly projection, approved linked/rule expenses and actual boundary OK (5 cases)",
+  );
+}
+
+async function checkBudgetMonthCycle(page, read, expense) {
+  page.setDefaultTimeout(8000);
+  const budget = () => JSON.parse(read().payload).budget;
+  const saved = () => budget().items.find(({ id }) => id === expense.id);
+  const category = page.locator(".budget-category").filter({
+    has: page.getByRole("heading", { name: "生活費", exact: true }),
+  });
+  const row = page
+    .locator(".budget-expense")
+    .filter({ hasText: expense.purpose });
+  const summary = row.locator(":scope > summary");
+  const cycle = row.locator('[name="expense-month-cycle"]');
+  const months = row.getByLabel("月数", { exact: true });
+  const amount = row.getByLabel("1回あたり出費", { exact: true });
+  const open = async () => {
+    await category.waitFor();
+    if (!(await category.evaluate((element) => element.open)))
+      await category.locator(":scope > summary").click();
+    await summary.waitFor();
+    if (!(await row.evaluate((element) => element.open))) await summary.click();
+  };
+  const help = page.getByLabel("月割りの使い方");
+  const copy = page.getByText(
+    "家計簿は月割り、貯金表は発生月。重複入力しない。",
+    {
+      exact: true,
+    },
+  );
+  await help.waitFor();
+  assert.equal(await copy.isVisible(), false);
+  await help.click();
+  await copy.waitFor();
+  const lines = () =>
+    copy.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return range.getClientRects().length;
+    });
+  assert.equal(await lines(), 1);
+  await page.locator("html").evaluate((element) => {
+    element.style.fontSize = "200%";
+  });
+  assert.ok((await lines()) > 1);
+  assert.ok(
+    await copy.evaluate(
+      (element) => element.scrollWidth <= element.clientWidth,
+    ),
+  );
+  await page
+    .locator("html")
+    .evaluate((element) => element.style.removeProperty("font-size"));
+  await help.click();
+  await open();
+  assert.equal(await cycle.inputValue(), "legacy");
+  assert.match(await summary.innerText(), /2週間あたり2回/);
+  assert.equal(await amount.inputValue(), "6000");
+  assert.equal(await row.getByRole("button", { name: /保存/ }).count(), 0);
+  for (const control of [help, summary, cycle, amount]) {
+    const box = await control.boundingBox();
+    assert.ok(box?.width >= 44 && box?.height >= 44);
+  }
+  const before = globalThis.structuredClone(saved());
+  await page.reload();
+  await open();
+  assert.equal(await cycle.inputValue(), "legacy");
+  const memo = row.getByLabel("メモ", { exact: true });
+  const revision = read().revision;
+  await memo.fill("周期には触れない");
+  await memo.blur();
+  await waitNavVersion(page, revision + 1);
+  await waitNavConfirmed(page);
+  assert.deepEqual(saved(), { ...before, memo: "周期には触れない" });
+
+  // A mode change uses the existing full-state CAS. Reload after the
+  // separate diff-write check above to start it from the confirmed revision.
+  await page.reload();
+  await waitNavVersion(page, revision + 1);
+  await page.getByRole("radio", { name: "簡易集計" }).press("Space");
+  await waitNavVersion(page, revision + 2);
+  await waitNavConfirmed(page);
+  assert.equal(await cycle.count(), 0);
+  assert.equal(budget().simpleMonthlyExpenseYen, 4321);
+  await page.getByRole("radio", { name: "詳細集計" }).press("Space");
+  await waitNavVersion(page, revision + 3);
+  await waitNavConfirmed(page);
+  await open();
+  assert.equal(await cycle.inputValue(), "legacy");
+
+  const zero = page
+    .locator(".budget-expense")
+    .filter({ hasText: "旧形式の0円費目" });
+  await zero.locator(":scope > summary").click();
+  await zero.locator('[name="expense-month-cycle"]').selectOption("monthly");
+  await page
+    .getByRole("alert")
+    .filter({ hasText: "周期を変更するには" })
+    .waitFor();
+  assert.equal(read().revision, revision + 3);
+  assert.equal(
+    budget().items.find(({ id }) => id === "old-zero").cycleUnit,
+    "year",
+  );
+
+  await open();
+  await cycle.selectOption("interval");
+  for (const invalid of ["0", "-1", "1.5", "9007199254740992", ""]) {
+    await months.fill(invalid);
+    await months.blur();
+    assert.equal(read().revision, revision + 3);
+    assert.equal(saved().cycleUnit, "week");
+  }
+  await months.fill("3");
+  await months.blur();
+  await waitNavVersion(page, revision + 4);
+  await waitNavConfirmed(page);
+  assert.deepEqual(saved(), {
+    ...before,
+    cycleUnit: "month",
+    cycleValue: 3,
+    memo: "周期には触れない",
+  });
+  assert.match(await summary.innerText(), /3か月あたり2回/);
+  assert.match(await summary.innerText(), /月換算 4,000円/);
+  for (const [index, input, monthly] of [
+    [5, "4500", "3,000円"],
+    [6, "6000", "4,000円"],
+  ]) {
+    await open();
+    await amount.fill(input);
+    await amount.blur();
+    await summary.getByText(`月換算 ${monthly}`, { exact: true }).waitFor();
+    await waitNavVersion(page, revision + index);
+    assert.equal(saved().cycleValue, 3);
+    assert.equal(saved().occurrencesPerCycle, 2);
+  }
+  console.log(
+    "sync: TASK-205 expense cycle, validation, mode round-trip and 390px layout OK",
   );
 }
 

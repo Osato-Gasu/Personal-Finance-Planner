@@ -13,7 +13,7 @@ import type { Table } from "./savings-edit";
 
 export interface MonthlyExpense {
   expenseId: string;
-  appliesFromMonth: string;
+  appliesFromMonth?: string;
   monthlyYen: RationalAmount;
 }
 
@@ -40,7 +40,7 @@ function sum(parts: Breakdown) {
   }
   return checkedRoundRational(total, "月額");
 }
-function updates(input: MonthlyProjection) {
+function updates(input: MonthlyProjection, current: string) {
   const groups = new Map<string, Map<string, RationalAmount>>();
   const rejected = new Set<string>();
   for (const item of input.expenses) {
@@ -49,7 +49,8 @@ function updates(input: MonthlyProjection) {
     if (typeof id !== "string" || !id.trim() || !input.expenseIds.has(id))
       continue;
     try {
-      const month = item.appliesFromMonth;
+      const month =
+        item.appliesFromMonth === undefined ? current : item.appliesFromMonth;
       if (typeof month !== "string" || !monthPattern.test(month)) throw Error();
       const amount = check(item.monthlyYen);
       const versions = groups.get(id) ?? new Map<string, RationalAmount>();
@@ -82,7 +83,7 @@ export function plannedMonths(
     !monthPattern.test(current)
   )
     return months;
-  const groups = updates(input);
+  const groups = updates(input, current);
   if (!groups.size) return months;
   let carry = 0;
   return months.map((m) => {

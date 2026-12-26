@@ -3133,6 +3133,14 @@ function assertActionApplicable(state: AppState, action: AppAction): void {
       if (!current) throw new Error("expense item is missing");
       const candidate = { ...current, ...expenseChanges(action) };
       if (
+        candidate.amountYen === 0 &&
+        (candidate.cycleUnit !== current.cycleUnit ||
+          candidate.cycleValue !== current.cycleValue)
+      )
+        throw new Error(
+          "周期を変更するには、1回あたり出費を1円以上にしてください。",
+        );
+      if (
         action.changes.selfSharePercent === undefined &&
         candidate.selfShareBasisPoints !== current.selfShareBasisPoints
       )

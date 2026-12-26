@@ -134,7 +134,11 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
       "budget-row-note",
       [
         ...(showCategory ? [category.name] : []),
-        formatFrequency(item),
+        item.cycleUnit === "month" && item.cycleValue === 1
+          ? item.occurrencesPerCycle === 1
+            ? "毎月"
+            : `毎月${String(item.occurrencesPerCycle)}回`
+          : formatFrequency(item),
         scopeLabels[item.scope],
       ].join("・"),
     );
@@ -148,7 +152,7 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
         node(
           "span",
           "budget-row-amount",
-          monthly === null ? outOfRange : yen(monthly),
+          monthly === null ? outOfRange : `月換算 ${yen(monthly)}`,
         ),
       ],
       [form, actions],
@@ -353,7 +357,15 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
       details.push(list);
       parts.simpleForm.classList.add("budget-simple");
       if (simple) section.append(parts.simpleForm);
-      else section.append(...details, tools);
+      else {
+        const help = fold("month-cycle-help", "budget-cycle-help", "?", [
+          node("p", "", "家計簿は月割り、貯金表は発生月。重複入力しない。"),
+        ]);
+        help
+          .querySelector("summary")
+          ?.setAttribute("aria-label", "月割りの使い方");
+        section.append(help, ...details, tools);
+      }
       return section;
     },
   };
