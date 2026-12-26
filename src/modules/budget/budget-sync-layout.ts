@@ -138,7 +138,7 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
       "費目-self-share",
     ]) {
       const field = form.querySelector(`[name="${name}"]`);
-      const wrapper = field?.closest("label");
+      const wrapper = field?.closest(".numeric-field, label");
       if (wrapper instanceof HTMLElement) advanced.push(wrapper);
     }
     return advanced;
@@ -169,6 +169,8 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
       row.append(actions);
     }
     remove.classList.add("budget-row-remove");
+    remove.setAttribute("aria-label", remove.textContent);
+    remove.textContent = "×";
     row.append(
       remove,
       node(

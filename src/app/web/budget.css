@@ -1,5 +1,10 @@
 /* TASK-192: household screen of the synced version only. Columns follow the
    width and the text size, so they need no breakpoints of their own. */
+/* TASK-210: an author rule (e.g. the form-grid label layout below) can beat
+   the UA's [hidden] rule on specificity; never let a hidden field show. */
+.budget-page [hidden] {
+  display: none !important;
+}
 main:has(.budget-page) {
   /* Inputs would show above the fixed summary through the padding. */
   padding-top: 0;
@@ -479,18 +484,18 @@ main:has(.budget-page) {
   align-items: center;
   gap: 0.25rem;
 }
-.budget-page .budget-row-remove {
+.budget-page .budget-expense .budget-row-remove {
   flex: 0 0 auto;
   width: 1.75rem;
   height: 1.75rem;
   padding: 0;
   border-radius: 50%;
+  border: 1px solid #e6b3ab;
+  background: #fef2f2;
   color: #9c3b2e;
-  font-size: 0;
-}
-.budget-page .budget-row-remove::before {
-  content: "×";
   font-size: 1rem;
+  line-height: 1;
+  order: 1;
 }
 .budget-page .budget-expense .budget-manage {
   flex-basis: 100%;
