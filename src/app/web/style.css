@@ -1391,6 +1391,21 @@ main:has(.take-home-summary) {
   background: var(--planner-header);
   border-bottom: 0.28rem solid var(--planner-accent);
 }
+/* Mock's one top-summary card: white, 1px border, a small radius and shadow
+   (asset-manager-prototype_20261227.html's .t-card). Every screen's top
+   summary row uses this same recipe for its individual tiles. */
+.sync-shell
+  :is(
+    .plan-band > *,
+    .home-flow > a,
+    .budget-figures > .budget-figure,
+    .payroll-primary-result
+  ) {
+  background: white;
+  border: 1px solid var(--planner-border);
+  border-radius: 0.625rem;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
 .device-theme-options button[aria-pressed="true"],
 .sync-shell
   :is(
