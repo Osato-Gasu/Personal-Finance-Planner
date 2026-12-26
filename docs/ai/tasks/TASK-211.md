@@ -3,7 +3,7 @@ schema: 1
 id: TASK-211
 title: "世帯の相手収入を家計簿・貯金表の予測へ反映"
 kind: fix
-status: DRAFT
+status: READY
 mode: strict
 risk: high
 base: 1e46b1e755d877a90503aa8e14c079a3cd464c60
@@ -42,3 +42,5 @@ TASK-210のコード・設計・候補・試験の変更、他の計算式・税
 - 独立初回の必須2件・任意1件を反映。liveの手入力に出所欄がある前提を撤回し、正式取込は既存非liveの負例にする。旧本人支出の置換額は相手支出を消さない。本人用の費目別入力が世帯額を上書きしない数値対照を追加。
 - TASK-205/206の本人コンテキストと既存認可・保存契約を変更せず、明示採用／本人資産を自動で世帯合算へ変更しない。
 - 共通規定の最新読取・適用版 `Osato-Gasu/ai-dev-workflow@971b7aa2bfbd0c268278f0a2c7d99c476e57b066` の AGENTS.md / RULES.md、Project AGENTS.md / PROJECT.md / BACKLOG.md を照合。READY前に独立設計レビュー（本件の正式経路 GPT-6.2 Astra／Medium）。DEV-04の独立実装レビュー要（世帯の基点と予測額、重複排除、既存取り込みと実績の非破壊、同一試験済みSHA）。本人GOと実装手配は運航側。実装・試験・統合・配備の承認ではない。
+
+独立設計レビュー：`eade9e6d58b91853161c55d8ed76cef7f0bfeb12` の差分再レビューは必須0・任意0。[照合記録](../evidence/TASK-211-primary-audit.md)。
