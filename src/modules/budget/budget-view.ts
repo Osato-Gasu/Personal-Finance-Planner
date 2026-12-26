@@ -711,17 +711,23 @@ export function createBudgetRenderer(options: {
       required: partnerResolved.status !== "broken-link",
       readOnly: partnerLinked,
     });
+    let ratioEdited = false;
+    const markRatioEdited = () => {
+      ratioEdited = true;
+    };
     const globalShare = labeledShareInput(
       options.document,
       "本人の既定負担割合（%）",
       "global-share",
-      state.budget.globalSelfShareBasisPoints,
+      state.budget.burdenRatioBps,
       {
         key: "budget-global-share",
+        onLocalStep: markRatioEdited,
         instance: "household",
         isLocked,
       },
     );
+    globalShare.input.addEventListener("input", markRatioEdited);
     globalShare.setActive(true);
     const layout = options.layout;
     const selfLinks = node(options.document, "div");
@@ -813,8 +819,15 @@ export function createBudgetRenderer(options: {
     });
     form.addEventListener("submit", (event) => {
       event.preventDefault();
-      const globalSelfShareBasisPoints = basisPoints(globalShare.input);
-      if (globalSelfShareBasisPoints === null) return;
+      const bps = exactStorageInteger(globalShare.input.value, 100);
+      if (bps === null) {
+        globalShare.input.setCustomValidity(
+          "負担割合は小数第2位まで入力してください。",
+        );
+        globalShare.input.reportValidity();
+        globalShare.input.setCustomValidity("");
+        return;
+      }
       const selfManualYen = selfLinked
         ? undefined
         : integerValue(selfIncome.input, "本人の月間手取り");
@@ -834,7 +847,9 @@ export function createBudgetRenderer(options: {
         partnerActive: partnerCheckbox.checked,
         selfManualYen,
         partnerManualYen,
-        globalSelfShareBasisPoints,
+        burdenRatioUpdate: ratioEdited
+          ? { kind: "confirm", value: bps }
+          : { kind: "unchanged" },
       });
     });
     section.append(form);

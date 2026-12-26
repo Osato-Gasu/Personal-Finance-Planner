@@ -1,5 +1,11 @@
 import { checked } from "../../../sync/client";
-import { SaveCoordinator } from "./save-coordinator";
+import {
+  SaveCoordinator,
+  needsLegacyRatioCheck,
+  operationResult,
+  pendingDisplayBase,
+  restoredLocalDocument,
+} from "./save-coordinator";
 import { businessState as parseFullOperation } from "../../../sync/state";
 import { comparableJson } from "../../../data/file-storage";
 import { isActualPath } from "../../../domain/savings-actuals";
@@ -11,6 +17,7 @@ import { appStateToLocalFirstDocument } from "../../../sync/local-first-projecti
 import {
   applyDomainDiffs,
   applyDomainDiffsToAppState,
+  upgradeLegacyRatioDiff,
 } from "../../../sync/diff-api";
 export { appStateToLocalFirstDocument };
 import {
@@ -327,6 +334,9 @@ export function createHttpDiffTransport(
             headers: {
               "Content-Type": "application/json",
               "X-Pfp-Contract": "2",
+              ...(op.kind === "full" && op.burdenRatioIntent
+                ? { "X-Pfp-Burden-Ratio-Intent": op.burdenRatioIntent }
+                : {}),
               ...(op.kind === "full" && !usesCashflowStamp(op)
                 ? { "X-Pfp-Operation-Id": op.operationId }
                 : {}),
@@ -338,7 +348,7 @@ export function createHttpDiffTransport(
                 : JSON.stringify({
                     operationId: op.operationId,
                     baseRevision: op.baseRevision,
-                    diffs: op.diffs,
+                    diffs: op.diffs.map(upgradeLegacyRatioDiff),
                   }),
             credentials: "same-origin",
             redirect: "manual",
@@ -650,7 +660,10 @@ export class LocalFirstController {
 
   #createOutbox(meta: SyncMeta): SingleFlightOutbox {
     return new SingleFlightOutbox({
-      initialMeta: meta,
+      initialMeta: {
+        ...meta,
+        queuedDiffs: meta.queuedDiffs.map(upgradeLegacyRatioDiff),
+      },
       now: this.#now,
       createId: this.#createId,
     });
@@ -1168,10 +1181,11 @@ export class LocalFirstController {
     const seenGeneration = this.#knownGeneration;
     this.#adoptGate(main.gate, main.syncMeta.editStamps);
     this.#committedBase = main.committedBase;
-    this.#lastPersistedLocalDoc = structuredClone(main.localState);
+    const local = restoredLocalDocument(main.localState, main.syncMeta);
+    this.#lastPersistedLocalDoc = structuredClone(local);
     const kept = main.syncMeta.pendingConflicts ?? [];
     const merged = this.#outdatedPendingMerge(
-      { merged: main.localState, conflicts: kept, autoMergedPaths: [] },
+      { merged: local, conflicts: kept, autoMergedPaths: [] },
       groupPendingEdits(later),
     );
     this.#localDoc = merged.merged;
@@ -1792,9 +1806,9 @@ export class LocalFirstController {
         this.#pendingBlocked = true;
       }
     }
-    this.#localDoc = saved.localState;
+    this.#localDoc = restoredLocalDocument(saved.localState, saved.syncMeta);
     this.#committedBase = saved.committedBase;
-    this.#lastPersistedLocalDoc = structuredClone(saved.localState);
+    this.#lastPersistedLocalDoc = structuredClone(this.#localDoc);
     this.#noteAdoptedRevision(saved.syncMeta.serverRevision);
     this.#adoptGate(saved.gate, saved.syncMeta.editStamps);
     this.#ownEdits = new Map();
@@ -2035,7 +2049,11 @@ export class LocalFirstController {
             key(),
             "reconcile",
           ).checkOperation(operationId);
-          found = check?.found ?? null;
+          found = operationResult(
+            inFlight,
+            check,
+            this.#outbox.meta().serverRevision,
+          );
         } catch (error) {
           // Unknown: for now, or until resumed.
           if (error instanceof OperationCheckError && error.halt)
@@ -2178,9 +2196,9 @@ export class LocalFirstController {
       return;
     }
 
-    this.#localDoc = saved.localState;
+    this.#localDoc = restoredLocalDocument(saved.localState, saved.syncMeta);
     this.#committedBase = saved.committedBase;
-    this.#lastPersistedLocalDoc = structuredClone(saved.localState);
+    this.#lastPersistedLocalDoc = structuredClone(this.#localDoc);
     // Preserve persisted peer-tab conflicts verbatim (do not overwrite peer unsent values with committedBase).
     const allConflicts = structuredClone(saved.syncMeta.pendingConflicts ?? []);
     this.#outbox = this.#createOutbox({
@@ -2217,7 +2235,12 @@ export class LocalFirstController {
         ? this.#advanceDocument(carrier, saved.committedBase, inFlight)
         : saved.committedBase;
     const own = persisted ?? this.#localDoc;
-    const peer = mergeDocuments3Way(savedBase, own, saved.localState, true);
+    const local = restoredLocalDocument(
+      saved.localState,
+      saved.syncMeta,
+      openCommitted,
+    );
+    const peer = mergeDocuments3Way(savedBase, own, local, true);
     const { merged, conflicts } = mergeDocuments3Way(
       own,
       this.#localDoc,
@@ -2239,7 +2262,7 @@ export class LocalFirstController {
         ...known,
         ...unseenReturns({
           merged,
-          saved: saved.localState,
+          saved: local,
           savedBase,
           stamps: saved.syncMeta.editStamps ?? {},
           generation: seenGeneration,
@@ -2256,7 +2279,7 @@ export class LocalFirstController {
       own: this.#localDoc,
       edits: this.#ownEdits,
       ownIds: this.#ownIds,
-      stored: saved.localState,
+      stored: restoredLocalDocument(saved.localState, saved.syncMeta),
       stamps,
       conflicts: saved.syncMeta.pendingConflicts ?? [],
     });
@@ -2339,8 +2362,13 @@ export class LocalFirstController {
   }
 
   #rebuildCurrentStateFromDoc(): void {
-    const baseState = this.#committedServerState ?? this.#currentState;
-    if (!baseState) return;
+    const server = this.#committedServerState ?? this.#currentState;
+    if (!server) return;
+    const baseState = pendingDisplayBase(
+      server,
+      this.#localDoc,
+      this.#outbox.meta().inFlight,
+    );
     const diffs = computeDomainDiffs(
       appStateToLocalFirstDocument(baseState),
       this.#localDoc,
@@ -2407,17 +2435,20 @@ export class LocalFirstController {
       );
       return this.#pendingConflicts;
     }
-    // The server moved past an open operation: its record there, not a guess from
-    // the values, tells whether that operation was committed.
+    // Check an open operation when the server moved, and before interpreting
+    // an old ratio write even if the loaded copy still shows its base.
     const settled = new Map<string, boolean>();
     for (;;) {
       const { inFlight, serverRevision: known } = this.#outbox.meta();
-      if (
-        !inFlight ||
-        serverRevision <= known ||
-        settled.has(inFlight.operationId)
-      )
-        break;
+      if (!inFlight || settled.has(inFlight.operationId)) break;
+      if (needsLegacyRatioCheck(inFlight)) {
+        if (offlineCopy || serverRevision < known) {
+          this.#currentState ??= serverState;
+          this.#sendOutlivedOutbox = true;
+          this.#emit();
+          return null;
+        }
+      } else if (serverRevision <= known) break;
       const { operationId } = inFlight;
       await this.#readGate();
       if (this.#isHalted(operationId)) break;
@@ -2433,7 +2464,7 @@ export class LocalFirstController {
           key,
           "reconcile",
         ).checkOperation(operationId);
-        found = check?.found ?? null;
+        found = operationResult(inFlight, check, serverRevision);
       } catch (error) {
         if (error instanceof OperationCheckError && error.halt)
           failure = error.message;
@@ -2479,9 +2510,9 @@ export class LocalFirstController {
         this.#emit();
         return null;
       }
-      if (failure !== null) break;
+      if (found === null) break;
       this.#saves.unresolvedOperationId = null;
-      settled.set(operationId, found === true);
+      settled.set(operationId, found);
     }
     // An own edit was confirmed after this copy was read, or a newer copy was
     // applied (here or by another tab) while this call waited: never step back.
@@ -2575,8 +2606,15 @@ export class LocalFirstController {
       return null;
     }
 
-    // The server has not moved, so an open operation is not committed yet. Keep
-    // it with the edits queued behind it; both are still needed in this order.
+    if (meta.inFlight && settled.has(meta.inFlight.operationId))
+      this.#localDoc = restoredLocalDocument(
+        this.#localDoc,
+        meta,
+        settled.get(meta.inFlight.operationId),
+      );
+
+    // At the same revision, keep the original ID and the edits behind it
+    // in order. The outbox checks again before a resend.
     if (
       meta.inFlight &&
       serverRevision === meta.serverRevision &&
@@ -2726,6 +2764,10 @@ export class LocalFirstController {
       return appStateToLocalFirstDocument(
         structuredClone(parseFullOperation(operation.payload)),
       );
+    // Replaying a Main operation through the new write contract would
+    // invent a confirmation in the merge base, including during recovery.
+    if (needsLegacyRatioCheck(operation))
+      return applyDomainDiffs(base, operation.diffs, []).nextDocument;
     return this.#advanceDiffs(carrier, base, operation.diffs);
   }
 
@@ -3331,16 +3373,16 @@ export class LocalFirstController {
     remote: LocalFirstDocument,
     serverState: AppState,
   ): boolean {
+    const local = restoredLocalDocument(
+      series.main.localState,
+      series.main.syncMeta,
+    );
     let shown = series.outdated
       ? this.#outdatedPendingMerge(
-          mergeDocuments3Way(
-            series.main.committedBase,
-            series.main.localState,
-            remote,
-          ),
+          mergeDocuments3Way(series.main.committedBase, local, remote),
           groupPendingEdits(this.#pendingEdits),
         ).merged
-      : series.main.localState;
+      : local;
     if (!series.outdated) {
       for (const group of groupPendingEdits(this.#pendingEdits)) {
         if (
@@ -3360,9 +3402,19 @@ export class LocalFirstController {
         ).nextDocument;
       }
     }
-    const display = applyDomainDiffsToAppState(
+    const displayBase = pendingDisplayBase(
       serverState,
-      computeDomainDiffs(remote, shown),
+      shown,
+      series.main.syncMeta.inFlight,
+    );
+    const display = applyDomainDiffsToAppState(
+      displayBase,
+      computeDomainDiffs(
+        displayBase === serverState
+          ? remote
+          : appStateToLocalFirstDocument(displayBase),
+        shown,
+      ),
       [],
     );
     if (!display.ok) {
@@ -3532,7 +3584,9 @@ export class LocalFirstController {
 
         let mergeBase = series.main.committedBase;
         if (committed) {
-          if (serverRevision === op.baseRevision + 1) {
+          if (needsLegacyRatioCheck(op)) {
+            mergeBase = this.#advanceDocument(serverState, mergeBase, op);
+          } else if (serverRevision === op.baseRevision + 1) {
             mergeBase = remote;
           } else {
             const originalBase = applyDomainDiffsToAppState(
@@ -3558,12 +3612,17 @@ export class LocalFirstController {
             mergeBase = committedOperation.nextDocument;
           }
         }
+        const local = restoredLocalDocument(
+          series.outdated ? series.main.localState : this.#localDoc,
+          series.main.syncMeta,
+          committed,
+        );
         const merge = series.outdated
           ? this.#outdatedPendingMerge(
-              mergeDocuments3Way(mergeBase, series.main.localState, remote),
+              mergeDocuments3Way(mergeBase, local, remote),
               groupPendingEdits(durable.edits),
             )
-          : mergeDocuments3Way(mergeBase, this.#localDoc, remote);
+          : mergeDocuments3Way(mergeBase, local, remote);
         const explicitReturns = new Map<string, ConflictItem>();
         for (const edit of this.#pendingEdits) {
           if (edit.diff.layer === "ui") continue;
@@ -3883,8 +3942,14 @@ export class LocalFirstController {
       this.needsCanonicalRefresh()
     )
       throw new Error("先の変更を同期してから保存してください。");
-    return this.#saves.submitFull(payload, baseRevision, this.#createId(), () =>
-      this.#runOutboxStep(),
+    if (!this.#committedServerState)
+      throw Error("先の変更を同期してから保存してください。");
+    return this.#saves.submitFull(
+      payload,
+      baseRevision,
+      this.#createId(),
+      this.#committedServerState.budget,
+      () => this.#runOutboxStep(),
     );
   }
 
@@ -4647,7 +4712,8 @@ export class LocalFirstController {
       const before = stepOutbox.meta();
       const baseBeforeStep = before.serverRevision;
       const sent = before.inFlight;
-      const result = await stepOutbox.step(
+      const { result, receipt } = await this.#saves.step(
+        sent,
         this.#createGatedTransport(key, stepOutbox, mayStart),
       );
       if (this.#isAuthRevoked() || this.#revokeEpoch !== stepEpoch) {
@@ -4745,6 +4811,16 @@ export class LocalFirstController {
       if (result.state === "confirmed") {
         // Advance only through the acknowledged operation, keeping later edits.
         const meta = stepOutbox.meta();
+        if (receipt !== null) {
+          this.#localDoc = restoredLocalDocument(
+            this.#localDoc,
+            { ...before, queuedDiffs: meta.queuedDiffs },
+            receipt,
+          );
+          this.#rebuildCurrentStateFromDoc();
+          // A receipt alone cannot tell which contract wrote the server copy.
+          if (receipt) this.#sendOutlivedOutbox = true;
+        }
         this.#baseChanges += 1;
         if (
           sent?.kind === "full" ||
@@ -4763,6 +4839,12 @@ export class LocalFirstController {
           this.#localDoc = appStateToLocalFirstDocument(this.#currentState);
         } else if (meta.queuedDiffs.length === 0 && !meta.inFlight) {
           this.#committedBase = structuredClone(this.#localDoc);
+        } else if (receipt && sent && this.#currentState) {
+          this.#committedBase = this.#advanceDocument(
+            this.#currentState,
+            this.#committedBase,
+            sent,
+          );
         } else if (this.#currentState) {
           this.#committedBase = this.#advanceDiffs(
             this.#currentState,

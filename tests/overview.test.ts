@@ -429,7 +429,7 @@ describe("integrated overview selector", () => {
       residencePrefecture: "JP-13",
     };
     state.budget.mode = "detailed";
-    state.budget.globalSelfShareBasisPoints = 6_000;
+    state.budget.burdenRatioBps = 6_000;
     state.budget.categories = [
       {
         id: "living",

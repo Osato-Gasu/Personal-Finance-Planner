@@ -1,3 +1,4 @@
+import { readBurdenRatio } from "../../../domain/state";
 import { isActualPath } from "../../../domain/savings-actuals";
 import { isGone, writeDocValueAtPath } from "./document-path";
 import type {
@@ -10,6 +11,13 @@ import type {
   LocalFirstDocument,
   MergeResult,
 } from "./types";
+
+// Normalize snapshots from older tabs before comparison, without writing them.
+function normalizedBudget(budget: Record<string, unknown>) {
+  return "globalSelfShareBasisPoints" in budget || "selfSharePercent" in budget
+    ? { burdenRatio: readBurdenRatio(budget) }
+    : budget;
+}
 
 function isPlainEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
@@ -114,6 +122,7 @@ function mergeRecord(
     } else if (isPlainEqual(lVal, rVal)) {
       if (lVal !== undefined) out[key] = lVal;
     } else if (
+      prefix !== "assumptions.budget" &&
       isPlainRecord(bVal) &&
       isPlainRecord(lVal) &&
       isPlainRecord(rVal)
@@ -333,9 +342,13 @@ export function mergeDocuments3Way(
       budget: mergeRecord(
         "assumptions",
         "assumptions.budget",
-        base.assumptions.budget ?? {},
-        local.assumptions.budget ?? base.assumptions.budget ?? {},
-        remote.assumptions.budget ?? base.assumptions.budget ?? {},
+        normalizedBudget(base.assumptions.budget ?? {}),
+        normalizedBudget(
+          local.assumptions.budget ?? base.assumptions.budget ?? {},
+        ),
+        normalizedBudget(
+          remote.assumptions.budget ?? base.assumptions.budget ?? {},
+        ),
         conflicts,
         autoMergedPaths,
       ),
@@ -532,15 +545,19 @@ export function computeDomainDiffs(
     next.actuals.monthEnds,
     diffs,
   );
-  if (base.assumptions.budget && next.assumptions.budget)
-    diffRecord(
-      "budget",
-      "assumptions",
-      "assumptions.budget",
-      base.assumptions.budget,
-      next.assumptions.budget,
-      diffs,
-    );
+  if (base.assumptions.budget && next.assumptions.budget) {
+    const before = normalizedBudget(base.assumptions.budget).burdenRatio;
+    const after = normalizedBudget(next.assumptions.budget).burdenRatio;
+    if (after !== undefined && !isPlainEqual(before, after))
+      diffs.push({
+        domain: "budget",
+        layer: "assumptions",
+        path: "assumptions.budget.burdenRatio",
+        op: "set",
+        value: after,
+        burdenRatioIntent: "confirm",
+      });
+  }
   diffRecord(
     "take-home",
     "assumptions",

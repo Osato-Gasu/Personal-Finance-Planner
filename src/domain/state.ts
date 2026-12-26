@@ -129,10 +129,21 @@ export interface ContributionSource {
   active: boolean;
 }
 
-export interface BudgetState {
-  selfSharePercent?: number;
+export interface BurdenRatio {
+  burdenRatioBps: number;
+  burdenRatioAdopted: boolean;
+}
+export function sameBurdenRatio(a: BurdenRatio, b: BurdenRatio) {
+  return (
+    a.burdenRatioBps === b.burdenRatioBps &&
+    a.burdenRatioAdopted === b.burdenRatioAdopted
+  );
+}
+
+export type BurdenRatioUpdate =
+  { kind: "unchanged" } | { kind: "confirm"; value: number };
+export interface BudgetState extends BurdenRatio {
   mode: "detailed" | "simple";
-  globalSelfShareBasisPoints: number;
   simpleMonthlyExpenseYen: number;
   categories: BudgetCategory[];
   items: ExpenseItem[];
@@ -434,7 +445,7 @@ export type AppAction =
       partnerActive: boolean;
       selfManualYen?: number | undefined;
       partnerManualYen?: number | undefined;
-      globalSelfShareBasisPoints: number;
+      burdenRatioUpdate: BurdenRatioUpdate;
     }
   | { type: "set-budget-mode"; mode: BudgetState["mode"] }
   | { type: "set-simple-expense"; amountYen: number }
@@ -1128,14 +1139,9 @@ export function validateAppState(
   }
   uniqueIds(state.budget.categories, "budget category");
   uniqueIds(state.budget.items, "expense item");
-  checkPercent(
-    state.budget.selfSharePercent,
-    state.budget.globalSelfShareBasisPoints,
-  );
-  assertBasisPoints(
-    state.budget.globalSelfShareBasisPoints,
-    "globalSelfShareBasisPoints",
-  );
+  assertBasisPoints(state.budget.burdenRatioBps, "burdenRatioBps");
+  if (typeof state.budget.burdenRatioAdopted !== "boolean")
+    throw Error("invalid burden ratio adoption");
   assertSafeYen(
     state.budget.simpleMonthlyExpenseYen,
     "simpleMonthlyExpenseYen",
@@ -1256,10 +1262,7 @@ export function validateSchemaVersion2AppState(
   validateLegacyMembersAndIncome(state);
   uniqueIds(state.budget.categories, "budget category");
   uniqueIds(state.budget.items, "expense item");
-  assertBasisPoints(
-    state.budget.globalSelfShareBasisPoints,
-    "globalSelfShareBasisPoints",
-  );
+  assertBasisPoints(state.budget.burdenRatioBps, "globalSelfShareBasisPoints");
   assertSafeYen(
     state.budget.simpleMonthlyExpenseYen,
     "simpleMonthlyExpenseYen",
@@ -1398,17 +1401,37 @@ export function parseLegacyAppState(value: unknown): LegacyAppState {
   return state;
 }
 
+// Only the global ratio uses this contract. Per-item and category shares
+// retain their own inheritance and validation rules.
+export function readBurdenRatio(value: Record<string, unknown>): BurdenRatio {
+  if (
+    value.burdenRatioBps !== undefined ||
+    value.burdenRatioAdopted !== undefined
+  ) {
+    assertBasisPoints(value.burdenRatioBps, "burdenRatioBps");
+    return {
+      burdenRatioBps: value.burdenRatioBps,
+      burdenRatioAdopted: requireBoolean(value, "burdenRatioAdopted"),
+    };
+  }
+  const legacy = value.globalSelfShareBasisPoints;
+  if (legacy !== undefined)
+    assertBasisPoints(legacy, "globalSelfShareBasisPoints");
+  checkPercent(value.selfSharePercent, legacy);
+  return {
+    burdenRatioBps:
+      typeof value.selfSharePercent === "number"
+        ? value.selfSharePercent * 100
+        : (legacy ?? 10000),
+    burdenRatioAdopted: false,
+  };
+}
+
 function parseBudget(value: unknown): BudgetState {
   if (!isRecord(value)) throw new Error("budget must be an object");
   if (value.mode !== "detailed" && value.mode !== "simple")
     throw new Error("budget mode is invalid");
-  const globalBp =
-    value.globalSelfShareBasisPoints === undefined
-      ? value.selfSharePercent === undefined
-        ? 10000
-        : Number(value.selfSharePercent) * 100
-      : value.globalSelfShareBasisPoints;
-  assertBasisPoints(globalBp, "globalSelfShareBasisPoints");
+  const ratio = readBurdenRatio(value);
   assertSafeYen(value.simpleMonthlyExpenseYen, "simpleMonthlyExpenseYen");
   const categories = requireArray(value, "categories").map((item) => {
     if (!isRecord(item)) throw new Error("category must be an object");
@@ -1480,10 +1503,7 @@ function parseBudget(value: unknown): BudgetState {
   });
   return {
     mode: value.mode,
-    ...(value.selfSharePercent === undefined
-      ? {}
-      : { selfSharePercent: value.selfSharePercent as number }),
-    globalSelfShareBasisPoints: globalBp,
+    ...ratio,
     simpleMonthlyExpenseYen: value.simpleMonthlyExpenseYen,
     categories,
     items,
@@ -2286,18 +2306,10 @@ export function reduceState(state: AppState, action: AppAction): AppState {
       if (action.partnerName !== partner.displayName)
         partner.displayName = action.partnerName;
       partner.active = action.partnerActive;
-      if (
-        next.budget.globalSelfShareBasisPoints !==
-        action.globalSelfShareBasisPoints
-      ) {
-        checkPercent(
-          action.globalSelfShareBasisPoints / 100,
-          action.globalSelfShareBasisPoints,
-        );
-        next.budget.selfSharePercent = action.globalSelfShareBasisPoints / 100;
+      if (action.burdenRatioUpdate.kind === "confirm") {
+        next.budget.burdenRatioBps = action.burdenRatioUpdate.value;
+        next.budget.burdenRatioAdopted = true;
       }
-      next.budget.globalSelfShareBasisPoints =
-        action.globalSelfShareBasisPoints;
       const selfTarget = requirePresent(
         next.incomeTargets.find((t) => t.memberId === self.id),
         "self income target is missing",
@@ -3011,10 +3023,17 @@ function assertActionApplicable(state: AppState, action: AppAction): void {
         assertEditableDisplayName(action.selfName, "self name");
       if (action.partnerName !== partner.displayName)
         assertEditableDisplayName(action.partnerName, "partner name");
-      assertBasisPoints(
-        action.globalSelfShareBasisPoints,
-        "globalSelfShareBasisPoints",
-      );
+      const update = opaque(action.burdenRatioUpdate);
+      if (
+        !isRecord(update) ||
+        Object.hasOwn(action, "globalSelfShareBasisPoints") ||
+        Object.hasOwn(action, "burdenRatioBps")
+      )
+        throw Error("invalid burden ratio intent");
+      if (update.kind === "confirm")
+        assertBasisPoints(update.value, "burdenRatioBps");
+      else if (update.kind !== "unchanged" || Object.keys(update).length !== 1)
+        throw Error("invalid burden ratio intent");
       const selfTarget = state.incomeTargets.find(
         (t) => t.memberId === self.id,
       );
@@ -3359,7 +3378,8 @@ export function createInitialState(): AppState {
     links: [],
     budget: {
       mode: "detailed",
-      globalSelfShareBasisPoints: 5000,
+      burdenRatioBps: 10000,
+      burdenRatioAdopted: false,
       simpleMonthlyExpenseYen: 0,
       categories: [],
       items: [],

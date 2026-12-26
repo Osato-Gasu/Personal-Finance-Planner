@@ -5462,7 +5462,7 @@ async function testBudgetShares(page, url) {
   const household = page
     .getByRole("button", { name: "世帯設定を保存" })
     .locator("..");
-  const globalShare = async () => (await budget()).globalSelfShareBasisPoints;
+  const globalShare = async () => (await budget()).burdenRatioBps;
   await page.getByLabel("同棲モード").check();
   for (const [value, expected] of [
     ["1.0049", 100],

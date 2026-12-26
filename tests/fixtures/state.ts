@@ -96,7 +96,8 @@ export function createFixtureState(): AppState {
     ],
     budget: {
       mode: "detailed",
-      globalSelfShareBasisPoints: 5000,
+      burdenRatioBps: 5000,
+      burdenRatioAdopted: false,
       simpleMonthlyExpenseYen: 0,
       categories: [
         {

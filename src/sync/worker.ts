@@ -20,7 +20,11 @@ import { jstDate } from "../domain/month-end";
 import { verifySourceBasis } from "../domain/cashflow-sources";
 import { resolveStart } from "../domain/savings-import";
 import { projectNisaCash } from "../domain/nisa-cashflow";
-import type { AppState } from "../domain/state";
+import {
+  readBurdenRatio,
+  sameBurdenRatio,
+  type AppState,
+} from "../domain/state";
 import { withoutSinglePayments } from "../domain/take-home-bonus-insurance";
 import {
   validateNisaLink,
@@ -127,9 +131,22 @@ async function readCanonicalState(db: Env["DB"]) {
   };
 }
 
+function normalizeRatioPayload(payload: string, state: AppState) {
+  const raw = JSON.parse(payload) as AppState;
+  const budget = raw.budget;
+  if (
+    Object.hasOwn(budget, "burdenRatioBps") &&
+    !Object.hasOwn(budget, "globalSelfShareBasisPoints") &&
+    !Object.hasOwn(budget, "selfSharePercent")
+  )
+    return payload;
+  raw.budget = state.budget;
+  return JSON.stringify(raw);
+}
+
 function usesExtendedRecords(state: AppState) {
   return (
-    state.budget.selfSharePercent !== undefined ||
+    state.budget.burdenRatioAdopted ||
     state.budget.items.some(
       (item) =>
         item.origin !== undefined ||
@@ -612,9 +629,20 @@ async function api(request: Request, env: Env, path: string) {
         .prepare(
           `UPDATE app_state SET payload=?1, revision=revision+1,savedAt=${writeTime} WHERE id=1 AND revision=?2 RETURNING revision`,
         )
-        .bind(next, version);
+        .bind(normalizeRatioPayload(next, checked), version);
     } else {
+      const raw = JSON.parse(body) as { budget?: Record<string, unknown> };
+      const rejectRatio = () =>
+        reply(422, { error: "invalid budget share", operationId });
+      if (raw.budget) {
+        try {
+          readBurdenRatio(raw.budget);
+        } catch {
+          return rejectRatio();
+        }
+      }
       const incoming = businessState(body);
+      const canonicalBody = normalizeRatioPayload(body, incoming);
       if (!extended && usesExtendedRecords(incoming)) return reply(409);
       if (operationId && incoming.cashflow) return reply(400);
       if (version !== 0) {
@@ -629,6 +657,16 @@ async function api(request: Request, env: Env, path: string) {
           .first<{ payload: string }>();
         if (!row) return reply(409);
         const previous = businessState(row.payload);
+        // Old clients can carry a ratio through a save, never change it implicitly.
+        const intent =
+          request.headers.get("X-Pfp-Burden-Ratio-Intent") ?? "unchanged";
+        if (
+          intent === "confirm"
+            ? !incoming.budget.burdenRatioAdopted
+            : intent !== "unchanged" ||
+              !sameBurdenRatio(previous.budget, incoming.budget)
+        )
+          return rejectRatio();
         if (!preservesArchive(previous, incoming)) return reply(409);
         if (
           JSON.stringify(previous.savingsActuals) !==
@@ -649,12 +687,16 @@ async function api(request: Request, env: Env, path: string) {
               .prepare(
                 `INSERT INTO app_state VALUES(1,1,10,?,${writeTime}) ON CONFLICT(id) DO NOTHING RETURNING revision`,
               )
-              .bind(withoutConfirmations(body) ?? body)
+              .bind(withoutConfirmations(canonicalBody) ?? canonicalBody)
           : db
               .prepare(
                 `UPDATE app_state SET payload=?,revision=revision+1,savedAt=${writeTime}||? WHERE id=1 AND revision=? RETURNING revision`,
               )
-              .bind(body, operationId ? "|" + operationId : "", version);
+              .bind(
+                canonicalBody,
+                operationId ? "|" + operationId : "",
+                version,
+              );
     }
   } catch {
     return reply(400);

@@ -3814,16 +3814,17 @@ it("202 publishes 50 to 100 before ACK, persists the diff, reloads and refuses s
   const controller = new LocalFirstController({ backend, transport });
   const base = syntheticHistory();
   const next = structuredClone(base);
-  next.budget.globalSelfShareBasisPoints = 10000;
-  next.budget.selfSharePercent = 100;
+  base.budget.burdenRatioBps = 5000;
+  next.budget.burdenRatioBps = 10000;
+  next.budget.burdenRatioAdopted = true;
   await controller.reconcileServerState(1, base);
   try {
     expect(controller.applyEditorChange(base, next)).toBe(true);
-    expect(controller.currentState()?.budget.selfSharePercent).toBe(100);
+    expect(controller.currentState()?.budget.burdenRatioBps).toBe(10000);
     expect(transport.sentOps).toHaveLength(0);
     expect(controller.applyEditorChange(base, base)).toBe(false);
     const invalid = structuredClone(next);
-    invalid.budget.selfSharePercent = 40;
+    invalid.budget.burdenRatioBps = 10001;
     expect(controller.applyEditorChange(next, invalid)).toBe(false);
     await controller.flushNow();
     expect(transport.sentOps).toHaveLength(1);
@@ -3832,8 +3833,8 @@ it("202 publishes 50 to 100 before ACK, persists the diff, reloads and refuses s
       diffs: [
         {
           domain: "budget",
-          path: "assumptions.budget.globalSelfShareBasisPoints",
-          value: 10000,
+          path: "assumptions.budget.burdenRatio",
+          value: { burdenRatioBps: 10000, burdenRatioAdopted: true },
         },
       ],
     });
@@ -3841,7 +3842,9 @@ it("202 publishes 50 to 100 before ACK, persists the diff, reloads and refuses s
     try {
       expect(
         (await reloaded.hydrateFromLocal())?.localState.assumptions.budget,
-      ).toEqual({ globalSelfShareBasisPoints: 10000 });
+      ).toEqual({
+        burdenRatio: { burdenRatioBps: 10000, burdenRatioAdopted: true },
+      });
     } finally {
       reloaded.dispose();
     }

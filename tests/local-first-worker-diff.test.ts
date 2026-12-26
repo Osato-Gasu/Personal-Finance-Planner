@@ -164,6 +164,7 @@ function callDiff(
 }
 
 const baseSeed = syntheticHistory();
+baseSeed.budget.burdenRatioBps = 5000;
 const targetPayroll: AppState["payrollPlans"][number] = {
   id: "payroll-self-2026",
   memberId: "member-self",
@@ -1194,10 +1195,11 @@ it("202 legacy defaults: 0 is actual, no read rewrite, explicit defaults produce
   expect(businessState(bytes)).toEqual(old);
   expect(JSON.stringify(old)).toBe(bytes);
   const missing = structuredClone(old);
-  Reflect.deleteProperty(missing.budget, "globalSelfShareBasisPoints");
-  expect(
-    businessState(JSON.stringify(missing)).budget.globalSelfShareBasisPoints,
-  ).toBe(10000);
+  Reflect.deleteProperty(missing.budget, "burdenRatioBps");
+  Reflect.deleteProperty(missing.budget, "burdenRatioAdopted");
+  expect(businessState(JSON.stringify(missing)).budget.burdenRatioBps).toBe(
+    10000,
+  );
   const defaults = expense202({
     amountYen: 0,
     origin: "actual",
@@ -1262,8 +1264,8 @@ it("202 payroll confirmation updates only one origin", () => {
 });
 function percent202(p: number) {
   const state = structuredClone(seedState);
-  state.budget.selfSharePercent = p;
-  state.budget.globalSelfShareBasisPoints = p * 100;
+  state.budget.burdenRatioAdopted = true;
+  state.budget.burdenRatioBps = p * 100;
   return state;
 }
 it.each([100, 30, 0])(
@@ -1274,7 +1276,7 @@ it.each([100, 30, 0])(
     const saved = roundTrip202(seedState, next);
     expect(saved.budget).toEqual(next.budget);
     expect(diff202(saved, businessState(JSON.stringify(saved)))).toEqual([]);
-    expect(diff202(seedState, percent202(50))).toEqual([]);
+    expect(diff202(seedState, percent202(50))).toHaveLength(1);
   },
 );
 it("202 concurrent percentage edits conflict; 5055bp survives an unrelated item edit", () => {
@@ -1284,17 +1286,20 @@ it("202 concurrent percentage edits conflict; 5055bp survives an unrelated item 
     project(percent202(100)),
   );
   expect(conflict.conflicts.map((c) => c.path)).toEqual([
-    "assumptions.budget.globalSelfShareBasisPoints",
+    "assumptions.budget.burdenRatio",
   ]);
   const base = structuredClone(seedState);
-  base.budget.globalSelfShareBasisPoints = 5055;
+  base.budget.burdenRatioBps = 5055;
   const edited = structuredClone(base);
   edited.budget.items = [{ ...targetBudgetItem, amountYen: 0 }];
-  expect(roundTrip202(base, edited).budget.globalSelfShareBasisPoints).toBe(
-    5055,
-  );
-  const bad = percent202(30);
-  bad.budget.globalSelfShareBasisPoints = 5000;
+  expect(roundTrip202(base, edited).budget.burdenRatioBps).toBe(5055);
+  const bad = structuredClone(seedState);
+  Reflect.deleteProperty(bad.budget, "burdenRatioBps");
+  Reflect.deleteProperty(bad.budget, "burdenRatioAdopted");
+  Object.assign(bad.budget, {
+    selfSharePercent: 30,
+    globalSelfShareBasisPoints: 5000,
+  });
   expect(() => businessState(JSON.stringify(bad))).toThrow();
 });
 it.each([
@@ -1357,7 +1362,7 @@ it("202 worker CAS: legacy first, stale switch, fresh switch, old full/diff/rest
   );
   const result = (await (await callGet("/api/state")).json()) as Current;
   expect(result).toMatchObject({ revision: 3, contractVersion: 2 });
-  expect(businessState(result.payload).budget.selfSharePercent).toBe(100);
+  expect(businessState(result.payload).budget.burdenRatioBps).toBe(10000);
   const archived = percent202(100);
   archived.budget.items = [
     {
@@ -1770,3 +1775,523 @@ it.each([false, true])(
     ).rejects.toMatchObject({ halt: true });
   },
 );
+
+function legacyRatioPayload() {
+  const state = syntheticHistory();
+  Reflect.deleteProperty(state.budget, "burdenRatioBps");
+  Reflect.deleteProperty(state.budget, "burdenRatioAdopted");
+  return JSON.stringify({
+    ...state,
+    budget: { ...state.budget, selfSharePercent: 50 },
+  });
+}
+function setRatio(state: AppState, value?: number) {
+  return reduceState(state, {
+    type: "update-household",
+    selfName: "本人",
+    partnerName: "相手",
+    partnerActive: false,
+    burdenRatioUpdate:
+      value === undefined ? { kind: "unchanged" } : { kind: "confirm", value },
+  });
+}
+it("burden ratio: default 10000, legacy 50 -> 5000 unadopted and unchanged has no diff", () => {
+  expect(syntheticHistory().budget).toMatchObject({
+    burdenRatioBps: 10000,
+    burdenRatioAdopted: false,
+  });
+  const before = businessState(legacyRatioPayload());
+  const after = setRatio(before);
+  expect(after.budget).toMatchObject({
+    burdenRatioBps: 5000,
+    burdenRatioAdopted: false,
+  });
+  expect(diff202(before, after)).toEqual([]);
+  const oldDoc = project(before);
+  oldDoc.assumptions.budget = { globalSelfShareBasisPoints: 5000 };
+  expect(computeDomainDiffs(oldDoc, project(after))).toEqual([]);
+  const { reload } = persisted202(after);
+  expect(reload().budget).toEqual(after.budget);
+  expect(reload().budget).not.toHaveProperty("selfSharePercent");
+});
+it.each([5000, 5055, 0, 10000])(
+  "burden ratio: confirm %i, one diff, worker readback, repeat zero",
+  async (bps) => {
+    db.exec(
+      "DELETE FROM app_state; DELETE FROM app_state_history; DELETE FROM local_first_ops; DELETE FROM local_first_tombstones",
+    );
+    const payload = legacyRatioPayload();
+    expect((await callPost("/api/import", 0, payload)).status).toBe(200);
+    const before = businessState(payload);
+    const next = setRatio(before, bps);
+    const diffs = diff202(before, next);
+    expect(diffs).toHaveLength(1);
+    expect(diffs[0]).toMatchObject({
+      burdenRatioIntent: "confirm",
+      value: { burdenRatioBps: bps, burdenRatioAdopted: true },
+    });
+    const response = await fetchTask202Worker("/api/diff", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Pfp-Contract": "2",
+        "If-Match": '"1"',
+      },
+      body: JSON.stringify({
+        operationId: crypto.randomUUID(),
+        baseRevision: 1,
+        diffs,
+      }),
+    });
+    expect(response.status).toBe(200);
+    const current = (await (await callGet("/api/state")).json()) as Current;
+    expect(current.revision).toBe(2);
+    const written = JSON.parse(current.payload) as AppState;
+    expect(written.budget).not.toHaveProperty("selfSharePercent");
+    expect(written.budget).not.toHaveProperty("globalSelfShareBasisPoints");
+    const read = businessState(current.payload);
+    expect(read.budget).toMatchObject({
+      burdenRatioBps: bps,
+      burdenRatioAdopted: true,
+    });
+    expect(diff202(read, setRatio(read, bps))).toEqual([]);
+    expect(diff202(read, setRatio(read))).toEqual([]);
+  },
+);
+it.each([
+  [-1, "confirm"],
+  [10001, "confirm"],
+  [50.55, "confirm"],
+  [5055, "unchanged"],
+  [5000, "unchanged"],
+  [5000, undefined],
+] as const)(
+  "burden ratio: reject %s intent %s with 422 and preserve revision",
+  async (bps, intent) => {
+    db.exec(
+      "DELETE FROM app_state; DELETE FROM app_state_history; DELETE FROM local_first_ops",
+    );
+    expect(
+      (await callPost("/api/import", 0, legacyRatioPayload())).status,
+    ).toBe(200);
+    const before = businessState(legacyRatioPayload());
+    const next = setRatio(before, 5000);
+    next.budget.burdenRatioBps = bps;
+    const headers = {
+      "Content-Type": "application/json",
+      "X-Pfp-Contract": "2",
+      "If-Match": '"1"',
+      ...(intent ? { "X-Pfp-Burden-Ratio-Intent": intent } : {}),
+    };
+    const diff = { ...diff202(before, next)[0], burdenRatioIntent: intent };
+    for (const [path, body] of [
+      [
+        "/api/diff",
+        { operationId: crypto.randomUUID(), baseRevision: 1, diffs: [diff] },
+      ],
+      ["/api/save", next],
+    ] as const) {
+      expect(
+        (
+          await fetchTask202Worker(path, {
+            method: "POST",
+            headers,
+            body: JSON.stringify(body),
+          })
+        ).status,
+      ).toBe(422);
+    }
+    expect(await (await callGet("/api/state")).json()).toMatchObject({
+      revision: 1,
+    });
+  },
+);
+it("burden ratio: full save 5055 with other household changes stays confirmed after reload", async () => {
+  const { LocalFirstController, createHttpDiffTransport } =
+    await import("../src/app/web/local-first/controller");
+  const { MemoryLocalFirstBackend } =
+    await import("../src/app/web/local-first/idb-store");
+  db.exec(
+    "DELETE FROM app_state; DELETE FROM app_state_history; DELETE FROM local_first_ops",
+  );
+  const old = legacyRatioPayload();
+  expect((await callPost("/api/import", 0, old)).status).toBe(200);
+  const base = businessState(old);
+  const next = setRatio(base, 5055);
+  next.backup.reminderIntervalDays = 31;
+  const controller = new LocalFirstController({
+    backend: new MemoryLocalFirstBackend(),
+    transport: createHttpDiffTransport(fetchTask202Worker),
+  });
+  try {
+    await controller.reconcileServerState(1, base);
+    expect(await controller.submitFullWrite(JSON.stringify(next), 1)).toBe(2);
+    const current = (await (await callGet("/api/state")).json()) as Current;
+    expect(businessState(current.payload).budget).toEqual(next.budget);
+  } finally {
+    controller.dispose();
+  }
+});
+
+const legacyRatioDiff: DomainDiff = {
+  domain: "budget",
+  layer: "assumptions",
+  path: "assumptions.budget.globalSelfShareBasisPoints",
+  op: "set",
+  value: 6000,
+};
+
+async function seedLegacyRatio() {
+  db.exec(
+    "DELETE FROM app_state; DELETE FROM app_state_history; DELETE FROM local_first_ops; DELETE FROM local_first_tombstones",
+  );
+  const payload = legacyRatioPayload();
+  expect((await callPost("/api/import", 0, payload)).status).toBe(200);
+  return businessState(payload);
+}
+
+function postRatioDiffs(diffs: DomainDiff[]) {
+  return fetchTask202Worker("/api/diff", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Pfp-Contract": "2",
+      "If-Match": '"1"',
+    },
+    body: JSON.stringify({
+      operationId: crypto.randomUUID(),
+      baseRevision: 1,
+      diffs,
+    }),
+  });
+}
+
+async function expectSavedSixtyPercent() {
+  const current = (await (await callGet("/api/state")).json()) as Current;
+  expect(current.revision).toBe(2);
+  const { budget } = JSON.parse(current.payload) as AppState;
+  expect(budget).toMatchObject({
+    burdenRatioBps: 6000,
+    burdenRatioAdopted: true,
+  });
+  expect(budget).not.toHaveProperty("globalSelfShareBasisPoints");
+  expect(budget).not.toHaveProperty("selfSharePercent");
+}
+
+it("burden ratio: accept a pending Main 50 to 60 percent diff only within the old contract", async () => {
+  await seedLegacyRatio();
+  for (const diff of [
+    { ...legacyRatioDiff, value: 5055 },
+    { ...legacyRatioDiff, value: 10100 },
+    { ...legacyRatioDiff, value: -100 },
+    { ...legacyRatioDiff, burdenRatioIntent: "unchanged" as const },
+  ]) {
+    expect((await postRatioDiffs([diff])).status).toBe(422);
+  }
+  expect((await postRatioDiffs([legacyRatioDiff])).status).toBe(200);
+  await expectSavedSixtyPercent();
+});
+
+async function legacyRatioRestart(stage: "queued" | "in-flight" = "in-flight") {
+  const { MemoryLocalFirstBackend } =
+    await import("../src/app/web/local-first/idb-store");
+  const { createEmptySyncMeta } =
+    await import("../src/app/web/local-first/types");
+  const base = await seedLegacyRatio();
+  const committedBase = project(base);
+  committedBase.assumptions.budget = { globalSelfShareBasisPoints: 5000 };
+  const localState = structuredClone(committedBase);
+  localState.assumptions.budget = { globalSelfShareBasisPoints: 6000 };
+  const syncMeta = createEmptySyncMeta(1);
+  syncMeta.unsyncedSince = new Date().toISOString();
+  const operationId = crypto.randomUUID();
+  if (stage === "queued") syncMeta.queuedDiffs = [legacyRatioDiff];
+  else
+    syncMeta.inFlight = {
+      baseRevision: 1,
+      operationId,
+      status: "pending",
+      createdAt: syncMeta.unsyncedSince,
+      diffs: [legacyRatioDiff],
+    };
+  const backend = new MemoryLocalFirstBackend();
+  await backend.writeAtomic({ committedBase, localState, syncMeta });
+  return { base, backend, operationId };
+}
+
+it.each(["queued", "in-flight"] as const)(
+  "burden ratio: restart with Main's %s 50 to 60 percent edit and sync once",
+  async (stage) => {
+    const { LocalFirstController, createHttpDiffTransport } =
+      await import("../src/app/web/local-first/controller");
+    const { base, backend, operationId } = await legacyRatioRestart(stage);
+    const requests: unknown[] = [];
+    const sent: unknown[] = [];
+    const controller = new LocalFirstController({
+      backend,
+      transport: createHttpDiffTransport((url, init) => {
+        requests.push(url);
+        if (url === "/api/diff" && typeof init?.body === "string")
+          sent.push(JSON.parse(init.body));
+        return fetchTask202Worker(url, init);
+      }),
+    });
+    try {
+      await controller.hydrateFromLocal();
+      if (stage === "in-flight")
+        expect(controller.snapshot().localState.assumptions.budget).toEqual({
+          globalSelfShareBasisPoints: 6000,
+        });
+      await controller.reconcileServerState(1, base);
+      if (stage === "in-flight")
+        expect(requests[0]).toBe(`/api/ops/${operationId}`);
+      const expected = setRatio(base, 6000);
+      expect(controller.currentState()?.budget).toEqual(expected.budget);
+      await controller.flushNow();
+      expect(sent).toMatchObject([
+        {
+          ...(stage === "in-flight" ? { operationId } : {}),
+          baseRevision: 1,
+          diffs: diff202(base, expected),
+        },
+      ]);
+      expect(controller.hasPendingEdits()).toBe(false);
+      await expectSavedSixtyPercent();
+      expect((await backend.readAll())?.localState.assumptions.budget).toEqual(
+        project(expected).assumptions.budget,
+      );
+    } finally {
+      controller.dispose();
+    }
+  },
+);
+
+// Main committed the old fields and receipt atomically. Its response never
+// reached the browser, so IndexedDB still has the pre-POST pending operation.
+function commitLegacyRatio(operationId: string) {
+  const state = JSON.parse(legacyRatioPayload()) as AppState;
+  const payload = JSON.stringify({
+    ...state,
+    budget: {
+      ...state.budget,
+      globalSelfShareBasisPoints: 6000,
+      selfSharePercent: 60,
+    },
+  });
+  const now = new Date().toISOString();
+  db.prepare(
+    "UPDATE app_state SET revision=2, payload=?, savedAt=? WHERE id=1",
+  ).run(payload, now + "|" + operationId);
+  db.prepare("INSERT INTO local_first_ops VALUES (?, 2, ?)").run(
+    operationId,
+    now,
+  );
+}
+
+it("burden ratio: restart after Main committed but lost the response keeps the canonical fallback", async () => {
+  const { LocalFirstController } =
+    await import("../src/app/web/local-first/controller");
+  const { backend, operationId } = await legacyRatioRestart();
+  commitLegacyRatio(operationId);
+  const current = (await (await callGet("/api/state")).json()) as Current;
+  const server = businessState(current.payload);
+  expect(server.budget).toMatchObject({
+    burdenRatioBps: 6000,
+    burdenRatioAdopted: false,
+  });
+  const requests: unknown[] = [];
+  const controller = new LocalFirstController({
+    backend,
+    fetchImpl(url, init) {
+      requests.push(url);
+      return fetchTask202Worker(url, init);
+    },
+  });
+  try {
+    await controller.hydrateFromLocal();
+    await controller.reconcileServerState(current.revision, server);
+    expect(controller.hasPendingEdits()).toBe(false);
+    expect(controller.currentState()?.budget).toEqual(server.budget);
+    expect(controller.pendingConflicts()).toBeNull();
+    await controller.flushNow();
+    expect(requests).toEqual([`/api/ops/${operationId}`]);
+    const saved = await backend.readAll();
+    expect(saved?.syncMeta).toMatchObject({
+      serverRevision: 2,
+      inFlight: null,
+      queuedDiffs: [],
+    });
+    expect(saved?.localState).toEqual(project(server));
+    expect(saved?.committedBase).toEqual(project(server));
+    expect(await (await callGet("/api/state")).json()).toEqual(current);
+  } finally {
+    controller.dispose();
+  }
+});
+
+it("burden ratio: peer reload discards a premature adoption and keeps a newer canonical ratio", async () => {
+  const { LocalFirstController } =
+    await import("../src/app/web/local-first/controller");
+  const { backend, operationId, base } = await legacyRatioRestart();
+  const saved = await backend.readAll();
+  if (!saved) throw Error("missing restart snapshot");
+  commitLegacyRatio(operationId);
+  const controller = new LocalFirstController({
+    backend,
+    fetchImpl: fetchTask202Worker,
+  });
+  try {
+    await controller.hydrateFromLocal();
+    saved.localState = project(setRatio(base, 6000));
+    await backend.writeAtomic(saved);
+    await controller.reloadFromLocalStore();
+    expect(
+      controller.snapshot().localState.assumptions.budget?.burdenRatio,
+    ).toMatchObject({ burdenRatioAdopted: false });
+    const later = setRatio(base, 5055);
+    await controller.reconcileServerState(3, later);
+    expect(controller.hasPendingEdits()).toBe(false);
+    expect(controller.currentState()?.budget).toEqual(later.budget);
+    expect((await backend.readAll())?.localState).toEqual(project(later));
+  } finally {
+    controller.dispose();
+  }
+});
+
+it("burden ratio: a receipt ahead of the loaded copy waits for canonical refresh", async () => {
+  const { LocalFirstController } =
+    await import("../src/app/web/local-first/controller");
+  const { backend, operationId, base } = await legacyRatioRestart();
+  commitLegacyRatio(operationId);
+  const controller = new LocalFirstController({
+    backend,
+    fetchImpl: fetchTask202Worker,
+  });
+  try {
+    await controller.reconcileServerState(1, base);
+    expect(controller.needsCanonicalRefresh()).toBe(true);
+    expect(controller.snapshot().syncMeta.inFlight?.operationId).toBe(
+      operationId,
+    );
+    expect(controller.currentState()?.budget.burdenRatioAdopted).toBe(false);
+    const current = (await (await callGet("/api/state")).json()) as Current;
+    await controller.reconcileServerState(
+      current.revision,
+      businessState(current.payload),
+    );
+    expect(controller.hasPendingEdits()).toBe(false);
+    expect(controller.currentState()?.budget).toMatchObject({
+      burdenRatioBps: 6000,
+      burdenRatioAdopted: false,
+    });
+  } finally {
+    controller.dispose();
+  }
+});
+
+it.each([true, false])(
+  "burden ratio: flush before the first canonical read checks the ID (committed %s)",
+  async (committed) => {
+    const { LocalFirstController } =
+      await import("../src/app/web/local-first/controller");
+    const { backend, operationId } = await legacyRatioRestart();
+    if (committed) commitLegacyRatio(operationId);
+    const requests: unknown[] = [];
+    const controller = new LocalFirstController({
+      backend,
+      fetchImpl(url, init) {
+        requests.push(url);
+        return fetchTask202Worker(url, init);
+      },
+    });
+    try {
+      await controller.flushNow();
+      expect(requests).toEqual([
+        `/api/ops/${operationId}`,
+        ...(committed ? [] : ["/api/diff"]),
+      ]);
+      const current = (await (await callGet("/api/state")).json()) as Current;
+      const server = businessState(current.payload);
+      expect(server.budget).toMatchObject({
+        burdenRatioBps: 6000,
+        burdenRatioAdopted: !committed,
+      });
+      expect(controller.hasPendingEdits()).toBe(false);
+      if (!committed)
+        expect(
+          (await backend.readAll())?.localState.assumptions.budget,
+        ).toEqual(project(server).assumptions.budget);
+      await controller.reconcileServerState(current.revision, server);
+      expect(controller.currentState()?.budget).toEqual(server.budget);
+    } finally {
+      controller.dispose();
+    }
+  },
+);
+
+it.each(["network", "timeout"] as const)(
+  "burden ratio: restart with %s lookup failure keeps the original operation without adopting or sending",
+  async (failure) => {
+    const { LocalFirstController } =
+      await import("../src/app/web/local-first/controller");
+    const { backend, operationId, base } = await legacyRatioRestart();
+    const requests: unknown[] = [];
+    const controller = new LocalFirstController({
+      backend,
+      fetchImpl(url) {
+        requests.push(url);
+        return Promise.reject(
+          failure === "timeout"
+            ? new DOMException("timeout", "TimeoutError")
+            : new TypeError("offline"),
+        );
+      },
+    });
+    try {
+      await controller.hydrateFromLocal();
+      await controller.reconcileServerState(1, base);
+      expect(controller.currentState()?.budget.burdenRatioAdopted).toBe(false);
+      expect(controller.needsCanonicalRefresh()).toBe(true);
+      await controller.flushNow();
+      expect(requests.length).toBeGreaterThan(0);
+      expect(new Set(requests)).toEqual(new Set([`/api/ops/${operationId}`]));
+      expect(controller.hasPendingEdits()).toBe(true);
+      for (const saved of [controller.snapshot(), await backend.readAll()]) {
+        expect(saved?.localState.assumptions.budget).toEqual({
+          globalSelfShareBasisPoints: 6000,
+        });
+        expect(saved?.syncMeta.inFlight).toMatchObject({
+          operationId,
+          diffs: [legacyRatioDiff],
+        });
+        expect(saved?.syncMeta.queuedDiffs).toEqual([]);
+      }
+    } finally {
+      controller.dispose();
+    }
+  },
+);
+
+it("burden ratio: reject confirm then stale unchanged and mixed aliases atomically", async () => {
+  const base = await seedLegacyRatio();
+  const [confirm] = diff202(base, setRatio(base, 5000));
+  if (!confirm) throw Error("missing confirmation");
+  const unchanged: DomainDiff = {
+    ...confirm,
+    burdenRatioIntent: "unchanged",
+    value: { burdenRatioBps: 5000, burdenRatioAdopted: false },
+  };
+  const original: unknown = await (await callGet("/api/state")).json();
+  for (const diffs of [
+    [confirm, unchanged],
+    [legacyRatioDiff, confirm],
+    [confirm, legacyRatioDiff],
+  ]) {
+    expect((await postRatioDiffs(diffs)).status).toBe(422);
+    expect(await (await callGet("/api/state")).json()).toEqual(original);
+  }
+  expect((await postRatioDiffs([confirm])).status).toBe(200);
+  const saved = (await (await callGet("/api/state")).json()) as Current;
+  expect(saved.revision).toBe(2);
+  expect(businessState(saved.payload).budget.burdenRatioAdopted).toBe(true);
+});

@@ -134,6 +134,7 @@ export class SingleFlightOutbox {
     payload: string,
     baseRevision = this.#meta.serverRevision,
     operationId = this.#createId(),
+    burdenRatioIntent: "confirm" | "unchanged" = "unchanged",
   ): boolean {
     if (
       this.#sending ||
@@ -147,6 +148,7 @@ export class SingleFlightOutbox {
     this.#meta.inFlight = {
       kind: "full",
       payload,
+      burdenRatioIntent,
       operationId,
       baseRevision,
       createdAt: this.#now(),

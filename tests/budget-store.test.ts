@@ -303,14 +303,14 @@ describe("budget Store actions", () => {
       partnerName: "相手B",
       partnerActive: false,
       partnerManualYen: 123_000,
-      globalSelfShareBasisPoints: 6000,
+      burdenRatioUpdate: { kind: "confirm", value: 6000 },
     });
     store.dispatch({
       type: "update-household",
       selfName: "本人A",
       partnerName: "相手B",
       partnerActive: true,
-      globalSelfShareBasisPoints: 6000,
+      burdenRatioUpdate: { kind: "confirm", value: 6000 },
     });
     const state = store.getState();
     expect(

@@ -227,7 +227,7 @@ describe("TASK-064 negative statutory take-home handling", () => {
     const state = createStateWithPlan(plan, "auto");
     state.budget.mode = "simple";
     state.budget.simpleMonthlyExpenseYen = 150_000;
-    state.budget.globalSelfShareBasisPoints = 10_000;
+    state.budget.burdenRatioBps = 10_000;
 
     const overview = selectOverview(state, "2026-08-25");
     const selfOverview = overview.members.find(

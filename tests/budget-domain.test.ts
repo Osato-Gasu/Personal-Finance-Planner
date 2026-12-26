@@ -116,7 +116,7 @@ describe("share allocation and budget summary", () => {
     [3330, 33_300, 66_700],
   ])("allocates global %s basis points", (basisPoints, self, partner) => {
     const state = stateWith([expense({ amountYen: 100_000 })]);
-    state.budget.globalSelfShareBasisPoints = basisPoints;
+    state.budget.burdenRatioBps = basisPoints;
     const summary = calculateBudgetSummary(state);
     expect(summary.self.expenseYen).toBe(self);
     expect(summary.partner.expenseYen).toBe(partner);
@@ -133,7 +133,7 @@ describe("share allocation and budget summary", () => {
         selfShareBasisPoints: 7000,
       }),
     ]);
-    state.budget.globalSelfShareBasisPoints = 4000;
+    state.budget.burdenRatioBps = 4000;
     const category = required(state.budget.categories[0], "category");
     category.shareMode = "custom";
     category.selfShareBasisPoints = 6000;
@@ -159,7 +159,7 @@ describe("share allocation and budget summary", () => {
       expense({ id: "a", amountYen: 1, cycleUnit: "week" }),
       expense({ id: "b", amountYen: 1, cycleUnit: "day" }),
     ]);
-    state.budget.globalSelfShareBasisPoints = 3330;
+    state.budget.burdenRatioBps = 3330;
     const summary = calculateBudgetSummary(state);
     expect(summary.self.expenseYen + summary.partner.expenseYen).toBe(
       summary.householdExpenseYen,
@@ -317,7 +317,7 @@ describe("exact integer-yen share allocation boundaries (TASK-069)", () => {
     const detailedState = stateWith([
       expense({ amountYen: Number.MAX_SAFE_INTEGER }),
     ]);
-    detailedState.budget.globalSelfShareBasisPoints = 227;
+    detailedState.budget.burdenRatioBps = 227;
     const detailed = calculateBudgetSummary(detailedState);
     expect(detailed.householdExpenseYen).toBe(Number.MAX_SAFE_INTEGER);
     expect(detailed.self.expenseYen).toBe(expectedSelf);
@@ -334,7 +334,7 @@ describe("exact integer-yen share allocation boundaries (TASK-069)", () => {
     const simpleState = stateWith([]);
     simpleState.budget.mode = "simple";
     simpleState.budget.simpleMonthlyExpenseYen = Number.MAX_SAFE_INTEGER;
-    simpleState.budget.globalSelfShareBasisPoints = 227;
+    simpleState.budget.burdenRatioBps = 227;
     const simple = calculateBudgetSummary(simpleState);
     expect(simple.householdExpenseYen).toBe(Number.MAX_SAFE_INTEGER);
     expect(simple.self.expenseYen).toBe(expectedSelf);
@@ -362,7 +362,7 @@ describe("exact integer-yen share allocation boundaries (TASK-069)", () => {
       const expectedSelf = exactRationalRoundedShare(amountYen, basisPoints);
       const expectedPartner = amountYen - expectedSelf;
       const state = stateWith([expense({ amountYen })]);
-      state.budget.globalSelfShareBasisPoints = basisPoints;
+      state.budget.burdenRatioBps = basisPoints;
       const summary = calculateBudgetSummary(state);
       expect(summary.self.expenseYen).toBe(expectedSelf);
       expect(summary.partner.expenseYen).toBe(expectedPartner);
@@ -408,7 +408,7 @@ describe("exact integer-yen share allocation boundaries (TASK-069)", () => {
       expense({ id: "int", amountYen: 1, cycleUnit: "month" }),
       expense({ id: "yr", amountYen: 6, cycleUnit: "year" }),
     ]);
-    state.budget.globalSelfShareBasisPoints = 5_000;
+    state.budget.burdenRatioBps = 5_000;
     // monthly = 1 + 0.5 = 1.5 -> household rounds to 2
     // self = 0.5 + 0.25 = 0.75 -> self rounds to 1, partner = 1
     const summary = calculateBudgetSummary(state);
@@ -438,13 +438,13 @@ describe("exact integer-yen share allocation boundaries (TASK-069)", () => {
     });
 
     const overBp = stateWith([expense({ amountYen: 10_000 })]);
-    overBp.budget.globalSelfShareBasisPoints = 10_001;
+    overBp.budget.burdenRatioBps = 10_001;
     expect(tryCalculateBudgetSummary(overBp)).toMatchObject({
       status: "out-of-range",
     });
 
     const negativeBp = stateWith([expense({ amountYen: 10_000 })]);
-    negativeBp.budget.globalSelfShareBasisPoints = -1;
+    negativeBp.budget.burdenRatioBps = -1;
     expect(tryCalculateBudgetSummary(negativeBp)).toMatchObject({
       status: "out-of-range",
     });
@@ -455,7 +455,7 @@ describe("exact integer-yen share allocation boundaries (TASK-069)", () => {
       expense({ id: "monthly-1", amountYen: 1, cycleUnit: "month" }),
       expense({ id: "annual-138", amountYen: 138, cycleUnit: "year" }),
     ]);
-    state.budget.globalSelfShareBasisPoints = 6_000;
+    state.budget.burdenRatioBps = 6_000;
     // monthly = 1 + 138/12 = 12.5 -> household 13
     // self = 12.5 * 0.6 = 7.5 -> self 8, partner 5
     const summary = calculateBudgetSummary(state);
@@ -480,7 +480,7 @@ describe("exact integer-yen share allocation boundaries (TASK-069)", () => {
       expense({ id: "q2", amountYen: 3, cycleUnit: "year" }),
       expense({ id: "q3", amountYen: 3, cycleUnit: "year" }),
     ]);
-    nearMax.budget.globalSelfShareBasisPoints = 10_000;
+    nearMax.budget.burdenRatioBps = 10_000;
     const summary = calculateBudgetSummary(nearMax);
     expect(summary.householdExpenseYen).toBe(Number.MAX_SAFE_INTEGER);
     expect(summary.self.expenseYen).toBe(Number.MAX_SAFE_INTEGER);
@@ -503,7 +503,7 @@ describe("exact integer-yen share allocation boundaries (TASK-069)", () => {
       expense({ id: "q4", amountYen: 3, cycleUnit: "year" }),
       expense({ id: "q5", amountYen: 3, cycleUnit: "year" }),
     ]);
-    overflow.budget.globalSelfShareBasisPoints = 0;
+    overflow.budget.burdenRatioBps = 0;
     expect(tryCalculateBudgetSummary(overflow)).toMatchObject({
       status: "out-of-range",
     });

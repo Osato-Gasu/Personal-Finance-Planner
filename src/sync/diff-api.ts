@@ -496,9 +496,32 @@ function mergeRecordById<T extends { id: string }>(
   return next;
 }
 
+// Main emitted this set only for an edited whole percentage. A legacy
+// snapshot alone does not carry the same evidence of explicit adoption.
+export function upgradeLegacyRatioDiff(diff: DomainDiff): DomainDiff {
+  if (
+    diff.path !== "assumptions.budget.globalSelfShareBasisPoints" ||
+    diff.domain !== "budget" ||
+    diff.layer !== "assumptions" ||
+    diff.op !== "set" ||
+    diff.burdenRatioIntent !== undefined ||
+    typeof diff.value !== "number" ||
+    !Number.isInteger(diff.value / 100) ||
+    diff.value < 0 ||
+    diff.value > 10000
+  )
+    return diff;
+  return {
+    ...diff,
+    path: "assumptions.budget.burdenRatio",
+    burdenRatioIntent: "confirm",
+    value: { burdenRatioBps: diff.value, burdenRatioAdopted: true },
+  };
+}
+
 export function applyDomainDiffsToAppState(
   currentState: AppState,
-  diffs: readonly DomainDiff[],
+  incoming: readonly DomainDiff[],
   existingTombstones: readonly TombstoneEntry[],
 ):
   | {
@@ -512,22 +535,38 @@ export function applyDomainDiffsToAppState(
       ok: false;
       error: DiffValidationError;
     } {
+  const diffs = incoming.map(upgradeLegacyRatioDiff);
+  // Both wire formats address the same atomic (value, adoption) pair.
+  let hasRatio = false;
   for (let i = 0; i < diffs.length; i++) {
     const diff = diffs[i];
     if (!diff) continue;
-    if (
-      diff.path.startsWith("assumptions.budget.") &&
-      (diff.path !== "assumptions.budget.globalSelfShareBasisPoints" ||
+    if (diff.path.startsWith("assumptions.budget.")) {
+      const value = diff.value;
+      if (
+        hasRatio ||
+        diff.path !== "assumptions.budget.burdenRatio" ||
         diff.op !== "set" ||
-        typeof diff.value !== "number" ||
-        !Number.isInteger(diff.value / 100) ||
-        diff.value < 0 ||
-        diff.value > 10000)
-    )
-      return {
-        ok: false,
-        error: { status: 422, error: "invalid budget share" },
-      };
+        diff.domain !== "budget" ||
+        diff.layer !== "assumptions" ||
+        !isPlainObject(value) ||
+        Object.keys(value).length !== 2 ||
+        typeof value.burdenRatioBps !== "number" ||
+        !Number.isInteger(value.burdenRatioBps) ||
+        value.burdenRatioBps < 0 ||
+        value.burdenRatioBps > 10000 ||
+        (diff.burdenRatioIntent === "confirm"
+          ? value.burdenRatioAdopted !== true
+          : diff.burdenRatioIntent !== "unchanged" ||
+            value.burdenRatioBps !== currentState.budget.burdenRatioBps ||
+            value.burdenRatioAdopted !== currentState.budget.burdenRatioAdopted)
+      )
+        return {
+          ok: false,
+          error: { status: 422, error: "invalid budget share" },
+        };
+      hasRatio = true;
+    }
     if (
       diff.domain === "ui" ||
       diff.path.startsWith("actuals.accounts[") ||
@@ -609,19 +648,15 @@ export function applyDomainDiffsToAppState(
     nextState.takeHomePlans = merged;
   }
 
-  if (
-    diffs.some(
-      (d) => d.path === "assumptions.budget.globalSelfShareBasisPoints",
-    )
-  ) {
-    const bp = nextDocument.assumptions.budget?.globalSelfShareBasisPoints;
-    if (typeof bp !== "number")
+  if (hasRatio) {
+    const ratio = nextDocument.assumptions.budget?.burdenRatio;
+    if (!isPlainObject(ratio))
       return {
         ok: false,
-        error: { status: 422, error: "missing budget share" },
+        error: { status: 422, error: "invalid budget share" },
       };
-    nextState.budget.globalSelfShareBasisPoints = bp;
-    nextState.budget.selfSharePercent = bp / 100;
+    nextState.budget.burdenRatioBps = ratio.burdenRatioBps as number;
+    nextState.budget.burdenRatioAdopted = ratio.burdenRatioAdopted as boolean;
   }
   if (touchedBudget) {
     nextState.budget = {

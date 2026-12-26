@@ -119,6 +119,7 @@ function savedContent(snapshot: LocalFirstSnapshot): string {
             inFlight.diffs,
             "full",
             inFlight.payload,
+            inFlight.burdenRatioIntent,
           ]
         : [inFlight.operationId, inFlight.baseRevision, inFlight.diffs]),
     queuedDiffs,
