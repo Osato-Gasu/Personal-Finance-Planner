@@ -362,9 +362,13 @@ export function createBudgetRenderer(options: {
   const isLocked = () => options.store.isWritePending();
   // A mode switch alone cannot turn the model amount into an actual expense.
   let previewSimple = false;
+  const isProvisionalSimple = (state: Readonly<AppState>) =>
+    Boolean(options.layout) &&
+    canPreviewSimple(state) &&
+    (previewSimple || state.budget.mode === "simple");
   const displayed = () => {
     const state = options.store.getState();
-    return previewSimple
+    return isProvisionalSimple(state)
       ? {
           ...state,
           budget: {
@@ -1065,6 +1069,8 @@ export function createBudgetRenderer(options: {
     mode: HTMLElement;
     simpleForm: HTMLFormElement;
   } {
+    const rawState = options.store.getState();
+    const provisionalSimple = isProvisionalSimple(rawState);
     const state = displayed();
     const fieldset = node(options.document, "fieldset");
     fieldset.append(node(options.document, "legend", "詳細／簡易モード"));
@@ -1114,7 +1120,7 @@ export function createBudgetRenderer(options: {
         required: true,
       },
     );
-    if (previewSimple) {
+    if (provisionalSimple) {
       simple.input.classList.add("is-provisional");
       simpleForm.append(
         node(options.document, "small", "仮・未編集（初期値）"),

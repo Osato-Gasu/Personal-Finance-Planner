@@ -82,6 +82,7 @@ function historicalCandidates(): unknown[] {
       burdenRatioBps: 5000,
       burdenRatioAdopted: false,
       simpleMonthlyExpenseYen: 0,
+      simpleMonthlyExpenseEdited: false,
       categories: [],
       items: [],
     },

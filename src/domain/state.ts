@@ -145,6 +145,7 @@ export type BurdenRatioUpdate =
 export interface BudgetState extends BurdenRatio {
   mode: "detailed" | "simple";
   simpleMonthlyExpenseYen: number;
+  simpleMonthlyExpenseEdited: boolean;
   categories: BudgetCategory[];
   items: ExpenseItem[];
 }
@@ -1146,6 +1147,8 @@ export function validateAppState(
     state.budget.simpleMonthlyExpenseYen,
     "simpleMonthlyExpenseYen",
   );
+  if (typeof state.budget.simpleMonthlyExpenseEdited !== "boolean")
+    throw Error("invalid simple monthly expense edited flag");
   const budgetMode = opaque(state.budget.mode);
   if (
     typeof budgetMode !== "string" ||
@@ -1267,6 +1270,8 @@ export function validateSchemaVersion2AppState(
     state.budget.simpleMonthlyExpenseYen,
     "simpleMonthlyExpenseYen",
   );
+  if (typeof state.budget.simpleMonthlyExpenseEdited !== "boolean")
+    throw Error("invalid simple monthly expense edited flag");
 }
 
 function parseMembers(
@@ -1433,6 +1438,12 @@ function parseBudget(value: unknown): BudgetState {
     throw new Error("budget mode is invalid");
   const ratio = readBurdenRatio(value);
   assertSafeYen(value.simpleMonthlyExpenseYen, "simpleMonthlyExpenseYen");
+  const simpleMonthlyExpenseEdited = Object.hasOwn(
+    value,
+    "simpleMonthlyExpenseEdited",
+  )
+    ? requireBoolean(value, "simpleMonthlyExpenseEdited")
+    : false;
   const categories = requireArray(value, "categories").map((item) => {
     if (!isRecord(item)) throw new Error("category must be an object");
     if (item.shareMode !== "inherit" && item.shareMode !== "custom")
@@ -1505,6 +1516,7 @@ function parseBudget(value: unknown): BudgetState {
     mode: value.mode,
     ...ratio,
     simpleMonthlyExpenseYen: value.simpleMonthlyExpenseYen,
+    simpleMonthlyExpenseEdited,
     categories,
     items,
   };
@@ -2329,6 +2341,7 @@ export function reduceState(state: AppState, action: AppAction): AppState {
       break;
     case "set-simple-expense":
       next.budget.simpleMonthlyExpenseYen = action.amountYen;
+      next.budget.simpleMonthlyExpenseEdited = true;
       break;
     case "add-category":
       next.budget.categories = normalizeCategoryOrder([
@@ -3381,6 +3394,7 @@ export function createInitialState(): AppState {
       burdenRatioBps: 10000,
       burdenRatioAdopted: false,
       simpleMonthlyExpenseYen: 0,
+      simpleMonthlyExpenseEdited: false,
       categories: [],
       items: [],
     },

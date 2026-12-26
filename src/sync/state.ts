@@ -21,6 +21,9 @@ export function businessState(payload: string) {
   Reflect.deleteProperty(raw.budget, "selfSharePercent");
   raw.budget.burdenRatioBps = state.budget.burdenRatioBps;
   raw.budget.burdenRatioAdopted = state.budget.burdenRatioAdopted;
+  if (!Object.hasOwn(raw.budget, "simpleMonthlyExpenseEdited")) {
+    raw.budget.simpleMonthlyExpenseEdited = false;
+  }
   if (
     comparableJson(JSON.stringify(state)) !==
     comparableJson(JSON.stringify(raw))

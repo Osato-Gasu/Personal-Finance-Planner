@@ -67,16 +67,12 @@ const initialCategoryIds = new Set(
   monthly.map((_, i) => "initial-category-" + String(i)),
 );
 
-// The save timestamp belongs to the whole document. Editing a model category
-// advances it without confirming the independent simple expense.
+// The provisional 130,000 yen applies only while simpleMonthlyExpenseEdited is false
+// and the saved simple amount is 0, independent of detailed items or save timestamps.
 export function canPreviewSimple(state: Readonly<AppState>) {
-  const { budget } = state;
-  if (budget.mode !== "detailed" || budget.simpleMonthlyExpenseYen !== 0)
-    return false;
-  if (budget.categories.some((c) => initialCategoryIds.has(c.id))) return true;
   return (
-    !state.backup.lastSuccessfulSaveAt &&
-    budget.categories.every((c) => initialCategoryIds.has(c.id))
+    !state.budget.simpleMonthlyExpenseEdited &&
+    state.budget.simpleMonthlyExpenseYen === 0
   );
 }
 

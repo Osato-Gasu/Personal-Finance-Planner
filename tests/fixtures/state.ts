@@ -99,6 +99,7 @@ export function createFixtureState(): AppState {
       burdenRatioBps: 5000,
       burdenRatioAdopted: false,
       simpleMonthlyExpenseYen: 0,
+      simpleMonthlyExpenseEdited: false,
       categories: [
         {
           id: "category-base",
