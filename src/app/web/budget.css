@@ -459,12 +459,41 @@ main:has(.budget-page) {
 .budget-page .budget-expense .budget-row-amount {
   font-weight: 500;
 }
-.budget-page .budget-expense > summary {
+/* TASK-210: an expense row is a flat, always-visible table row now (mock's
+   費目名／周期／月負担／削除×), not an accordion. Only its own "詳細を編集"
+   fold (category/用途/メモ/共有割合/複製/無効化) stays collapsed. */
+.budget-page .budget-expense {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
   min-height: 44px;
+  padding: 0.35rem 0.25rem;
   overflow-wrap: anywhere;
 }
-.budget-page .budget-expense > summary > span {
-  min-width: 0;
+.budget-page .budget-expense > form {
+  display: contents;
+}
+.budget-page .budget-expense .budget-month-cycle {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.budget-page .budget-row-remove {
+  flex: 0 0 auto;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border-radius: 50%;
+  color: #9c3b2e;
+  font-size: 0;
+}
+.budget-page .budget-row-remove::before {
+  content: "×";
+  font-size: 1rem;
+}
+.budget-page .budget-expense .budget-manage {
+  flex-basis: 100%;
 }
 .budget-page .budget-cycle-help > summary {
   width: fit-content;
