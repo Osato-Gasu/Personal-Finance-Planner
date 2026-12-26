@@ -1660,9 +1660,9 @@ async function display(
         String(inventory.訂正),
     ),
   );
-  if (!online) return;
-  // The same control as before; on an explicit press it also resumes a halted
-  // result lookup.
+  if (!online || !localFirst.isOperationCheckHalted()) return;
+  // Shown only while a result lookup is actually halted; pressing it resumes
+  // that lookup rather than offering an always-visible plain reload.
   button("再読込", async () => {
     await localFirst.resumeOperationCheck();
     await load();
