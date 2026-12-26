@@ -11,6 +11,7 @@ const browser = await chromium.launch({
   channel: process.env.PORTABLE_BROWSER_CHANNEL || "msedge",
   headless: true,
 });
+const failures = [];
 try {
   for (const width of [1280, 390]) {
     const page = await browser.newPage({
@@ -23,9 +24,12 @@ try {
     page.on("pageerror", (e) => errors.push(e.message));
     let state = syntheticHistory(),
       revision = 1;
+    const writes = [];
+    if (width === 390) state.budget.burdenRatioBps = 5000;
     await page.route("**/*", async (route) => {
       const request = route.request();
       const path = new URL(request.url()).pathname;
+      if (["/api/save", "/api/diff"].includes(path)) writes.push(path);
       if (path === "/api/state")
         return route.fulfill({
           json: {
@@ -127,6 +131,20 @@ try {
     assert.equal(state.budget.burdenRatioAdopted, true);
     await page.reload();
     await page.getByText("65,000円", { exact: true }).first().waitFor();
+    console.log("first adoption", { writes, revision });
+    assert.deepEqual(writes, ["/api/diff"]);
+    if (width === 390) {
+      const field = page.locator("[name=global-share]");
+      assert.equal(await field.inputValue(), "50");
+      await field.fill("51");
+      await field.fill("50");
+      await field.press("Tab");
+      // Observe the full autosave window, including a delayed flush.
+      await page.waitForTimeout(1500);
+      console.log("50 -> 51 -> 50, blur", { writes, revision });
+      if (writes.length !== 1 || revision !== 2)
+        failures.push("repeat adoption posted a write");
+    }
     const rent = page.locator("[name=initial-expense-0]");
     const edited = saved();
     await rent.fill("80000");
@@ -134,6 +152,30 @@ try {
     assert.equal((await edited).status(), 200);
     console.log("items", state.budget.items);
     assert.equal(state.budget.items.length, 1);
+    await page.reload();
+    await page.getByText("75,000円", { exact: true }).first().waitFor();
+    const beforeMode = revision;
+    await page.getByText("簡易集計", { exact: true }).click();
+    const simple = await page.locator("[name=simple-expense]").inputValue();
+    const figures = await page.locator(".budget-figures").innerText();
+    console.log("rent=80000, reload, simple", {
+      simple,
+      figures,
+      beforeMode,
+      revision,
+      writes,
+      mode: state.budget.mode,
+      lastSave: state.backup.lastSuccessfulSaveAt,
+    });
+    if (
+      simple !== "130000" ||
+      !figures.includes("65,000円") ||
+      beforeMode !== revision ||
+      state.budget.mode !== "detailed"
+    )
+      failures.push("lost simple preview at " + width);
+    await page.getByText("詳細集計", { exact: true }).click();
+    await page.getByText("75,000円", { exact: true }).first().waitFor();
     await page.goto("https://task203.invalid/#/payroll");
     const base = page.locator(".payroll-form input:visible").first();
     const paid = saved();
@@ -171,6 +213,7 @@ try {
     assert.deepEqual(errors, []);
     await page.close();
   }
+  assert.deepEqual(failures, []);
 } finally {
   await browser.close();
 }

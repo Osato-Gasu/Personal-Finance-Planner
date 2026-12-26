@@ -1,6 +1,8 @@
 import { expect, it } from "vitest";
 import {
+  canPreviewSimple,
   initialBudget,
+  modelRows,
   initialTakeHome,
 } from "../src/modules/initial-projection";
 import { samplePayrollPlan } from "../src/modules/payroll/payroll-compact";
@@ -74,4 +76,20 @@ it("honors scopes and overrides without enabling a partner", () => {
   });
   expect(calculateBudgetSummary(state, date).self.expenseYen).toBe(71000);
   expect(state.members[1]?.active).toBe(false);
+});
+
+it("keeps the simple preview independent of saved model rows", () => {
+  const state = createInitialState();
+  const rows = modelRows(state);
+  for (const { category, item } of rows) {
+    state.budget.categories.push(category);
+    state.budget.items.push({ ...item, origin: "actual", amountYen: 80000 });
+    state.backup.lastSuccessfulSaveAt = "2026-12-26T03:00:00.000Z";
+    expect(canPreviewSimple(state)).toBe(true);
+  }
+  state.budget.simpleMonthlyExpenseYen = 100000;
+  expect(canPreviewSimple(state)).toBe(false);
+  state.budget.simpleMonthlyExpenseYen = 0;
+  state.budget.mode = "simple";
+  expect(canPreviewSimple(state)).toBe(false);
 });

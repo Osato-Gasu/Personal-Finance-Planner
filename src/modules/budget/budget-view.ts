@@ -1,4 +1,8 @@
-import { initialBudget, modelRows } from "../initial-projection";
+import {
+  canPreviewSimple,
+  initialBudget,
+  modelRows,
+} from "../initial-projection";
 import {
   exactStorageInteger,
   numericField,
@@ -967,6 +971,15 @@ export function createBudgetRenderer(options: {
         globalShare.input.setCustomValidity("");
         return;
       }
+      // A first confirmation changes adoption even when the number matches.
+      // Skip repeats before dispatch so they cannot fall back to a full save.
+      if (layout && ratioEdited) {
+        const current = options.store.getState().budget;
+        if (current.burdenRatioAdopted && current.burdenRatioBps === bps) {
+          ratioEdited = false;
+          return;
+        }
+      }
       const selfManualYen =
         selfLinked || (layout && ratioEdited)
           ? undefined
@@ -1068,12 +1081,7 @@ export function createBudgetRenderer(options: {
       radio.addEventListener("change", () => {
         if (
           previewSimple ||
-          (options.layout &&
-            value === "simple" &&
-            state.budget.mode === "detailed" &&
-            !state.budget.simpleMonthlyExpenseYen &&
-            modelRows(state).length === 4 &&
-            !state.backup.lastSuccessfulSaveAt)
+          (options.layout && value === "simple" && canPreviewSimple(state))
         ) {
           previewSimple = value === "simple";
           options.requestRender();
