@@ -16,6 +16,18 @@ main:has(.nisa-simulator) {
 .nisa-simulator [hidden] {
   display: none;
 }
+/* TASK-210: the formal plan's 4 fields sit in the mock's 2-column grid once
+   there is room for it, one column otherwise. */
+.nisa-plan-fields {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0 1rem;
+}
+@container (min-width: 28rem) {
+  .nisa-plan-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 .nisa-simulator-heading {
   display: flex;
   flex-wrap: wrap;

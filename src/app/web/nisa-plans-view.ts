@@ -94,6 +94,7 @@ export function showNisaPlans(
     const message = element(form, "p");
     message.setAttribute("role", "alert");
     const panel = element(form, "fieldset");
+    panel.className = "nisa-plan-fields";
     panel.disabled = !commit;
 
     const initial: SimpleNisaInput = current
