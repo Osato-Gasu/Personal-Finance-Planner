@@ -1,7 +1,11 @@
 ---
+schema: 1
 id: TASK-210
 title: "Phase 1 UI/UX完遂：v23全8画面と手取り経路の再照合"
+kind: feature
 status: READY
+mode: strict
+risk: high
 base: 0eee58c1e07166643bce41d966d756849ee7841d
 branch: design/TASK-210-phase1-v23-ui-finish
 ---
