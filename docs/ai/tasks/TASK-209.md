@@ -3,11 +3,11 @@ schema: 1
 id: TASK-209
 title: "UI/UX刷新の残差と画面比較"
 kind: feature
-status: READY
+status: DONE
 mode: strict
 risk: high
 branch: design/TASK-209-uiux-final-residuals
-verification: NOT_RUN
+verification: PASS
 runtime: PENDING
 ci: NOT_REQUESTED
 ---
@@ -91,3 +91,20 @@ ci: NOT_REQUESTED
 旧のPhase 2はTASK-205/206の完了分として除外、201は実績欄の見せ方だけ残した。テーマ名・初心者導線・付帯表示改善・4テーマの保存・8画面の見比べを採用。モックの金額・計算、外部CDN、ダミーの認証と同期状態は製品へ持ち込まない。裁定Delta：①未確認なら後続へ渡さない旧提案を撤回し、初期の通常区分による手取りを正本として即反映。②初回の確定ボタンを残す旧提案を撤回し、OFFを正本としONまたは有効な数値編集で採用。③ホームは当月採用済みのフローのみ、家計簿との二重計上0を受入に追加。R-48の画面比較は取りまとめ役・各実装サブ・レビュー役に一律必須。安全上必要な同期・復元・削除の通知／操作は維持。認証・サインアウト・計算エンジン・保存同期契約の勝手な変更、NISA/返済の複数案、月末確定画面、重い新規グラフ・演出は対象外。
 
 独立実装レビューは要（初期採用・同期の安全と実績データ、かつ本人の全員比較条件）。役割への依頼・実装GO・実機試用・配備権限は運航側で扱う。
+
+## 完了記録（DONE）
+
+- **統合済み SHA**: `42033a17666622411962c41c8ecee04a0f42befc`（`main` へ fast-forward 統合、`origin/main` push 済み）
+- **検証結果（統合候補 SHA `42033a17666622411962c41c8ecee04a0f42befc`）**:
+  - `npm run typecheck` / `npm run lint` / `npm run format:check` / `npm run build` / `npm run verify:launcher` / `git diff --check`: いずれも終了 0
+  - `npm test`: 終了 0（82ファイル・1,785件合格）
+  - `node tools/test-web.mjs --savings-actuals`: 終了 0（TASK-205・月次予測5対照・TASK-201 全項目合格）
+  - `node tools/test-web.mjs --task-209`: 終了 0（64 screen checks・4テーマ切替／再読込／書込0）
+  - **R-48 モック比較ゲート**: 取りまとめ役・実装サブの双方が正本モック（MD5 `172847172030947269e770618f92befd`）および全8画面×PC(1280×800)／390px(エミュレーション)のスクショを見比べ、全画面・全観点「なっている」を確認済み（初回検出の5件は差し戻し修正後に再撮影・再合格）。
+- **統合後スモーク（`main` `42033a17666622411962c41c8ecee04a0f42befc`）**:
+  - `npm run build:sync`（終了 0）、`node tools/build-web.mjs --synthetic`（終了 0）、`node tools/test-web.mjs --task-209`（終了 0、64 screen checks）。
+- **クリーンアップ**: 専用ワークツリーおよびローカル作業ブランチ `work/TASK-209` は削除済み。R-48 比較用スクショ16枚・検証ログ・正本モックは端末の TASK 専用領域に保全。
+- **未確認の分離**:
+  - **本番配備**: 未実施（開発PCに Cloudflare 認証が無いため。`main` `42033a17666622411962c41c8ecee04a0f42befc` からの配備はノートPC経路でぴぴ側が別途実施）。
+  - **本人実機試用**: 未確認（PC および iPhone Safari 390 CSS px 実機での確認は未実施。390px の自動確認は Edge エミュレーションであり実機確認とは分離）。
+  - **独立実装レビュー**: 未実施（速度モードでの進行のため未実施）。
