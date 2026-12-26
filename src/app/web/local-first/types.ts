@@ -119,14 +119,17 @@ export interface DomainDiff {
   deletedAt?: string;
 }
 
-export interface OutboxOperation {
+type OutboxOperationCommon = {
   operationId: string;
   baseRevision: number;
-  diffs: readonly DomainDiff[];
   createdAt: string;
   status: "pending" | "in-flight" | "ambiguous";
-}
-
+};
+export type OutboxOperation = OutboxOperationCommon &
+  (
+    | { kind?: "diff"; diffs: readonly DomainDiff[]; payload?: never }
+    | { kind: "full"; payload: string; diffs?: never }
+  );
 export interface SyncMeta {
   serverRevision: number;
   inFlight: OutboxOperation | null;

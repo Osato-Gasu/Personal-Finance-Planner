@@ -1,3 +1,8 @@
+import type { OutboxOperation as TestOperation } from "../src/app/web/local-first/types";
+function testDiffs(op: TestOperation) {
+  if (op.kind === "full") throw new Error("expected diff operation");
+  return op.diffs;
+}
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   appStateToLocalFirstDocument,
@@ -101,7 +106,11 @@ describe("edits of several tabs (TASK-172)", () => {
       if (known) return { kind: "confirmed", newRevision: known };
       if (op.baseRevision !== server.revision)
         return { kind: "failed", status: 409, message: "HTTP 409" };
-      const applied = applyDomainDiffsToAppState(server.state, op.diffs, []);
+      const applied = applyDomainDiffsToAppState(
+        server.state,
+        testDiffs(op),
+        [],
+      );
       if (!applied.ok)
         return { kind: "failed", status: 422, message: "HTTP 422" };
       server.state = applied.nextState;

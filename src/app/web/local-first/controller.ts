@@ -1,3 +1,4 @@
+import { businessState as parseFullOperation } from "../../../sync/state";
 import { comparableJson } from "../../../data/file-storage";
 import { isActualPath } from "../../../domain/savings-actuals";
 import type { PayrollPlan } from "../../../domain/payroll";
@@ -285,21 +286,30 @@ export function createHttpDiffTransport(
   return {
     async send(op: OutboxOperation): Promise<OutboxSendOutcome> {
       try {
-        const res = await fetchImpl("/api/diff", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Pfp-Contract": "2",
-            "If-Match": `"${String(op.baseRevision)}"`,
+        const res = await fetchImpl(
+          op.kind === "full" ? "/api/save" : "/api/diff",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Pfp-Contract": "2",
+              ...(op.kind === "full"
+                ? { "X-Pfp-Operation-Id": op.operationId }
+                : {}),
+              "If-Match": `"${String(op.baseRevision)}"`,
+            },
+            body:
+              op.kind === "full"
+                ? op.payload
+                : JSON.stringify({
+                    operationId: op.operationId,
+                    baseRevision: op.baseRevision,
+                    diffs: op.diffs,
+                  }),
+            credentials: "same-origin",
+            redirect: "manual",
           },
-          body: JSON.stringify({
-            operationId: op.operationId,
-            baseRevision: op.baseRevision,
-            diffs: op.diffs,
-          }),
-          credentials: "same-origin",
-          redirect: "manual",
-        });
+        );
         if (isAuthRevokedResponse(res)) {
           onAuthRevoked?.();
           return {
@@ -309,7 +319,12 @@ export function createHttpDiffTransport(
           };
         }
         if (res.ok) {
-          const data = (await res.json()) as { newRevision?: number };
+          const data = (await res.json()) as {
+            newRevision?: number;
+            revision?: number;
+          };
+          if (op.kind === "full" && typeof data.revision === "number")
+            return { kind: "confirmed", newRevision: data.revision };
           if (typeof data.newRevision === "number") {
             return { kind: "confirmed", newRevision: data.newRevision };
           }
@@ -1380,7 +1395,7 @@ export class LocalFirstController {
         syncMeta: {
           ...saved.syncMeta,
           queuedDiffs: computeDomainDiffs(
-            this.#advanceDocument(carrier, saved.committedBase, inFlight.diffs),
+            this.#advanceDocument(carrier, saved.committedBase, inFlight),
             merged,
           ),
           unsyncedSince: saved.syncMeta.unsyncedSince ?? this.#now(),
@@ -2161,7 +2176,7 @@ export class LocalFirstController {
     const { inFlight } = saved.syncMeta;
     const savedBase =
       inFlight && openCommitted && carrier
-        ? this.#advanceDocument(carrier, saved.committedBase, inFlight.diffs)
+        ? this.#advanceDocument(carrier, saved.committedBase, inFlight)
         : saved.committedBase;
     const own = persisted ?? this.#localDoc;
     const peer = mergeDocuments3Way(savedBase, own, saved.localState, true);
@@ -2548,11 +2563,7 @@ export class LocalFirstController {
       meta.inFlight !== null && settled.get(meta.inFlight.operationId) === true;
     const mergeBase =
       meta.inFlight && sentCommitted
-        ? this.#advanceDocument(
-            serverState,
-            this.#committedBase,
-            meta.inFlight.diffs,
-          )
+        ? this.#advanceDocument(serverState, this.#committedBase, meta.inFlight)
         : this.#committedBase;
     const merge = mergeDocuments3Way(mergeBase, this.#localDoc, remoteDoc);
     const openConflicts = [
@@ -2651,7 +2662,7 @@ export class LocalFirstController {
     const carrier = this.#committedServerState ?? this.#currentState;
     return computeDomainDiffs(
       inFlight && carrier
-        ? this.#advanceDocument(carrier, this.#committedBase, inFlight.diffs)
+        ? this.#advanceDocument(carrier, this.#committedBase, inFlight)
         : this.#committedBase,
       doc,
     );
@@ -2661,7 +2672,19 @@ export class LocalFirstController {
   #advanceDocument(
     carrier: AppState,
     base: LocalFirstDocument,
-    diffs: OutboxOperation["diffs"],
+    operation: OutboxOperation,
+  ): LocalFirstDocument {
+    if (operation.kind === "full")
+      return appStateToLocalFirstDocument(
+        structuredClone(parseFullOperation(operation.payload)),
+      );
+    return this.#advanceDiffs(carrier, base, operation.diffs);
+  }
+
+  #advanceDiffs(
+    carrier: AppState,
+    base: LocalFirstDocument,
+    diffs: readonly DomainDiff[],
   ): LocalFirstDocument {
     const atBase = applyDomainDiffsToAppState(
       carrier,
@@ -3470,7 +3493,18 @@ export class LocalFirstController {
               [],
             );
             const committedOperation = originalBase.ok
-              ? applyDomainDiffsToAppState(originalBase.nextState, op.diffs, [])
+              ? op.kind === "full"
+                ? {
+                    ok: true as const,
+                    nextDocument: appStateToLocalFirstDocument(
+                      structuredClone(parseFullOperation(op.payload)),
+                    ),
+                  }
+                : applyDomainDiffsToAppState(
+                    originalBase.nextState,
+                    op.diffs,
+                    [],
+                  )
               : null;
             if (!committedOperation?.ok) return;
             mergeBase = committedOperation.nextDocument;
@@ -4650,7 +4684,7 @@ export class LocalFirstController {
         if (meta.queuedDiffs.length === 0 && !meta.inFlight) {
           this.#committedBase = structuredClone(this.#localDoc);
         } else if (this.#currentState) {
-          this.#committedBase = this.#advanceDocument(
+          this.#committedBase = this.#advanceDiffs(
             this.#currentState,
             this.#committedBase,
             sentDiffs,

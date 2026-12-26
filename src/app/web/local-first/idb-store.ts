@@ -111,7 +111,16 @@ function savedContent(snapshot: LocalFirstSnapshot): string {
     snapshot.localState,
     snapshot.committedBase,
     serverRevision,
-    inFlight && [inFlight.operationId, inFlight.baseRevision, inFlight.diffs],
+    inFlight &&
+      (inFlight.kind === "full"
+        ? [
+            inFlight.operationId,
+            inFlight.baseRevision,
+            inFlight.diffs,
+            "full",
+            inFlight.payload,
+          ]
+        : [inFlight.operationId, inFlight.baseRevision, inFlight.diffs]),
     queuedDiffs,
     pendingConflicts ?? [],
     editStamps ?? {},

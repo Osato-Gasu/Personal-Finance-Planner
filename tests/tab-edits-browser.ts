@@ -1,3 +1,8 @@
+import type { OutboxOperation as TestOperation } from "../src/app/web/local-first/types";
+function testDiffs(op: TestOperation) {
+  if (op.kind === "full") throw new Error("expected diff operation");
+  return op.diffs;
+}
 /**
  * Page side of tools/test-tab-edits-web.mjs: one controller per tab on the real
  * IndexedDB, BroadcastChannel, Web Locks and localStorage. Synthetic data only.
@@ -138,7 +143,7 @@ const api = {
   initialState,
   /** What the server does with an operation; used by a page of its own. */
   commit(state: AppState, op: OutboxOperation): AppState | null {
-    const applied = applyDomainDiffsToAppState(state, op.diffs, []);
+    const applied = applyDomainDiffsToAppState(state, testDiffs(op), []);
     return applied.ok ? applied.nextState : null;
   },
   document: (state: AppState) => plain(appStateToLocalFirstDocument(state)),
