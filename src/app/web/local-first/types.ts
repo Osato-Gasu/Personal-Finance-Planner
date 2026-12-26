@@ -110,6 +110,7 @@ export interface MergeResult {
 }
 
 export interface DomainDiff {
+  burdenRatioIntent?: "unchanged" | "confirm";
   domain: DomainName;
   layer: DataLayer;
   path: FieldPath;
@@ -128,7 +129,12 @@ type OutboxOperationCommon = {
 export type OutboxOperation = OutboxOperationCommon &
   (
     | { kind?: "diff"; diffs: readonly DomainDiff[]; payload?: never }
-    | { kind: "full"; payload: string; diffs?: never }
+    | {
+        kind: "full";
+        payload: string;
+        diffs?: never;
+        burdenRatioIntent?: "unchanged" | "confirm";
+      }
   );
 export interface SyncMeta {
   serverRevision: number;

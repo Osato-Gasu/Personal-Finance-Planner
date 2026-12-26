@@ -154,7 +154,7 @@ describe("schema version 1 to 2 migration", () => {
         selfName: currentSelf.displayName,
         partnerName: partner.displayName,
         partnerActive: partner.active,
-        globalSelfShareBasisPoints: migrated.budget.globalSelfShareBasisPoints,
+        burdenRatioUpdate: { kind: "unchanged" },
       });
       expect(
         required(
@@ -600,21 +600,21 @@ describe("versioned repository migration and active link integrity", () => {
       partnerActive: true,
       selfManualYen: 345_678,
       partnerManualYen: 234_567,
-      globalSelfShareBasisPoints: 5000,
+      burdenRatioUpdate: { kind: "confirm", value: 5000 },
     });
     store.dispatch({
       type: "update-household",
       selfName: " 本人 ",
       partnerName: "長".repeat(51),
       partnerActive: true,
-      globalSelfShareBasisPoints: 6400,
+      burdenRatioUpdate: { kind: "confirm", value: 6400 },
     });
     store.dispatch({
       type: "update-household",
       selfName: " 本人 ",
       partnerName: "長".repeat(51),
       partnerActive: false,
-      globalSelfShareBasisPoints: 6400,
+      burdenRatioUpdate: { kind: "confirm", value: 6400 },
     });
 
     const persistedBytes = required(storage.getItem(STORAGE_KEY), "v2 bytes");
@@ -629,7 +629,7 @@ describe("versioned repository migration and active link integrity", () => {
       " 本人 ",
       "長".repeat(51),
     ]);
-    expect(reloaded.budget.globalSelfShareBasisPoints).toBe(6400);
+    expect(reloaded.budget.burdenRatioBps).toBe(6400);
     expect(
       reloaded.members.find((member) => member.role === "partner")?.active,
     ).toBe(false);
@@ -648,7 +648,7 @@ describe("versioned repository migration and active link integrity", () => {
       selfName: "本人更新",
       partnerName: "相手",
       partnerActive: true,
-      globalSelfShareBasisPoints: 5000,
+      burdenRatioUpdate: { kind: "confirm", value: 5000 },
     });
     expect(
       store.getState().members.find((member) => member.role === "self")
@@ -678,7 +678,7 @@ describe("versioned repository migration and active link integrity", () => {
         selfName: submitted,
         partnerName: "相手",
         partnerActive: true,
-        globalSelfShareBasisPoints: 5000,
+        burdenRatioUpdate: { kind: "confirm", value: 5000 },
       });
       expect(
         store.getState().members.find((member) => member.role === "self")
@@ -709,7 +709,7 @@ describe("versioned repository migration and active link integrity", () => {
         partnerName: "相手",
         partnerActive: true,
         selfManualYen: 999_999,
-        globalSelfShareBasisPoints: 7000,
+        burdenRatioUpdate: { kind: "confirm", value: 7000 },
       }),
     ).toThrow("self name");
     expect(JSON.stringify(store.getState())).toBe(beforeState);

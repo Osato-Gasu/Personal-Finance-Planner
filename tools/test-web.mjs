@@ -3483,7 +3483,7 @@ async function checkPayrollDiffRecovery(browser, origin, readState, setState) {
       await waitNavConfirmed(page);
       const afterBudgetSave = JSON.parse(readState().payload);
       assert.equal(afterBudgetSave.payrollPlans[0].baseMonthlyYen, 398700);
-      assert.equal(afterBudgetSave.budget.globalSelfShareBasisPoints, 4700);
+      assert.equal(afterBudgetSave.budget.burdenRatioBps, 4700);
 
       // (e) Tab 1 focuses & clears #payroll-base ("") while Tab 2 commits allowance=28000 ->
       //     Tab 1's empty #payroll-base MUST NOT be wiped, and resuming input with 360000 WITHOUT reload
@@ -3636,7 +3636,7 @@ async function checkPayrollDiffRecovery(browser, origin, readState, setState) {
       await waitNavConfirmed(page);
       const afterNisaSave = JSON.parse(readState().payload);
       assert.equal(afterNisaSave.members[0].displayName, "NISA同時確認");
-      assert.equal(afterNisaSave.budget.globalSelfShareBasisPoints, 4700);
+      assert.equal(afterNisaSave.budget.burdenRatioBps, 4700);
       assert.equal(afterNisaSave.payrollPlans[0].baseMonthlyYen, 360000);
       assert.equal(
         afterNisaSave.cashflow?.nisaPlans?.[0]?.name,

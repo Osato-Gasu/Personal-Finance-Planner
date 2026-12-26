@@ -327,6 +327,9 @@ export function createHttpDiffTransport(
             headers: {
               "Content-Type": "application/json",
               "X-Pfp-Contract": "2",
+              ...(op.kind === "full" && op.burdenRatioIntent
+                ? { "X-Pfp-Burden-Ratio-Intent": op.burdenRatioIntent }
+                : {}),
               ...(op.kind === "full" && !usesCashflowStamp(op)
                 ? { "X-Pfp-Operation-Id": op.operationId }
                 : {}),
@@ -3883,8 +3886,14 @@ export class LocalFirstController {
       this.needsCanonicalRefresh()
     )
       throw new Error("先の変更を同期してから保存してください。");
-    return this.#saves.submitFull(payload, baseRevision, this.#createId(), () =>
-      this.#runOutboxStep(),
+    if (!this.#committedServerState)
+      throw Error("先の変更を同期してから保存してください。");
+    return this.#saves.submitFull(
+      payload,
+      baseRevision,
+      this.#createId(),
+      this.#committedServerState.budget,
+      () => this.#runOutboxStep(),
     );
   }
 

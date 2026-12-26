@@ -10,7 +10,8 @@ import { syntheticHistory } from "./fixtures/migration";
 
 function editedPayload() {
   const edited = syntheticHistory();
-  edited.budget.globalSelfShareBasisPoints = 4321;
+  edited.budget.burdenRatioBps = 4321;
+  edited.budget.burdenRatioAdopted = true;
   edited.backup.reminderIntervalDays = 31;
   return JSON.stringify(edited);
 }
@@ -18,13 +19,13 @@ function editedPayload() {
 function checkFullSnapshot(saved: LocalFirstSnapshot | null) {
   expect(saved?.syncMeta.serverRevision, "revision").toBe(2);
   expect(
-    saved?.localState.assumptions.budget?.globalSelfShareBasisPoints,
+    saved?.localState.assumptions.budget?.burdenRatio,
     "localState",
-  ).toBe(4321);
+  ).toEqual({ burdenRatioBps: 4321, burdenRatioAdopted: true });
   expect(
-    saved?.committedBase.assumptions.budget?.globalSelfShareBasisPoints,
+    saved?.committedBase.assumptions.budget?.burdenRatio,
     "committedBase",
-  ).toBe(4321);
+  ).toEqual({ burdenRatioBps: 4321, burdenRatioAdopted: true });
   expect(saved?.syncMeta.inFlight).toBeNull();
   expect(saved?.syncMeta.queuedDiffs).toEqual([]);
 }
@@ -33,7 +34,8 @@ it("reloads the acknowledged full payload and its revision together", async () =
   const backend = new MemoryLocalFirstBackend();
   const initial = syntheticHistory();
   const next = structuredClone(initial);
-  next.budget.globalSelfShareBasisPoints = 4321;
+  next.budget.burdenRatioBps = 4321;
+  next.budget.burdenRatioAdopted = true;
   const payload = JSON.stringify(next);
   const send = vi.fn(() =>
     Promise.resolve({ kind: "confirmed" as const, newRevision: 2 }),
@@ -216,8 +218,8 @@ it("a queued edit cannot overtake a full save or use its previous base", async (
       status: "in-flight",
     });
     const changed = syntheticHistory();
-    changed.budget.globalSelfShareBasisPoints = 6000;
-    changed.budget.selfSharePercent = 60;
+    changed.budget.burdenRatioBps = 6000;
+    changed.budget.burdenRatioAdopted = true;
     c.applyStateEdit(changed);
     await c.flushNow();
     expect(send).toHaveBeenCalledTimes(1);
@@ -230,7 +232,7 @@ it("a queued edit cannot overtake a full save or use its previous base", async (
       ["full", 1],
       ["diff", 2],
     ]);
-    expect(c.currentState()?.budget.selfSharePercent).toBe(60);
+    expect(c.currentState()?.budget.burdenRatioBps).toBe(6000);
     expect(c.ownConfirmedRevision()).toBe(3);
   } finally {
     finish();
@@ -257,8 +259,8 @@ it("an unresolved diff blocks full saves and later diffs until its receipt is kn
   try {
     await c.reconcileServerState(1, syntheticHistory());
     const edited = syntheticHistory();
-    edited.budget.globalSelfShareBasisPoints = 6000;
-    edited.budget.selfSharePercent = 60;
+    edited.budget.burdenRatioBps = 6000;
+    edited.budget.burdenRatioAdopted = true;
     c.applyStateEdit(edited);
     await c.flushNow();
     const unknown = (await backend.readAll())?.syncMeta.inFlight;

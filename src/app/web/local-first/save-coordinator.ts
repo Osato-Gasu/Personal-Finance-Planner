@@ -1,4 +1,5 @@
 import { SaveConflict, SaveRejected } from "../../../sync/client";
+import { sameBurdenRatio, type BurdenRatio } from "../../../domain/state";
 import { businessState } from "../../../sync/state";
 import type { OutboxOperation } from "./types";
 import type {
@@ -48,6 +49,7 @@ export class SaveCoordinator {
     body: string,
     base: number,
     id: string,
+    previous: BurdenRatio,
     dispatch: () => Promise<void>,
   ) {
     const owner = this.outbox;
@@ -67,7 +69,12 @@ export class SaveCoordinator {
           },
         })
       : body;
-    if (!owner.prepareFull(payload, base, id))
+    const intent = sameBurdenRatio(previous, state.budget)
+      ? "unchanged"
+      : "confirm";
+    if (intent === "confirm" && !state.budget.burdenRatioAdopted)
+      throw Error("invalid burden ratio change");
+    if (!owner.prepareFull(payload, base, id, intent))
       throw new Error("先の変更を同期してから保存してください。");
     await dispatch();
     const meta = owner.meta();

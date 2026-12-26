@@ -86,7 +86,7 @@ export function effectiveSelfShareBasisPoints(
       throw new Error("category custom share is missing");
     return category.selfShareBasisPoints;
   }
-  return state.budget.globalSelfShareBasisPoints;
+  return state.budget.burdenRatioBps;
 }
 
 function incomeForMember(
@@ -159,7 +159,7 @@ export function calculateBudgetSummary(
     const allocation = allocate(
       total,
       "shared",
-      state.budget.globalSelfShareBasisPoints,
+      state.budget.burdenRatioBps,
       partnerActive,
     );
     if (!allocation) throw new Error("simple shared allocation is unavailable");

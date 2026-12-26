@@ -230,7 +230,8 @@ function migrateState(value: unknown): AppState {
     links: legacy.links.map((link) => ({ ...link })),
     budget: {
       mode: "detailed",
-      globalSelfShareBasisPoints: 5000,
+      burdenRatioBps: 5000,
+      burdenRatioAdopted: false,
       simpleMonthlyExpenseYen: 0,
       categories,
       items,

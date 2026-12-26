@@ -515,19 +515,30 @@ export function applyDomainDiffsToAppState(
   for (let i = 0; i < diffs.length; i++) {
     const diff = diffs[i];
     if (!diff) continue;
-    if (
-      diff.path.startsWith("assumptions.budget.") &&
-      (diff.path !== "assumptions.budget.globalSelfShareBasisPoints" ||
+    if (diff.path.startsWith("assumptions.budget.")) {
+      const value = diff.value;
+      if (
+        diff.path !== "assumptions.budget.burdenRatio" ||
         diff.op !== "set" ||
-        typeof diff.value !== "number" ||
-        !Number.isInteger(diff.value / 100) ||
-        diff.value < 0 ||
-        diff.value > 10000)
-    )
-      return {
-        ok: false,
-        error: { status: 422, error: "invalid budget share" },
-      };
+        diff.domain !== "budget" ||
+        diff.layer !== "assumptions" ||
+        !isPlainObject(value) ||
+        Object.keys(value).length !== 2 ||
+        typeof value.burdenRatioBps !== "number" ||
+        !Number.isInteger(value.burdenRatioBps) ||
+        value.burdenRatioBps < 0 ||
+        value.burdenRatioBps > 10000 ||
+        (diff.burdenRatioIntent === "confirm"
+          ? value.burdenRatioAdopted !== true
+          : diff.burdenRatioIntent !== "unchanged" ||
+            value.burdenRatioBps !== currentState.budget.burdenRatioBps ||
+            value.burdenRatioAdopted !== currentState.budget.burdenRatioAdopted)
+      )
+        return {
+          ok: false,
+          error: { status: 422, error: "invalid budget share" },
+        };
+    }
     if (
       diff.domain === "ui" ||
       diff.path.startsWith("actuals.accounts[") ||
@@ -609,19 +620,15 @@ export function applyDomainDiffsToAppState(
     nextState.takeHomePlans = merged;
   }
 
-  if (
-    diffs.some(
-      (d) => d.path === "assumptions.budget.globalSelfShareBasisPoints",
-    )
-  ) {
-    const bp = nextDocument.assumptions.budget?.globalSelfShareBasisPoints;
-    if (typeof bp !== "number")
+  if (diffs.some((d) => d.path === "assumptions.budget.burdenRatio")) {
+    const ratio = nextDocument.assumptions.budget?.burdenRatio;
+    if (!isPlainObject(ratio))
       return {
         ok: false,
-        error: { status: 422, error: "missing budget share" },
+        error: { status: 422, error: "invalid budget share" },
       };
-    nextState.budget.globalSelfShareBasisPoints = bp;
-    nextState.budget.selfSharePercent = bp / 100;
+    nextState.budget.burdenRatioBps = ratio.burdenRatioBps as number;
+    nextState.budget.burdenRatioAdopted = ratio.burdenRatioAdopted as boolean;
   }
   if (touchedBudget) {
     nextState.budget = {

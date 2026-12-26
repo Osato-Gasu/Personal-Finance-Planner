@@ -79,7 +79,8 @@ function historicalCandidates(): unknown[] {
     contributionSources: structuredClone(legacy.contributionSources),
     budget: {
       mode: "detailed",
-      globalSelfShareBasisPoints: 5000,
+      burdenRatioBps: 5000,
+      burdenRatioAdopted: false,
       simpleMonthlyExpenseYen: 0,
       categories: [],
       items: [],

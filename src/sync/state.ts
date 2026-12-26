@@ -16,9 +16,11 @@ export function businessState(payload: string) {
   if (new TextEncoder().encode(payload).length > limit) throw new RangeError();
   const state = parser.inspectSaved(payload);
   const raw = JSON.parse(payload) as AppState;
-  if (!Object.hasOwn(raw.budget, "globalSelfShareBasisPoints"))
-    raw.budget.globalSelfShareBasisPoints =
-      state.budget.globalSelfShareBasisPoints;
+  // Permit only the ratio normalization already validated by parseBudget.
+  Reflect.deleteProperty(raw.budget, "globalSelfShareBasisPoints");
+  Reflect.deleteProperty(raw.budget, "selfSharePercent");
+  raw.budget.burdenRatioBps = state.budget.burdenRatioBps;
+  raw.budget.burdenRatioAdopted = state.budget.burdenRatioAdopted;
   if (
     comparableJson(JSON.stringify(state)) !==
     comparableJson(JSON.stringify(raw))

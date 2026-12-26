@@ -58,7 +58,10 @@ export function appStateToLocalFirstDocument(
     },
     assumptions: {
       budget: {
-        globalSelfShareBasisPoints: state.budget.globalSelfShareBasisPoints,
+        burdenRatio: {
+          burdenRatioBps: state.budget.burdenRatioBps,
+          burdenRatioAdopted: state.budget.burdenRatioAdopted,
+        },
       },
       takeHomeParams,
       nisaSim,
