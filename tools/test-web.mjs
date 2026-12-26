@@ -834,6 +834,12 @@ async function check(kind, layouts = false) {
         return;
       }
       if (!noopOnly && !compactOnly && !pendingOnly && !outdatedOnly) {
+        await checkSavingsMonthlyProjection(
+          browser,
+          origin,
+          JSON.parse(initial.payload),
+          (state) => reset({ ...initial, payload: JSON.stringify(state) }),
+        );
         const blank = JSON.parse(initial.payload);
         blank.monthEnds = [];
         reset({ ...initial, payload: JSON.stringify(blank) });
@@ -4431,6 +4437,160 @@ async function openActualMonth(page, month) {
   if (!(await summary.evaluate((node) => node.parentElement.open)))
     await summary.click();
   await page.getByLabel("実績の対象月").fill(month);
+}
+
+async function checkSavingsMonthlyProjection(browser, origin, seed, write) {
+  const memberId = seed.members.find(({ role }) => role === "self").id;
+  const opening = { date: "2026-11-30", yen: 14000 };
+  const category = {
+    id: "projection-category",
+    name: "生活費",
+    description: "",
+    active: true,
+    sortOrder: 0,
+    shareMode: "inherit",
+  };
+  const expense = {
+    id: "projection-expense",
+    categoryId: category.id,
+    purpose: "非月次の生活費",
+    kind: "living-expense",
+    scope: "self",
+    amountYen: 6000,
+    cycleUnit: "month",
+    cycleValue: 3,
+    occurrencesPerCycle: 2,
+    shareMode: "inherit",
+    source: { type: "manual" },
+    memo: "",
+    active: true,
+  };
+  const state = {
+    ...seed,
+    monthEnds: [],
+    links: [],
+    budgetIncomePolicies: [],
+    incomeTargets: seed.incomeTargets.map((target) => ({
+      ...target,
+      manualYen: 0,
+    })),
+    budget: {
+      ...seed.budget,
+      mode: "detailed",
+      categories: [category],
+      items: [expense],
+    },
+    savingsActuals: [{ memberId, months: { "2027-01": 14000 }, cleared: {} }],
+  };
+  for (const existing of ["later", "linked", "rule", "household"]) {
+    const liveHousehold = existing === "household";
+    const ruleId = "approved-rule";
+    const scheduled = existing === "later" || existing === "linked";
+    const scenario = {
+      memberId,
+      opening: { ...opening, mode: "manual" },
+      warningYen: 0,
+      rules:
+        existing !== "rule"
+          ? []
+          : [
+              {
+                id: ruleId,
+                revisions: [
+                  {
+                    effectiveFrom: "2027-02",
+                    isActive: true,
+                    schedule: {
+                      label: "保存済みの生活費",
+                      direction: "expense",
+                      day: 15,
+                      amount: { mode: "direct", yen: 4000 },
+                    },
+                  },
+                ],
+              },
+            ],
+      overrides: [],
+      singles: [],
+      ...(existing !== "rule"
+        ? {}
+        : {
+            imports: [
+              {
+                ruleId,
+                source: { kind: "budget", id: memberId, yen: 4000 },
+                from: "2027-02",
+                day: 15,
+                at: "2027-01-01T00:00:00.000Z",
+              },
+            ],
+          }),
+    };
+    const schedule = {
+      id: "approved-budget",
+      version: "initial",
+      memberId,
+      kind: "budget",
+      sourceId: memberId,
+      inputBasis: "saved-without-expense-breakdown",
+      entries: [
+        {
+          id: "approved-expense",
+          label: "承認済みの生活費",
+          date: existing === "linked" ? "2027-02-15" : "2027-05-15",
+          yen: 4000,
+        },
+      ],
+    };
+    write({
+      ...state,
+      incomeTargets: state.incomeTargets.map((target) =>
+        liveHousehold && target.memberId === memberId
+          ? { ...target, manualYen: 1000 }
+          : target,
+      ),
+      savingsScenarios: [scenario],
+      cashflow: scheduled
+        ? {
+            contractVersion: 1,
+            repaymentPlans: [],
+            schedules: [schedule],
+            link: {
+              memberId,
+              opening,
+              stops: [],
+              sources: [{ id: schedule.id, version: schedule.version }],
+            },
+          }
+        : { contractVersion: 1, repaymentPlans: [] },
+    });
+    const page = await browser.newPage();
+    try {
+      await page.clock.setFixedTime(new Date("2027-01-15T03:00:00.000Z"));
+      await page.goto(origin + "/#/savings");
+      const table = page.getByRole("table", { name: "貯金表", exact: true });
+      await table.waitFor({ timeout: 8000 });
+      for (const [month, expenseYen, balance] of [
+        ["2026-12", "0", "14,000"],
+        ["2027-01", "0", "14,000"],
+        ["2027-02", "4,000", liveHousehold ? "11,000" : "10,000"],
+        ["2027-03", "4,000", liveHousehold ? "8,000" : "6,000"],
+        ["2027-04", "4,000", liveHousehold ? "5,000" : "2,000"],
+      ]) {
+        const cells = table.getByRole("row", { name: new RegExp("^" + month) });
+        assert.deepEqual(
+          (await cells.getByRole("cell").allTextContents()).slice(1, 3),
+          [expenseYen, balance],
+          existing + " " + month,
+        );
+      }
+    } finally {
+      await page.close();
+    }
+  }
+  console.log(
+    "sync: monthly projection, approved linked/rule expenses and actual boundary OK (4 cases)",
+  );
 }
 
 async function checkSavingsActuals(browser, origin, read) {

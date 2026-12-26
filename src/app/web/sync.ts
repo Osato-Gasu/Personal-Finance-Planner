@@ -22,7 +22,8 @@ import "./nisa-simulator.css";
 import { showSavings } from "./savings-view";
 import { showRepaymentPlans } from "./repayment-plans-view";
 import { showNisaPlans } from "./nisa-plans-view";
-import { activeCashflow } from "./plan-display";
+import { activeCashflow, household, owner, today } from "./plan-display";
+import type { MonthlyProjection } from "./monthly-forecast";
 import type { NisaScenarioInput } from "../../domain/nisa-scenario";
 import { showDevice, showHome } from "./home-view";
 import { editCashflowSource } from "./cashflow-sources-view";
@@ -1454,6 +1455,48 @@ async function display(
     const id = epoch;
     const savingsBaseRevision = current.revision;
     const savingsBaseState = state;
+    let projectionInput: MonthlyProjection | undefined;
+    if (state.budget.mode === "detailed" && state.budget.items.length) {
+      const memberId = owner(state).id;
+      const scenario = state.savingsScenarios?.[0];
+      const { visible, hidden } = activeCashflow(state);
+      // A saved scenario without an adopted base already uses the live household
+      // forecast. Passing an input there would replace that base and its income.
+      if (
+        !hidden &&
+        (!scenario ||
+          (scenario.memberId === memberId &&
+            (scenario.imports?.length ||
+              visible.link?.opening ||
+              visible.nisaLink?.opening)))
+      ) {
+        try {
+          const date = today();
+          const { portions } = household(state, date);
+          const expenses = state.budget.items.flatMap((item) => {
+            const monthlyYen = portions?.get(item.id);
+            return monthlyYen && item.origin !== "provisional"
+              ? [
+                  {
+                    expenseId: item.id,
+                    appliesFromMonth: date.slice(0, 7),
+                    monthlyYen,
+                  },
+                ]
+              : [];
+          });
+          if (expenses.length)
+            projectionInput = {
+              memberId,
+              scenario,
+              expenseIds: new Set(expenses.map(({ expenseId }) => expenseId)),
+              expenses,
+            };
+        } catch {
+          // Keep the adopted forecast if the live household cannot be calculated.
+        }
+      }
+    }
     showSavings(
       details,
       state,
@@ -1566,6 +1609,7 @@ async function display(
       () => {
         if (id === epoch && savingsRefreshDeferred) refreshSavings();
       },
+      projectionInput,
     );
     return;
   }
