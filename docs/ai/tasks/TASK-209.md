@@ -3,7 +3,7 @@ schema: 1
 id: TASK-209
 title: "UI/UX刷新の残差と画面比較"
 kind: feature
-status: DRAFT
+status: READY
 mode: strict
 risk: high
 branch: design/TASK-209-uiux-final-residuals
@@ -14,7 +14,7 @@ ci: NOT_REQUESTED
 
 # TASK-209｜UI/UX刷新の残差と画面比較
 
-依頼 REQ-20261227-0307-PFP-01（[依頼と追加条件のスレッド](https://app.slack.com/archives/C0CMHLCHN8M/p1798308804449679)）。製品基点 `4cce7b53bc6c2f29ea7e0c3f04c2ea397afd5366`。Projectの AGENTS.md／PROJECT.md／BACKLOG.md／製品 DELIVERY_PLAN、共通 GitHub Main `971b7aa2bfbd0c268278f0a2c7d99c476e57b066` の AGENTS.md／RULES.md を照合・適用。別TASKの経路や既存の承認を変えない。DRAFTでは実装、発注、配備、GOを行わない。
+依頼 REQ-20261227-0307-PFP-01（[依頼と追加条件のスレッド](https://app.slack.com/archives/C0CMHLCHN8M/p1798308804449679)）。製品基点 `4cce7b53bc6c2f29ea7e0c3f04c2ea397afd5366`。Projectの AGENTS.md／PROJECT.md／BACKLOG.md／製品 DELIVERY_PLAN、共通 GitHub Main `971b7aa2bfbd0c268278f0a2c7d99c476e57b066` の AGENTS.md／RULES.md を照合・適用。別TASKの経路や既存の承認を変えない。READY は設計の固定。実装着手GO・発注・配備の許可は別。
 
 ## 参照モックと比較資料
 
@@ -84,7 +84,7 @@ ci: NOT_REQUESTED
 
 ## 裁定・監査
 
-2026-12-27 のぴぴ裁定3件を反映（[裁定原文](https://app.slack.com/archives/C0CMHLCHN8M/p1798309661932919)）。転記一次監査の残必須0／残任意0は先行DRAFTで確認済み。裁定3件は反映済み、独立設計レビュー初回（固定 `a257d5f4`、承認済み GPT-6.2 Astra／Medium）の必須2（NISAの既存採用条件、手取りの説明用固定サンプルの分離）・任意1（実コード参照パス）を反映。是正差分の独立確認と実装合格は別。
+2026-12-27 のぴぴ裁定3件を反映（[裁定原文](https://app.slack.com/archives/C0CMHLCHN8M/p1798309661932919)）。転記一次監査の残必須0／残任意0は先行DRAFTで確認済み。裁定3件は反映済み、独立設計レビュー初回（固定 `a257d5f4`、承認済み GPT-6.2 Astra／Medium）の必須2（NISAの既存採用条件、手取りの説明用固定サンプルの分離）・任意1（実コード参照パス）を反映。是正差分（固定 `e241b1f5fce8daf57e77083ca4ebbc01ab56642c`）は新規の独立レビューで必須0／任意0、設計合格。GPT-6.3 Astra／Medium がアカウント非対応のため、2026-12-27 のぴぴ承認で本TASKに限り GPT-6.2 Astra／Medium を正式経路とした。実装合格とは別。
 
 ## Delta・範囲外
 
