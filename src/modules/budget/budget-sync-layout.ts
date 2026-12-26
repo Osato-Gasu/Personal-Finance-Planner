@@ -2,14 +2,12 @@ import {
   formatFrequency,
   monthlyExpenseRoundedYenOrNull,
   tryCalculateBudgetSummary,
-  type BudgetSummary,
 } from "../../domain/budget";
 import type { ExpenseScope } from "../../domain/state";
 import type {
   BudgetCategoryParts,
   BudgetExpenseParts,
   BudgetLayout,
-  BudgetPersonParts,
 } from "./budget-view";
 
 const scopeLabels: Record<ExpenseScope, string> = {
@@ -126,90 +124,6 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
     return element;
   }
 
-  function supplement(summary: BudgetSummary): HTMLDetailsElement {
-    const rate = figure(
-      "spending-rate",
-      "支出率",
-      summary.spendingRatePercent === null
-        ? "未計算"
-        : `${summary.spendingRatePercent.toFixed(1)}%`,
-    );
-    const table = (caption: string, labels: readonly string[]) => {
-      const element = node("table", "budget-table");
-      const head = node("tr");
-      for (const label of labels) {
-        const cell = node("th", "", label);
-        cell.scope = "col";
-        head.append(cell);
-      }
-      const thead = node("thead");
-      thead.append(head);
-      const body = node("tbody");
-      element.append(node("caption", "", caption), thead, body);
-      const scroll = node("div", "budget-table-scroll");
-      scroll.append(element);
-      return { scroll, body };
-    };
-    const people = table("人物別", ["", "手取り", "負担額", "手残り"]);
-    for (const [testId, person] of [
-      ["self-summary", summary.self],
-      ["partner-summary", summary.partner],
-    ] as const) {
-      const row = node("tr");
-      row.dataset.testid = testId;
-      const name = node(
-        "th",
-        "",
-        `${person.displayName}${person.active ? "" : "（inactive）"}`,
-      );
-      name.scope = "row";
-      row.append(
-        name,
-        node("td", "", yen(person.incomeYen)),
-        node("td", "", yen(person.expenseYen)),
-        node("td", "", yen(person.remainingYen)),
-      );
-      people.body.append(row);
-    }
-    const contents: HTMLElement[] = [rate, people.scroll];
-    if (summary.mode === "detailed" && summary.categories.length > 0) {
-      const categories = table("カテゴリ別内訳", [
-        "カテゴリ",
-        "月換算",
-        "本人",
-        "相手",
-        "構成比",
-      ]);
-      for (const category of summary.categories) {
-        const row = node("tr");
-        const name = node("th", "", category.name);
-        name.scope = "row";
-        row.append(
-          name,
-          node("td", "", yen(category.householdExpenseYen)),
-          node("td", "", yen(category.selfExpenseYen)),
-          node("td", "", yen(category.partnerExpenseYen)),
-          node("td", "", `${category.householdSharePercent.toFixed(1)}%`),
-        );
-        categories.body.append(row);
-      }
-      contents.push(categories.scroll);
-    }
-    return fold(
-      "supplement",
-      "budget-fold",
-      "支出率・人物別・カテゴリ別の内訳",
-      contents,
-    );
-  }
-
-  function person(parts: BudgetPersonParts): readonly HTMLElement[] {
-    parts.links.classList.add("budget-links");
-    // One line until a longer name needs more.
-    for (const area of parts.name.querySelectorAll("textarea")) area.rows = 1;
-    return [parts.name, parts.policy, parts.income, parts.links];
-  }
-
   function expenseRow(
     { item, category, actions, form }: BudgetExpenseParts,
     showCategory: boolean,
@@ -290,7 +204,7 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
   }
 
   return {
-    summary(result, status) {
+    summary(result, status, ratio) {
       const section = node("section", "budget-summary");
       section.dataset.area = "result";
       section.setAttribute("aria-label", "家計サマリー");
@@ -301,47 +215,29 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
       figures.append(
         figure(
           "household-income",
-          "世帯手取り",
-          yen(summary?.householdIncomeYen ?? null),
+          "手取り（月）",
+          yen(summary?.self.incomeYen ?? null),
         ),
         figure(
           "household-expense",
           "生活費合計",
-          yen(summary?.householdExpenseYen ?? null),
+          yen(summary?.self.expenseYen ?? null),
         ),
         figure(
           "household-remaining",
-          "家計簿後の残額（投資可能額）",
-          yen(summary?.householdRemainingYen ?? null),
+          "月の余り",
+          yen(summary?.self.remainingYen ?? null),
         ),
       );
       if (summary) {
-        tags.append(
-          tag(
-            summary.mode === "detailed" ? "詳細集計" : "簡易集計",
-            false,
-            "budget-mode",
-          ),
-          tag(
-            summary.overspent === null
-              ? "支出状態 未計算"
-              : summary.overspent
-                ? "支出超過"
-                : "範囲内",
-            summary.overspent !== false,
-            "spending-status",
-          ),
-        );
-        for (const [label, member] of [
-          ["本人", summary.self],
-          ["相手", summary.partner],
-        ] as const) {
-          if (!member.active) continue;
-          if (member.unresolvedIncome)
-            tags.append(tag(`${label}：連携を解決できず未計算`, true));
-          else if (member.remainingYen !== null && member.remainingYen < 0)
-            tags.append(tag(`${label}：支出超過`, true));
-        }
+        if (ratio !== 10000)
+          figures.children[1]?.append(
+            tag("負担割合 " + String(ratio / 100) + "%（共有費の既定）"),
+          );
+        if (summary.self.unresolvedIncome)
+          tags.append(tag("手取り未計算", true));
+        else if ((summary.self.remainingYen ?? 0) < 0)
+          tags.append(tag("支出超過", true));
       } else if (result.status === "out-of-range") {
         const warning = tag(outOfRange, true, "calculation-status");
         warning.setAttribute("role", "status");
@@ -353,73 +249,23 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
       bar.append(figures, tags);
       reserveHeight(bar);
       section.append(bar);
-      section.append(
-        summary
-          ? supplement(summary)
-          : node(
-              "p",
-              "budget-note",
-              "保存データは変更していません。入力値を見直してください。",
-            ),
-      );
       return section;
     },
-
-    household({
-      form,
-      self,
-      partner,
-      partnerActive,
-      partnerCheckbox,
-      share,
-      submit,
-    }) {
+    household({ form, self, share }) {
       const section = node("section", "budget-section");
-      section.dataset.area = "input";
       revealInvalid(section);
-      form.className = "budget-household";
-      const common = node("div", "budget-household-common");
-      common.append(partnerActive, share);
-      const people = node("div", "budget-people");
-      const selfGroup = node("div", "budget-person");
-      selfGroup.setAttribute("role", "group");
-      selfGroup.setAttribute("aria-label", "本人");
-      selfGroup.append(node("h4", "", "本人"), ...person(self));
-      // Off only folds it: the saved partner settings stay in the form.
-      const partnerGroup = node("details", "budget-person");
-      const partnerTitle = node("summary");
-      partnerGroup.append(partnerTitle, ...person(partner));
-      const follow = () => {
-        partnerGroup.open = partnerCheckbox.checked;
-        partnerTitle.textContent = partnerCheckbox.checked
-          ? "相手"
-          : "相手（同棲モードOFF・内容は保持）";
-      };
-      partnerCheckbox.addEventListener("change", follow);
-      follow();
-      people.append(selfGroup, partnerGroup);
-      form.append(common, people, submit);
-      const help = fold("help", "budget-fold", "割合・連携・残額の見方", [
-        node(
-          "p",
-          "budget-note",
-          "負担割合は共同費だけに使い、費目、カテゴリ、世帯の既定の順に優先します。相手の割合は100%との差です。本人・相手の個人費には使いません。",
-        ),
-        node(
-          "p",
-          "budget-note",
-          "自動連携は、対象年の有効な手取り計算が1件だけ完成しているときに使います。0件・複数・未計算のときは0円にせず未計算と表示します。",
-        ),
-        node(
-          "p",
-          "budget-note",
-          "家計簿後の残額は投資に回せる上限の目安で、自動では投資しません。",
-        ),
-      ]);
-      section.append(node("h3", "", "世帯・手取り設定"), form, help);
+      self.links.classList.add("budget-links");
+      form.append(
+        share,
+        fold("income", "budget-fold", "手取り連携", [
+          self.policy,
+          self.income,
+          self.links,
+        ]),
+      );
+      section.append(form);
       return section;
     },
-
     spending(parts) {
       const { state, filtered } = parts;
       const simple = state.budget.mode === "simple";
@@ -440,7 +286,7 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
           ? new Map(
               detailed.summary.categories.map((category) => [
                 category.categoryId,
-                category.householdExpenseYen,
+                category.selfExpenseYen,
               ]),
             )
           : null;
@@ -452,7 +298,7 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
           "budget-fold",
           "カテゴリを追加する",
           [parts.categoryForm],
-          state.budget.categories.length === 0,
+          false,
         ),
         fold("add-expense", "budget-fold", "費目を追加する", [
           parts.expenseForm ??
@@ -467,9 +313,10 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
         ]),
       );
       const list = node("div", "budget-rows");
-      if (state.budget.categories.length === 0)
+      if (parts.initialRows.length)
         list.append(
-          node("p", "budget-note", "最初にカテゴリを追加してください。"),
+          node("p", "budget-note", "未入力の項目は仮の目安値で計算中"),
+          ...parts.initialRows,
         );
       for (const entry of parts.categories) {
         const { id, active } = entry.category;
@@ -487,7 +334,7 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
           ),
         );
       }
-      const details: HTMLElement[] = [tools];
+      const details: HTMLElement[] = [];
       if (filtered) {
         // One list in the chosen order, across the categories.
         const matches = node("div", "budget-rows budget-matches");
@@ -505,26 +352,8 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
       }
       details.push(list);
       parts.simpleForm.classList.add("budget-simple");
-      if (simple)
-        section.append(
-          parts.simpleForm,
-          fold(
-            "details",
-            "budget-fold",
-            "カテゴリ・費目（簡易集計では合計に使いません）",
-            details,
-          ),
-        );
-      else
-        section.append(
-          ...details,
-          fold(
-            "simple",
-            "budget-fold",
-            "簡易集計の月額（詳細集計では使いません）",
-            [parts.simpleForm],
-          ),
-        );
+      if (simple) section.append(parts.simpleForm);
+      else section.append(...details, tools);
       return section;
     },
   };

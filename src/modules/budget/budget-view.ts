@@ -1,4 +1,9 @@
 import {
+  canPreviewSimple,
+  initialBudget,
+  modelRows,
+} from "../initial-projection";
+import {
   exactStorageInteger,
   numericField,
   type NumericKey,
@@ -57,6 +62,7 @@ export interface BudgetSpendingParts {
   readonly state: Readonly<AppState>;
   readonly mode: HTMLElement;
   readonly simpleForm: HTMLFormElement;
+  readonly initialRows: HTMLElement[];
   readonly categoryForm: HTMLFormElement;
   readonly categories: readonly BudgetCategoryParts[];
   readonly expenseForm: HTMLFormElement | null;
@@ -72,7 +78,11 @@ export interface BudgetSpendingParts {
  * value, validation and save stays with the renderer.
  */
 export interface BudgetLayout {
-  summary(result: BudgetCalculationResult, status: HTMLElement): HTMLElement;
+  summary(
+    result: BudgetCalculationResult,
+    status: HTMLElement,
+    ratio: number,
+  ): HTMLElement;
   household(parts: {
     readonly form: HTMLFormElement;
     readonly self: BudgetPersonParts;
@@ -214,6 +224,25 @@ function integerValue(input: HTMLInputElement, label: string): number | null {
 // The browser anchors pattern to the entire input. Check the range before rounding.
 const sharePattern = String.raw`0*(?:[0-9]{1,2}(?:\.[0-9]{1,4})?|100(?:\.0{1,4})?)`;
 
+// Native change can be absent when a user retypes the original amount.
+// A deliberate same-value edit must still confirm its origin.
+function commitEditedInput(input: HTMLInputElement, commit: () => void) {
+  let edited = false;
+  input.addEventListener("input", () => {
+    edited = true;
+  });
+  input.addEventListener("change", () => {
+    edited = false;
+    commit();
+  });
+  input.addEventListener("blur", () => {
+    if (edited) {
+      edited = false;
+      commit();
+    }
+  });
+}
+
 function labeledShareInput(
   document: Document,
   label: string,
@@ -331,6 +360,25 @@ export function createBudgetRenderer(options: {
     sort: "purpose",
   };
   const isLocked = () => options.store.isWritePending();
+  // A mode switch alone cannot turn the model amount into an actual expense.
+  let previewSimple = false;
+  const isProvisionalSimple = (state: Readonly<AppState>) =>
+    Boolean(options.layout) &&
+    canPreviewSimple(state) &&
+    (previewSimple || state.budget.mode === "simple");
+  const displayed = () => {
+    const state = options.store.getState();
+    return isProvisionalSimple(state)
+      ? {
+          ...state,
+          budget: {
+            ...state.budget,
+            mode: "simple" as const,
+            simpleMonthlyExpenseYen: 130000,
+          },
+        }
+      : state;
+  };
   let refreshPublished = () => {};
   options.store.subscribe(() => refreshPublished());
   return (main: HTMLElement): void => {
@@ -385,10 +433,23 @@ export function createBudgetRenderer(options: {
     let summarySection: Element | null = null;
     const refreshSummary = () => {
       const summaryResult = tryCalculateBudgetSummary(
-        options.store.getState(),
+        layout
+          ? initialBudget(displayed(), referenceDate)
+          : options.store.getState(),
         referenceDate,
       );
-      if (layout) main.append(layout.summary(summaryResult, status));
+      const { budget, members } = options.store.getState();
+      if (layout)
+        main.append(
+          layout.summary(
+            summaryResult,
+            status,
+            budget.burdenRatioAdopted ||
+              members.some((m) => m.role === "partner" && m.active)
+              ? budget.burdenRatioBps
+              : 10000,
+          ),
+        );
       else if (summaryResult.status === "calculated")
         renderSummary(main, summaryResult.summary);
       else renderOutOfRangeSummary(main, summaryResult.message);
@@ -402,7 +463,10 @@ export function createBudgetRenderer(options: {
     refreshSummary();
     const refreshIncome = renderHousehold(main, perform, referenceDate);
     if (layout) {
-      main.append(layout.spending(spendingParts(perform)));
+      main.insertBefore(
+        layout.spending(spendingParts(perform)),
+        main.lastElementChild,
+      );
       return;
     }
     renderMode(main, perform);
@@ -415,7 +479,50 @@ export function createBudgetRenderer(options: {
   ): BudgetSpendingParts {
     const { activeCategories, items, categories } = selectExpenses();
     return {
-      state: options.store.getState(),
+      state: displayed(),
+      initialRows: modelRows(options.store.getState()).map(
+        ({ category, item }) => {
+          const field = labeledInput(
+            options.document,
+            category.name + "（仮）",
+            {
+              type: "number",
+              name: item.id,
+              value: String(item.amountYen),
+              min: "0",
+              step: "1",
+              required: true,
+            },
+          );
+          field.input.classList.add("is-provisional");
+          field.input.title = "未編集（初期値）";
+          commitEditedInput(field.input, () => {
+            if (!field.input.reportValidity() || isLocked()) return;
+            const amountYen = integerValue(field.input, category.name);
+            if (amountYen === null) return;
+            const day = options.getReferenceDate();
+            void options.store
+              .write(() => {
+                options.store.dispatch({ type: "add-category", category }, day);
+                options.store.dispatch(
+                  {
+                    type: "add-expense",
+                    item: { ...item, amountYen, origin: "actual" },
+                  },
+                  day,
+                );
+              })
+              .catch((error: unknown) => {
+                ui.error =
+                  error instanceof Error
+                    ? error.message
+                    : "保存できませんでした";
+                options.requestRender();
+              });
+          });
+          return field.wrapper;
+        },
+      ),
       ...createMode(performAction),
       categoryForm: createCategoryForm(performAction),
       categories: sortedCategories().map((category) =>
@@ -646,7 +753,14 @@ export function createBudgetRenderer(options: {
     );
     const selfIncome = labeledInput(options.document, "本人の月間手取り", {
       name: "self-income",
-      numeric: { key: "budget-self-income", instance: selfTarget.id, isLocked },
+      numeric: {
+        key: "budget-self-income",
+        instance: selfTarget.id,
+        isLocked,
+        onLocalStep: () => {
+          if (options.layout) form.requestSubmit();
+        },
+      },
       type: "number",
       value:
         selfResolved.status === "selected"
@@ -722,13 +836,46 @@ export function createBudgetRenderer(options: {
       state.budget.burdenRatioBps,
       {
         key: "budget-global-share",
-        onLocalStep: markRatioEdited,
+        onLocalStep: () => {
+          markRatioEdited();
+          if (options.layout) form.requestSubmit();
+        },
         instance: "household",
         isLocked,
       },
     );
     globalShare.input.addEventListener("input", markRatioEdited);
     globalShare.setActive(true);
+    if (options.layout) {
+      const presets = node(options.document, "div");
+      presets.className = "budget-presets";
+      for (const [label, value] of [
+        ["ひとり100%", 100],
+        ["折半50%", 50],
+        ["任意%", null],
+      ] as const) {
+        const button = node(options.document, "button", label);
+        button.type = "button";
+        button.addEventListener("click", () => {
+          if (value === null) {
+            globalShare.input.focus();
+            globalShare.input.select();
+            return;
+          }
+          globalShare.input.value = String(value);
+          markRatioEdited();
+          form.requestSubmit();
+        });
+        presets.append(button);
+      }
+      globalShare.wrapper.prepend(presets);
+      globalShare.wrapper.querySelector(".step-panel")?.remove();
+      commitEditedInput(globalShare.input, () => {
+        markRatioEdited();
+        form.requestSubmit();
+      });
+      selfIncome.input.addEventListener("change", () => form.requestSubmit());
+    }
     const layout = options.layout;
     const selfLinks = node(options.document, "div");
     // Without a layout both people share one block below the fields.
@@ -828,13 +975,24 @@ export function createBudgetRenderer(options: {
         globalShare.input.setCustomValidity("");
         return;
       }
-      const selfManualYen = selfLinked
-        ? undefined
-        : integerValue(selfIncome.input, "本人の月間手取り");
+      // A first confirmation changes adoption even when the number matches.
+      // Skip repeats before dispatch so they cannot fall back to a full save.
+      if (layout && ratioEdited) {
+        const current = options.store.getState().budget;
+        if (current.burdenRatioAdopted && current.burdenRatioBps === bps) {
+          ratioEdited = false;
+          return;
+        }
+      }
+      const selfManualYen =
+        selfLinked || (layout && ratioEdited)
+          ? undefined
+          : integerValue(selfIncome.input, "本人の月間手取り");
       if (selfManualYen === null) return;
-      const partnerManualYen = partnerLinked
-        ? undefined
-        : integerValue(partnerIncome.input, "相手の月間手取り");
+      const partnerManualYen =
+        partnerLinked || layout
+          ? undefined
+          : integerValue(partnerIncome.input, "相手の月間手取り");
       if (partnerManualYen === null) return;
       performAction({
         type: "update-household",
@@ -911,7 +1069,9 @@ export function createBudgetRenderer(options: {
     mode: HTMLElement;
     simpleForm: HTMLFormElement;
   } {
-    const state = options.store.getState();
+    const rawState = options.store.getState();
+    const provisionalSimple = isProvisionalSimple(rawState);
+    const state = displayed();
     const fieldset = node(options.document, "fieldset");
     fieldset.append(node(options.document, "legend", "詳細／簡易モード"));
     for (const [value, label] of [
@@ -924,36 +1084,83 @@ export function createBudgetRenderer(options: {
       radio.name = "budget-mode";
       radio.value = value;
       radio.checked = state.budget.mode === value;
-      radio.addEventListener("change", () =>
-        performAction({ type: "set-budget-mode", mode: value }),
-      );
+      radio.addEventListener("change", () => {
+        if (
+          previewSimple ||
+          (options.layout && value === "simple" && canPreviewSimple(state))
+        ) {
+          previewSimple = value === "simple";
+          options.requestRender();
+          return;
+        }
+        performAction({ type: "set-budget-mode", mode: value });
+      });
       wrapper.append(radio, node(options.document, "span", label));
       fieldset.append(wrapper);
     }
     const simpleForm = node(options.document, "form");
     simpleForm.className = "inline-form";
-    const simple = labeledInput(options.document, "月間世帯生活費", {
-      name: "simple-expense",
-      numeric: {
-        key: "budget-simple-expense",
-        instance: "household",
-        isLocked,
+    const simple = labeledInput(
+      options.document,
+      options.layout ? "月間生活費（負担割合の適用前）" : "月間世帯生活費",
+      {
+        name: "simple-expense",
+        numeric: {
+          key: "budget-simple-expense",
+          onLocalStep: () => {
+            if (options.layout) simpleForm.requestSubmit();
+          },
+          instance: "household",
+          isLocked,
+        },
+        type: "number",
+        value: String(state.budget.simpleMonthlyExpenseYen),
+        min: "0",
+        step: "1",
+        required: true,
       },
-      type: "number",
-      value: String(state.budget.simpleMonthlyExpenseYen),
-      min: "0",
-      step: "1",
-      required: true,
-    });
+    );
+    if (provisionalSimple) {
+      simple.input.classList.add("is-provisional");
+      simpleForm.append(
+        node(options.document, "small", "仮・未編集（初期値）"),
+      );
+    }
     simpleForm.append(simple.wrapper);
     const button = node(options.document, "button", "簡易生活費を保存");
     button.type = "submit";
-    simpleForm.append(button);
+    if (options.layout) {
+      commitEditedInput(simple.input, () => simpleForm.requestSubmit());
+    } else simpleForm.append(button);
     simpleForm.addEventListener("submit", (event) => {
       event.preventDefault();
       const amountYen = integerValue(simple.input, "月間世帯生活費");
       if (amountYen === null) return;
-      performAction({ type: "set-simple-expense", amountYen });
+      if (previewSimple) {
+        const day = options.getReferenceDate();
+        void options.store
+          .write(() => {
+            options.store.dispatch(
+              { type: "set-simple-expense", amountYen },
+              day,
+            );
+            options.store.dispatch(
+              { type: "set-budget-mode", mode: "simple" },
+              day,
+            );
+          })
+          .then(
+            () => {
+              previewSimple = false;
+              options.requestRender();
+            },
+            (error: unknown) => {
+              ui.error =
+                error instanceof Error ? error.message : "保存できませんでした";
+              options.requestRender();
+            },
+          );
+      } else performAction({ type: "set-simple-expense", amountYen });
     });
     return { mode: fieldset, simpleForm };
   }
@@ -1129,7 +1336,10 @@ export function createBudgetRenderer(options: {
     );
     const save = node(options.document, "button", "カテゴリ編集を保存");
     save.type = "submit";
-    edit.append(name.wrapper, description.wrapper, share.fragment, save);
+    edit.append(name.wrapper, description.wrapper, share.fragment);
+    if (options.layout)
+      edit.addEventListener("change", () => edit.requestSubmit());
+    else edit.append(save);
     edit.addEventListener("submit", (event) => {
       event.preventDefault();
       const mode = share.mode.value as ShareMode;
@@ -1396,6 +1606,15 @@ export function createBudgetRenderer(options: {
       share.fragment,
       memo.wrapper,
     );
+    if (options.layout) {
+      for (const control of [
+        cycleControl,
+        unit.wrapper,
+        occurrences.wrapper,
+        scope.wrapper,
+      ])
+        control.hidden = true;
+    }
     const add = node(options.document, "button", "費目を追加");
     add.type = "submit";
     form.append(add);
@@ -1633,7 +1852,10 @@ export function createBudgetRenderer(options: {
       activeCategories,
       performAction,
       item,
-      markAmountEdited,
+      () => {
+        markAmountEdited();
+        if (options.layout) replacement.requestSubmit();
+      },
     );
     required(
       replacement.querySelector<HTMLSelectElement>('[name="expense-category"]'),
@@ -1674,6 +1896,26 @@ export function createBudgetRenderer(options: {
       replacement.querySelector('button[type="submit"]'),
       "edit submit is missing",
     ).textContent = "費目編集を保存";
+    if (options.layout) {
+      replacement.querySelector('button[type="submit"]')?.remove();
+      let dirty = false;
+      replacement.addEventListener("input", () => {
+        dirty = true;
+      });
+      replacement.addEventListener("change", (event) => {
+        if (event.target instanceof HTMLSelectElement)
+          replacement.requestSubmit();
+      });
+      replacement.addEventListener("focusout", (event) => {
+        if (!dirty || !(event.target instanceof HTMLInputElement)) return;
+        dirty = false;
+        replacement.requestSubmit();
+      });
+      if (item.origin === "provisional") {
+        amount.classList.add("is-provisional");
+        amount.title = "未編集（初期値）";
+      }
+    }
     replacement.addEventListener("submit", (event) => {
       event.preventDefault();
       const categoryId = required(

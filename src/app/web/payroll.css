@@ -194,6 +194,7 @@ main:has(.payroll-compact) summary {
 }
 .sync-editor .payroll-compact .payroll-form {
   max-width: 52.5rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .sync-editor .payroll-compact .payroll-step-settings {
   --column: 17rem;
@@ -505,5 +506,17 @@ main:has(.payroll-compact) summary {
   }
   .sync-editor .payroll-compact .payroll-primary-results {
     position: relative;
+  }
+}
+
+.sync-editor .payroll-compact .payroll-form > .payroll-bonus-block {
+  grid-column: auto;
+}
+.sync-editor .is-provisional {
+  color: #60756e;
+}
+@media (max-width: 600px) {
+  .sync-editor .payroll-compact .payroll-form {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

@@ -1,3 +1,4 @@
+import { initialTakeHome } from "../initial-projection";
 import { JAPAN_PREFECTURES } from "../../rules/jp/take-home/year-presets";
 import {
   MANUAL_INSURANCE_FIELDS,
@@ -5,10 +6,7 @@ import {
   type GuidanceTarget,
   type TakeHomeGuidance,
 } from "./take-home-guidance";
-import {
-  EXAMPLE_MONTHLY_SALARY_YEN,
-  type RemunerationSource,
-} from "../../domain/take-home-display-estimate";
+import { type RemunerationSource } from "../../domain/take-home-display-estimate";
 import { takeHomeHelp, type HelpTopic } from "./take-home-help";
 import { takeHomeAssumptionButtonLabel } from "./take-home-disclosure";
 import {
@@ -24,8 +22,7 @@ import type {
 } from "./take-home-view";
 
 const breakdownId = "take-home-breakdown";
-const existingDataId = "take-home-existing-data";
-const exampleConditions = `入力例の前提：定例の月給${String(EXAMPLE_MONTHLY_SALARY_YEN / 10_000)}万円・賞与なし・通勤手当なし、協会けんぽ東京支部、介護保険の第2号に該当しない年齢の一般の会社員、単一勤務先で通年`;
+
 const remunerationNotes: Record<RemunerationSource, string> = {
   record: "報酬月額：保存済みの値を使用",
   salary: "報酬月額：給与の定例月額（賞与を除く課税給与と通勤手当）を使用",
@@ -126,7 +123,11 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
     const estimate = display.kind === "estimate" ? display : null;
     const example = display.kind === "example" ? display : null;
     /** The numbers on the screen: formal, or a stand-in that says so. */
-    const shown = estimate?.figures ?? example?.figures ?? result;
+    const initial = initialTakeHome(state, parts.referenceDate);
+    const shown =
+      estimate?.figures ??
+      initial ??
+      (result?.status === "complete" ? result : null);
     const year = context.currentYear;
     const yearLabel = year === null ? "対象年未確定" : `${String(year)}年`;
     const plan = context.plan;
@@ -180,8 +181,8 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
     const openHelp = (topic: HelpTopic) => {
       const text = takeHomeHelp(
         topic,
-        `${yearLabel}の${example ? "入力例" : "概算"}です`,
-        example ? null : shown,
+        `${yearLabel}の${initial ? "仮の目安" : "概算"}です`,
+        shown,
         plan?.mode === "legacy-manual",
         estimate ? { status: "persisted", plan: estimate.plan } : context,
       );
@@ -248,7 +249,7 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
 
     /** Why the person's own result is missing; a full estimate misses none. */
     const missing = (): TakeHomeGuidance | null => {
-      if (estimate) return null;
+      if (estimate || initial) return null;
       const shortage = example?.shortage;
       if (!shortage)
         return takeHomeGuidance(state, context, parts.referenceDate);
@@ -285,6 +286,7 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
         target: GuidanceTarget;
         element: HTMLElement | null;
       }>((target) => {
+        if (target.key === "bonus-treatment") return [];
         if (target.href) return [{ target, element: null }];
         const element = controls.get(target.key);
         return element && card.contains(element) ? [{ target, element }] : [];
@@ -329,8 +331,9 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
         : null;
       if (example)
         return [
-          "表示中の金額は入力例です。あなたの金額ではありません",
-          exampleConditions,
+          initial
+            ? "未入力の項目は仮の目安値で計算中（40歳・東京都・扶養なし）"
+            : "手取りは未計算です",
           ...(reason ? [`あなたの手取りは未計算です：${reason}`] : []),
           ...meta,
         ];
@@ -364,8 +367,8 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
     };
     const annualYen = shown?.annualTakeHomeYen ?? null;
     const monthlyYen = shown?.averageMonthlyTakeHomeYen ?? null;
-    const annualLabel = example ? "年手取り（入力例）" : "年手取り（概算）";
-    const monthlyLabel = example ? "月平均（入力例）" : "月平均（賞与込み）";
+    const annualLabel = "年手取り";
+    const monthlyLabel = "月平均手取り";
     const assumption = helpEntry("all", button("take-home-assumption", ""));
     const assumptionLow = helpEntry(
       "all",
@@ -379,14 +382,19 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
     const meta = node("div", "take-home-meta");
     meta.append(assumption, tags);
     summary.append(
-      figure(annualLabel, annualYen, "annual"),
       figure(monthlyLabel, monthlyYen, "average-monthly"),
+      figure(annualLabel, annualYen, "annual"),
+      figure(
+        "控除合計（年）",
+        shown?.statutoryDeductionsYen ?? null,
+        "deductions",
+      ),
       meta,
       showResult,
     );
     refreshStatus = () => {
       const label = example
-        ? "入力例の前提"
+        ? "計算の前提"
         : estimate
           ? `${yearLabel}・前提を見る`
           : takeHomeAssumptionButtonLabel(state, context, payrollStatus);
@@ -395,7 +403,7 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
         entry.setAttribute("aria-label", `${label}（計算の前提の説明）`);
       }
       const texts = [
-        ...(example ? ["入力例：あなたの金額ではありません"] : []),
+        ...(initial ? ["未入力の項目は仮の目安値で計算中"] : []),
         ...(estimate
           ? [
               estimate.manualIgnored
@@ -407,7 +415,7 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
           ? ["給与は暫定", "確定済み収支表には未反映"]
           : []),
         ...(payrollStatus === "stale" ? ["以前の給与", "再読込が必要"] : []),
-        ...(context.status === "transient-preview" || estimate
+        ...(!initial && (context.status === "transient-preview" || estimate)
           ? ["家計に未反映"]
           : []),
         ...(plan?.mode === "legacy-manual" ? ["移行済み手入力"] : []),
@@ -429,7 +437,7 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
     breakdown.open = parts.openDetails?.has(breakdownId) ?? false;
     const figures = node("dl", "take-home-payroll-summary");
     for (const [label, value] of [
-      [example ? "年間手取り（入力例）" : "年間手取り（概算）", annualYen],
+      [annualLabel, annualYen],
       [monthlyLabel, monthlyYen],
     ] as const)
       figures.append(node("dt", "", label), node("dd", "", yen(value)));
@@ -437,7 +445,7 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
     total.dataset.testid = "take-home-result-tax-insurance-total";
     total.append(node("strong", "", yen(shown?.statutoryDeductionsYen)));
     breakdown.append(
-      node("summary", "", example ? "内訳（入力例）" : "内訳"),
+      node("summary", "", "内訳"),
       assumptionLow,
       figures,
       total,
@@ -502,20 +510,28 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
       // A working payroll link is only reference. A broken link and the direct
       // inputs stay where they were.
       const linkedSource = parts.payrollLinked ? take("source-summary") : [];
+      if (initial && !parts.payrollLinked)
+        inherited.append(
+          node("p", "take-home-source-summary", "給与計算から（仮）"),
+        );
       inherited.append(
         heading("h4", "給与から", "payroll"),
         fold(
           "take-home-inherited",
           "内容を見る",
           node("p", "take-home-person", `${member.displayName} / ${yearLabel}`),
-          ...linkedSource,
+
           ...take("payroll-status"),
           ...take("payroll-summary"),
           ...take("payroll-edit"),
         ),
-        ...(parts.payrollLinked ? [] : take("source-summary")),
-        ...take("direct-summary"),
-        ...take("direct-salary"),
+        ...(parts.payrollLinked
+          ? linkedSource
+          : [
+              ...take("source-summary"),
+              ...take("direct-summary"),
+              ...take("direct-salary"),
+            ]),
       );
       for (const key of ["salary", "commute"]) take(key);
 
@@ -597,9 +613,7 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
       const auto = social.mode === "kyokai-auto";
       const unused = (applies: boolean, keys: string[]) => {
         const elements = keys.flatMap(take);
-        return applies || elements.length === 0
-          ? elements
-          : [...elements, note("上の値は現在の計算には使いません（保持中）。")];
+        return applies ? elements : [];
       };
       const group = (
         title: string,
@@ -658,9 +672,12 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
           ]),
           ...take("prior-health"),
           ...take("prior-health-note"),
-          ...MANUAL_INSURANCE_FIELDS.flatMap(([key]) => take(`manual-${key}`)),
-          ...take("other-statutory"),
-          ...take("other-statutory-note"),
+          ...(auto
+            ? []
+            : MANUAL_INSURANCE_FIELDS.flatMap(([key]) =>
+                take(`manual-${key}`),
+              )),
+          ...unused(!auto, ["other-statutory", "other-statutory-note"]),
         ),
         group(
           "住民税",
@@ -687,28 +704,22 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
             : []),
         ),
         group(
-          "入力源・旧データ",
+          "入力源・基本前提",
           "source",
           undefined,
           ...take("payroll-binding"),
           ...take("plan-birth"),
           ...take("plan-residence"),
           ...take("plan-year"),
-          ...(controls.has("saved-salary")
+          ...(!linked && controls.has("saved-salary")
             ? [
-                note(
-                  linked
-                    ? "次の直接入力は給与連携中の計算には使いません（保持中）。"
-                    : "次の直接入力は保存済みの値です。",
-                ),
                 ...take("annual-mode"),
                 ...take("saved-salary"),
                 ...take("saved-commute"),
               ]
             : []),
-          ...(unconfirmedBonus ? [] : take("bonuses")),
+          ...(unconfirmedBonus || linked ? [] : take("bonuses")),
           ...take("bonus-actual"),
-          ...take("plan-actions"),
           ...take("budget-link"),
         ),
       );
@@ -716,13 +727,6 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
       card.append(advanced);
     }
     card.append(...take("legacy-data"));
-    const [existing] = take("existing-data");
-    if (existing instanceof HTMLDetailsElement) {
-      existing.dataset.takeHomeAdvancedPlanId = existingDataId;
-      existing.open = parts.openDetails?.has(existingDataId) ?? false;
-      card.append(existing);
-    }
-
     // Only the way to what is missing, placed right below the summary. Why it
     // is missing is read in the help panel, unless that way cannot lift it.
     layout.append(summary);

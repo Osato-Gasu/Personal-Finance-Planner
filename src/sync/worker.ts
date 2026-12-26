@@ -136,6 +136,7 @@ function normalizeRatioPayload(payload: string, state: AppState) {
   const budget = raw.budget;
   if (
     Object.hasOwn(budget, "burdenRatioBps") &&
+    Object.hasOwn(budget, "simpleMonthlyExpenseEdited") &&
     !Object.hasOwn(budget, "globalSelfShareBasisPoints") &&
     !Object.hasOwn(budget, "selfSharePercent")
   )
@@ -632,6 +633,10 @@ async function api(request: Request, env: Env, path: string) {
         .bind(normalizeRatioPayload(next, checked), version);
     } else {
       const raw = JSON.parse(body) as { budget?: Record<string, unknown> };
+      const rawSimpleEdited =
+        raw.budget && Object.hasOwn(raw.budget, "simpleMonthlyExpenseEdited")
+          ? raw.budget.simpleMonthlyExpenseEdited
+          : undefined;
       const rejectRatio = () =>
         reply(422, { error: "invalid budget share", operationId });
       if (raw.budget) {
@@ -667,6 +672,11 @@ async function api(request: Request, env: Env, path: string) {
               !sameBurdenRatio(previous.budget, incoming.budget)
         )
           return rejectRatio();
+        if (
+          previous.budget.simpleMonthlyExpenseEdited &&
+          rawSimpleEdited !== true
+        )
+          return reply(409);
         if (!preservesArchive(previous, incoming)) return reply(409);
         if (
           JSON.stringify(previous.savingsActuals) !==

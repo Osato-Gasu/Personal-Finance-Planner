@@ -104,7 +104,7 @@ try {
       const saved = page.waitForResponse((r) =>
         ["/api/diff", "/api/save"].includes(new URL(r.url()).pathname),
       );
-      await page.getByRole("button", { name: "費目編集を保存" }).click();
+      await page.keyboard.press("Tab");
       assert.equal((await saved).status(), 200);
       await page.goto("about:blank");
       await open();
