@@ -983,3 +983,86 @@ it.each([
     );
   },
 );
+
+it("carries household cash after an actual into dated balances, minimum and warning", () => {
+  const state = createInitialState();
+  const [scenario] = initialSavings(memberId);
+  scenario.opening = { mode: "manual", ...opening };
+  scenario.warningYen = 300000;
+  const march = "2027-03";
+  scenario.singles.push({
+    id: "expense",
+    label: "臨時支出",
+    direction: "expense",
+    date: march + "-08",
+    yen: 50,
+  });
+  state.savingsScenarios = [scenario];
+  const next = changeActual(state, memberId, jan, 300000);
+  const net = required(household(next).remainingYen);
+  const balance = 300000 + net - 50;
+  const root = new NodeStub("root");
+  showSavings(root.root, next, null);
+  const ledger = root.find(march + " の収支");
+  const panel = required(ledger.parentElement);
+  expect(ledger.find(balance.toLocaleString("ja-JP")).tag).toBe("td");
+  expect(
+    panel.find("最低 " + balance.toLocaleString("ja-JP") + "円（2027-03-08）")
+      .className,
+  ).toBe("");
+  expect(table(next)(march).closing).toBe(balance + net);
+});
+
+it("keeps both edited legacy buys when switching selection before first confirmation", () => {
+  const state = createInitialState();
+  state.investmentScenarios.push({
+    id: "scenario",
+    memberId,
+    kind: "standard",
+    ...plan.rates,
+  });
+  state.nisaPlans.push({
+    id: "legacy",
+    memberId,
+    active: true,
+    activeScenarioId: "scenario",
+    japanResidentConfirmed: true,
+    startMonth: jan,
+    targetMonth: feb,
+    currentBalanceYen: 0,
+    currentBookValueYen: 0,
+    usedLimitYen: 0,
+    usedGrowthLimitYen: 0,
+    monthlyTsumitateYen: 100,
+    monthlyGrowthYen: 200,
+    contributionTiming: "end",
+    additionalPurchases: [],
+  });
+  const root = new NodeStub("root");
+  const save = vi.fn<(next: AppState) => void>();
+  showNisaPlans(root.root, state, save);
+  control(root, "生年月日").value = plan.birthDate;
+  for (const field of root.all().filter((n) => n.type === "number" && !n.value))
+    field.value = "0";
+  const pick = control(root, "編集する積立");
+  for (const [bucket, yen] of [
+    ["tsumitate", "150"],
+    ["growth", "250"],
+  ] as const) {
+    pick.value = "legacy-monthly-" + bucket;
+    pick.emit("change");
+    const amount = control(root, "積立額（円）");
+    amount.value = yen;
+    amount.emit("input");
+    amount.finish();
+  }
+  expect(save).not.toHaveBeenCalled();
+  root.find("入力した条件で正式計画を確定").onclick?.();
+  expect(save, root.text().slice(0, 300)).toHaveBeenCalledOnce();
+  const saved = required(save.mock.calls[0])[0];
+  expect(activeCashflow(saved).nisa?.orders).toMatchObject([
+    { id: "legacy-monthly-tsumitate", yen: 150 },
+    { id: "legacy-monthly-growth", yen: 250 },
+  ]);
+  expect(saved.nisaPlans).toEqual(state.nisaPlans);
+});

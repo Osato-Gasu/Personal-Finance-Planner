@@ -415,7 +415,7 @@ export function showNisaPlans(
         );
       }
       readers.set(id, () => {
-        if (source?.kind === "buy" && amount.disabled) return source;
+        if (old && source?.kind === "buy" && amount.disabled) return source;
         const common = {
           id,
           bucket: bucket.value as NisaCashOrder["bucket"],

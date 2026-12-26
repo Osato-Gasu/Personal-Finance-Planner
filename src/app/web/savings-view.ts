@@ -442,6 +442,12 @@ export function showSavings(
       const { incomeYen, expenseYen } = budget;
       const income = incomeYen ?? 0;
       let carry = 0n;
+      function withCarry(yen: number) {
+        const balance = Number(BigInt(yen) + carry);
+        if (!Number.isSafeInteger(balance))
+          throw Error("予測金額が範囲外です。");
+        return balance;
+      }
       const projected = months
         .filter((m) => !preview || m.month >= current)
         .map((m) => {
@@ -451,20 +457,25 @@ export function showSavings(
             (start.mode === "manual" && monthEndDate(m.month) <= start.date)
           )
             return m;
-          const opening = Number(BigInt(m.opening) + carry);
+          // Only prior months' household cash affects dated balances.
+          const opening = withCarry(m.opening);
+          const minimum = withCarry(m.minimum);
+          const rows = m.rows.map((row) => ({
+            ...row,
+            balance: withCarry(row.balance),
+          }));
           const previewIncome = monthTotals(m).income + income;
-          carry += BigInt(income) - BigInt(expenseYen);
-          const closing = Number(BigInt(m.closing) + carry);
-          if (![opening, closing, previewIncome].every(Number.isSafeInteger))
+          if (!Number.isSafeInteger(previewIncome))
             throw Error("予測金額が範囲外です。");
+          carry += BigInt(income) - BigInt(expenseYen);
           return {
             ...m,
             opening,
-            closing,
+            rows,
+            minimum,
+            warning: minimum < warning,
+            closing: withCarry(m.closing),
             previewIncome,
-            ...(!m.rows.length
-              ? { minimum: opening, warning: opening < warning }
-              : {}),
           };
         });
       return plannedMonths(
