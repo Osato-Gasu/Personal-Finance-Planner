@@ -58,6 +58,8 @@ class NodeStub {
   hidden = false;
   open = false;
   isConnected = true;
+  type = "";
+  checked = false;
   onclick?: () => void;
   onchange?: () => void;
   oninput?: () => void;
@@ -103,6 +105,10 @@ class NodeStub {
     f.push(fn);
     this.listeners.set(key, f);
   }
+  finish() {
+    this.emit("change");
+    this.emit("focusout");
+  }
   emit(key: string) {
     if (key === "change") this.onchange?.();
     if (key === "input") this.oninput?.();
@@ -112,6 +118,7 @@ class NodeStub {
     for (const fn of this.listeners.get(key) ?? []) fn({ target });
     this.parentElement?.bubble(key, target);
   }
+  scrollIntoView() {}
   focus() {}
   select() {}
   closest() {
@@ -462,19 +469,19 @@ it("edits only order A, uses formal graph points, and switches the approved vers
   expect(select.text()).toContain("2027-01-05 つみたて枠 単発 A");
   const amount = required(root.find("積立額（円）").children[0]);
   amount.value = "150";
-  amount.emit("change");
+  amount.finish();
   expect(commit).not.toHaveBeenCalled();
   select.value = "A";
   select.emit("change");
   expect(commit).not.toHaveBeenCalled();
   amount.value = "";
-  amount.emit("change");
+  amount.finish();
   expect(commit).not.toHaveBeenCalled();
   amount.value = "150";
   amount.emit("input");
   expect(graph()).toContain("800円");
   expect(commit).not.toHaveBeenCalled();
-  amount.emit("change");
+  amount.finish();
   expect(commit).toHaveBeenCalledOnce();
   const next = required(commit.mock.calls[0])[0];
   expect(state).toEqual(before);
@@ -517,7 +524,7 @@ it("cannot shorten a plan past a sale or write on disclosure", () => {
     .forEach((n) => (n.open = true));
   const end = required(root.find("NISA試算終了月").children[0]);
   end.value = jan;
-  end.emit("change");
+  end.finish();
   expect(save).not.toHaveBeenCalled();
   expect(state.cashflow?.nisaPlans).toEqual([plan]);
 });
@@ -588,12 +595,12 @@ it("uses one current loan list and appends a version without dropping older data
   showRepaymentPlans(root.root, state, save);
   const amount = required(root.find("毎月の返済設定額（円）").children[0]);
   amount.value = "";
-  amount.emit("change");
+  amount.finish();
   expect(save).not.toHaveBeenCalled();
   amount.value = "35000";
   amount.emit("input");
   expect(root.text()).toContain("35,000円");
-  amount.emit("change");
+  amount.finish();
   const saved = required(save.mock.calls[0])[0];
   expect(saved.repaymentPlans.slice(0, -1)).toEqual(plans);
   expect(saved.repaymentPlans.at(-1)?.loans[0]?.monthly).toBe(35000);
@@ -655,7 +662,7 @@ it("uses only the selected opening bucket and keeps the last confirmed snapshot 
   bucket.emit("change");
   const value = required(root.find("基準日時価（円）").children[0]);
   value.value = "80";
-  value.emit("change");
+  value.finish();
 
   expect(
     required(commit.mock.calls[0])[0].cashflow?.nisaPlans?.at(-1)?.opening,
@@ -675,7 +682,7 @@ it("does not create a debt on a partial preview or after an invalid amount", () 
   monthly.value = "25000";
   monthly.oninput?.();
   monthly.emit("input");
-  monthly.emit("change");
+  monthly.finish();
   root.find("入力した借入条件を確定").onclick?.();
   expect(save).not.toHaveBeenCalled();
   expect(root.text()).toContain("25,000円");
@@ -725,5 +732,254 @@ it.each([
     await button.mock.calls[0]?.[1]();
     expect(enable).toHaveBeenCalledTimes(!enabled && online ? 1 : 0);
     expect(disable).toHaveBeenCalledTimes(enabled ? 1 : 0);
+  },
+);
+
+function control(root: NodeStub, label: string) {
+  return required(root.find(label).children[0]);
+}
+it("C-1 retains household forecasts after saving the opening and warning", () => {
+  const state = createInitialState();
+  const budget = household(state);
+  const root = new NodeStub("root");
+  showSavings(root.root, state, (s) => {
+    state.savingsScenarios = [s];
+  });
+  for (const [label, value] of [
+    ["開始残高（円）", "310000"],
+    ["警告ライン（円）", "10000"],
+  ] as const) {
+    const field = control(root, label);
+    field.value = value;
+    field.emit("input");
+    field.finish();
+  }
+  expect(state.savingsScenarios?.[0].warningYen).toBe(10000);
+  const get = table(state);
+  for (const [month, n] of [
+    [jan, 1],
+    [feb, 2],
+  ] as const)
+    expect(get(month)).toMatchObject({
+      income: budget.incomeYen,
+      expense: budget.expenseYen,
+      closing: 310000 + n * required(budget.remainingYen),
+    });
+});
+it.each(["rule", "single"])(
+  "C-1 adds a first %s to the original forecast once",
+  (kind) => {
+    const state = createInitialState();
+    const budget = household(state);
+    const root = new NodeStub("root");
+    vi.stubGlobal("confirm", () => true);
+    showSavings(root.root, state, (next) => {
+      state.savingsScenarios = [next];
+    });
+    root.find(kind === "rule" ? "繰り返しを追加" : "単発を追加").onclick?.();
+    control(root, "費目").value = "追加";
+    if (kind === "rule") {
+      control(root, "開始月").value = jan;
+      control(root, "毎月の日（1〜31）").value = "8";
+      control(root, "金額（円）").value = "50";
+    } else {
+      control(root, "取引日").value = jan + "-08";
+      control(root, "収支").value = "income";
+      control(root, "金額（円）").value = "100";
+    }
+    root.find("保存内容を確認").onclick?.();
+    expect(state.savingsScenarios).toHaveLength(1);
+    const get = table(state);
+    expect(get()).toMatchObject({
+      income: required(budget.incomeYen) + (kind === "single" ? 100 : 0),
+      expense: budget.expenseYen + (kind === "rule" ? 50 : 0),
+    });
+    expect(get(feb).closing).toBe(
+      200000 +
+        2 * required(budget.remainingYen) +
+        (kind === "rule" ? -100 : 100),
+    );
+    expect(table(changeActual(state, memberId, jan, 0))(feb).closing).toBe(
+      required(budget.remainingYen) - (kind === "rule" ? 50 : 0),
+    );
+  },
+);
+it("C-2 keeps monthly actuals editable after formal NISA creation with missing take-home", () => {
+  const root = new NodeStub("root");
+  const save = vi.fn<(next: AppState) => void>();
+  showNisaPlans(root.root, createInitialState(), save);
+  root.find("正式計画の条件を入力").onclick?.();
+  control(root, "生年月日").value = plan.birthDate;
+  control(root, "日本国内の居住者であることを確認").checked = true;
+  control(root, "NISA試算終了月").value = feb;
+  for (const field of root.all().filter((n) => n.type === "number"))
+    field.value = "0";
+  root.find("入力した条件で正式計画を確定").onclick?.();
+  expect(save, root.text().slice(0, 200)).toHaveBeenCalledOnce();
+  const next = required(save.mock.calls[0])[0];
+  expect(next.members[0]?.birthDate).toBe(plan.birthDate);
+  expect(household(next).incomeYen).toBeNull();
+  const { row, save: saveActual, expense } = table(next)();
+  expect(expense).toBe(household(next).expenseYen);
+  expect(row.children[1]?.textContent).toBe("未計算");
+  row.find(jan + " 月末残高").onclick?.();
+  const actual = required(row.all().find((n) => n.dataset.actualDraft === jan));
+  actual.value = "120";
+  actual.onblur?.();
+  expect(saveActual).toHaveBeenCalledWith(jan, 120);
+});
+it("C-3 saves repeated rate edits without selecting a buy and preserves the graph and orders", () => {
+  let state = nisaState();
+  for (const rate of ["300", "400"]) {
+    const root = new NodeStub("root");
+    const save = vi.fn<(next: AppState) => void>();
+    showNisaPlans(root.root, state, save);
+    expect(control(root, "編集する積立").value).toBe("");
+    const field = control(root, "年率リターン（bp）");
+    field.value = rate;
+    field.emit("input");
+    field.finish();
+    expect(save).toHaveBeenCalledOnce();
+    state = required(save.mock.calls[0])[0];
+    const latest = required(state.cashflow?.nisaPlans?.at(-1));
+    expect(latest.rates.annualReturnBasisPoints).toBe(Number(rate));
+    expect(latest.orders).toEqual(plan.orders);
+    expect(root.all().some((n) => n.tag === "svg")).toBe(true);
+    expect(root.text()).toContain("将来の評価額");
+  }
+});
+it.each(["A", "S"])(
+  "C-4 persists confirmed deletion of %s with two buys left",
+  (id) => {
+    const state = nisaState();
+    const source = {
+      ...plan,
+      orders:
+        id === "A"
+          ? [
+              ...plan.orders.slice(0, 2),
+              { ...required(plan.orders[0]), id: "C" },
+            ]
+          : plan.orders,
+    };
+    required(state.cashflow).nisaPlans = [source];
+    const root = new NodeStub("root");
+    const save = vi.fn<(next: AppState) => void>();
+    vi.stubGlobal("confirm", () => true);
+    showNisaPlans(root.root, state, save);
+    if (id === "A") {
+      const pick = control(root, "編集する積立");
+      pick.value = "A";
+      pick.emit("change");
+    }
+    const index = source.orders.findIndex((o) => o.id === id);
+    required(
+      root.all().filter((n) => n.textContent === "この予定を削除")[index],
+    ).onclick?.();
+    expect(save).toHaveBeenCalledOnce();
+    const next = required(save.mock.calls[0])[0];
+    expect(activeCashflow(next).nisa?.orders).toEqual(
+      source.orders.filter((o) => o.id !== id),
+    );
+    expect(next.cashflow?.nisaLink).toEqual(state.cashflow?.nisaLink);
+    const again = new NodeStub("root");
+    showNisaPlans(again.root, next, save);
+    expect(
+      again.all().filter((n) => n.textContent === "この予定を削除"),
+    ).toHaveLength(2);
+  },
+);
+function formalDebt() {
+  return {
+    ...createInitialState(),
+    cashflow: {
+      ...emptyCashflow,
+      repaymentPlans: [{ ...modelDebt(memberId), id: "loan", version: "v1" }],
+    },
+  };
+}
+it.each(["月別返済額", "臨時返済"])(
+  "C-5 waits for an explicit amount on a new %s",
+  (label) => {
+    const root = new NodeStub("root");
+    const save = vi.fn<(next: CashflowState) => void>();
+    showRepaymentPlans(root.root, formalDebt(), save);
+    root.find(label + "を追加").onclick?.();
+    const extra = label === "臨時返済";
+    if (extra) {
+      const lender = control(root, "臨時返済の借入先");
+      lender.value = "preview";
+      lender.finish();
+    }
+    const date = control(root, extra ? "臨時返済日" : "返済額を変える月");
+    date.value = extra ? feb + "-10" : feb;
+    date.finish();
+    expect(save).not.toHaveBeenCalled();
+    const amount = control(
+      root,
+      extra ? "臨時返済の設定額（円）" : "その月の返済設定額（円）",
+    );
+    expect(amount.value).toBe("");
+    amount.value = extra ? "5000" : "0";
+    amount.finish();
+    expect(save).toHaveBeenCalledOnce();
+    const saved = required(save.mock.calls[0])[0].repaymentPlans.at(-1);
+    if (extra)
+      expect(saved?.extras[0]).toMatchObject({
+        date: feb + "-10",
+        amount: 5000,
+      });
+    else expect(saved?.loans[0]?.overrides).toEqual({ [feb]: 0 });
+  },
+);
+it.each([
+  ["積立初回日", jan + "-06", jan + "-16"],
+  ["NISA試算終了月", "2027-03", "2027-04"],
+  ["年率リターン（bp）", "100", "200"],
+  ["初回定例返済日", feb + "-01", "2027-03-01"],
+  ["毎月の返済設定額（円）", "20001", "20002"],
+] as const)(
+  "C-6 keeps %s mounted through intermediate keyboard changes and saves once on exit",
+  (label, middle, final) => {
+    const root = new NodeStub("root");
+    const save = vi.fn((value: string | number | undefined) => {
+      root.replaceChildren();
+      return value;
+    });
+    if (label === "初回定例返済日" || label === "毎月の返済設定額（円）") {
+      showRepaymentPlans(root.root, formalDebt(), (data) => {
+        const loan = data.repaymentPlans.at(-1)?.loans[0];
+        save(label === "初回定例返済日" ? loan?.firstDate : loan?.monthly);
+      });
+    } else {
+      showNisaPlans(root.root, nisaState(), (next) => {
+        const n = next.cashflow?.nisaPlans?.at(-1);
+        save(
+          label === "積立初回日"
+            ? n?.orders[0]?.date
+            : label === "NISA試算終了月"
+              ? n?.targetMonth
+              : n?.rates.annualReturnBasisPoints,
+        );
+      });
+      const pick = control(root, "編集する積立");
+      pick.value = "A";
+      pick.emit("change");
+    }
+    const field = control(root, label);
+    field.emit("focusout");
+    expect(save).not.toHaveBeenCalled();
+    for (const value of [middle, final]) {
+      field.value = value;
+      field.emit("input");
+      field.emit("change");
+      expect(save).not.toHaveBeenCalled();
+      expect(root.all()).toContain(field);
+    }
+    field.emit("focusout");
+    expect(save).toHaveBeenCalledOnce();
+    expect(save).toHaveBeenCalledWith(
+      field.type === "number" ? Number(final) : final,
+    );
   },
 );

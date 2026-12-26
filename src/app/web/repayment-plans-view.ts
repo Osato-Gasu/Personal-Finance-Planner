@@ -2,6 +2,7 @@ import {
   owner,
   activeCashflow,
   modelDebt,
+  onPlanChange,
   fold,
   band,
   yen,
@@ -200,7 +201,7 @@ export function showRepaymentPlans(
       const overrides: ReturnType<typeof overrideEditor>[] = [];
       for (const [month, amount] of Object.entries(loan?.overrides ?? {}))
         overrides.push(overrideEditor(month, amount));
-      function overrideEditor(month = "", amount = 0) {
+      function overrideEditor(month = "", amount: string | number = "") {
         const row = el(months, "div");
         const date = field(row, "返済額を変える月", month, "month");
         const value = field(row, "その月の返済設定額（円）", amount, "number");
@@ -276,7 +277,7 @@ export function showRepaymentPlans(
       const amount = field(
         row,
         "臨時返済の設定額（円）",
-        extra?.amount ?? 0,
+        extra?.amount ?? "",
         "number",
       );
       const fields = getInputs(row, () => ({
@@ -382,7 +383,7 @@ export function showRepaymentPlans(
       }
     }
     panel.addEventListener("input", () => update(false));
-    panel.addEventListener("change", () => update(!!repayment));
+    onPlanChange(panel, () => update(!!repayment));
 
     if (!repayment && commit)
       button(form, "入力した借入条件を確定", () => update(true));

@@ -1,5 +1,6 @@
 import {
   activeCashflow,
+  onPlanChange,
   owner,
   band,
   fold,
@@ -414,6 +415,7 @@ export function showNisaPlans(
         );
       }
       readers.set(id, () => {
+        if (source?.kind === "buy" && amount.disabled) return source;
         const common = {
           id,
           bucket: bucket.value as NisaCashOrder["bucket"],
@@ -520,8 +522,6 @@ export function showNisaPlans(
     function update(publish: boolean) {
       message.textContent = "";
       try {
-        if (amounts.size > 1 && !amounts.has(pick.value) && publish)
-          throw Error("編集する積立明細を選んでください。");
         if (!resident.checked)
           throw Error("日本国内の居住者であることを確認してください。");
         const startYear =
@@ -601,7 +601,7 @@ export function showNisaPlans(
       area.addEventListener("input", (e) => {
         if (e.target !== pick && e.target !== bucket) update(false);
       });
-      area.addEventListener("change", (e) => {
+      onPlanChange(area, (e) => {
         if (e.target !== pick && e.target !== bucket) update(!!old);
       });
     }

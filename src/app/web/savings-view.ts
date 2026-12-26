@@ -421,6 +421,13 @@ export function showSavings(
             yen: savingsModel.opening,
           }
         : currentOpening;
+  // An adopted ledger or an explicit scenario projection supplies its own base.
+  const useHousehold =
+    !savedOpening &&
+    !hidden &&
+    !s.imports?.length &&
+    !(state.savingsScenarios && projectionInput);
+  let budget: ReturnType<typeof household> | undefined;
   function projectCash(table: Table) {
     // An automatic opening from actuals has no forecast for the anchor itself.
     const forecast =
@@ -430,34 +437,34 @@ export function showSavings(
 
     const months = forecastCash(forecast, anchor, warning);
 
-    if (
-      !state.savingsScenarios &&
-      !savedOpening &&
-      !s.rules.length &&
-      !s.singles.length
-    ) {
-      const budget = household(state);
-      if (budget.incomeYen === null) throw Error("手取りを確認してください。");
-      const income = budget.incomeYen;
-      let balance =
-        anchor?.yen ??
-        (start.mode === "manual" ? start.yen : savingsModel.opening);
+    if (useHousehold) {
+      budget = household(state);
+      const { incomeYen, expenseYen } = budget;
+      const income = incomeYen ?? 0;
+      let carry = 0n;
       const projected = months
         .filter((m) => !preview || m.month >= current)
         .map((m) => {
-          const opening = balance;
-          balance = Number(
-            BigInt(opening) + BigInt(income) - BigInt(budget.expenseYen),
-          );
-          if (!Number.isSafeInteger(balance))
+          if (
+            m.month < current ||
+            (anchor && m.month <= anchor.month) ||
+            (start.mode === "manual" && monthEndDate(m.month) <= start.date)
+          )
+            return m;
+          const opening = Number(BigInt(m.opening) + carry);
+          const previewIncome = monthTotals(m).income + income;
+          carry += BigInt(income) - BigInt(expenseYen);
+          const closing = Number(BigInt(m.closing) + carry);
+          if (![opening, closing, previewIncome].every(Number.isSafeInteger))
             throw Error("予測金額が範囲外です。");
           return {
             ...m,
             opening,
-            closing: balance,
-            minimum: opening,
-            warning: opening < warning,
-            previewIncome: income,
+            closing,
+            previewIncome,
+            ...(!m.rows.length
+              ? { minimum: opening, warning: opening < warning }
+              : {}),
           };
         });
       return plannedMonths(
@@ -1854,8 +1861,16 @@ export function showSavings(
     }
     action(actions, "表示中の表をCSV保存", () => exportFile(months), "quiet");
 
-    if (preview || !state.savingsScenarios)
+    if (preview || !state.savingsScenarios || budget?.provisional)
       el(grid, "p", modelNotice, "model-note");
+    const missingIncome = budget?.incomeYen === null;
+    if (missingIncome)
+      el(
+        grid,
+        "p",
+        "手取りを確認してください。残高の試算には未計算の手取りを含めていません。",
+        "alert",
+      );
     if (trial || nisaTrial) el(grid, "p", "試算中・未採用");
     const last = months.at(-1);
     if (last)
@@ -1880,7 +1895,15 @@ export function showSavings(
       if (recorded) row.className = "recorded";
       el(row, "th", key + (recorded ? " 実績" : ""));
       const totals = m ? monthTotals(m) : null;
-      el(row, "td", totals ? totals.income.toLocaleString("ja-JP") : "—");
+      el(
+        row,
+        "td",
+        missingIncome && m && "previewIncome" in m && !totals?.income
+          ? "未計算"
+          : totals
+            ? totals.income.toLocaleString("ja-JP")
+            : "—",
+      );
       el(row, "td", totals ? totals.expense.toLocaleString("ja-JP") : "—");
       el(
         row,

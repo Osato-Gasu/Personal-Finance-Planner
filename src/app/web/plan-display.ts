@@ -156,3 +156,21 @@ export function band(parent: HTMLElement) {
     }
   };
 }
+
+// Native date segments and number steppers can emit change on every keystroke.
+// Keep the editor mounted until focus leaves the edited field.
+export function onPlanChange(
+  area: HTMLElement,
+  publish: (event: Event) => void,
+) {
+  const pending = new WeakSet<EventTarget>();
+  area.addEventListener("change", (event) => {
+    const field = event.target as HTMLInputElement | null;
+    if (field && ["date", "month", "number"].includes(field.type))
+      pending.add(field);
+    else publish(event);
+  });
+  area.addEventListener("focusout", (event) => {
+    if (event.target && pending.delete(event.target)) publish(event);
+  });
+}
