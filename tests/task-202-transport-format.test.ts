@@ -12,18 +12,17 @@ it.each<OutboxOperation>([
   { ...common, kind: "diff", diffs: [] },
   { ...common, kind: "full", payload: '{"x":1}' },
 ])("sends fixed endpoint for $kind", async (op) => {
-  const fetcher = vi.fn(
-    async (_url: string | URL | Request) =>
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(
       new Response(
         JSON.stringify(
           op.kind === "full" ? { revision: 2 } : { newRevision: 2 },
         ),
         { status: 200, headers: { "Content-Type": "application/json" } },
       ),
-  );
-  const outcome = await createHttpDiffTransport(fetcher as typeof fetch).send(
-    op,
-  );
+    );
+  const outcome = await createHttpDiffTransport(fetcher).send(op);
   expect(fetcher.mock.calls[0]?.[0]).toBe(
     op.kind === "full" ? "/api/save" : "/api/diff",
   );
