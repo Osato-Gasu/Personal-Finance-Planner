@@ -205,7 +205,9 @@ it("rejects legacy missing or false simpleMonthlyExpenseEdited overwrite once se
     ISSUER: "https://synthetic.cloudflareaccess.com",
     AUDIENCE: "synthetic",
     OWNER_EMAIL: "owner@example.invalid",
-    ASSETS: { fetch: () => Promise.resolve(new Response(null, { status: 404 })) },
+    ASSETS: {
+      fetch: () => Promise.resolve(new Response(null, { status: 404 })),
+    },
     DB: {
       prepare(sql) {
         const query = db.prepare(sql);
@@ -273,9 +275,10 @@ it("rejects legacy missing or false simpleMonthlyExpenseEdited overwrite once se
   const save = (payload: string, etag: string) =>
     post("/api/save", payload, etag);
   const readCurrent = () =>
-    db
-      .prepare("SELECT payload, revision FROM app_state WHERE id=1")
-      .get() as { payload: string; revision: number };
+    db.prepare("SELECT payload, revision FROM app_state WHERE id=1").get() as {
+      payload: string;
+      revision: number;
+    };
 
   try {
     // Initial import (revision 0 -> 1) with unedited simpleMonthlyExpenseEdited: false

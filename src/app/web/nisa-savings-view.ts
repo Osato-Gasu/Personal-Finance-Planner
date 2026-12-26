@@ -1,3 +1,4 @@
+import { single } from "./plan-display";
 import {
   latestNisaPlans,
   linkedNisaPlan,
@@ -218,7 +219,7 @@ export function showNisaSavingsControls(
       if (confirm("NISAの出入金と月末評価の連携を同時に解除しますか？"))
         save({ ...data, nisaLink: null });
     });
-  const choices = latestNisaPlans(data, scenario.memberId);
+  const choices = single(latestNisaPlans(data, scenario.memberId));
   if (!choices.length) return;
   const selection = choose(setup, "連携するNISA案");
   selection.add(new Option("選択", ""));

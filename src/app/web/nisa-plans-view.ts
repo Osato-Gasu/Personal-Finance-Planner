@@ -1,8 +1,16 @@
 import {
-  emptyCashflow,
-  latestNisaPlans,
-  storeNisaPlan,
-} from "../../domain/cashflow";
+  activeCashflow,
+  onPlanChange,
+  owner,
+  band,
+  fold,
+  single,
+  today,
+} from "./plan-display";
+import { drawChart, showNisaSimulator } from "./nisa-simulator-view";
+import { shiftMonth } from "./savings-edit";
+import type { NisaScenarioInput } from "../../domain/nisa-scenario";
+import { emptyCashflow, storeNisaPlan } from "../../domain/cashflow";
 import {
   nisaBucketLabels,
   nisaBuckets,
@@ -171,54 +179,45 @@ export function showNisaPlans(
   root: HTMLElement,
   state: AppState,
   commit: ((next: AppState) => void) | null,
+  draft: Partial<NisaScenarioInput> = {},
 ) {
   const data = state.cashflow ?? emptyCashflow;
   const box = element(root, "section");
   box.className = "savings";
-  const person = select(
-    box,
-    "対象メンバー",
-    state.members
-      .filter(({ active }) => active)
-      .map((member) => [member.id, member.displayName] as const),
-    state.savingsScenarios?.[0].memberId,
-  );
-  const choices = element(box, "div");
-  choices.className = "actions";
-  const form = element(box, "div");
-  person.onchange = choose;
-  choose();
 
-  function choose() {
-    choices.replaceChildren();
-    form.replaceChildren();
-    for (const plan of latestNisaPlans(data, person.value))
-      button(choices, plan.name, () => edit(plan));
-    if (!commit) return;
-    button(choices, "NISA案を作る", () => edit());
-    for (const legacy of state.nisaPlans.filter(
-      ({ memberId }) => memberId === person.value,
-    ))
-      button(choices, "既存NISA案の前提と積立予定を読み込む", () =>
-        edit(undefined, legacy),
-      );
-  }
+  const member = owner(state);
+  const { nisa } = activeCashflow(state);
+  const legacy = single(
+    state.nisaPlans.filter((p) => p.memberId === member.id),
+  )[0];
+  const form = element(box, "div");
+  form.className = "nisa-simulator";
+  if (nisa) edit(nisa);
+  else if (legacy) edit(undefined, legacy);
+  else showNisaSimulator(form, commit ? () => edit() : null, draft);
 
   function edit(old?: NisaCashPlan, legacy?: NisaPlan) {
-    const member = state.members.find(({ id }) => id === person.value);
-    if (!member) return;
     form.replaceChildren();
-    const panel = element(form, "fieldset");
+    const summary = band(form);
+    const chart = element(form, "div");
+    chart.className = "nisa-simulator-chart";
+    const message = element(form, "p");
+    message.setAttribute("role", "alert");
+    const primary = element(form, "fieldset");
+    primary.className = "plan-fields";
+    primary.disabled = !commit;
+    const panel = element(fold(form, "基準日・枠・注文の詳細"), "fieldset");
     panel.disabled = !commit;
-    element(panel, "legend", old?.name ?? "新しいNISA計画");
-    const name = input(panel, "NISA計画名", "text", old?.name ?? "");
+    const planId = old?.id ?? crypto.randomUUID();
+    const from = nisaMonthEnd(shiftMonth(today().slice(0, 7), -1));
+    const name = input(panel, "NISA計画名", "text", old?.name ?? "NISA計画");
     const birth = input(
       panel,
-      "対象メンバーの生年月日",
+      "生年月日",
       "date",
-      member.birthDate ?? "",
+      old?.birthDate ?? member.birthDate ?? "",
     );
-    birth.readOnly = !!member.birthDate;
+    birth.readOnly = !!old || !!member.birthDate;
     const resident = input(
       panel,
       "日本国内の居住者であることを確認",
@@ -229,13 +228,15 @@ export function showNisaPlans(
       panel,
       "NISA基準日（月末・JST）",
       "date",
-      old?.cutoff ?? "",
+      old?.cutoff ?? from,
     );
     const target = input(
       panel,
       "NISA試算終了月",
       "month",
-      old?.targetMonth ?? legacy?.targetMonth ?? "",
+      old?.targetMonth ??
+        legacy?.targetMonth ??
+        (draft.years ? shiftMonth(from.slice(0, 7), draft.years * 12) : ""),
     );
     const legacyScenario = state.investmentScenarios.find(
       ({ id }) => id === legacy?.activeScenarioId,
@@ -258,7 +259,12 @@ export function showNisaPlans(
         panel,
         label,
         "number",
-        old?.rates[key] ?? legacyScenario?.[key] ?? "",
+        old?.rates[key] ??
+          legacyScenario?.[key] ??
+          (key === "annualReturnBasisPoints" &&
+          draft.annualRateTenths !== undefined
+            ? draft.annualRateTenths * 10
+            : ""),
       ),
     ) as [HTMLInputElement, HTMLInputElement, HTMLInputElement];
     element(
@@ -272,6 +278,7 @@ export function showNisaPlans(
         "p",
         "旧案の月単位の積立は月初または月末の試算日として表示します。既存案の合計時価と簿価は枠別に配分していません。",
       );
+    const markets = new Map<string, HTMLInputElement>();
     const [tsumitate, growth] = nisaBuckets.map((bucket) => {
       const group = element(panel, "fieldset");
       element(group, "legend", nisaBucketLabels[bucket]);
@@ -280,8 +287,10 @@ export function showNisaPlans(
         group,
         "基準日時価（円）",
         "number",
-        opening?.marketYen ?? "",
+        opening?.marketYen ??
+          (bucket === "tsumitate" ? (draft.openingYen ?? "") : ""),
       );
+      markets.set(bucket, market);
       const book = input(
         group,
         "基準日簿価（円）",
@@ -312,8 +321,22 @@ export function showNisaPlans(
     ];
     const orders = element(panel, "div");
     const readers = new Map<string, () => NisaCashOrder>();
+    const amounts = new Map<
+      string,
+      { field: HTMLInputElement; group: HTMLFieldSetElement; label: string }
+    >();
     for (const order of old?.orders ?? (legacy ? legacyOrders(legacy) : []))
       addOrder(order.kind, order);
+    if (!old && !legacy && draft.monthlyYen !== undefined)
+      addOrder("buy", {
+        id: crypto.randomUUID(),
+        kind: "buy",
+        cadence: "monthly",
+        bucket: "tsumitate",
+        timing: "end",
+        date: nisaMonthEnd(today().slice(0, 7)),
+        yen: draft.monthlyYen,
+      });
     if (commit) {
       button(panel, "積立予定を追加", () => {
         addOrder("buy");
@@ -347,6 +370,20 @@ export function showNisaPlans(
         "number",
         source && source.yen >= 0 ? source.yen : "",
       );
+      if (buy)
+        amounts.set(id, {
+          field: amount,
+          group,
+          label:
+            source?.kind === "buy"
+              ? [
+                  source.date,
+                  nisaBucketLabels[source.bucket],
+                  source.cadence === "monthly" ? "毎月" : "単発",
+                  id,
+                ].join(" ")
+              : "追加した積立 " + id,
+        });
       const cadence = buy
         ? select(
             group,
@@ -378,13 +415,14 @@ export function showNisaPlans(
         );
       }
       readers.set(id, () => {
+        if (old && source?.kind === "buy" && amount.disabled) return source;
         const common = {
           id,
           bucket: bucket.value as NisaCashOrder["bucket"],
           date: date.value,
           yen: integer(amount),
         };
-        if (!cadence || !timing) return { ...common, kind: "sell" };
+        if (!cadence || !timing) return { ...source, ...common, kind: "sell" };
         const phase = timing.value;
         if (phase !== "beginning" && phase !== "end")
           throw Error("積立の運用区分を選択してください。");
@@ -394,6 +432,14 @@ export function showNisaPlans(
           source.trialDate === phase &&
           source.date === common.date &&
           source.cadence === frequency;
+        if (
+          source?.kind === "buy" &&
+          source.bucket === common.bucket &&
+          source.date === common.date &&
+          phase === source.timing &&
+          frequency === source.cadence
+        )
+          return { ...source, yen: common.yen };
         return {
           ...common,
           kind: "buy",
@@ -404,34 +450,77 @@ export function showNisaPlans(
       });
       if (commit)
         button(group, "この予定を削除", () => {
+          if (!confirm("この予定を削除しますか？")) return;
           readers.delete(id);
+          amounts.delete(id);
           group.remove();
           invalidatePreview();
         });
     }
 
-    const message = element(form, "p");
-    message.setAttribute("role", "alert");
-    const results = element(form, "div");
-    const controls = element(form, "div");
-    controls.className = "actions";
-    let pending: AppState | undefined;
-    const save = commit
-      ? button(controls, "NISA計画を保存", () => {
-          if (
-            !pending ||
-            !confirm("表示した内容をNISA計画の新しい版として保存しますか？")
-          )
-            return;
-          commit(pending);
-        })
-      : null;
-    if (save) save.hidden = true;
-    button(controls, "NISA計画を試算", () => {
-      pending = undefined;
+    const pick = select(
+      primary,
+      "編集する積立",
+      [
+        ["", "明細を選択"],
+        ...[...amounts].map(([id, a]) => [id, a.label] as const),
+      ],
+      amounts.size === 1 ? [...amounts.keys()][0] : "",
+    );
+    const slot = element(primary, "div");
+    const bucket = select(
+      primary,
+      "開始評価額の枠",
+      nisaBuckets.map((b) => [b, nisaBucketLabels[b]]),
+      "tsumitate",
+    );
+    const openingSlot = element(primary, "div");
+    const homes = new Map<HTMLInputElement, HTMLElement>();
+    for (const field of markets.values())
+      if (field.parentElement?.parentElement)
+        homes.set(field, field.parentElement.parentElement);
+    function place() {
+      for (const [id, { field, group }] of amounts) {
+        field.disabled = id !== pick.value;
+        group.disabled = id !== pick.value;
+        if (field.parentElement)
+          (id === pick.value ? slot : group).append(field.parentElement);
+      }
+      for (const [key, field] of markets) {
+        field.disabled = key !== bucket.value;
+        if (field.parentElement)
+          (key === bucket.value ? openingSlot : homes.get(field))?.append(
+            field.parentElement,
+          );
+      }
+    }
+    pick.onchange = bucket.onchange = place;
+    place();
+    if (rate.parentElement && target.parentElement)
+      primary.append(rate.parentElement, target.parentElement);
+    const results = fold(form, "月末の評価と利用枠");
+    const output = element(results, "div");
+    const version = crypto.randomUUID();
+    function render(plan: NisaCashPlan) {
+      const projected = projectNisaCash(plan);
+      const points = projected.points.map((p, month) => ({
+        month,
+        valueYen: p.marketYen,
+        principalYen: p.buckets.tsumitate.bookYen + p.buckets.growth.bookYen,
+      }));
+      const end = points.at(-1);
+      if (!end) throw Error("期間を確認してください。");
+      const gainYen = end.valueYen - end.principalYen;
+      summary(
+        ["簿価", yen(end.principalYen)],
+        ["評価損益", yen(gainYen)],
+        ["将来の評価額", yen(end.valueYen)],
+      );
+      drawChart(chart, { ...end, gainYen, points }, "簿価", end.month / 12);
+      showNisaPoints(output, projected);
+    }
+    function update(publish: boolean) {
       message.textContent = "";
-      results.replaceChildren();
-      if (save) save.hidden = true;
       try {
         if (!resident.checked)
           throw Error("日本国内の居住者であることを確認してください。");
@@ -441,15 +530,17 @@ export function showNisaPlans(
         const rule = resolveAdultNisaRule(String(startYear) + "-01-01");
         if (!rule) throw Error("対象年のNISA制度の版を確認してください。");
         const plan: NisaCashPlan = {
-          id: old?.id ?? crypto.randomUUID(),
-          version: crypto.randomUUID(),
-          name: name.value.trim(),
+          ...old,
+          id: planId,
+          version,
+          name: old && name.value === old.name ? old.name : name.value.trim(),
           memberId: member.id,
-          birthDate: birth.value,
+          birthDate: old?.birthDate ?? birth.value,
           resident: true,
           cutoff: cutoff.value,
           targetMonth: target.value,
-          ruleId: rule.metadata.id,
+          ruleId:
+            old && old.cutoff === cutoff.value ? old.ruleId : rule.metadata.id,
           rates: {
             annualReturnBasisPoints: integer(rate),
             annualFeeBasisPoints: integer(fee),
@@ -458,43 +549,70 @@ export function showNisaPlans(
           opening: { tsumitate: tsumitate(), growth: growth() },
           orders: Array.from(readers.values(), (read) => read()),
         };
-        const projected = projectNisaCash(plan);
-        showNisaPoints(results, projected);
-        if (commit) {
-          const withMember = member.birthDate
-            ? state
-            : reduceState(state, {
-                type: "update-member-profile",
-                memberId: member.id,
-                birthDate: birth.value,
-                residencePrefecture: member.residencePrefecture,
-              });
-          pending = { ...withMember, cashflow: storeNisaPlan(data, plan) };
-          if (save) save.hidden = false;
+        render(plan);
+        if (publish && commit) {
+          const withMember =
+            old || member.birthDate
+              ? state
+              : reduceState(state, {
+                  type: "update-member-profile",
+                  memberId: member.id,
+                  birthDate: birth.value,
+                  residencePrefecture: member.residencePrefecture,
+                });
+
+          if (
+            old &&
+            JSON.stringify({ ...plan, version: old.version }) ===
+              JSON.stringify(old)
+          )
+            return;
+          const saved = storeNisaPlan(data, plan);
+          commit({
+            ...withMember,
+            cashflow: {
+              ...saved,
+              nisaPlans: [...(data.nisaPlans ?? []), plan],
+            },
+          });
         }
       } catch (error) {
+        chart.replaceChildren();
+        summary();
+        output.replaceChildren();
         message.textContent =
-          error instanceof Error
-            ? error.message
-            : "NISA計画を確認してください。";
+          error instanceof Error ? error.message : "計画を確認してください。";
       }
-    });
-    function invalidatePreview() {
-      pending = undefined;
-      message.textContent = "";
-      results.replaceChildren();
-      if (save) save.hidden = true;
     }
-    panel.addEventListener("input", invalidatePreview);
+    function invalidatePreview() {
+      for (const option of Array.from(pick.options))
+        if (option.value && !amounts.has(option.value)) option.remove();
+      for (const [id, a] of amounts)
+        if (!Array.from(pick.options).some((o) => o.value === id))
+          pick.add(new Option(a.label, id));
+      if (!amounts.has(pick.value)) {
+        slot.replaceChildren();
+        if (amounts.size === 1) pick.value = [...amounts.keys()][0] ?? "";
+      }
+      place();
+      update(!!old);
+    }
+    for (const area of [primary, panel]) {
+      area.addEventListener("input", (e) => {
+        if (e.target !== pick && e.target !== bucket) update(false);
+      });
+      onPlanChange(area, (e) => {
+        if (e.target !== pick && e.target !== bucket) update(!!old);
+      });
+    }
     if (old) {
       try {
-        showNisaPoints(results, projectNisaCash(old));
+        render(old);
       } catch (error) {
         message.textContent =
-          error instanceof Error
-            ? error.message
-            : "NISA計画を確認してください。";
+          error instanceof Error ? error.message : "計画を確認してください。";
       }
-    }
+    } else if (commit)
+      button(form, "入力した条件で正式計画を確定", () => update(true));
   }
 }

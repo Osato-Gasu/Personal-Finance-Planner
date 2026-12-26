@@ -1,10 +1,25 @@
 import {
+  activeCashflow,
+  band,
+  fold,
+  household,
+  modelNotice,
+  savingsModel,
+  owner,
+  single,
+  today,
+} from "./plan-display";
+import {
+  monthTotals,
+  plannedMonths,
+  type MonthlyProjection,
+} from "./monthly-forecast";
+import {
   latestActual,
   forecastCash,
   validAmount,
 } from "../../domain/savings-actuals";
 import {
-  emptyCashflow,
   latestRepaymentPlans,
   projectRepayment,
   type LegacyRepaymentMatch,
@@ -61,6 +76,7 @@ import {
 import {
   changeRule,
   initialEnd,
+  shiftMonth,
   validateSavingsForSave,
   origin,
   repaymentComparisonRows,
@@ -357,12 +373,37 @@ export function showSavings(
     ((month: string, value: number | null) => Promise<void>) | null = null,
   pending = false,
   onDraftClosed?: () => void,
+  projectionInput?: MonthlyProjection,
 ) {
   const [s] = savingsFor(state);
+  if (projectionInput && !state.savingsScenarios && !projectionInput.scenario)
+    projectionInput = { ...projectionInput, scenario: s };
   const actual = state.savingsActuals?.find((r) => r.memberId === s.memberId);
   const anchor = latestActual(actual);
   const currentOpening = resolveStart(state, s);
-  const cashflow = state.cashflow ?? emptyCashflow;
+
+  if (s.memberId !== owner(state).id) {
+    el(
+      root,
+      "p",
+      "本人の貯金表を確認できません。既存データは保持されています。",
+    );
+    return;
+  }
+  const { visible: cashflow, hidden } = activeCashflow(state);
+  if (hidden) {
+    el(root, "p", "選定外の計画との連携は現行には未反映です。");
+    commitLink = null;
+    commit = null;
+  }
+  const current = today().slice(0, 7);
+  const preview =
+    currentOpening.mode === "auto" &&
+    !anchor &&
+    !cashflow.link &&
+    !cashflow.nisaLink;
+  let warning = state.savingsScenarios ? s.warningYen : savingsModel.warning;
+
   const approved = cashflow.link;
   const savedOpening = approved?.opening ?? cashflow.nisaLink?.opening;
   const start = savedOpening
@@ -373,14 +414,88 @@ export function showSavings(
           date: monthEndDate(anchor.month),
           yen: anchor.yen,
         }
-      : currentOpening;
+      : preview
+        ? {
+            mode: "manual" as const,
+            date: monthEndDate(shiftMonth(current, -1)),
+            yen: savingsModel.opening,
+          }
+        : currentOpening;
+  // An adopted ledger or an explicit scenario projection supplies its own base.
+  const useHousehold =
+    !savedOpening &&
+    !hidden &&
+    !s.imports?.length &&
+    !(state.savingsScenarios && projectionInput);
+  let budget: ReturnType<typeof household> | undefined;
   function projectCash(table: Table) {
     // An automatic opening from actuals has no forecast for the anchor itself.
     const forecast =
       !savedOpening && currentOpening.mode === "auto" && anchor
         ? table.filter((m) => m.month > anchor.month)
         : table;
-    return forecastCash(forecast, anchor, s.warningYen);
+
+    const months = forecastCash(forecast, anchor, warning);
+
+    if (useHousehold) {
+      budget = household(state);
+      const { incomeYen, expenseYen } = budget;
+      const income = incomeYen ?? 0;
+      let carry = 0n;
+      function withCarry(yen: number) {
+        const balance = Number(BigInt(yen) + carry);
+        if (!Number.isSafeInteger(balance))
+          throw Error("予測金額が範囲外です。");
+        return balance;
+      }
+      const projected = months
+        .filter((m) => !preview || m.month >= current)
+        .map((m) => {
+          if (
+            m.month < current ||
+            (anchor && m.month <= anchor.month) ||
+            (start.mode === "manual" && monthEndDate(m.month) <= start.date)
+          )
+            return m;
+          // Only prior months' household cash affects dated balances.
+          const opening = withCarry(m.opening);
+          const minimum = withCarry(m.minimum);
+          const rows = m.rows.map((row) => ({
+            ...row,
+            balance: withCarry(row.balance),
+          }));
+          const previewIncome = monthTotals(m).income + income;
+          if (!Number.isSafeInteger(previewIncome))
+            throw Error("予測金額が範囲外です。");
+          carry += BigInt(income) - BigInt(expenseYen);
+          return {
+            ...m,
+            opening,
+            rows,
+            minimum,
+            warning: minimum < warning,
+            closing: withCarry(m.closing),
+            previewIncome,
+          };
+        });
+      return plannedMonths(
+        projected,
+        s,
+        cashflow,
+        current,
+        anchor?.month,
+        projectionInput,
+        budget,
+      );
+    }
+    return plannedMonths(
+      months,
+      s,
+      cashflow,
+      current,
+      anchor?.month,
+      projectionInput,
+    );
   }
   const needsBridge =
     !!savedOpening &&
@@ -392,14 +507,18 @@ export function showSavings(
   const planChanged = hasNewRepaymentVersion(cashflow);
   let trial: RepaymentChange | undefined;
   let nisaTrial: NisaCashChange | undefined;
-  const member = state.members.find((m) => m.id === s.memberId);
+
   const box = el(root, "div", "", "savings");
   if (pending) box.dataset.actualPending = "true";
-  const top = el(box, "div", "", "actions");
+  const front = el(box, "div");
+  const summary = band(front);
+  const grid = el(front, "div");
+  const top = fold(box, "計算条件");
   const editor = el(box, "div", "", "editor");
   editor.hidden = true;
-  const content = el(box, "div");
+  const content = fold(box, "収支の明細・取り込み・連携");
   let end = start.mode === "manual" ? initialEnd(start.date) : "";
+  if (preview) end = shiftMonth(current, 11);
   if (anchor && anchor.month >= end)
     end = initialEnd(monthEndDate(anchor.month));
   function cancel() {
@@ -407,14 +526,16 @@ export function showSavings(
     editor.hidden = true;
     content.hidden = false;
     top.hidden = false;
+    front.hidden = false;
   }
   function begin(title: string) {
     editor.replaceChildren();
     top.hidden = true;
+    front.hidden = true;
     content.hidden = true;
     editor.hidden = false;
     el(editor, "h2", title);
-    el(editor, "p", "編集中・まだ保存されていません。", "impact");
+
     editor.scrollIntoView({ block: "start" });
   }
   function submit(parent: HTMLElement, proposal: () => Proposal) {
@@ -429,7 +550,7 @@ export function showSavings(
           plan.scenario.memberId !== s.memberId &&
           (s.imports?.length || s.comparison)
         )
-          throw Error("取込済みデータの対象メンバーは変更できません。");
+          throw Error("取込済みデータの対象は変更できません。");
         validateSavingsForSave(
           plan.scenario,
           end,
@@ -464,63 +585,121 @@ export function showSavings(
     return { impact, error };
   }
   function settings() {
-    begin("計算条件");
-    const person = choice(
-      editor,
-      "対象メンバー",
-      state.members.map((m) => [m.id, m.displayName]),
-      s.memberId,
-    );
     const mode = choice(
-      editor,
+      top,
       "開始残高の参照",
       [
         ["auto", "最新の確定月末"],
         ["manual", "手動"],
       ],
-      start.mode === "auto" ? "manual" : s.opening.mode,
+      preview || start.mode === "auto" ? "manual" : s.opening.mode,
     );
     el(
-      editor,
+      top,
       "p",
       "自動では対象者の最新確定月末の現預金を使います。手動の場合のみ以下の基準日と金額を使用します。",
     );
     const date = field(
-      editor,
+      top,
       "基準日（当日終了時）",
       start.mode === "manual" ? start.date : "",
       "date",
     );
     const balance = field(
-      editor,
+      top,
       "開始残高（円）",
       start.mode === "manual" ? String(start.yen) : "",
     );
-    const warning = field(editor, "警告ライン（円）", String(s.warningYen));
-    const { error } = submit(editor, () => ({
-      scenario: {
-        ...s,
-        memberId: person.value,
-        opening:
-          mode.value === "auto"
-            ? { mode: "auto" }
-            : {
-                mode: "manual",
-                date: date.value,
-                yen: number(balance.value),
-              },
-        warningYen: number(warning.value),
-      },
-      impact:
-        "貯金表全体の計算条件を変更します。基準日までの収支は残高に含めます。",
-    }));
+    const warningField = field(top, "警告ライン（円）", String(warning));
+
+    const error = el(top, "p", "", "alert");
+    error.setAttribute("role", "alert");
+    const touched = new Set<HTMLInputElement>();
+    for (const input of [balance, warningField]) {
+      const model = input === balance ? preview : !state.savingsScenarios;
+      if (!model) continue;
+      input.classList.add("model-value");
+      const badge = el(
+        input.parentElement ?? top,
+        "small",
+        "仮・未編集（初期値）",
+      );
+      input.addEventListener("input", () => {
+        if (
+          /^\d+$/.test(input.value) &&
+          Number.isSafeInteger(Number(input.value))
+        ) {
+          touched.add(input);
+          badge.hidden = true;
+          input.classList.remove("model-value");
+        }
+      });
+    }
+    function change() {
+      try {
+        if (preview && mode.value === "manual" && !touched.has(balance))
+          throw Error("開始残高を入力してください。");
+        if (!state.savingsScenarios && !touched.has(warningField))
+          throw Error("警告ラインを入力してください。");
+        const next: SavingsScenario = {
+          ...s,
+          opening:
+            mode.value === "auto"
+              ? { mode: "auto" }
+              : {
+                  mode: "manual",
+                  date: date.value,
+                  yen: number(balance.value),
+                },
+          warningYen: number(warningField.value),
+        };
+        const opening = resolveStart(state, next);
+        validateSavingsForSave(next, end, opening);
+        if (approved) {
+          const basis =
+            JSON.stringify(next.opening) === JSON.stringify(s.opening)
+              ? approved.opening
+              : opening.mode === "manual"
+                ? opening
+                : null;
+          if (!basis) throw Error("連携の基準残高を確認してください。");
+          validateSavingsLinkChange(s, next, cashflow, basis);
+        }
+        if (cashflow.nisaLink) {
+          if (opening.mode !== "manual")
+            throw Error("NISA連携の基準日を確認してください。");
+          validateNisaLink(state, next, opening, cashflow, false);
+        }
+        if (JSON.stringify(next) !== JSON.stringify(s)) commit?.(next);
+      } catch (e) {
+        error.textContent =
+          e instanceof Error ? e.message : "計算条件を確認してください。";
+      }
+    }
+
+    top.addEventListener("change", change);
+    top.addEventListener("input", () => {
+      if (!preview || start.mode !== "manual") return;
+      try {
+        const amount = number(balance.value),
+          threshold = number(warningField.value);
+        if (amount < 0 || threshold < 0)
+          throw Error("0以上の整数を入力してください。");
+        start.yen = amount;
+        warning = threshold;
+        draw();
+      } catch (e) {
+        error.textContent =
+          e instanceof Error ? e.message : "金額を確認してください。";
+      }
+    });
     const clearError = () => {
       error.textContent = "";
     };
-    person.onchange = clearError;
+
     date.oninput = clearError;
     balance.oninput = clearError;
-    warning.oninput = clearError;
+    warningField.oninput = clearError;
     const toggle = () => {
       clearError();
       date.disabled = balance.disabled = mode.value === "auto";
@@ -751,16 +930,16 @@ export function showSavings(
     if (scope) scope.onchange = form;
     form();
   }
-  if (commit) action(top, "計算条件", settings, "quiet");
+  if (commit) settings();
+  else el(top, "p", "警告ライン " + money(warning));
 
   function actualCell(parent: HTMLElement, month: string) {
     const value = actual?.months[month];
     const title = month + " 月末残高";
     const label =
-      "月末残高" +
-      (value === undefined
-        ? ""
-        : (pending ? "（同期中）" : "（実績）") + " " + money(value));
+      value === undefined
+        ? "未入力"
+        : (pending ? "同期中 " : "") + money(value);
     if (!commitActual) {
       el(parent, "span", label);
       return;
@@ -852,7 +1031,6 @@ export function showSavings(
         "を翌月からの予測に使用します。",
     );
   if (start.mode === "auto") {
-    el(content, "p", "対象：" + (member?.displayName ?? ""));
     el(
       content,
       "p",
@@ -863,24 +1041,24 @@ export function showSavings(
   el(
     content,
     "p",
-    (member?.displayName ?? "") +
-      " ｜ " +
-      start.date +
+    start.date +
       " 終了時 " +
       money(start.yen) +
       " ｜ 警告 " +
-      money(s.warningYen) +
+      money(warning) +
       " 未満",
   );
   const first = start.date.slice(0, 7);
   el(
     content,
     "p",
-    s.opening.mode === "auto"
-      ? currentOpening.mode === "auto"
-        ? "月末残高から自動開始：" + first
-        : "最新の確定月末を自動参照：" + first
-      : "手動の開始残高",
+    preview
+      ? "仮の開始残高"
+      : s.opening.mode === "auto"
+        ? currentOpening.mode === "auto"
+          ? "月末残高から自動開始：" + first
+          : "最新の確定月末を自動参照：" + first
+        : "手動の開始残高",
   );
   const available = sources(state, s);
   const section = el(content, "details", "", "imports");
@@ -994,8 +1172,7 @@ export function showSavings(
               " まで";
           } catch {
             if (file.files?.[0] !== selected) return;
-            preview.textContent =
-              "対象メンバーと返済ファイルを確認してください。";
+            preview.textContent = "返済ファイルの対象を確認してください。";
           }
         };
         const { impact, error } = submit(editor, () => {
@@ -1078,7 +1255,7 @@ export function showSavings(
         "quiet",
       );
   }
-  const choices = latestRepaymentPlans(cashflow, s.memberId);
+  const choices = single(latestRepaymentPlans(cashflow, s.memberId));
   const latestSources = latestSchedules(cashflow, s.memberId);
   if (commitLink && latestSources.length && !linkedPlan(cashflow)) {
     const controls = el(linkSection, "fieldset");
@@ -1306,7 +1483,8 @@ export function showSavings(
       const savedPlans = cashflow.repaymentPlans.filter(
         (row) =>
           row.memberId === s.memberId &&
-          (row.id !== next.id || row.version !== next.version),
+          row.id === next.id &&
+          row.version !== next.version,
       );
       const byRef = new Map(
         savedPlans.map((row) => [JSON.stringify([row.id, row.version]), row]),
@@ -1624,6 +1802,8 @@ export function showSavings(
   const output = el(content, "div");
   function draw() {
     output.replaceChildren();
+    grid.replaceChildren();
+    summary();
     let months: Table;
     let projection: ReturnType<typeof calculateLinkedSavings> | undefined;
     let nisa: ReturnType<typeof calculateNisaSavings> | undefined;
@@ -1650,10 +1830,11 @@ export function showSavings(
               ? calculateSourceSavings(s, through, start, cashflow).cash.months
               : simulateSavings({ ...s, opening: start }, through).months),
         );
+      for (const month of months) monthTotals(month);
       end = through;
     } catch (e) {
       el(
-        output,
+        grid,
         "p",
         e instanceof Error ? e.message : "期間または金額を確認してください。",
         "alert",
@@ -1690,13 +1871,58 @@ export function showSavings(
       );
     }
     action(actions, "表示中の表をCSV保存", () => exportFile(months), "quiet");
-    // Older entries stay accessible when an automatic opening moves forward.
-    for (const month of Object.keys(actual?.months ?? {}).sort()) {
-      if (month > first || (month === first && months[0]?.month === first))
-        continue;
-      const panel = el(output, "article");
-      el(panel, "h2", month);
-      actualCell(panel, month);
+
+    if (preview || !state.savingsScenarios || budget?.provisional)
+      el(grid, "p", modelNotice, "model-note");
+    const missingIncome = budget?.incomeYen === null;
+    if (missingIncome)
+      el(
+        grid,
+        "p",
+        "手取りを確認してください。残高の試算には未計算の手取りを含めていません。",
+        "alert",
+      );
+    if (trial || nisaTrial) el(grid, "p", "試算中・未採用");
+    const last = months.at(-1);
+    if (last)
+      summary(
+        ["現在残高", money(anchor?.yen ?? months[0]?.opening ?? 0)],
+        [last.month + " 予測", money(last.closing)],
+      );
+    const wrap = el(grid, "div", "", "month-wrap");
+    const monthly = el(wrap, "table", "", "month-grid");
+    monthly.setAttribute("aria-label", "貯金表");
+    const head = el(el(monthly, "thead"), "tr");
+    for (const label of ["年月", "収入", "支出", "予測残高", "実績残高"])
+      el(head, "th", label);
+    const body = el(monthly, "tbody");
+    const rows = new Map(months.map((m) => [m.month, m]));
+    for (const key of [
+      ...new Set([...Object.keys(actual?.months ?? {}), ...rows.keys()]),
+    ].sort()) {
+      const m = rows.get(key);
+      const row = el(body, "tr");
+      const recorded = actual?.months[key] !== undefined;
+      if (recorded) row.className = "recorded";
+      el(row, "th", key + (recorded ? " 実績" : ""));
+      const totals = m ? monthTotals(m) : null;
+      el(
+        row,
+        "td",
+        missingIncome && m && "previewIncome" in m && !totals?.income
+          ? "未計算"
+          : totals
+            ? totals.income.toLocaleString("ja-JP")
+            : "—",
+      );
+      el(row, "td", totals ? totals.expense.toLocaleString("ja-JP") : "—");
+      el(
+        row,
+        "td",
+        m ? m.closing.toLocaleString("ja-JP") : "—",
+        m && m.closing < warning ? "alert" : "",
+      );
+      actualCell(el(row, "td"), key);
     }
     for (const m of months) {
       const panel = el(output, "article");
@@ -1717,7 +1943,7 @@ export function showSavings(
         "p",
         "月初 " + money(m.opening) + " ／ 月末 " + money(m.closing),
       );
-      actualCell(panel, m.month);
+
       showNisaMonth(panel, nisaMonths.get(m.month));
       const debt = projection?.debt.find(({ month }) => month === m.month);
       if (debt)
@@ -1830,7 +2056,14 @@ export function showSavings(
         );
         el(tr, "td", row.balance.toLocaleString("ja-JP"));
       }
-      if (!m.rows.length) el(panel, "p", "収支なし");
+      if (!m.rows.length)
+        el(
+          panel,
+          "p",
+          "previewIncome" in m
+            ? "手取り・生活費の月額試算（日付付きの明細なし）"
+            : "収支なし",
+        );
       if (commit) {
         const list = el(panel, "details");
         el(list, "summary", "この月のルールを管理");

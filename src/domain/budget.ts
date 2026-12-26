@@ -132,6 +132,7 @@ function allocate(
 export function calculateBudgetSummary(
   state: Readonly<AppState>,
   referenceDate: string | null = null,
+  onExpense?: (item: Readonly<ExpenseItem>, self: RationalAmount) => void,
 ): BudgetSummary {
   const selfMember = state.members.find((member) => member.role === "self");
   const partnerMember = state.members.find(
@@ -188,6 +189,7 @@ export function calculateBudgetSummary(
         item.scope === "shared" ? splitShared : partnerActive,
       );
       if (!allocation) continue;
+      onExpense?.(item, splitShared ? allocation.self : allocation.total);
       householdUnrounded = checkedRationalSum(
         householdUnrounded,
         allocation.total,

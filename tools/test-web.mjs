@@ -1334,7 +1334,7 @@ async function check(kind, layouts = false) {
           .evaluate((el) => el.hidden),
         true,
       );
-      await click("確定した全項目を見る");
+      await click("履歴・復元");
       await delay(1800);
       assert.equal(await page.locator("details[open]").count(), 1);
       // Edge can keep navigator.onLine false and omit the online event even
@@ -1462,7 +1462,7 @@ async function check(kind, layouts = false) {
       await page.getByRole("link", { name: "貯金表" }).click();
       for (const [index, value] of ["0", "10000", ""].entries()) {
         const month = "2025-02";
-        await page.getByLabel("実績の対象月").fill(month);
+        await openActualMonth(page, month);
         const button = page
           .getByRole("button", { name: month + " 月末残高", exact: true })
           .first();
@@ -1472,7 +1472,7 @@ async function check(kind, layouts = false) {
         if (!value) page.once("dialog", (dialog) => dialog.accept());
         await input.press("Tab");
         await showVersion(index + 5);
-        await page.getByLabel("実績の対象月").waitFor();
+        await page.getByLabel("実績の対象月").waitFor({ state: "attached" });
         assert.equal(
           (await saved()).savingsActuals[0].months[month],
           value ? Number(value) : undefined,
@@ -4425,6 +4425,14 @@ async function checkEntries(payload) {
   }
 }
 
+async function openActualMonth(page, month) {
+  const summary = page.getByText("収支の明細・取り込み・連携", { exact: true });
+  await summary.waitFor();
+  if (!(await summary.evaluate((node) => node.parentElement.open)))
+    await summary.click();
+  await page.getByLabel("実績の対象月").fill(month);
+}
+
 async function checkSavingsActuals(browser, origin, read) {
   const first = await browser.newPage({
     viewport: { width: 1280, height: 860 },
@@ -4436,7 +4444,7 @@ async function checkSavingsActuals(browser, origin, read) {
     april = "2026-04";
   const months = () => JSON.parse(read().payload).savingsActuals?.[0].months;
   async function open(page, month) {
-    await page.getByLabel("実績の対象月").fill(month);
+    await openActualMonth(page, month);
     const b = page
       .getByRole("button", { name: month + " 月末残高", exact: true })
       .first();
@@ -4448,13 +4456,13 @@ async function checkSavingsActuals(browser, origin, read) {
     if (!value) page.once("dialog", (d) => d.accept());
     await input.press("Tab");
     await waitNavVersion(page, revision);
-    await page.getByLabel("実績の対象月").waitFor();
+    await page.getByLabel("実績の対象月").waitFor({ state: "attached" });
   }
   try {
     for (const page of [first, second]) {
       page.setDefaultTimeout(6500);
       await page.goto(origin + "/#/savings");
-      await page.getByLabel("実績の対象月").waitFor();
+      await page.getByLabel("実績の対象月").waitFor({ state: "attached" });
       assert.deepEqual(
         await page.locator("nav a .nav-label").allTextContents(),
         [
@@ -4489,13 +4497,26 @@ async function checkSavingsActuals(browser, origin, read) {
         if (page.viewportSize().width < 768) {
           await page.getByRole("button", { name: "画面一覧を開く" }).click();
         }
-        await page.locator("nav[aria-label=画面一覧]").getByRole("link", { name: label, exact: true }).click();
+        await page
+          .locator("nav[aria-label=画面一覧]")
+          .getByRole("link", { name: label, exact: true })
+          .click();
         await page
           .locator("h1")
           .filter({ hasText: label === "貯金表" ? "貯金" : label })
           .waitFor();
       }
     }
+    for (const page of [first, second]) {
+      assert.deepEqual(
+        await page.locator(".month-grid thead th").allTextContents(),
+        ["年月", "収入", "支出", "予測残高", "実績残高"],
+      );
+      assert.equal(await page.locator(".savings > details[open]").count(), 0);
+    }
+    await second.setViewportSize({ width: 390, height: 760 });
+    await second.locator(".month-grid").waitFor();
+    await second.setViewportSize({ width: 375, height: 760 });
     const unchanged = await open(first, march);
     await unchanged.press("Tab");
     assert.equal(read().revision, 1);
@@ -4521,7 +4542,8 @@ async function checkSavingsActuals(browser, origin, read) {
     assert.deepEqual(months(), { [march]: 0 });
     await second.reload();
     await second
-      .getByText("月末残高（実績） 0円", { exact: true })
+      .locator(".month-grid tr.recorded")
+      .getByText("0円", { exact: true })
       .first()
       .waitFor();
     await commit(await open(second, march), "", 6, second);
@@ -4554,7 +4576,8 @@ async function checkSavingsActuals(browser, origin, read) {
       );
       assert.equal(
         await second
-          .getByText("月末残高（実績） 123円", { exact: true })
+          .locator(".month-grid tr.recorded")
+          .getByText("123円", { exact: true })
           .count(),
         0,
       );
@@ -4562,10 +4585,11 @@ async function checkSavingsActuals(browser, origin, read) {
     } finally {
       release.resolve();
     }
-    await second.getByLabel("実績の対象月").waitFor();
+    await second.getByLabel("実績の対象月").waitFor({ state: "attached" });
     await second.reload();
     await second
-      .getByText("月末残高（実績） 0円", { exact: true })
+      .locator(".month-grid tr.recorded")
+      .getByText("0円", { exact: true })
       .first()
       .waitFor();
     assert.deepEqual(months(), { [march]: 0 });
@@ -4590,7 +4614,7 @@ async function checkSavingsActuals(browser, origin, read) {
         200,
       );
       await second
-        .locator("article")
+        .locator(".month-grid")
         .getByRole("button", { name: april + " 月末残高", exact: true })
         .click();
       await second.getByLabel(april + " 月末残高（円）").fill("777");
@@ -4598,7 +4622,7 @@ async function checkSavingsActuals(browser, origin, read) {
       resume.resolve();
     }
     await waitNavVersion(second, 10);
-    await second.getByLabel("実績の対象月").waitFor();
+    await second.getByLabel("実績の対象月").waitFor({ state: "attached" });
     const draft = second.getByLabel(april + " 月末残高（円）");
     assert.deepEqual(
       await draft.evaluateAll((nodes) =>

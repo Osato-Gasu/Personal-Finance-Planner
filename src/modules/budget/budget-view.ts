@@ -1,5 +1,6 @@
 import {
   canPreviewSimple,
+  initialSimpleExpenseYen,
   initialBudget,
   modelRows,
 } from "../initial-projection";
@@ -374,7 +375,7 @@ export function createBudgetRenderer(options: {
           budget: {
             ...state.budget,
             mode: "simple" as const,
-            simpleMonthlyExpenseYen: 130000,
+            simpleMonthlyExpenseYen: initialSimpleExpenseYen,
           },
         }
       : state;
