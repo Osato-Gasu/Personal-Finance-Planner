@@ -1372,8 +1372,7 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
       assert.equal(await prior.inputValue(), "");
     };
     const estimated = async () => {
-      if ((await treatment.inputValue()) === "")
-        await treatment.selectOption("ordinary");
+      await treatment.selectOption("ordinary");
       await estimateTag(page).waitFor();
       assert.equal(await exampleTag(page).count(), 0);
       return annual(page).innerText();
@@ -1449,7 +1448,8 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
         "前年4〜12月の標準賞与累計なし（0円）を確認済み",
       );
       const treatment = page.locator("select.take-home-bonus-insurance");
-      await exampleTag(page).waitFor();
+      assert.equal(await annual(page).innerText(), "未計算");
+      assert.equal(await exampleTag(page).count(), 0);
       await none.check();
       await treatment.selectOption("ordinary");
       await estimateTag(page).waitFor();
@@ -1463,9 +1463,10 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
       // Only a page restored with its memory still has this listener.
       await page.waitForFunction(() => globalThis.takeHomeRestored === true);
       await page.locator(".take-home-summary").waitFor();
-      await exampleTag(page).or(estimateTag(page)).waitFor();
+      await annual(page).waitFor();
+      assert.equal(await annual(page).innerText(), "未計算");
       assert.equal(await estimateTag(page).count(), 0, "confirmation kept");
-      assert.equal(await exampleTag(page).count(), 1);
+      assert.equal(await exampleTag(page).count(), 0);
       assert.equal(await none.isChecked(), false);
       assert.equal(
         await page
@@ -1473,7 +1474,7 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
           .inputValue(),
         "",
       );
-      assert.equal(await treatment.inputValue(), "");
+      assert.equal(await treatment.inputValue(), "ordinary");
       assert.deepEqual(posts, []);
       await context.close();
       console.log("TASK-188 bfcache restore ends the confirmation: PASS");
@@ -1555,7 +1556,8 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
           label,
         );
       } else assert.equal(text, "給与計算へ", label);
-      assert.equal(await exampleTag(page).count(), outside ? 0 : 1, label);
+      assert.equal(await annual(page).innerText(), "未計算", label);
+      assert.equal(await exampleTag(page).count(), 0, label);
       assert.equal(await estimateTag(page).count(), 0, label);
       await noSideScroll(page);
       if (shots)
@@ -1648,6 +1650,10 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
       await page.goto(origin + "/" + hash);
       await page.reload();
       await ready().waitFor();
+      if (hash === "#/savings")
+        await page
+          .getByText("収支の明細・取り込み・連携", { exact: true })
+          .click();
       return page.locator("main").innerText();
     };
     const values = async () => {
@@ -1678,7 +1684,7 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
     // The household's own figure: unresolved for a link, else its legacy 0.
     assert.match(
       before.household,
-      linkKind === "none" ? /世帯手取り\s+0円\s/ : /世帯手取り\s+未計算\s/,
+      linkKind === "none" ? /手取り（月）\s+0円\s/ : /手取り（月）\s+未計算\s/,
     );
     assert.match(before.sheet, /12\/29\s+給与\s+\+3,326,940\s+3,364,940/);
     const same = async (step) => {
