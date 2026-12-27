@@ -386,3 +386,26 @@ CI は未実行。試験ハーネスを変更する候補では `tools/**` が C
 | `npm run lint` | 1 | 既存のテスト・Webハーネスの指摘が残存。今回追加したテスト部分と変更2ソースには指摘なし。TASK-187 と同様に今回の修正範囲外。 |
 
 - **次の手:** この修正候補と上記の証拠を進行役へ渡し、進行役の手配で独立レビューを再実施する。レビュー合格・TASK-212の他の未達条件が揃うまでは完了としない。TASK-187 の14件は別件として扱い、Main統合・本番配備は行わない。
+
+## Main 起点のマージ候補と検証（2026-12-28）
+
+- 進行役から候補 `6482f0a471d3d2d844dee80de1522ed5537afdb4` の独立レビュー合格と、Main 起点のマージ用ブランチ作成・検証・同ブランチへの push 指示を受領した。TASK ファイルの状態欄は依然 `BLOCKED`・レビュー待ちであり、本節は TASK 全体の DONE 判定や Main 統合を意味しない。
+- `git fetch origin main work/TASK-212` 後、Project Main `5b6a5aa9cb84ae6222aca1a72db50c101aaef376` の `AGENTS.md`・`docs/ai/PROJECT.md`・`docs/ai/BACKLOG.md` と候補側 TASK・報告を照合した。候補枝の先頭 `a5145c9588c212665b6d742c2d5a752357d299f7` は、実装候補 `6482f0a` にレビュー待ちの状態を記した文書コミットを重ねたもの。open PR は見つからなかった。共通 Main `971b7aa2bfbd0c268278f0a2c7d99c476e57b066` の `AGENTS.md`・`RULES.md` を同じ SHA で読んだ。既存 TASK の適用経路・合格条件は変更していない。
+- `origin/main` から `merge/task212-into-main` を作り、`origin/work/TASK-212` を `--no-ff` でマージした。マージコミットは `c695ac2489dd9106512187f1e87041b471fe96d6`。`savings-view.ts` の衝突では、TASK-211 の世帯開始残高・世帯予測残高・世帯収支計算とガードを保持し、表示用 `budget` は候補側と同じ flat な本人情報とした。`readLiveBudget()` の `summary` は世帯計算に、本人情報と `portions` は flat な `budget` に使う。`missingIncome` は `!householdOpening && budget?.incomeYen === null` とした。未使用の `household` import は残していない。
+- 候補側に残存していた lint 17 件は、試験データの型付け、Promise 戻り値、数値の文字列化、Web ハーネスの未使用・未定義参照を動作を変えずに修正した。報告書に混在していた改行 1 行も正規化し、`git diff --check` を通した。依存パッケージは `npm ci` で導入し、検証後に作業用 npm キャッシュを削除した。
+
+| マージ候補での実測コマンド | 終了コード | 結果 |
+| --- | ---: | --- |
+| `npm run typecheck` | 0 | 型エラーなし。 |
+| `npm run lint` | 0 | 指摘なし。 |
+| `npm run build` | 0 | アプリとルートランチャーを生成。 |
+| `npm run format:check` | 0 | 対象ファイルは整形済み。 |
+| `npm run verify:launcher` | 0 | ランチャーの鮮度 PASS。 |
+| `npm test -- --reporter=dot --testTimeout=15000` | 0 | 83/83 ファイル、1,821/1,821 件。`tests/task-211.test.ts` の世帯機能と `tests/task-204.test.ts`・`tests/task-202-save-coordinator.test.ts` の TASK-210/212 系を含む。 |
+| `node tools/test-web.mjs --actual-repayment` | 0 | 返済比較、競合後再読込、試算、320px 表示を通過。 |
+| `node tools/test-web.mjs --delayed-cashflow` | 0 | 遅延 409 と退避・後続確定版の表示を通過。 |
+| `node tools/test-web.mjs --savings-actuals` | 0 | 貯金表の月次予測と実績境界、入力・再読込の画面操作を通過。 |
+| `git diff --cached --check` | 0 | マージコミット前に確認。 |
+
+- Web 検査の直接実行には `dist/sync`・`dist/test-only` が必要なため、`npm run build:sync`・`npm run build:web`・`node tools/build-web.mjs --synthetic` を先に実行した。最終の指定 2 検査はいずれも終了コード 0。世帯機能の実ブラウザ操作は今回個別には行っておらず、TASK-211 の DOM・計算単体試験で確認した。Web 全体試験と TASK の残りの受入項目は本節で合格扱いにしない。
+- 次の手: マージ用ブランチを push して進行役に SHA とこの検証結果を渡す。進行役が TASK 状態と独立レビュー記録を照合するまで、Main への push・本番配備・DONE 記録は行わない。
