@@ -213,6 +213,25 @@ export async function checkUpstreamChain(browser, origin, readState) {
       }
     }
   };
+  const confirmedTakeHomeDiff = async (trigger, verify) => {
+    const base = readState().revision;
+    const request = page.waitForRequest(
+      (item) => item.url() === origin + "/api/diff" && item.method() === "POST",
+    );
+    const response = page.waitForResponse(
+      (item) => item.url() === origin + "/api/diff" && item.ok(),
+    );
+    const [sent, replied] = await Promise.all([request, response, trigger()]);
+    const body = sent.postDataJSON();
+    assert.equal(sent.headers()["if-match"], '"' + base + '"');
+    assert.equal(body.baseRevision, base);
+    assert.ok(body.operationId);
+    assert.ok(body.diffs.some((diff) => diff.domain === "take-home"));
+    assert.equal((await replied.json()).newRevision, base + 1);
+    await waitVersion(base + 1);
+    await waitConfirmed();
+    verify(getState().takeHomePlans[0]);
+  };
   const confirm = async (name) => {
     const opening = page.waitForEvent("dialog");
     const click = button(name).click();
@@ -300,10 +319,12 @@ export async function checkUpstreamChain(browser, origin, readState) {
         await advanced.locator(":scope > summary").click();
     };
     await openAdvanced();
-    await confirmedWrite(() =>
-      advanced
-        .getByRole("combobox", { name: /社会保険計算方法/ })
-        .selectOption("manual"),
+    const insuranceMode = advanced.getByRole("combobox", {
+      name: /社会保険計算方法/,
+    });
+    await confirmedTakeHomeDiff(
+      () => insuranceMode.selectOption("manual"),
+      (plan) => assert.equal(plan.socialInsurance.mode, "manual"),
     );
     for (const [name, value] of [
       ["健康保険年額", "1"],
@@ -314,13 +335,25 @@ export async function checkUpstreamChain(browser, origin, readState) {
     ]) {
       await openAdvanced();
       await field(name).fill(value);
-      await confirmedWrite(() => field(name).press("Tab"));
+      await confirmedTakeHomeDiff(
+        () => field(name).press("Tab"),
+        (plan) =>
+          assert.ok(
+            Object.values(plan.socialInsurance.manual).includes(Number(value)),
+          ),
+      );
     }
     await openAdvanced();
-    await confirmedWrite(() => field("住民税年額を入力する").check());
+    await confirmedTakeHomeDiff(
+      () => field("住民税年額を入力する").check(),
+      (plan) => assert.equal(plan.residentTax.mode, "manual-annual"),
+    );
     await openAdvanced();
     await field("住民税年額").fill("11");
-    await confirmedWrite(() => field("住民税年額").press("Tab"));
+    await confirmedTakeHomeDiff(
+      () => field("住民税年額").press("Tab"),
+      (plan) => assert.ok(JSON.stringify(plan).includes("11")),
+    );
     await takeHome(page, expected.initial);
 
     const old = await browser.newPage();
@@ -347,12 +380,18 @@ export async function checkUpstreamChain(browser, origin, readState) {
     }
 
     await navigate("家計簿");
-    await confirmedWrite(() =>
-      page.getByRole("radio", { name: "簡易集計" }).check(),
+    const modeRevision = readState().revision;
+    await page.getByRole("radio", { name: "簡易集計" }).check();
+    assert.equal(
+      await page.getByRole("radio", { name: "簡易集計" }).isChecked(),
+      true,
     );
+    assert.equal(readState().revision, modeRevision);
     const expense = async (value) => {
-      await field("月間世帯生活費").fill(String(value));
-      await confirmedWrite(() => button("簡易生活費を保存").click());
+      const input = field("月間生活費（負担割合の適用前）");
+      await input.fill(String(value));
+      await confirmedWrite(() => input.press("Tab"));
+      assert.equal(getState().budget.simpleMonthlyExpenseYen, value);
     };
     await expense(expected.initial.expense);
     await budget(expected.initial);
@@ -372,9 +411,20 @@ export async function checkUpstreamChain(browser, origin, readState) {
     await confirmedWrite(() => button("手取りの計上予定を保存").click());
 
     await navigate("貯金表");
-    await button("計算条件").click();
+    const savingsSettings = page
+      .locator("details")
+      .filter({
+        has: page.locator("summary", { hasText: "計算条件" }),
+      })
+      .first();
+    if ((await savingsSettings.getAttribute("open")) === null)
+      await savingsSettings.locator(":scope > summary").click();
     await field("開始残高の参照").selectOption("manual");
+    if ((await savingsSettings.getAttribute("open")) === null)
+      await savingsSettings.locator(":scope > summary").click();
     await field("基準日（当日終了時）").fill("2026-11-30");
+    if ((await savingsSettings.getAttribute("open")) === null)
+      await savingsSettings.locator(":scope > summary").click();
     await field("開始残高（円）").fill("50000");
     await confirmedWrite(() => confirm("保存内容を確認"));
     await page.getByText("予算・給与・返済の取り込み", { exact: true }).click();

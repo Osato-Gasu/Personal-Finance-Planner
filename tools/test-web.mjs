@@ -4643,7 +4643,7 @@ async function checkBudgetMonthCycle(page, read, expense) {
   const row = page
     .locator(".budget-expense")
     .filter({ hasText: expense.purpose });
-  const summary = row.locator(":scope > summary");
+  const summary = row.locator(":scope > .budget-row-note");
   const cycle = row.locator('[name="expense-month-cycle"]');
   const months = row.getByLabel("月数", { exact: true });
   const amount = row.getByLabel("1回あたり出費", { exact: true });
@@ -4651,8 +4651,7 @@ async function checkBudgetMonthCycle(page, read, expense) {
     await category.waitFor();
     if (!(await category.evaluate((element) => element.open)))
       await category.locator(":scope > summary").click();
-    await summary.waitFor();
-    if (!(await row.evaluate((element) => element.open))) await summary.click();
+    await row.waitFor();
   };
   const help = page.getByLabel("月割りの使い方");
   const copy = page.getByText(
@@ -4690,7 +4689,12 @@ async function checkBudgetMonthCycle(page, read, expense) {
   assert.match(await summary.innerText(), /2週間あたり2回/);
   assert.equal(await amount.inputValue(), "6000");
   assert.equal(await row.getByRole("button", { name: /保存/ }).count(), 0);
-  for (const control of [help, summary, cycle, amount]) {
+  for (const control of [
+    help,
+    row.locator(".budget-manage > summary"),
+    cycle,
+    amount,
+  ]) {
     const box = await control.boundingBox();
     assert.ok(box?.width >= 44 && box?.height >= 44);
   }
@@ -4698,6 +4702,7 @@ async function checkBudgetMonthCycle(page, read, expense) {
   await page.reload();
   await open();
   assert.equal(await cycle.inputValue(), "legacy");
+  await row.locator(".budget-manage > summary").click();
   const memo = row.getByLabel("メモ", { exact: true });
   const revision = read().revision;
   await memo.fill("周期には触れない");
@@ -4724,7 +4729,6 @@ async function checkBudgetMonthCycle(page, read, expense) {
   const zero = page
     .locator(".budget-expense")
     .filter({ hasText: "旧形式の0円費目" });
-  await zero.locator(":scope > summary").click();
   await zero.locator('[name="expense-month-cycle"]').selectOption("monthly");
   await page
     .getByRole("alert")
@@ -4755,7 +4759,7 @@ async function checkBudgetMonthCycle(page, read, expense) {
     memo: "周期には触れない",
   });
   assert.match(await summary.innerText(), /3か月あたり2回/);
-  assert.match(await summary.innerText(), /月換算 4,000円/);
+  await row.getByText("月換算 4,000円", { exact: true }).waitFor();
   for (const [index, input, monthly] of [
     [5, "4500", "3,000円"],
     [6, "6000", "4,000円"],
@@ -4763,7 +4767,7 @@ async function checkBudgetMonthCycle(page, read, expense) {
     await open();
     await amount.fill(input);
     await amount.blur();
-    await summary.getByText(`月換算 ${monthly}`, { exact: true }).waitFor();
+    await row.getByText(`月換算 ${monthly}`, { exact: true }).waitFor();
     await waitNavVersion(page, revision + index);
     assert.equal(saved().cycleValue, 3);
     assert.equal(saved().occurrencesPerCycle, 2);
