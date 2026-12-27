@@ -1819,21 +1819,11 @@ async function checkUpstreamConfirmation(
   lost = false,
 ) {
   const page = await browser.newPage();
-  const status = page.locator("#status");
-  const save = () => shareInput.press("Tab");
+  const peer = await browser.newPage();
   const shareInput = page.locator('input[name="global-share"]').first();
-  const draftForm = page.locator("#details [inert] .sync-editor");
-  const reload = () =>
-    page.getByRole("button", { name: "再読込", exact: true }).click();
-  const pending = () =>
-    status.filter({ hasText: "保存結果を確認できません" }).waitFor();
-  const confirmed = () => waitNavConfirmed(page);
-  const saveUrl = origin + "/api/save";
-  const stateUrl = origin + "/api/state";
+  const saveUrl = origin + "/api/diff";
   const saves = [];
   let nextPost;
-  let nextState;
-  let rejectPost = false;
   page.on("request", (request) => {
     if (request.url() === saveUrl) saves.push(request);
   });
@@ -1847,90 +1837,39 @@ async function checkUpstreamConfirmation(
         held.resolve(route);
         return;
       }
-      if (rejectPost) return route.fulfill({ status: 403, json: null });
       return route.continue();
-    });
-    await page.route(stateUrl, (route) => {
-      if (!nextState) return route.continue();
-      const operation = nextState;
-      nextState = undefined;
-      return route.fulfill({
-        json: { ...initial, revision: initial.revision + 1, operation },
-      });
     });
     await page.goto(origin + "/#/budget");
     await shareInput.fill("44");
     const queued = (nextPost = Promise.withResolvers());
-    await save();
+    await shareInput.press("Tab");
     const post = await queued.promise;
     const request = post.request();
-    const id = request.headers()["x-pfp-operation-id"];
+    const body = request.postDataJSON();
+    const id = body.operationId;
     assert.ok(id);
+    assert.equal(body.baseRevision, initial.revision);
     assert.equal(request.headers()["if-match"], '"' + initial.revision + '"');
-    assert.equal(request.postDataJSON().cashflow, undefined);
-
-    for (const event of lost ? [] : ["hashchange", "online", "pageshow"]) {
-      const response = page.waitForResponse(stateUrl);
-      await page.evaluate(
-        (name) => window.dispatchEvent(new Event(name)),
-        event,
-      );
-      assert.equal((await (await response).json()).revision, initial.revision);
-      await pending();
-      await draftForm.waitFor();
-      assert.equal(
-        (await draftForm.locator('input[type="number"]').count()) > 0,
-        true,
-      );
-      assert.equal(saves.length, 1);
-    }
-
-    if (!lost) {
-      for (const operation of [
-        {
-          id: "01234567-0123-4123-8123-0123456789ab",
-          revision: initial.revision + 1,
-        },
-        { id, revision: initial.revision },
-      ]) {
-        nextState = operation;
-        const compared = page.waitForResponse(stateUrl);
-        await reload();
-        const response = await compared;
-        assert.equal(response.status(), 200);
-        assert.deepEqual((await response.json()).operation, operation);
-        await pending().catch(async (cause) => {
-          throw Error(
-            "別操作・別版の取得後の表示は「" +
-              (await status.textContent()) +
-              "」です。",
-            { cause },
-          );
-        });
-        assert.equal(readState().revision, initial.revision);
-        assert.equal(saves.length, 1);
-      }
-    }
+    assert.ok(body.diffs.some((diff) => diff.domain === "budget"));
+    assert.equal(readState().revision, initial.revision);
     const committed = await post.fetch({ maxRetries: 0 });
     assert.equal(committed.status(), 200);
     if (lost) {
       await post.abort("failed");
-      await pending();
-      await reload();
     } else await post.fulfill({ response: committed });
-    assert.deepEqual(readState().operation, {
-      id,
-      revision: initial.revision + 1,
-    });
+    await waitNavVersion(page, initial.revision + 1);
+    await waitNavConfirmed(page);
+    assert.equal(readState().operation.id, id);
     assert.equal(JSON.parse(readState().payload).cashflow, undefined);
-    await confirmed();
     assert.equal(await shareInput.inputValue(), "44");
     assert.equal(saves.length, 1);
     await shareInput.fill("45");
-    await save();
-    await confirmed();
+    await shareInput.press("Tab");
+    await waitNavVersion(page, initial.revision + 2);
+    await waitNavConfirmed(page);
     assert.equal(saves.length, 2);
     assert.notEqual(readState().operation.id, id);
+    assert.equal(saves[1].postDataJSON().baseRevision, initial.revision + 1);
     assert.equal(
       saves[1].headers()["if-match"],
       '"' + (initial.revision + 1) + '"',
@@ -1940,37 +1879,52 @@ async function checkUpstreamConfirmation(
     if (!lost) {
       const delayedConflict = (nextPost = Promise.withResolvers());
       await shareInput.fill("46");
-      await save();
-      const rejected = await delayedConflict.promise;
-      await page.context().setOffline(true);
-      await status
-        .filter({ hasText: "オフライン用の副本はありません" })
+      await shareInput.press("Tab");
+      const stale = await delayedConflict.promise;
+      assert.equal(
+        stale.request().postDataJSON().baseRevision,
+        initial.revision + 2,
+      );
+      await peer.goto(origin + "/#/budget");
+      const peerInput = peer.locator('input[name="global-share"]').first();
+      await peerInput.fill("47");
+      await peerInput.press("Tab");
+      await waitNavVersion(peer, initial.revision + 3);
+      await waitNavConfirmed(peer);
+      const rejected = await stale.fetch({ maxRetries: 0 });
+      assert.equal(rejected.status(), 409);
+      await stale.fulfill({ response: rejected });
+      await page
+        .locator("#status")
+        .filter({ hasText: "別端末と競合" })
         .waitFor();
-      assert.equal(await page.locator(".sync-editor input").count(), 0);
-      await page.context().setOffline(false);
-      await pending();
-      await rejected.fulfill({ status: 409, json: null });
-      await status.filter({ hasText: "別の端末で更新されました" }).waitFor();
+      const pending = (await openLocalSnapshot(page)).main.meta;
+      assert.equal(pending.serverRevision, initial.revision + 3);
+      assert.equal(pending.pendingConflicts.length, 1);
+      await page.reload();
+      await page.locator(".sync-conflict-box").waitFor();
       assert.equal(saves.length, 3);
-      assert.equal(readState().revision, initial.revision + 2);
-
-      await reload();
-      await confirmed();
-      rejectPost = true;
-      await shareInput.fill("46");
-      await save();
-      await status.filter({ hasText: "認証を確認できない" }).waitFor();
-      assert.equal(await page.locator(".sync-editor input").count(), 0);
+      assert.equal(readState().revision, initial.revision + 3);
+      const conflictText = await page
+        .locator(".sync-conflict-box")
+        .textContent();
+      assert.ok(conflictText.includes("46") && conflictText.includes("47"));
+      await page
+        .getByRole("button", { name: "この端末の値を採用", exact: true })
+        .click();
+      await waitNavVersion(page, initial.revision + 4);
+      await waitNavConfirmed(page);
       assert.equal(saves.length, 4);
-      assert.equal(readState().revision, initial.revision + 2);
+      assert.equal(readState().revision, initial.revision + 4);
+      assert.equal(await shareInput.inputValue(), "46");
     }
     console.log(
       lost
         ? "upstream: lost first budget response reconciled"
-        : "upstream: old GETs preserved the pending operation",
+        : "upstream: confirmed diffs and peer revision conflict resolved",
     );
   } finally {
-    await page.close();
+    await Promise.all([page.close(), peer.close()]);
   }
 }
 
@@ -1979,15 +1933,9 @@ async function checkSupersededUpstreamConflict(browser, origin, readState) {
   const peer = await browser.newPage();
   page.setDefaultTimeout(8000);
   peer.setDefaultTimeout(8000);
-  const saveUrl = origin + "/api/save";
-  const stateUrl = origin + "/api/state";
+  const saveUrl = origin + "/api/diff";
   const shareInput = (tab) => tab.locator('input[name="global-share"]').first();
   const save = (tab) => shareInput(tab).press("Tab");
-  const status = page.locator("#status");
-  const pending = status.filter({ hasText: "保存結果を確認できません" });
-  const resume = page.getByRole("button", {
-    name: "未確定の編集を閉じて最新版を開く",
-  });
   const saves = [];
   page.on("request", (request) => {
     if (request.url() === saveUrl) saves.push(request);
@@ -2003,6 +1951,7 @@ async function checkSupersededUpstreamConflict(browser, origin, readState) {
     await shareInput(page).fill("41");
     await save(page);
     const stale = await queued.promise;
+    assert.equal(stale.request().postDataJSON().baseRevision, initial.revision);
     const advance = async (value, revision) => {
       await shareInput(peer).fill(value);
       await save(peer);
@@ -2013,44 +1962,20 @@ async function checkSupersededUpstreamConflict(browser, origin, readState) {
     assert.equal(rejected.status(), 409);
     await advance("43", initial.revision + 2);
     const newest = readState();
-    const compared = page.waitForResponse(stateUrl);
     await stale.fulfill({ response: rejected });
-    assert.equal((await (await compared).json()).revision, newest.revision);
-    await pending.waitFor();
-    const assertDraft = async () => {
-      assert.equal(
-        await page
-          .locator("[inert]")
-          .locator('input[name="global-share"]')
-          .first()
-          .inputValue(),
-        "41",
-      );
-      assert.equal(
-        await shareInput(page).evaluate((input) => {
-          input.focus();
-          return document.activeElement === input;
-        }),
-        false,
-      );
-      assert.equal(saves.length, 1);
-      assert.strictEqual(readState(), newest);
-    };
-    await assertDraft();
-    await page.getByRole("button", { name: "再読込", exact: true }).click();
-    await pending.waitFor();
-    await assertDraft();
-    await page.route(stateUrl, (route) => route.fulfill({ json: initial }), {
-      times: 1,
-    });
-    await resume.click();
-    await pending.waitFor();
-    await assertDraft();
-
-    await resume.click();
-    await status
-      .filter({ hasText: "前の保存結果は確認できていません" })
-      .waitFor();
+    await page.locator("#status").filter({ hasText: "別端末と競合" }).waitFor();
+    await page.reload();
+    await page.locator(".sync-conflict-box").waitFor();
+    const conflictText = await page.locator(".sync-conflict-box").textContent();
+    assert.ok(conflictText.includes("41") && conflictText.includes("43"));
+    assert.equal(saves.length, 1);
+    assert.strictEqual(readState(), newest);
+    await page.reload();
+    await page.locator(".sync-conflict-box").waitFor();
+    await page
+      .getByRole("button", { name: "別端末の値を採用", exact: true })
+      .click();
+    await waitNavConfirmed(page);
     assert.equal(await shareInput(page).inputValue(), "43");
     assert.equal(saves.length, 1);
     assert.strictEqual(readState(), newest);
@@ -2058,11 +1983,12 @@ async function checkSupersededUpstreamConflict(browser, origin, readState) {
     await save(page);
     await waitNavConfirmed(page);
     assert.equal(saves.length, 2);
+    assert.equal(saves[1].postDataJSON().baseRevision, newest.revision);
     assert.equal(saves[1].headers()["if-match"], '"' + newest.revision + '"');
     assert.equal(readState().revision, newest.revision + 1);
     assert.equal(await shareInput(page).inputValue(), "47");
     console.log(
-      "upstream: genuine 409, newer peer saves and explicit recovery without replay OK",
+      "upstream: genuine 409, newer peer saves and remote conflict resolution without replay OK",
     );
   } finally {
     await Promise.all([page.close(), peer.close()]);

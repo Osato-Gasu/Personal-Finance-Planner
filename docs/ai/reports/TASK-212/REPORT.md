@@ -165,3 +165,20 @@ CI は未実行。試験ハーネスを変更する候補では `tools/**` が C
 - 保存確定後の次の操作まで試験経路を進め、人工 409 の箇所を調査した。旧試験はサーバー revision を進めずに 409 を返す。現行 `/api/diff` は `baseRevision` とサーバー revision の不一致を競合として扱うため、この人工応答の後も UI は「同期中」のまま、サーバー revision 3 のままだった。正しい検査には別タブの実保存で revision を進め、競合時の副本・回復・再送を観測する組み直しが必要。期待値の緩和・スキップや製品コードの変更は行っていない。試験コードの一時変更はすべて戻した。
 - `node tools/test-web.mjs` は終了コード1。給与52件と TASK-171 保留家計行まで通過後、`checkUpstreamConfirmation` の旧表示待ちで停止し、全体件数は未出力。短縮診断用の一時経路は `/api/diff` の初回送信・保存を通過したが、人工409後の旧競合表示待ちで停止（終了コード1）。全ゲート合格には未達。後続の上流連携・給与単独・保留編集・単体・画面検査は今回は再実行していない。前回の合格記録を今回の実測として扱わない。
 - 次の手は、`checkUpstreamConfirmation` の古い `/api/state`・表示・人工409前提を現行 outbox の `/api/ops/<operationId>` と実際の revision 競合に合わせて再設計し、`checkSupersededUpstreamConflict` も同じ契約で更新すること。その後 Web 全体試験を終端まで実行し、指定された個別ゲートを再確認する。②は未完了。①・④と関連試験106件の出典特定は対象外。CI未実行。Main統合・本番配備なし。
+
+## ② 上流確認の現行API化と次の停止点（2026-12-27）
+
+- 開始時の `work/TASK-212` HEAD は `72615e0423333e990d0c8803dedb8289a3824ff2`、作業領域はクリーン。既存TASKの経路と、試験修正・報告・作業枝pushの指示を照合した。`git ls-remote` は github.com:443 への接続失敗で、最新リモート文書と枝先頭の再取得はできなかった。前回記録の Project Main `5b6a5aa9cb84ae6222aca1a72db50c101aaef376`、共通 Main `971b7aa2bfbd0c268278f0a2c7d99c476e57b066` を参照した。
+- `tools/test-web.mjs` の `checkUpstreamConfirmation` と `checkSupersededUpstreamConflict` を現行 `/api/diff` の `operationId`・`baseRevision`・`If-Match` と、実際に別タブが保存して revision を進めた 409 に変更した。応答消失時の `/api/ops` 照合、端末内に保持した競合、再読込後の競合UI、端末側／別端末側の採用、その後の再送と保存値を検査する。旧 `/api/state` の人工応答、revision を進めない人工409、旧保存ボタンへの依存をこの2関数から除いた。製品コードの変更なし。短縮診断では3ケースが連続2回通過し、診断用分岐は削除した。
+
+| 実測コマンド | 終了コード | 結果 |
+| --- | ---: | --- |
+| `node tools/test-web.mjs` | 1 | TASK-171 と更新した上流3ケースを通過。次の `checkPayrollDiffRecovery` で、現行同期版ホームにない旧「表示名を保存」ボタン待ちで停止。全体件数は未出力。 |
+| `node tools/test-web.mjs --upstream-chain` | 0 | import・legacy parity・verified saves・approved cashflow・reload までPASS。総件数の出力なし。 |
+| `node tools/test-web.mjs --payroll-compact` | 0 | TASK-194 52/52。 |
+| `node tools/test-web.mjs --pending-edits` | 0 | TASK-171 保留家計行までPASS。総件数の出力なし。 |
+| `npm test -- --reporter=dot --testTimeout=15000` | 0 | 1,792/1,792。 |
+| `node tools/test-web.mjs --task-209` | 0 | 64/64。 |
+| `git diff --check` | 0 | 差分検査PASS。 |
+
+結論: 指定の上流確認2関数は現行APIの実競合で通過したが、Web全体は後続の旧ホーム操作で停止し、②は未完了。`checkPayrollDiffRecovery` 内と後続の同じ「表示名を保存」参照を、現行同期版に存在する編集操作・保存APIに合わせ、元の競合・保持・再送の期待を保ったまま修正してWeb全体を再実行する。①・④と関連試験106件の出典特定は対象外。CI未実行。Main統合・本番配備なし。
