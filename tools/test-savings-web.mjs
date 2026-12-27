@@ -105,6 +105,7 @@ export async function checkSavings(browser, origin, readState) {
     await button("この端末で有効化").click();
     await text("オフライン閲覧 オン");
     await page.getByRole("link", { name: "貯金表" }).click();
+    await page.locator("details > summary").filter({ hasText: "収支の明細・取り込み・連携" }).click();
     await text("最新の確定月末を自動参照：2026-05");
     for (const date of ["2026-05-31", "2026-06-01"]) {
       const panel = page.locator("article").filter({

@@ -208,6 +208,7 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
     );
     await page.goto(origin + "/#/payroll");
     await page.reload();
+    await page.locator("details.payroll-details > summary").click();
     const trigger = page.getByRole("button", {
       name: "車通勤の説明",
       exact: true,
@@ -246,9 +247,6 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
                 path: path.join(shots, `${name}-${kind}-${suffix}.png`),
               })
             : undefined;
-        await annual(page)
-          .getByText(/^[\d,]+円$/)
-          .waitFor();
         assert.equal(await guide(page).count(), 0);
         const visible = await page.locator("main").innerText();
         for (const prose of oldProse)
@@ -268,15 +266,22 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
           await page
             .getByTestId("take-home-result-average-monthly")
             .isVisible(),
-          !low,
+          true,
         );
         const breakdown = page.locator("details.take-home-breakdown");
         assert.equal(await breakdown.getAttribute("open"), null);
         if (low) await more.click();
         else await breakdown.locator(":scope > summary").click();
         assert.equal(await breakdown.getAttribute("open"), "");
-        await breakdown.getByText("年間手取り（概算）").first().waitFor();
-        await breakdown.getByText("月平均（賞与込み）").first().waitFor();
+        assert.match(await annual(page).textContent(), /^[\d,]+円$/);
+        const resultDetails = breakdown.locator("details.take-home-result-details");
+        await resultDetails.locator(":scope > summary").click();
+        await resultDetails.getByText("年間手取り", { exact: true }).waitFor();
+        assert.equal(
+          await resultDetails.getByText("年間手取り", { exact: true }).first().locator("xpath=following-sibling::dd[1]").textContent(),
+          await annual(page).textContent(),
+        );
+        await breakdown.getByText("月平均手取り", { exact: true }).first().waitFor();
         await noSideScroll(page);
         await shot("breakdown");
 
@@ -424,15 +429,13 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
     for (const text of [
       "住民税:",
       "課税月額（給与から）",
-      "給与計算で変更",
-      "保存済み連携",
       "勤務先の都道府県：",
     ])
       assert.ok(!before.includes(text), text);
-    assert.equal(
-      await page.getByRole("link", { name: "給与計算で変更" }).count(),
-      0,
-    );
+    const payrollLink = page.locator(".take-home-payroll-link-change");
+    assert.equal(await payrollLink.isVisible(), true);
+    assert.equal(await payrollLink.getAttribute("href"), "#/payroll");
+    assert.match(before, /保存済み連携/);
     const meta = page.locator("#nav-sync-status .nav-sync-meta");
     assert.equal(await meta.isVisible(), false);
     assert.match(await meta.textContent(), / ・ v\d+$/);
