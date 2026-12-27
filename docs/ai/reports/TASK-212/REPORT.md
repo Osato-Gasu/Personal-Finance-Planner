@@ -408,4 +408,5 @@ CI は未実行。試験ハーネスを変更する候補では `tools/**` が C
 | `git diff --cached --check` | 0 | マージコミット前に確認。 |
 
 - Web 検査の直接実行には `dist/sync`・`dist/test-only` が必要なため、`npm run build:sync`・`npm run build:web`・`node tools/build-web.mjs --synthetic` を先に実行した。最終の指定 2 検査はいずれも終了コード 0。世帯機能の実ブラウザ操作は今回個別には行っておらず、TASK-211 の DOM・計算単体試験で確認した。Web 全体試験と TASK の残りの受入項目は本節で合格扱いにしない。
-- 次の手: マージ用ブランチを push して進行役に SHA とこの検証結果を渡す。進行役が TASK 状態と独立レビュー記録を照合するまで、Main への push・本番配備・DONE 記録は行わない。
+- 反映: `merge/task212-into-main` への push は終了コード 0。push 後の `origin/merge/task212-into-main` とローカル HEAD は報告コミット `43ce932d5bde43092506a4a04d0c543043510f74` で一致した。Main は `5b6a5aa9cb84ae6222aca1a72db50c101aaef376` のまま。
+- 次の手: 進行役へマージコミット SHA とこの検証結果を渡し、TASK 状態と独立レビュー記録を照合してもらう。Main への push・本番配備・DONE 記録は行わない。
