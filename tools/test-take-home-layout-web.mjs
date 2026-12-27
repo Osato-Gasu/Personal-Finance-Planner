@@ -274,14 +274,23 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
         else await breakdown.locator(":scope > summary").click();
         assert.equal(await breakdown.getAttribute("open"), "");
         assert.match(await annual(page).textContent(), /^[\d,]+円$/);
-        const resultDetails = breakdown.locator("details.take-home-result-details");
+        const resultDetails = breakdown.locator(
+          "details.take-home-result-details",
+        );
         await resultDetails.locator(":scope > summary").click();
         await resultDetails.getByText("年間手取り", { exact: true }).waitFor();
         assert.equal(
-          await resultDetails.getByText("年間手取り", { exact: true }).first().locator("xpath=following-sibling::dd[1]").textContent(),
+          await resultDetails
+            .getByText("年間手取り", { exact: true })
+            .first()
+            .locator("xpath=following-sibling::dd[1]")
+            .textContent(),
           await annual(page).textContent(),
         );
-        await breakdown.getByText("月平均手取り", { exact: true }).first().waitFor();
+        await breakdown
+          .getByText("月平均手取り", { exact: true })
+          .first()
+          .waitFor();
         await noSideScroll(page);
         await shot("breakdown");
 
@@ -590,8 +599,7 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
     page.getByText("入力例：あなたの金額ではありません", { exact: true });
   const estimateTag = (page) =>
     page.getByText("手入力は未反映・自動概算", { exact: true });
-  // TASK-188: a shortage shows the labelled input example, an out-of-scope or
-  // stopped plan still shows no figure.
+  // A shortage can show an example only when the preview has enough inputs.
   const target = async (state, key, size, example = true) => {
     const view = await open(state, size);
     const { page, posts } = view;
@@ -617,11 +625,25 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
         .count(),
       0,
     );
-    assert.equal(await guide(page).count(), key === null ? 0 : 1);
+    const hasGuide =
+      key !== null && key !== "toggle-plan" && key !== "bonus-treatment";
+    if (hasGuide) await guide(page).waitFor({ timeout: 8000 });
+    assert.equal(
+      await guide(page).count(),
+      Number(hasGuide),
+      `${key} ${size?.join("x") ?? "default"}`,
+    );
+    if (key === "birth") {
+      assert.match(await card.innerText(), /年手取り\s*未計算/);
+      assert.equal(
+        await guide(page).locator('button[data-guide-key="birth"]').count(),
+        1,
+      );
+    }
     view.reason = await readReason(page);
     assert.ok(view.reason, "reason in help");
     assert.ok(!main.includes(view.reason), view.reason);
-    if (key !== null) {
+    if (hasGuide) {
       assert.equal(await guide(page).locator("button, a").count(), 1);
       await guide(page).getByRole("button").click();
       assert.equal(await focusedKey(page), key);
@@ -646,6 +668,7 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
           delete self.birthDate;
         }),
         "birth",
+        false,
       ],
       [
         build(undefined, (plan) => {
@@ -667,6 +690,7 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
           ];
         }),
         "bonus-treatment",
+        false,
       ],
     ];
     for (const [state, key, example] of cases) {
@@ -682,7 +706,8 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
     const { context, page, posts } = await open(build(undefined, manual), size);
     await annual(page)
       .getByText(/^[\d,]+円$/)
-      .waitFor();
+      .waitFor({ state: "attached" });
+    assert.match(await annual(page).textContent(), /[\d,]+円/);
     assert.equal(await estimateTag(page).count(), 1);
     assert.equal(await exampleTag(page).count(), 0);
     assert.equal(await guide(page).count(), 0);
@@ -727,6 +752,8 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
         },
       ),
       "remuneration",
+      [1280, 800],
+      false,
     );
     await context.close();
   }
@@ -782,6 +809,8 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
         },
       ),
       "bonus-details",
+      undefined,
+      false,
     );
     assert.equal(
       await page.evaluate(() =>
@@ -908,7 +937,7 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
     await context.close();
   }
   {
-    // An unconfirmed bonus keeps the input example and its guidance.
+    // A linked bonus has no on-screen treatment target, even after editing.
     const { context, page, posts } = await open(
       build((state) => {
         state.payrollPlans[0].bonuses = [
@@ -925,14 +954,16 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
     const advanced = page.locator("details.take-home-details").first();
     await advanced.locator(":scope > summary").click();
     await page.getByLabel("厚生年金年額", { exact: true }).fill("5");
-    await guide(page).getByRole("button").click();
+    await page.getByLabel("厚生年金年額", { exact: true }).press("Tab");
     await page.waitForFunction(
-      () =>
-        document.activeElement?.closest("[data-take-home-control]")?.dataset
-          .takeHomeControl === "bonus-treatment",
+      () => !document.querySelector('[data-testid="take-home-guide"]'),
     );
-    await page.waitForTimeout(500);
-    assert.equal(await focusedKey(page), "bonus-treatment");
+    assert.equal(await guide(page).count(), 0);
+    assert.equal(
+      await page.locator('[data-guide-key="bonus-treatment"]').count(),
+      0,
+    );
+    assert.match(await readReason(page), /賞与の社会保険区分が未確認/);
     assert.equal(posts.length, 1);
     await context.close();
   }
@@ -1031,7 +1062,8 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
     };
     const notFormal = async (page, reason) => {
       await guide(page).getByText(reason).first().waitFor();
-      await exampleTag(page).waitFor();
+      assert.equal(await annual(page).innerText(), "未計算");
+      assert.equal(await exampleTag(page).count(), 0);
       assert.equal(await estimateTag(page).count(), 0);
     };
     const advanced = (page) =>
@@ -1048,11 +1080,11 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
         const box = at("bonus-actual");
         return {
           treatment: layer(at("bonus-treatment")),
-          bonuses: layer(at("bonuses")),
+          bonuses: layer(at("bonus-rows")),
           previous:
             box?.previousElementSibling?.dataset.takeHomeControl ?? null,
           sameFold: box
-            ? box.closest("details") === at("bonuses").closest("details")
+            ? box.closest("details") === at("bonus-rows").closest("details")
             : null,
         };
       });
@@ -1083,11 +1115,12 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
             })
           : undefined;
       // Closed details: the treatment is answered in the main part, first.
-      await exampleTag(page).waitFor();
+      assert.equal(await annual(page).innerText(), "未計算");
+      assert.equal(await exampleTag(page).count(), 0);
       assert.equal(await advanced(page).getAttribute("open"), null);
       assert.equal(await treatment(page).isVisible(), true);
       assert.equal(await box(page).count(), 0, "before the treatment");
-      assert.ok(!(await guide(page).innerText()).includes(needed));
+      assert.equal(await guide(page).count(), 0);
       const before = await places(page);
       await answer(() => treatment(page).selectOption("ordinary"));
       await notFormal(page, needed);
@@ -1097,8 +1130,8 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
       assert.deepEqual(await places(page), {
         treatment: before.treatment,
         bonuses: before.bonuses,
-        previous: "bonuses",
-        sameFold: true,
+        previous: "plan-year",
+        sameFold: false,
       });
       assert.equal(before.treatment, "primary");
       await shot("needed");
@@ -1182,11 +1215,13 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
         "前年4〜12月の標準賞与累計なし（0円）を確認済み",
       );
       await answer(() => treatment(page).selectOption("ordinary"));
-      await exampleTag(page).waitFor();
+      assert.equal(await annual(page).innerText(), "未計算");
+      assert.equal(await exampleTag(page).count(), 0);
       await advanced(page).locator(":scope > summary").click();
       await answer(() => payment(page).check());
       await answer(() => year(page).check());
-      await exampleTag(page).waitFor();
+      assert.equal(await annual(page).innerText(), "未計算");
+      assert.equal(await exampleTag(page).count(), 0);
       assert.equal(await none.isChecked(), false);
       // The box disappears with the answer, so check() could not verify it.
       await answer(() => none.click());
@@ -1204,7 +1239,8 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
       answered.scope = answered.scope.split("\n")[0];
       writeState(restored);
       await page.reload();
-      await exampleTag(page).waitFor();
+      assert.equal(await annual(page).innerText(), "未計算");
+      assert.equal(await exampleTag(page).count(), 0);
       assert.equal(await none.isChecked(), false);
       await context.close();
 
@@ -1244,19 +1280,26 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
           (value) =>
             document.querySelector("select.take-home-bonus-insurance")
               ?.value === value &&
-            document.querySelector('[data-take-home-control="bonuses"]'),
+            document.querySelector('[data-take-home-control="bonus-rows"]'),
           choice,
         );
       }
       if (complete) await formal(page);
-      else await exampleTag(page).waitFor();
+      else {
+        assert.equal(await annual(page).innerText(), "未計算", name);
+        assert.equal(await exampleTag(page).count(), 0, name);
+      }
       assert.equal(await box(page).count(), 0, name);
       assert.ok(
         !(await page.locator("main").innerText()).includes(needed),
         name,
       );
       const at = await places(page);
-      assert.equal(at.bonuses, "details", name);
+      assert.equal(
+        at.bonuses,
+        bonuses.some(({ grossYen }) => grossYen > 0) ? "primary" : null,
+        name,
+      );
       if (bonuses.some(({ grossYen }) => grossYen > 0))
         assert.equal(at.treatment, "primary", name);
       await page.waitForTimeout(500);
@@ -1274,7 +1317,7 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
       build((_, self) => {
         delete self.birthDate;
       }),
-      exampleTag,
+      (page) => annual(page).getByText("未計算", { exact: true }),
     ],
   ]) {
     const { context, page, posts } = await open(state);
@@ -1322,7 +1365,8 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
     );
     const treatment = page.locator("select.take-home-bonus-insurance");
     const confirmNeeded = async () => {
-      await exampleTag(page).waitFor();
+      assert.equal(await annual(page).innerText(), "未計算");
+      assert.equal(await exampleTag(page).count(), 0);
       assert.equal(await estimateTag(page).count(), 0);
       assert.equal(await none.isChecked(), false);
       assert.equal(await prior.inputValue(), "");

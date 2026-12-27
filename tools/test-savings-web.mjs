@@ -105,7 +105,10 @@ export async function checkSavings(browser, origin, readState) {
     await button("この端末で有効化").click();
     await text("オフライン閲覧 オン");
     await page.getByRole("link", { name: "貯金表" }).click();
-    await page.locator("details > summary").filter({ hasText: "収支の明細・取り込み・連携" }).click();
+    await page
+      .locator("details > summary")
+      .filter({ hasText: "収支の明細・取り込み・連携" })
+      .click();
     await text("最新の確定月末を自動参照：2026-05");
     for (const date of ["2026-05-31", "2026-06-01"]) {
       const panel = page.locator("article").filter({
@@ -127,7 +130,27 @@ export async function checkSavings(browser, origin, readState) {
     });
     await conditions.locator(":scope > summary").click();
     await field("開始残高の参照").selectOption("manual");
+    const beforeWarning = readState().revision;
+    const initialWarning = page.getByLabel("警告ライン（円）", {
+      exact: false,
+    });
+    await initialWarning.fill("80");
+    await initialWarning.press("Tab");
+    await waitVersion(beforeWarning + 1);
+    assert.equal(
+      JSON.parse(readState().payload).savingsScenarios[0].warningYen,
+      80,
+    );
+    // Saving replaces the settings form; all following fields refer to the new form.
+    if ((await conditions.getAttribute("open")) === null)
+      await conditions.locator(":scope > summary").click();
+    await field("開始残高（円）").waitFor();
+    await field("開始残高の参照").selectOption("manual");
+    if ((await conditions.getAttribute("open")) === null)
+      await conditions.locator(":scope > summary").click();
     await field("基準日（当日終了時）").fill("2023-12-01");
+    if ((await conditions.getAttribute("open")) === null)
+      await conditions.locator(":scope > summary").click();
     const integerError = "金額・日付は整数で入力してください。";
     const openingBalance = field("開始残高（円）");
     const beforeOpening = readState().revision;
@@ -178,12 +201,18 @@ export async function checkSavings(browser, origin, readState) {
     await fits();
     await warningLine.press("Tab");
     await waitVersion(beforeOpening + 1);
-    assert.deepEqual(JSON.parse(readState().payload).savingsScenarios[0].opening, {
-      mode: "manual",
-      date: "2023-12-01",
-      yen: 100,
-    });
-    assert.equal(JSON.parse(readState().payload).savingsScenarios[0].warningYen, 80);
+    assert.deepEqual(
+      JSON.parse(readState().payload).savingsScenarios[0].opening,
+      {
+        mode: "manual",
+        date: "2023-12-01",
+        yen: 100,
+      },
+    );
+    assert.equal(
+      JSON.parse(readState().payload).savingsScenarios[0].warningYen,
+      80,
+    );
     await button("繰り返しを追加").click();
     await field("費目").fill("支払");
     await field("毎月の日（1〜31）").fill("10");
