@@ -456,7 +456,10 @@ export function showSavings(
         yen: householdActualYen(state, s.memberId, partner.id, householdDate),
       }
     : undefined;
-  let budget: ReturnType<typeof readLiveBudget> | undefined;
+  let budget:
+    | (ReturnType<typeof readLiveBudget>["summary"]["self"] &
+        Omit<ReturnType<typeof readLiveBudget>, "summary">)
+    | undefined;
   function projectCash(table: Table, opening?: typeof householdOpening) {
     // An automatic opening from actuals has no forecast for the anchor itself.
     const forecast = opening
@@ -468,9 +471,10 @@ export function showSavings(
     const months = opening ? forecast : forecastCash(forecast, anchor, warning);
 
     if (useLiveBudget) {
-      budget = readLiveBudget(state, referenceDate);
+      const { summary, ...display } = readLiveBudget(state, referenceDate);
+      budget = { ...summary.self, ...display };
       const { self, partner, householdIncomeYen, householdExpenseYen } =
-        budget.summary;
+        summary;
       let unknownBalance = opening?.yen === null;
       let carry = 0n;
       function withCarry(yen: number) {
@@ -2329,8 +2333,7 @@ export function showSavings(
 
     if (preview || !state.savingsScenarios || budget?.provisional)
       el(grid, "p", modelNotice, "model-note");
-    const missingIncome =
-      !householdOpening && budget?.summary.self.incomeYen === null;
+    const missingIncome = !householdOpening && budget?.incomeYen === null;
     if (missingIncome)
       el(
         grid,

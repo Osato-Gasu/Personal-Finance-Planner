@@ -124,39 +124,75 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
     return element;
   }
 
+  /**
+   * The mock shows only name/amount/cycle/delete inline; the rest folds.
+   * Moved (not hidden) out of the flat row, so they show once the fold opens.
+   */
+  function advancedExpenseFields(form: HTMLFormElement): HTMLElement[] {
+    const advanced: HTMLElement[] = [];
+    for (const name of [
+      "expense-category",
+      "expense-purpose",
+      "expense-memo",
+      "費目-share-mode",
+      "費目-self-share",
+    ]) {
+      const field = form.querySelector(`[name="${name}"]`);
+      const wrapper = field?.closest(".numeric-field, label");
+      if (wrapper instanceof HTMLElement) advanced.push(wrapper);
+    }
+    return advanced;
+  }
+
   function expenseRow(
-    { item, category, actions, form }: BudgetExpenseParts,
+    { item, category, actions, remove, form }: BudgetExpenseParts,
     showCategory: boolean,
   ): HTMLElement {
     const monthly = monthlyExpenseRoundedYenOrNull(item);
-    const about = node(
-      "span",
-      "budget-row-note",
-      [
-        ...(showCategory ? [category.name] : []),
-        item.cycleUnit === "month" && item.cycleValue === 1
-          ? item.occurrencesPerCycle === 1
-            ? "毎月"
-            : `毎月${String(item.occurrencesPerCycle)}回`
-          : formatFrequency(item),
-        scopeLabels[item.scope],
-      ].join("・"),
+    const row = node("div", "budget-row budget-expense");
+    row.append(node("h5", "", item.purpose));
+    if (!item.active) row.append(tag("無効"));
+    if (form) {
+      const advanced = advancedExpenseFields(form);
+      row.append(form);
+      const detail = fold(
+        `expense-manage:${item.id}`,
+        "budget-fold budget-manage",
+        "詳細を編集",
+        [...advanced, actions],
+      );
+      detail
+        .querySelector("summary")
+        ?.setAttribute("aria-label", `${item.purpose}の詳細を編集`);
+      form.append(detail);
+    } else {
+      row.append(actions);
+    }
+    remove.classList.add("budget-row-remove");
+    remove.setAttribute("aria-label", remove.textContent);
+    remove.textContent = "×";
+    row.append(
+      remove,
+      node(
+        "span",
+        "budget-row-amount",
+        monthly === null ? outOfRange : `月換算 ${yen(monthly)}`,
+      ),
+      node(
+        "span",
+        "budget-row-note",
+        [
+          ...(showCategory ? [category.name] : []),
+          item.cycleUnit === "month" && item.cycleValue === 1
+            ? item.occurrencesPerCycle === 1
+              ? "毎月"
+              : `毎月${String(item.occurrencesPerCycle)}回`
+            : formatFrequency(item),
+          scopeLabels[item.scope],
+        ].join("・"),
+      ),
     );
-    if (!item.active) about.append(" ", tag("無効"));
-    return fold(
-      `expense:${item.id}`,
-      "budget-row budget-expense",
-      [
-        node("h5", "", item.purpose),
-        about,
-        node(
-          "span",
-          "budget-row-amount",
-          monthly === null ? outOfRange : `月換算 ${yen(monthly)}`,
-        ),
-      ],
-      [form, actions],
-    );
+    return row;
   }
 
   function categoryRow(
@@ -204,6 +240,7 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
         list,
         manage,
       ],
+      true,
     );
   }
 
@@ -343,11 +380,7 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
         ]),
       );
       const list = node("div", "budget-rows");
-      if (parts.initialRows.length)
-        list.append(
-          node("p", "budget-note", "未入力の項目は仮の目安値で計算中"),
-          ...parts.initialRows,
-        );
+      if (parts.initialRows.length) list.append(...parts.initialRows);
       for (const entry of parts.categories) {
         const { id, active } = entry.category;
         list.append(

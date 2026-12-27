@@ -123,9 +123,38 @@ export function nisaOffsetChoices(
   ).cash.months.flatMap((month) => month.rows.filter(canOffset));
 }
 
+// The row contains the original trade, even if the single active plan now
+// uses a different order ID, a shorter period, or no contribution at all.
+export function nisaOffsetEvents(
+  data: CashflowState,
+  current?: readonly NisaCashEvent[],
+) {
+  const events = new Map<string, NisaCashEvent>();
+  const link = data.nisaLink;
+  if (!link) return events;
+  const versions = new Map<string, Map<string, NisaCashEvent>>();
+  for (const offset of link.offsets) {
+    const version = offset.sourceVersion ?? link.version;
+    let trades = versions.get(version);
+    if (!trades) {
+      const basis = linkedNisaPlan(data, version);
+      if (!basis) throw Error("計上済みのNISA計画が見つかりません。");
+      const source =
+        version === link.version && current
+          ? current
+          : projectNisaCash(basis).events;
+      trades = new Map(source.map((event) => [event.id, event]));
+      versions.set(version, trades);
+    }
+    const event = trades.get(offset.eventId);
+    if (event) events.set(event.id, event);
+  }
+  return events;
+}
+
 function createAdjustments(
   cash: Cash,
-  events: readonly NisaCashEvent[],
+  pending: Map<string, NisaCashEvent>,
   offsets: readonly NisaOffset[],
 ) {
   const rows = new Map(
@@ -135,7 +164,6 @@ function createAdjustments(
         .map((row) => [nisaOffsetKey(row), row] as const),
     ),
   );
-  const pending = new Map(events.map((event) => [event.id, event]));
   const adjustments = new Map<string, number>();
   for (const offset of offsets) {
     const event = pending.get(offset.eventId);
@@ -230,14 +258,9 @@ export function calculateNisaSavings(
     through,
   );
   const ordinary = ordinaryProjection(scenario, latestOffset, opening, data);
-  // Existing cash includes the approved transaction amount even when a trial changes it.
-  const baseEvents =
-    options?.nisa && link.offsets.length
-      ? projectNisaCash(plan).events
-      : model.events;
   const adjustments = createAdjustments(
     ordinary.cash,
-    baseEvents,
+    nisaOffsetEvents(data, options?.nisa ? undefined : model.events),
     link.offsets,
   );
   const repayment: Debt | undefined =

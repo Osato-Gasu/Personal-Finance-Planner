@@ -127,7 +127,9 @@ export const auditTargets = (page) =>
           [box.left + 1, y],
           [box.right - 1, y],
           [x, box.top + 1],
-          [x, box.bottom - 1],
+          // Fractional layout coordinates can round up to the first pixel
+          // outside the viewport in elementFromPoint (e.g. 389.53 at 390px).
+          [x, Math.min(box.bottom - 1, window.innerHeight - 1)],
         ])
           if (
             px > 0 &&

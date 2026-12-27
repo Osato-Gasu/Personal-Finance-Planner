@@ -136,6 +136,14 @@ export type OutboxOperation = OutboxOperationCommon &
         burdenRatioIntent?: "unchanged" | "confirm";
       }
   );
+/** An unaccepted full write retained separately from the confirmed snapshot. */
+export interface ArchivedFullWrite {
+  operation: OutboxOperation & { kind: "full" };
+  localState: LocalFirstDocument;
+  queuedDiffs: readonly DomainDiff[];
+  archivedAt: string;
+  observedRevision: number;
+}
 export interface SyncMeta {
   serverRevision: number;
   inFlight: OutboxOperation | null;

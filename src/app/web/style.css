@@ -834,6 +834,30 @@ main:has(.take-home-summary) {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.sync-editor .take-home-payroll-link-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+  background: var(--planner-tint, #eef6f4);
+  border: 1px solid var(--planner-outline, #dbe6e1);
+  border-radius: 0.5rem;
+  font-size: 0.82rem;
+  color: #285d52;
+}
+.sync-editor .take-home-payroll-link-change {
+  flex: 0 0 auto;
+  padding: 0.25rem 0.6rem;
+  border-radius: 0.4rem;
+  background: var(--planner-tint, #eef6f4);
+  color: var(--planner-accent, #047857);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
 .sync-editor .take-home-meta {
   grid-column: 1 / -1;
   display: flex;
@@ -1391,6 +1415,21 @@ main:has(.take-home-summary) {
   background: var(--planner-header);
   border-bottom: 0.28rem solid var(--planner-accent);
 }
+/* Mock's one top-summary card: white, 1px border, a small radius and shadow
+   (asset-manager-prototype_20261227.html's .t-card). Every screen's top
+   summary row uses this same recipe for its individual tiles. */
+.sync-shell
+  :is(
+    .plan-band > *,
+    .home-flow > a,
+    .budget-figures > .budget-figure,
+    .payroll-primary-result
+  ) {
+  background: white;
+  border: 1px solid var(--planner-border);
+  border-radius: 0.625rem;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
 .device-theme-options button[aria-pressed="true"],
 .sync-shell
   :is(
@@ -1402,6 +1441,23 @@ main:has(.take-home-summary) {
   background: var(--planner-tint);
   border-color: var(--planner-outline);
   color: var(--planner-accent);
+}
+/* A plain solid button is this app's one primary-action style; every screen's
+   保存/追加/確定/オン等 buttons use it, so it is the one that must follow the
+   4 device themes. Buttons with their own distinct look keep it. */
+.sync-shell[data-theme]
+  button:not(
+    .quiet,
+    .app-signout-btn,
+    [aria-pressed],
+    .device-theme-options button
+  ) {
+  background: var(--planner-accent);
+}
+.sync-shell[data-theme] input:focus-visible,
+.sync-shell[data-theme] select:focus-visible,
+.sync-shell[data-theme] button:focus-visible {
+  outline-color: var(--planner-accent);
 }
 @media (max-width: 47.99rem) {
   .sync-editor .take-home-figure > strong {

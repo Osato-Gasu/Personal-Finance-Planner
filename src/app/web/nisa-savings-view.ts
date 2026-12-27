@@ -9,6 +9,7 @@ import {
   calculateNisaSavings,
   nisaNeedsReview,
   nisaOffsetChoices,
+  nisaOffsetEvents,
   nisaOffsetKey,
   ordinaryProjection,
   validateNisaLink,
@@ -248,6 +249,7 @@ export function showNisaSavingsControls(
     try {
       const projected = projectNisaCash(chosen);
       const events = projected.events;
+      const originalTrades = nisaOffsetEvents(data);
       const overlap = element(detail, "details");
       element(overlap, "summary", "計上済みの積立・取り崩しを対応付ける");
       element(
@@ -259,7 +261,11 @@ export function showNisaSavingsControls(
         scenario,
         current,
         data,
-        chosen.targetMonth,
+        link?.offsets.reduce(
+          (last, offset) =>
+            offset.date.slice(0, 7) > last ? offset.date.slice(0, 7) : last,
+          chosen.targetMonth,
+        ) ?? chosen.targetMonth,
       );
       const mappings = new Map<HTMLElement, () => NisaOffset>();
       function addMapping(old?: NisaOffset) {
@@ -268,12 +274,18 @@ export function showNisaSavingsControls(
         const event = choose(entry, "NISA売買予定");
         const source = choose(entry, "元の収支行");
         event.add(new Option("選択", ""));
-        for (const candidate of events)
+        const previous = old?.sourceVersion
+          ? originalTrades.get(old.eventId)
+          : undefined;
+        const choices = previous
+          ? [previous, ...events.filter(({ id }) => id !== previous.id)]
+          : events;
+        for (const candidate of choices)
           event.add(new Option(eventLabel(candidate), candidate.id));
         event.value = old?.eventId ?? "";
         function sources() {
           source.replaceChildren(new Option("選択", ""));
-          const selected = events.find(({ id }) => id === event.value);
+          const selected = choices.find(({ id }) => id === event.value);
           const month = selected?.date.slice(0, 7);
           for (const row of originals)
             if (
@@ -304,6 +316,9 @@ export function showNisaSavingsControls(
             throw Error("NISAの売買予定と元の収支行を選択してください。");
           return {
             eventId: event.value,
+            ...(previous && event.value === previous.id
+              ? { sourceVersion: previous.sourceVersion }
+              : {}),
             rowId: row.id,
             source: row.source,
             date: row.date,

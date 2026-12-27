@@ -291,7 +291,13 @@ export function showRepaymentPlans(
 
         validateRepaymentTerms(proposed);
         const result = projectRepayment(proposed);
-        notice.textContent = repayment || publish ? "" : "未利用";
+        notice.textContent = "";
+        const payoffLabel =
+          proposed.loans.length === 0
+            ? "借入先なし"
+            : result.payoff !== null && result.payoff <= proposed.cutoff
+              ? "完済済み"
+              : (result.payoff ?? "期間内未完済");
         summary(
           [
             "毎月の返済合計",
@@ -306,7 +312,7 @@ export function showRepaymentPlans(
             "総元本",
             yen(proposed.loans.reduce((a, l) => a + BigInt(l.principal), 0n)),
           ],
-          ["完済予定", result.payoff ?? "期間内未完済"],
+          ["完済予定", payoffLabel],
         );
         const table = el(schedule, "table");
         const header = el(el(table, "thead"), "tr");
@@ -355,8 +361,6 @@ export function showRepaymentPlans(
       );
     });
 
-    if (!repayment && commit)
-      button(form, "返済計画をオンにする", () => update(true));
     update(false);
     if (!editable) el(form, "p", "編集はオンラインで行えます。");
   }

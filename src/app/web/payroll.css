@@ -329,12 +329,13 @@ main:has(.payroll-compact) summary {
   gap: 8px;
 }
 .sync-editor .payroll-compact .numeric-control-row button {
+  box-sizing: border-box;
   width: 44px;
   height: 44px;
   margin: 0;
   padding: 0;
   border: 1px solid #b9d7cf;
-  border-radius: 2px;
+  border-radius: 0;
   background: #edf4f2;
   color: #154f49;
   font-size: 1.1rem;

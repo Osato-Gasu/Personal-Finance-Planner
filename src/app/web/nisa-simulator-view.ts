@@ -1,4 +1,3 @@
-import { modelNotice } from "./plan-display";
 import {
   nisaScenarioLimits,
   parseNisaScenarioInteger,
@@ -223,9 +222,7 @@ export function showNisaSimulator(
       mark.hidden = draft[key] !== undefined;
       input.classList.toggle("model-value", !mark.hidden);
     }
-    model.textContent = fields.some((f) => !f.mark.hidden)
-      ? modelNotice
-      : "試算・未採用";
+    model.textContent = "試算・未採用";
     for (const { key, parse, input, error, message } of fields) {
       const parsed = parse(input.value);
       if (parsed === null) valid = false;

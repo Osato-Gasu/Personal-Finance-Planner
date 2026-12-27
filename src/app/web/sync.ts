@@ -11,7 +11,10 @@ import {
   type ConflictReport,
 } from "./local-first/controller";
 import { readDocValueAtPath } from "./local-first/document-path";
-import type { OlderVersionHold } from "./local-first/idb-store";
+import {
+  fullWriteArchiveNotice,
+  type OlderVersionHold,
+} from "./local-first/idb-store";
 import { isBlockedByInner } from "./local-first/tab-edits";
 import type { ConflictChoice, ConflictItem } from "./local-first/types";
 import { createCanonicalRetry } from "./canonical-retry";
@@ -1660,9 +1663,9 @@ async function display(
         String(inventory.訂正),
     ),
   );
-  if (!online) return;
-  // The same control as before; on an explicit press it also resumes a halted
-  // result lookup.
+  if (!online || !localFirst.isOperationCheckHalted()) return;
+  // Shown only while a result lookup is actually halted; pressing it resumes
+  // that lookup rather than offering an always-visible plain reload.
   button("再読込", async () => {
     await localFirst.resumeOperationCheck();
     await load();
@@ -1861,6 +1864,15 @@ async function load(
     if (id !== epoch) return;
     establish(localStorage, expected, startedAt);
     authRevoked = false;
+    const fullSettlement =
+      current && localFirst.hasFullWrite()
+        ? await localFirst.settleFullWriteAgainstLatest(
+            current.revision,
+            businessState(current.payload),
+            current.operation,
+          )
+        : null;
+    if (id !== epoch) return;
     if (view && localFirst.hasFullWrite()) {
       showPending(view);
       return;
@@ -1897,6 +1909,11 @@ async function load(
     if (id !== epoch) return;
     setStatus("確定済み");
     await display(copy, true, initialMonth, openTakeHomePlans, readMark);
+    if (fullSettlement?.state === "archived") {
+      const message = fullWriteArchiveNotice(fullSettlement.count);
+      console.warn(message);
+      if (id === epoch) setStatus(message, true);
+    }
   } catch (e) {
     if (id === epoch && view && !(e instanceof Revoked)) showPending(view);
     else report(id, e);

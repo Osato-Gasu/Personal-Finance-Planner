@@ -1,6 +1,8 @@
 import { checked } from "../../../sync/client";
 import {
   SaveCoordinator,
+  archivedFullWrite,
+  fullWriteMatchesServer,
   needsLegacyRatioCheck,
   operationResult,
   pendingDisplayBase,
@@ -3930,6 +3932,99 @@ export class LocalFirstController {
 
   hasFullWrite(): boolean {
     return this.#saves.hasFullWrite();
+  }
+
+  /** A newer canonical copy settles a full CAS conflict only after the exact
+   * old operation has been atomically archived when its acceptance is unknown. */
+  async settleFullWriteAgainstLatest(
+    revision: number,
+    serverState: AppState,
+    operation?: SyncOperation,
+  ): Promise<{
+    state: "none" | "accepted" | "archived" | "pending";
+    count: number;
+  }> {
+    const meta = this.#outbox.meta();
+    const op = meta.inFlight;
+    if (op?.kind !== "full" || revision <= op.baseRevision)
+      return { state: "none", count: 0 };
+    if (
+      this.#outbox.isSending() ||
+      this.#saves.sendingId !== null ||
+      this.#localStoreUnverified ||
+      this.#pendingSeries !== null ||
+      this.#pendingBlocked ||
+      this.#peerPending ||
+      !this.#hasActiveSessionOwnership()
+    )
+      return { state: "pending", count: 0 };
+    const accepted = fullWriteMatchesServer(op, serverState, operation);
+    // Edits made behind the full write are preserved with it. They must not
+    // be silently replayed against a newly adopted base.
+    const archive =
+      !accepted || meta.queuedDiffs.length > 0 || this.#ownEdits.size > 0
+        ? archivedFullWrite(
+            op,
+            this.#localDoc,
+            meta.queuedDiffs,
+            revision,
+            this.#now(),
+          )
+        : undefined;
+    const nextOutbox = this.#createOutbox(meta);
+    if (!nextOutbox.settleSupersededFull(op.operationId, revision))
+      return { state: "pending", count: 0 };
+    const remoteDoc = appStateToLocalFirstDocument(serverState);
+    const nextMeta = {
+      ...nextOutbox.meta(),
+      queuedDiffs: [],
+      unsyncedSince: null,
+      pendingConflicts: [],
+    };
+    const token = this.#ensureSessionToken();
+    if (this.#purgeStorage && !token) return { state: "pending", count: 0 };
+    const snapshot: LocalFirstSnapshot = {
+      localState: remoteDoc,
+      committedBase: remoteDoc,
+      syncMeta: { ...nextMeta, ...(token ? { sessionToken: token } : {}) },
+    };
+    const guard: WriteGuard = {
+      expected: this.#knownGeneration,
+      settleFullOperationId: op.operationId,
+      ...(archive ? { archiveFull: archive } : {}),
+    };
+    const epoch = this.#revokeEpoch;
+    const written = await this.#enqueueIdbOp(() =>
+      this.#store.commitAtomic(
+        snapshot,
+        () => this.#revokeEpoch === epoch && this.#hasActiveSessionOwnership(),
+        guard,
+      ),
+    );
+    if (!written || this.#revokeEpoch !== epoch) {
+      if (guard.stale) await this.reloadFromLocalStore();
+      return { state: "pending", count: 0 };
+    }
+    this.#gate = guard.gate ?? this.#gate;
+    this.#knownGeneration = this.#gate.saveGeneration;
+    this.#lastStoredMain = { ...snapshot, gate: this.#gate };
+    this.#lastPersistedLocalDoc = structuredClone(remoteDoc);
+    this.#ownEdits = new Map();
+    this.#persistedEditGen = this.#localEditGen;
+    this.#localDoc = remoteDoc;
+    this.#committedBase = remoteDoc;
+    this.#committedServerState = structuredClone(serverState);
+    this.#currentState = structuredClone(serverState);
+    this.#outbox = this.#createOutbox(snapshot.syncMeta);
+    this.#saves.documentRevision = revision;
+    this.#saves.unresolvedOperationId = null;
+    this.#baseChanges += 1;
+    this.#sendOutlivedOutbox = false;
+    this.#setPendingConflicts(null);
+    this.#tabs.broadcastUpdate();
+    this.#emit();
+    const count = archive ? (guard.archiveCount ?? 1) : 0;
+    return { state: archive ? "archived" : "accepted", count };
   }
 
   async submitFullWrite(
