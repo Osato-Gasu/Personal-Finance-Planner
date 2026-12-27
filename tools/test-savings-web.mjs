@@ -77,9 +77,9 @@ export async function checkSavings(browser, origin, readState) {
       ),
       true,
     );
-  const openEntries = async () => {
-    const details = page.locator(".savings > details").filter({
-      has: page.locator("summary", {
+  const openEntries = async (tab = page) => {
+    const details = tab.locator(".savings > details").filter({
+      has: tab.locator("summary", {
         hasText: "収支の明細・取り込み・連携",
       }),
     });
@@ -425,37 +425,54 @@ export async function checkSavings(browser, origin, readState) {
     await field("金額（円）").fill("40");
     await submit("除外：2024-02");
     await button("単発を追加").click();
-    await field("取引日").fill("2024-02-28");
-    await field("費目").fill("削除対象");
-    await field("金額（円）").fill("1");
-    await submit("2024-02-28");
+    await field("適用月").fill("2024-02");
+    await field("名称").fill("削除対象");
+    await field("金額（円、支出はマイナス）").fill("-1");
+    const beforeSingle = readState().revision;
+    await button("追加").click();
+    await waitVersion(beforeSingle + 1);
+    assert.ok(
+      JSON.parse(readState().payload).savingsScenarios[0].singles.some(
+        (single) =>
+          single.label === "削除対象" &&
+          single.date === "2024-02-29" &&
+          single.yen === 1 &&
+          single.monthSpecified,
+      ),
+    );
     const beforeDelete = readState().revision;
     await row("2024-02", "削除対象").click();
-    await field("取引日").fill("2024-03-01");
-    await field("操作").selectOption("remove");
-    assert.equal(await page.getByText("2024-03-01 の単発").count(), 0);
-    await text("2024-02-28 の単発を削除");
-    await dismissConfirmation("2024-02-28 の単発を削除");
-    await field("操作").selectOption("set");
-    assert.equal(await field("取引日").inputValue(), "2024-03-01");
-    await text("2024-03-01 の単発");
-    assert.equal(readState().revision, beforeDelete);
-    await field("操作").selectOption("remove");
-    await submit("2024-02-28 の単発を削除");
+    await field("適用月").fill("2024-03");
+    await waitVersion(beforeDelete + 1);
+    assert.ok(
+      JSON.parse(readState().payload).savingsScenarios[0].singles.some(
+        (single) => single.label === "削除対象" && single.date === "2024-03-31",
+      ),
+    );
+    await button("予定を削除").click();
+    await waitVersion(beforeDelete + 2);
+    assert.ok(
+      !JSON.parse(readState().payload).savingsScenarios[0].singles.some(
+        (single) => single.label === "削除対象",
+      ),
+    );
     assert.equal(await row("2024-02", "削除対象").count(), 0);
     await button("単発を追加").click();
     const beforeDate = readState().revision;
     const dateError = "単発は基準日より後の日付を指定してください。";
-    await field("取引日").fill("2023-12-01");
-    await button("保存内容を確認").click();
+    await field("適用月").fill("2023-11");
+    await field("名称").fill("日付検査");
+    await field("金額（円、支出はマイナス）").fill("-60");
+    await button("追加").click();
     await text(dateError);
-    await field("取引日").fill("2024-02-29");
-    assert.equal(await page.getByText(dateError, { exact: true }).count(), 0);
+    await field("適用月").fill("2024-02");
     assert.equal(readState().revision, beforeDate);
-    await field("費目").fill('=合成,"引用"\n単発');
-    await field("金額（円）").fill("60");
-    await submit("2024-02-29");
+    await field("名称").fill('=合成,"引用"単発');
+    await button("追加").click();
+    await waitVersion(beforeDate + 1);
+    assert.equal(await page.getByText(dateError, { exact: true }).count(), 0);
     await page.reload();
+    await openEntries();
     await text("月末 185円");
     const expected = [
       ["12/10", "−30", "70"],
@@ -472,7 +489,7 @@ export async function checkSavings(browser, origin, readState) {
     ];
     const rows = async (tab) =>
       tab
-        .locator(".savings tbody tr")
+        .locator('.savings table[aria-label$=" の収支"] tbody tr')
         .evaluateAll((rs) =>
           rs.map((r) => [0, 2, 3].map((i) => r.cells[i].textContent)),
         );
@@ -486,15 +503,18 @@ export async function checkSavings(browser, origin, readState) {
     await field("表示終了月").fill("2024-02");
     await field("表示終了月").blur();
     await page.waitForFunction(
-      () => document.querySelectorAll(".savings table").length === 3,
+      () =>
+        document.querySelectorAll('.savings table[aria-label$=" の収支"]')
+          .length === 3,
     );
     const downloading = page.waitForEvent("download");
     await button("表示中の表をCSV保存").click();
     const csv = await readFile(await (await downloading).path(), "utf8");
-    assert.ok(csv.includes('"2024-02-29","\'=合成,""引用""\n単発",-60,55\r\n'));
+    assert.ok(csv.includes('"2024-02-29","\'=合成,""引用""単発",-60,55\r\n'));
     assert.equal(csv.split("\r\n").length, 9);
     assert.ok(!csv.includes("2024-03"));
     await peer.goto(origin + "/#/savings");
+    await openEntries(peer);
     await text("月末 185円", peer);
     assert.deepEqual(await rows(peer), expected);
     await row("2023-12", "支払", peer).click();
