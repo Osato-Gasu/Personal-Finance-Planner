@@ -114,3 +114,12 @@ CI は未実行。試験ハーネスを変更する候補では `tools/**` が C
 | `npm run lint` / `npm run format:check` / `git diff --check` | 0 / 0 / 0 | 差分検査 PASS。 |
 
 結論: 給与ボタンの角欠けは監査と操作の52件で解消。Web全体ゲートは後続 TASK-171 の保留家計行で未達のため、②全体を完了扱いにしない。次の手は進行役が TASK-171 の保存・復元シナリオを別途切り分け、全体試験を再実行すること。①（未計算原因・モック比較）・④（Edge実機）と関連試験106件の出典特定は今回の対象外。CIは未実行で、`src/**` の変更があるため推奨する。Main統合・本番配備なし。
+
+## TASK-171 保留家計行の再送診断（2026-12-27）
+
+- 対象は `work/TASK-212` の `80da45cd16fdcc30df07481a70ec31cdb96b7ce2`。開始時はクリーン。既存 TASK の経路と本指示の診断・報告・作業枝 push 許可を照合した。GitHub への直接接続は失敗し、Project Main・共通 Main の最新版は今回再取得できなかった。直前記録の照合版は上記のまま。本診断で製品・試験の恒久差分は作らない。
+- `tools/test-web.mjs:2403-2507` は、revision 1 の状態から給与の元操作を曖昧な応答にし、その間に家計行の削除・空文字更新・同名行の再作成を保留編集として保存する。`2513-2569` は再起動後、まず revision 2 のオフラインコピーで行表示を復元し、次に `originalOperationId` を revision 2 の確定操作として渡して再照合する。期待する再送1件は元操作の再送ではなく、保留3差分を revision 2 を基点にした**新しい operationId** で送るもの。
+- 経路は `controller.ts:2427-2436` → `3430-3455`（元操作の確定）→ `3669-3707`（3差分と新操作の生成）→ `3724-3762`（IndexedDB と outbox に確定）→ `3809`（送信予約）→ `3957-3977`（明示 flush）→ `4650-4719`（送信ステップ）。一時ログでは `committed=true`、元操作 `baseRevision=1`、差分が `tombstone(first) / set(second) / set(recreated)`、新 outbox の `inFlight` が存在、`queuedDiffs=0`、送信禁止条件は `false` だった。復元後の `pendingEditStatus` は `stored → none`、最終保存の `pending=[]`、`inFlight=null`、`serverRevision=2` だった。
+- **判定 (a): 試験 transport の古い／不正確な前提による誤 FAIL。** `tools/test-web.mjs:2522-2524` の `checkOperation()` は照会 ID を見ず、元操作にも新操作にも `{found:true,newRevision:2}` を返す。新 outbox の生成時に `SingleFlightOutbox` コンストラクタが `checkFirst()` で操作を曖昧状態にする（`outbox.ts:74-82,174-177`）。`outbox.ts:196-211` は送信前にその ID を照会し、この偽陽性を確定とみなして送信しない。revision 2 は新操作の基点と同じであり、新操作の成功を示す応答ではない。`controller.ts:4815-4866` はその確定応答を反映するため、outbox が空になる。原因は revision 比較や保留差分生成の失敗ではなく、ID を区別しない試験スタブ。
+- 再現: `node tools/test-web.mjs --pending-edits` で既報と同じ `restored.transmissions.length` 0対1の FAIL。短縮診断用に一時的に対象ケースを直接呼び、ログを追加して同じ失敗を再現した。次に試験スタブだけを一時変更し、`originalOperationId` の照会は `{found:true,newRevision:2}`、新 ID の照会は `{found:false}` としたところ、対象の `TASK-171: atomic row edits preserve stable IDs, empty values and tombstones` が連続2回 PASS した。診断用変更はすべて戻し、製品コードと試験コードの作業差分がないことを確認した。
+- 次の手: 進行役の指示で TASK-171 試験スタブを ID 別の応答に修正し、対象試験と Web 全体試験を再実行する。製品側の修正はこの診断からは不要。通常保存・競合解消・TASK-197/202 の outbox 契約へのリグレッションを示す証拠はない。Web 全体の PASS は未達のまま。
