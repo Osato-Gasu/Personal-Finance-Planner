@@ -251,7 +251,18 @@ export async function checkUpstreamChain(browser, origin, readState) {
     await output(page, "household-expense", values.expense);
     await output(page, "household-remaining", values.difference);
   };
+  const openSavingsContent = async () => {
+    const details = page
+      .locator("details")
+      .filter({
+        has: page.locator("summary", { hasText: "収支の明細・取り込み・連携" }),
+      })
+      .first();
+    if ((await details.getAttribute("open")) === null)
+      await details.locator(":scope > summary").click();
+  };
   const cash = async (values, day = "2026-12-24") => {
+    await openSavingsContent();
     const table = page.getByRole("table", { name: "2026-12 の収支" });
     await table.waitFor();
     const expenses = table.getByRole("row").filter({ hasText: "生活費" });
@@ -422,18 +433,34 @@ export async function checkUpstreamChain(browser, origin, readState) {
     await field("開始残高の参照").selectOption("manual");
     if ((await savingsSettings.getAttribute("open")) === null)
       await savingsSettings.locator(":scope > summary").click();
-    await field("基準日（当日終了時）").fill("2026-11-30");
+    await savingsSettings
+      .locator("label")
+      .filter({ hasText: "開始残高（円）" })
+      .locator("input")
+      .fill("50000");
+    await savingsSettings
+      .locator("label")
+      .filter({ hasText: "警告ライン（円）" })
+      .locator("input")
+      .fill("0");
     if ((await savingsSettings.getAttribute("open")) === null)
       await savingsSettings.locator(":scope > summary").click();
-    await field("開始残高（円）").fill("50000");
-    await confirmedWrite(() => confirm("保存内容を確認"));
+    await field("基準日（当日終了時）").fill("2026-11-30");
+    await confirmedWrite(() => field("基準日（当日終了時）").press("Tab"));
+    assert.deepEqual(getState().savingsScenarios[0].opening, {
+      mode: "manual",
+      date: "2026-11-30",
+      yen: 50000,
+    });
+    await page.getByText("収支の明細・取り込み・連携", { exact: true }).click();
     await page.getByText("予算・給与・返済の取り込み", { exact: true }).click();
     await button(
       "予算（月額支出） " + displayYen(expected.initial.expense) + " を反映",
     ).click();
-    await field("適用月").fill("2026-12");
+    await field("適用月").last().fill("2026-12");
     await field("計上日（1〜31）").fill("23");
     await confirmedWrite(() => confirm("保存内容を確認"));
+    await page.getByText("収支の明細・取り込み・連携", { exact: true }).click();
     await field("給与・手取り 2026").check();
     await field("生活費 2026-12").check();
     await field("既存の収支行との重複を確認しました").check();
@@ -460,6 +487,7 @@ export async function checkUpstreamChain(browser, origin, readState) {
     await navigate("手取り計算");
     await takeHome(page, expected.initial);
     await navigate("貯金表");
+    await openSavingsContent();
     await page.getByText(/給与・手取りの計上予定が要確認/).waitFor();
     await cash(expected.initial);
     assert.deepEqual(getState().cashflow.link.sources, approved);
@@ -476,6 +504,7 @@ export async function checkUpstreamChain(browser, origin, readState) {
     await expense(expected.revised.expense);
     await budget(expected.revised);
     await navigate("貯金表");
+    await openSavingsContent();
     await page.getByText(/承認済みの版を表示中/).waitFor();
     await cash(expected.revised);
     const latest = getState().cashflow;
@@ -493,6 +522,7 @@ export async function checkUpstreamChain(browser, origin, readState) {
     await confirmedWrite(() => button("生活費の計上予定を保存").click());
     assert.deepEqual(getState().cashflow.link.sources, latest.link.sources);
     await navigate("貯金表");
+    await openSavingsContent();
     await page.getByText(/生活費の計上予定が要確認/).waitFor();
     await cash(expected.revised);
     await field("既存の収支行との重複を確認しました").check();
@@ -524,16 +554,24 @@ export async function checkUpstreamChain(browser, origin, readState) {
     await field("この支給の手取り（円）").fill(String(expected.revised.annual));
     await confirmedWrite(() => button("手取りの計上予定を保存").click());
     await navigate("返済計画");
-    await button("返済案を作る").click();
-    await field("返済案の名前").fill("合成返済");
+    await page.getByText("計算条件", { exact: true }).click();
+    await field("計画名").fill("合成返済");
     await field("開始基準日（月末・JST）").fill("2026-11-30");
-    await button("借入先を追加").click();
     await field("借入先の名前").fill("合成借入先");
     await field("開始元本（円）").fill("300");
+    await field("開始元本（円）").blur();
+    const loanDetails = page
+      .locator("details")
+      .filter({
+        has: page.locator("summary", { hasText: "利息・返済日・月別設定" }),
+      })
+      .first();
+    if ((await loanDetails.getAttribute("open")) === null)
+      await loanDetails.locator(":scope > summary").click();
     await field("初回定例返済日").fill("2026-12-28");
     await field("毎月の返済日（1〜31）").fill("28");
     await field("毎月の返済設定額（円）").fill("150");
-    await confirmedWrite(() => confirm("返済計画を保存"));
+    await confirmedWrite(() => field("毎月の返済設定額（円）").press("Tab"));
     await navigate("貯金表");
     await cash(expected.revised, "2026-12-25");
     const beforeRepayment = readState();
@@ -1063,8 +1101,8 @@ async function checkPriorHealthBonusPreview(browser, origin, saved) {
       /手取りは未計算です：前年4〜12月の標準賞与累計が未確認です/,
     );
     await page.keyboard.press("Escape");
-    // TASK-188: only the labelled input example is shown until confirmed.
-    assert.match((await annual.textContent()) ?? "", /（入力例）/);
+    // An unconfirmed prior-year cumulative amount has no computable annual take-home.
+    assert.equal((await annual.textContent())?.trim(), "年手取り未計算");
     assert.equal(await persist.isDisabled(), true);
     const confirmed = async () => {
       await treatment.selectOption("ordinary");
@@ -1160,10 +1198,10 @@ async function checkPriorHealthBonusPreview(browser, origin, saved) {
     page.once("dialog", (dialog) => void dialog.accept());
     const request = page.waitForRequest((item) => item.method() === "POST");
     await mode.selectOption("kyokai-auto");
-    assert.equal(
-      (await request).postDataJSON().takeHomePlans[0].socialInsurance.mode,
-      "kyokai-auto",
-    );
+    const submitted = (await request).postDataJSON();
+    const savedMode = submitted.takeHomePlans?.[0]?.socialInsurance.mode ??
+      submitted.diffs?.find((diff) => diff.domain === "take-home" && diff.op === "set")?.value?.socialInsurance.mode;
+    assert.equal(savedMode, "kyokai-auto");
   } finally {
     await third.context.close();
   }
