@@ -11,6 +11,10 @@ import {
   type AppState,
 } from "../src/domain/state";
 import { calculateBudgetSummary } from "../src/domain/budget";
+import {
+  calculateNisaSavings,
+  validateNisaLink,
+} from "../src/domain/cashflow-nisa-projection";
 import { initialSavings, simulateSavings } from "../src/domain/savings";
 import { adopt, sources } from "../src/domain/savings-import";
 import { changeActual } from "../src/domain/savings-actuals";
@@ -1229,8 +1233,205 @@ it("TASK-210 実害1修正: an edit to an already-linked NISA plan re-links to t
   // the once-confirmed opening/no-debt state carries over untouched
   expect(cashflow.nisaLink?.noDebtConfirmed).toBe(true);
   expect(cashflow.nisaLink?.opening).toEqual(basis);
+  const restored = parseAppState(structuredClone(next));
+  const reopened = new NodeStub("root");
+  showNisaPlans(reopened.root, restored, save);
+  expect(control(reopened, "毎月積立額（円）").value).toBe("1000");
+  expect(save).toHaveBeenCalledOnce();
+  expect(monthlyHomeAllocation(restored, jan + "-05").allocatedNisa).toBe(
+    1000n,
+  );
+  expect(table(restored)(jan)).toMatchObject({ expense: 1000, closing: 0 });
 });
-it("TASK-210 実害2修正: a brand-new NISA plan cannot be saved as a confirmed resident without a registered residence, and never fabricates confirmation", () => {
+
+function editMonthly(state: AppState, yen: number) {
+  const root = new NodeStub("root");
+  const save = vi.fn<(next: AppState) => void>();
+  showNisaPlans(root.root, state, save);
+  const amount = control(root, "毎月積立額（円）");
+  amount.value = String(yen);
+  amount.emit("input");
+  expect(save).not.toHaveBeenCalled();
+  amount.finish();
+  expect(save, root.text()).toHaveBeenCalledOnce();
+  return parseAppState(structuredClone(required(save.mock.calls[0])[0]));
+}
+
+it.each(["expense", "income"] as const)(
+  "TASK-210 keeps a mapped %s forecast through monthly edits, zero and reload",
+  (direction) => {
+    const state = nisaState();
+    const original: NisaCashPlan = {
+      ...plan,
+      resident: direction === "expense",
+      orders: [
+        {
+          id: "legacy-monthly",
+          kind: "buy",
+          cadence: "monthly",
+          timing: "end",
+          date: jan + "-05",
+          bucket: "tsumitate",
+          yen: 100,
+        },
+      ],
+    };
+    const data = required(state.cashflow);
+    data.nisaPlans = [original];
+    const row = {
+      id: "included",
+      label: "既計上",
+      date: jan + "-10",
+      direction,
+      yen: 150,
+    };
+    required(state.savingsScenarios?.[0]).singles.push(row);
+    required(data.nisaLink).offsets = [
+      {
+        eventId: required(projectNisaCash(original).events[0]).id,
+        source: "single",
+        rowId: row.id,
+        date: row.date,
+        direction,
+        yen: row.yen,
+      },
+    ];
+    const before = structuredClone(state);
+    const base = direction === "expense" ? 950 : 1250;
+    expect(table(state)().closing).toBe(base - 100);
+    let saved = state;
+    for (const yen of [300, 200, 0, 50]) {
+      saved = editMonthly(saved, yen);
+      const latest = required(linkedNisaPlan(required(saved.cashflow)));
+      expect(latest.resident).toBe(original.resident);
+      expect(saved.cashflow?.nisaPlans).toContainEqual(original);
+      expect(saved.savingsScenarios).toEqual(before.savingsScenarios);
+      expect(monthlyHomeAllocation(saved).allocatedNisa).toBe(BigInt(yen));
+      const get = table(saved);
+      expect(get().closing).toBe(base - yen);
+      expect(get(feb).closing).toBe(base - 2 * yen);
+    }
+    expect(state).toEqual(before);
+  },
+);
+
+it("TASK-210 replaces multiple embedded buys and a withdrawal exactly once, preserving the actual and rejecting row drift", () => {
+  const state = nisaState();
+  const scenario = required(state.savingsScenarios?.[0]);
+  scenario.singles.push(
+    {
+      id: "cost",
+      label: "積立込み",
+      date: jan + "-10",
+      direction: "expense",
+      yen: 500,
+      budgetExpenseId: "e0",
+    },
+    {
+      id: "sale",
+      label: "取り崩し込み",
+      date: feb + "-20",
+      direction: "income",
+      yen: 80,
+    },
+  );
+  const data = required(state.cashflow);
+  required(data.nisaLink).offsets = projectNisaCash(plan).events.map(
+    (event) => {
+      const row = required(
+        scenario.singles[event.kind === "nisa-withdrawal" ? 1 : 0],
+      );
+      return {
+        eventId: event.id,
+        source: "single",
+        rowId: row.id,
+        date: row.date,
+        direction: row.direction,
+        yen: row.yen,
+      };
+    },
+  );
+  const withActual = changeActual(state, memberId, jan, 720);
+  const saved = editMonthly(withActual, 400);
+  expect(saved.savingsActuals).toEqual(withActual.savingsActuals);
+  expect(table(saved)(feb)).toMatchObject({
+    income: 30,
+    expense: 400,
+    closing: 350,
+  });
+  const home = monthlyHomeAllocation(saved);
+  expect(home.allocatedNisa).toBe(400n);
+  expect(home.budget.expenseYen).toBe(household(saved).expenseYen - 300);
+  const next = required(saved.cashflow);
+  validateNisaLink(saved, scenario, basis, next, true);
+  const changed = structuredClone(scenario);
+  required(changed.singles[0]).yen++;
+  expect(() => calculateNisaSavings(changed, feb, basis, next)).toThrow("対応");
+  expect(() =>
+    parseAppState({
+      ...saved,
+      cashflow: { ...next, nisaPlans: next.nisaPlans?.slice(-1) },
+    }),
+  ).toThrow();
+});
+
+it("TASK-210 retains offsets beyond a shortened plan without extending its new contribution period", () => {
+  const state = nisaState();
+  const original: NisaCashPlan = {
+    ...plan,
+    targetMonth: "2028-12",
+    orders: [
+      {
+        id: "monthly",
+        kind: "buy",
+        cadence: "monthly",
+        timing: "end",
+        date: jan + "-05",
+        bucket: "tsumitate",
+        yen: 100,
+      },
+    ],
+  };
+  const data = required(state.cashflow);
+  data.nisaPlans = [original];
+  const row = {
+    id: "later",
+    label: "翌年",
+    date: "2028-01-20",
+    direction: "expense" as const,
+    yen: 150,
+  };
+  const scenario = required(state.savingsScenarios?.[0]);
+  scenario.singles.push(row);
+  required(data.nisaLink).offsets = [
+    {
+      eventId: required(projectNisaCash(original).events[12]).id,
+      source: "single",
+      rowId: row.id,
+      date: row.date,
+      direction: row.direction,
+      yen: row.yen,
+    },
+  ];
+  const root = new NodeStub("root");
+  const save = vi.fn<(next: AppState) => void>();
+  showNisaPlans(root.root, state, save);
+  const period = control(root, "積立期間年");
+  period.value = "1";
+  period.finish();
+  expect(save).toHaveBeenCalledOnce();
+  const saved = parseAppState(required(save.mock.calls[0])[0]);
+  const result = calculateNisaSavings(
+    scenario,
+    "2028-01",
+    basis,
+    required(saved.cashflow),
+  );
+  expect(result.events).toHaveLength(12);
+  expect(result.cash.months.at(-1)?.closing).toBe(-250);
+});
+
+it("TASK-210 calculates and saves without a prefecture and preserves unconfirmed residency", () => {
   const state = createInitialState();
   required(state.members[0]).birthDate = plan.birthDate;
   const root = new NodeStub("root");
@@ -1238,12 +1439,23 @@ it("TASK-210 実害2修正: a brand-new NISA plan cannot be saved as a confirmed
   showNisaPlans(root.root, state, save);
   const amount = control(root, "毎月積立額（円）");
   amount.value = "3000";
-  amount.finish();
-  expect(root.text()).toContain("手取り計算で居住都道府県を登録してください。");
+  amount.emit("input");
+  expect(root.text()).toContain("36,000円");
+  expect(root.text()).not.toContain("居住");
   expect(save).not.toHaveBeenCalled();
+  amount.finish();
+  expect(save).toHaveBeenCalledOnce();
+  const next = parseAppState(structuredClone(required(save.mock.calls[0])[0]));
+  expect(next.members).toEqual(state.members);
+  const saved = required(next.cashflow?.nisaPlans?.at(-1));
+  expect(saved.resident).toBe(false);
+  expect(projectNisaCash(saved).events).toHaveLength(12);
+  expect(editMonthly(next, 4000).cashflow?.nisaPlans?.at(-1)?.resident).toBe(
+    false,
+  );
   expect(state.cashflow?.nisaPlans ?? []).toEqual([]);
 });
-it("TASK-210 実害2修正: a new NISA plan saves resident:true only once residence is genuinely registered", () => {
+it("TASK-210 keeps explicit confirmation and never infers it from a prefecture alone", () => {
   const state = createInitialState();
   required(state.members[0]).birthDate = plan.birthDate;
   required(state.members[0]).residencePrefecture = "JP-13";
@@ -1255,7 +1467,10 @@ it("TASK-210 実害2修正: a new NISA plan saves resident:true only once reside
   amount.finish();
   expect(save).toHaveBeenCalledOnce();
   const saved = required(save.mock.calls[0])[0];
-  expect(saved.cashflow?.nisaPlans?.at(-1)?.resident).toBe(true);
+  expect(saved.cashflow?.nisaPlans?.at(-1)?.resident).toBe(false);
+  expect(
+    editMonthly(nisaState(), 3000).cashflow?.nisaPlans?.at(-1)?.resident,
+  ).toBe(true);
 });
 function repaymentFixture(id: string, version: string) {
   const model = modelDebt(memberId);

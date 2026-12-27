@@ -1,6 +1,7 @@
 import { activeCashflow, fold, household, today, yen } from "./plan-display";
 import { projectNisaCash } from "../../domain/nisa-cashflow";
 import { linkedNisaPlan, projectRepayment } from "../../domain/cashflow";
+import { nisaOffsetEvents } from "../../domain/cashflow-nisa-projection";
 import {
   linkedPlan,
   projectedSchedules,
@@ -20,14 +21,13 @@ export function monthlyHomeAllocation(state: AppState, date = today()) {
       order.kind === "buy" && order.cadence === "monthly" ? [order.id] : [],
     ),
   );
-  const contributions = nisa
-    ? projectNisaCash(nisa).events.filter(
-        (item) =>
-          item.kind === "nisa-contribution" &&
-          current(item) &&
-          monthlyOrders.has(item.orderId),
-      )
-    : [];
+  const events = nisa ? projectNisaCash(nisa).events : [];
+  const contributions = events.filter(
+    (item) =>
+      item.kind === "nisa-contribution" &&
+      current(item) &&
+      monthlyOrders.has(item.orderId),
+  );
   const payments = repayment
     ? projectRepayment(repayment).events.filter(
         (item) => item.kind === "regular" && current(item),
@@ -57,15 +57,28 @@ export function monthlyHomeAllocation(state: AppState, date = today()) {
   const [scenario] = savingsFor(state);
   const activeExpenseIds = budget.portions;
   let unresolvedOverlap = false;
-  let allocatedNisa = 0n;
-  for (const contribution of contributions) {
-    const match = visible.nisaLink?.offsets.find(
-      ({ eventId }) => eventId === contribution.id,
-    );
-    if (!match || match.direction !== "expense") {
-      allocatedNisa += BigInt(contribution.yen);
+  let allocatedNisa = contributions.reduce(
+    (sum, item) => sum + BigInt(item.yen),
+    0n,
+  );
+  const trades = nisaOffsetEvents(visible, events);
+  let includedYen = 0;
+  for (const match of visible.nisaLink?.offsets ?? []) {
+    if (match.direction !== "expense" || !current(match)) continue;
+    if (
+      !match.sourceVersion &&
+      !contributions.some(({ id }) => id === match.eventId)
+    )
+      continue;
+    const trade = trades.get(match.eventId);
+    if (!trade || trade.kind !== "nisa-contribution" || !current(trade)) {
+      unresolvedOverlap = true;
       continue;
     }
+    const accountForIncluded = () => {
+      if (match.sourceVersion) includedYen += trade.yen;
+      else allocatedNisa -= BigInt(trade.yen);
+    };
     if (
       match.source === "linked" &&
       schedules.some(({ id, memberId, entries }) =>
@@ -75,8 +88,10 @@ export function monthlyHomeAllocation(state: AppState, date = today()) {
             included(id, entryId),
         ),
       )
-    )
+    ) {
+      accountForIncluded();
       continue;
+    }
     if (scenario.memberId === budget.memberId && match.source !== "linked") {
       const revision = scenario.rules
         .find(({ id }) => id === match.rowId)
@@ -90,12 +105,21 @@ export function monthlyHomeAllocation(state: AppState, date = today()) {
           : scenario.singles.find(
               ({ id, date }) => id === match.rowId && date === match.date,
             )?.budgetExpenseId;
-      if (expenseId && activeExpenseIds?.has(expenseId)) continue;
+      if (expenseId && activeExpenseIds?.has(expenseId)) {
+        accountForIncluded();
+        continue;
+      }
       if (expenseId) unresolvedOverlap = true;
     } else {
       unresolvedOverlap = true;
     }
-    allocatedNisa += BigInt(contribution.yen);
+  }
+  // Split the original embedded amount out of living costs before allocating
+  // the edited monthly contribution, including when it has become zero.
+  if (includedYen > budget.expenseYen) unresolvedOverlap = true;
+  if (includedYen && !unresolvedOverlap) {
+    budget.expenseYen -= includedYen;
+    if (budget.remainingYen !== null) budget.remainingYen += includedYen;
   }
   const remaining =
     budget.remainingYen === null || budget.provisional || unresolvedOverlap

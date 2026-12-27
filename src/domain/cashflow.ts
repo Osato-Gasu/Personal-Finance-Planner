@@ -85,6 +85,8 @@ export interface ProjectionLink {
 
 export interface NisaOffset {
   eventId: string;
+  /** Version of the trade already included in this row, before later edits. */
+  sourceVersion?: string;
   rowId: string;
   source: "rule" | "single" | "linked";
   date: string;
@@ -232,10 +234,11 @@ export function latestNisaPlans(data: CashflowState, memberId: string) {
   return [...latest.values()];
 }
 
-export function linkedNisaPlan(data: CashflowState) {
+export function linkedNisaPlan(data: CashflowState, sourceVersion?: string) {
   const link = data.nisaLink;
   return data.nisaPlans?.find(
-    ({ id, version }) => id === link?.planId && version === link.version,
+    ({ id, version }) =>
+      id === link?.planId && version === (sourceVersion ?? link.version),
   );
 }
 
@@ -254,11 +257,18 @@ export function storeNisaPlan(
     ({ id }) => id === plan.id,
   );
   const approved = linkedNisaPlan(data);
+  const sources = new Set(
+    data.nisaLink?.offsets.map((offset) => offset.sourceVersion),
+  );
   return {
     ...data,
     nisaPlans: [
       ...(data.nisaPlans ?? []).filter(
-        (old) => old.id !== plan.id || old === newest || old === approved,
+        (old) =>
+          old.id !== plan.id ||
+          old === newest ||
+          old === approved ||
+          (old.id === data.nisaLink?.planId && sources.has(old.version)),
       ),
       plan,
     ],
@@ -556,6 +566,15 @@ export function validateCashflow(
     for (const offset of rows(link.offsets)) {
       object(offset);
       text(offset.eventId);
+      if (offset.sourceVersion !== undefined) {
+        text(offset.sourceVersion);
+        const basis = nisaPlans.get(
+          JSON.stringify([link.planId, offset.sourceVersion]),
+        );
+        ensure(
+          basis?.cutoff === plan.cutoff && basis.memberId === link.memberId,
+        );
+      }
       text(offset.rowId);
       ensure(
         offset.source === "rule" ||

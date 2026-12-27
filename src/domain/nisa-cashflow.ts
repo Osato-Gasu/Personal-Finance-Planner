@@ -149,8 +149,8 @@ export function validateNisaCashPlan(
     "targetMonth",
   ] as const)
     required(value[key]);
-  if (value.resident !== true)
-    throw Error("日本国内の居住者であることを確認してください。");
+  if (typeof value.resident !== "boolean")
+    throw Error("NISA計画の保存形式を確認してください。");
   const cutoff = value.cutoff as string;
   assertIsoDate(cutoff, "cutoff");
   assertIsoDate(value.birthDate as string, "birthDate");
