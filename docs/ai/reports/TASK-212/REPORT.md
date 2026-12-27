@@ -158,3 +158,10 @@ CI は未実行。試験ハーネスを変更する候補では `tools/**` が C
 | `npm run lint` | 0 | PASS。 |
 
 次の手は `checkUpstreamConfirmation` と `checkSupersededUpstreamConflict` の旧 `/api/save` 前提を、現行 `/api/diff` の operation ID・revision・送信形式に合わせて更新すること。その後 Web 全体試験を終端まで再実行し、後続の旧保存ボタン参照も実際の到達結果に沿って修正する。期待値の緩和・スキップはしない。①・④と関連試験106件の出典特定は対象外。CI 未実行で `tools/**` 変更のため推奨。Main 統合・本番配備なし。
+## ② `/api/diff` 上流確認の再調査（2026-12-27）
+
+- 開始時 `work/TASK-212` HEAD は `31fb3deeda71eefd2fc88d5ed08b22ad26ca5d2c`、作業領域はクリーン。GitHub connector で Project Main の `AGENTS.md`・`PROJECT.md`・`BACKLOG.md`、共通 Main `971b7aa2bfbd0c268278f0a2c7d99c476e57b066` の `AGENTS.md`・`RULES.md` を読んだ。Git のリモート接続は失敗し、作業枝 PR は connector 検索で該当なし。既存TASKの経路と、試験修正・報告・作業枝 push の指示を照合した。
+- `checkUpstreamConfirmation` と `checkSupersededUpstreamConflict` の保存経路を一時的に `/api/diff` に変更して検証した。最初の送信本文には `operationId`・`baseRevision`・`diffs` があり、家計差分と revision 1 の If-Match を確認できた。保留中の古い `/api/state` 取得後、現行画面は「同期中」で入力値44を保持し、旧試験の「保存結果を確認できません」表示にはならない。旧「再読込」で `/api/state` を待つ箇所も現行 API ではタイムアウトした。
+- 保存確定後の次の操作まで試験経路を進め、人工 409 の箇所を調査した。旧試験はサーバー revision を進めずに 409 を返す。現行 `/api/diff` は `baseRevision` とサーバー revision の不一致を競合として扱うため、この人工応答の後も UI は「同期中」のまま、サーバー revision 3 のままだった。正しい検査には別タブの実保存で revision を進め、競合時の副本・回復・再送を観測する組み直しが必要。期待値の緩和・スキップや製品コードの変更は行っていない。試験コードの一時変更はすべて戻した。
+- `node tools/test-web.mjs` は終了コード1。給与52件と TASK-171 保留家計行まで通過後、`checkUpstreamConfirmation` の旧表示待ちで停止し、全体件数は未出力。短縮診断用の一時経路は `/api/diff` の初回送信・保存を通過したが、人工409後の旧競合表示待ちで停止（終了コード1）。全ゲート合格には未達。後続の上流連携・給与単独・保留編集・単体・画面検査は今回は再実行していない。前回の合格記録を今回の実測として扱わない。
+- 次の手は、`checkUpstreamConfirmation` の古い `/api/state`・表示・人工409前提を現行 outbox の `/api/ops/<operationId>` と実際の revision 競合に合わせて再設計し、`checkSupersededUpstreamConflict` も同じ契約で更新すること。その後 Web 全体試験を終端まで実行し、指定された個別ゲートを再確認する。②は未完了。①・④と関連試験106件の出典特定は対象外。CI未実行。Main統合・本番配備なし。
