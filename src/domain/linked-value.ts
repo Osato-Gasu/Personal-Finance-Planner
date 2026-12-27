@@ -86,7 +86,6 @@ export function resolveIncomeTarget(
         : null;
       if (
         context?.status === "transient-preview" &&
-        context.bonusInput.bonuses.some(({ grossYen }) => grossYen > 0) &&
         context.result.status === "complete" &&
         context.result.averageMonthlyTakeHomeYen !== null &&
         state.payrollPlans.some(

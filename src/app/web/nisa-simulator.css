@@ -16,6 +16,18 @@ main:has(.nisa-simulator) {
 .nisa-simulator [hidden] {
   display: none;
 }
+/* TASK-210: the formal plan's 4 fields sit in the mock's 2-column grid once
+   there is room for it, one column otherwise. */
+.nisa-plan-fields {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0 1rem;
+}
+@container (min-width: 28rem) {
+  .nisa-plan-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 .nisa-simulator-heading {
   display: flex;
   flex-wrap: wrap;
@@ -79,7 +91,7 @@ main:has(.nisa-simulator) {
 .nisa-simulator-figure > strong {
   display: block;
   font-size: 0.9rem;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .nisa-simulator-band.is-previous .nisa-simulator-figure {
   border-style: dashed;
@@ -166,11 +178,11 @@ main:has(.nisa-simulator) {
   stroke: #dbe6e1;
 }
 .nisa-simulator-value {
-  stroke: #154f49;
+  stroke: var(--planner-accent, #154f49);
   stroke-width: 3;
 }
 .nisa-simulator-principal {
-  stroke: #c0681a;
+  stroke: var(--planner-header, #c0681a);
   stroke-width: 2;
   stroke-dasharray: 6 4;
 }

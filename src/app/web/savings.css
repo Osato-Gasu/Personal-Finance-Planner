@@ -178,11 +178,15 @@
   grid-template-columns: none;
   grid-auto-columns: minmax(0, 1fr);
   grid-auto-flow: column;
+  gap: 0.5rem;
   background: white;
   padding: 0.6rem 0;
   border-bottom: 1px solid #cdded8;
   color: #285d52;
   font-size: 0.8rem;
+}
+.plan-band > * {
+  padding: 0.5rem 0.65rem;
 }
 .plan-band:empty {
   display: none;
@@ -199,9 +203,6 @@
   margin-block: 1rem;
 }
 .home-flow a {
-  background: #eef6f4;
-  border: 1px solid #dbe6e1;
-  border-radius: 0.6rem;
   color: #285d52;
   padding: 0.7rem;
   text-decoration: none;

@@ -1,12 +1,22 @@
 import { expect, it, vi } from "vitest";
+import type { AppState } from "../src/domain/state";
 import { LocalFirstController } from "../src/app/web/local-first/controller";
 import { MemoryLocalFirstBackend } from "../src/app/web/local-first/idb-store";
+import {
+  FULL_WRITE_ARCHIVE_LIMIT,
+  fullWriteArchiveNotice,
+} from "../src/app/web/local-first/idb-store";
+import { fullWriteMatchesServer } from "../src/app/web/local-first/save-coordinator";
 import type { OutboxTransport } from "../src/app/web/local-first/outbox";
 import type {
   LocalFirstSnapshot,
   OutboxOperation,
 } from "../src/app/web/local-first/types";
 import { syntheticHistory } from "./fixtures/migration";
+import {
+  createEmptyDocument,
+  createEmptySyncMeta,
+} from "../src/app/web/local-first/types";
 
 function editedPayload() {
   const edited = syntheticHistory();
@@ -29,6 +39,209 @@ function checkFullSnapshot(saved: LocalFirstSnapshot | null) {
   expect(saved?.syncMeta.inFlight).toBeNull();
   expect(saved?.syncMeta.queuedDiffs).toEqual([]);
 }
+
+it("matches a full write by operation stamp, then by normalized payload when no stamp exists", () => {
+  const payload = editedPayload();
+  const operation: OutboxOperation = {
+    kind: "full",
+    payload,
+    operationId: "own",
+    baseRevision: 1,
+    createdAt: "2026-01-01T00:00:00Z",
+    status: "ambiguous",
+  };
+  const server = JSON.parse(payload) as AppState;
+  expect(
+    fullWriteMatchesServer(operation, server, { id: "own", revision: 2 }),
+  ).toBe(true);
+  expect(
+    fullWriteMatchesServer(operation, server, { id: "other", revision: 2 }),
+  ).toBe(false);
+  expect(fullWriteMatchesServer(operation, server)).toBe(true);
+  expect(fullWriteMatchesServer(operation, syntheticHistory())).toBe(false);
+});
+
+it("archives an unaccepted full write before adopting a newer confirmed revision", async () => {
+  const backend = new MemoryLocalFirstBackend();
+  const controller = new LocalFirstController({
+    backend,
+    transport: {
+      send: () =>
+        Promise.resolve({
+          kind: "failed" as const,
+          status: 409,
+          message: "HTTP 409",
+        }),
+      checkOperation: () => Promise.resolve({ found: false }),
+    },
+  });
+  try {
+    await controller.reconcileServerState(1, syntheticHistory());
+    await expect(
+      controller.submitFullWrite(editedPayload(), 1),
+    ).rejects.toThrow();
+    const held = (await backend.readAll())?.syncMeta.inFlight;
+    expect(held?.kind).toBe("full");
+    const result = await controller.settleFullWriteAgainstLatest(
+      2,
+      syntheticHistory(),
+    );
+    expect(result).toEqual({ state: "archived", count: 1 });
+    expect((await backend.readAll())?.syncMeta).toMatchObject({
+      serverRevision: 2,
+      inFlight: null,
+    });
+    expect((await backend.readFullWriteArchive())[0]).toMatchObject({
+      operation: held,
+      observedRevision: 2,
+    });
+    expect(controller.currentState()).toEqual(syntheticHistory());
+  } finally {
+    controller.dispose();
+  }
+});
+
+it("accepts an already applied full write without creating an archive", async () => {
+  const backend = new MemoryLocalFirstBackend();
+  const controller = new LocalFirstController({
+    backend,
+    transport: {
+      send: () =>
+        Promise.resolve({
+          kind: "failed" as const,
+          status: 409,
+          message: "HTTP 409",
+        }),
+      checkOperation: () => Promise.resolve({ found: false }),
+    },
+  });
+  try {
+    await controller.reconcileServerState(1, syntheticHistory());
+    const payload = editedPayload();
+    await expect(controller.submitFullWrite(payload, 1)).rejects.toThrow();
+    const op = (await backend.readAll())?.syncMeta.inFlight;
+    expect(op?.operationId).toBeTruthy();
+    const result = await controller.settleFullWriteAgainstLatest(
+      2,
+      JSON.parse(payload) as AppState,
+      { id: op?.operationId ?? "", revision: 2 },
+    );
+    expect(result).toEqual({ state: "accepted", count: 0 });
+    expect((await backend.readAll())?.syncMeta.inFlight).toBeNull();
+    expect(await backend.readFullWriteArchive()).toEqual([]);
+  } finally {
+    controller.dispose();
+  }
+});
+
+it("keeps only the latest archived full write generations", async () => {
+  const backend = new MemoryLocalFirstBackend();
+  for (let index = 0; index < FULL_WRITE_ARCHIVE_LIMIT + 2; index++) {
+    const meta = createEmptySyncMeta(index);
+    const operation = {
+      kind: "full" as const,
+      operationId: `operation-${String(index)}`,
+      baseRevision: index,
+      payload: JSON.stringify({ index }),
+      createdAt: "2026-01-01T00:00:00Z",
+      status: "ambiguous" as const,
+    };
+    meta.inFlight = operation;
+    await backend.writeAtomic({
+      localState: createEmptyDocument(),
+      committedBase: createEmptyDocument(),
+      syncMeta: meta,
+    });
+    const next = createEmptySyncMeta(index + 1);
+    const saved = await backend.readAll();
+    const result = await backend.writeAtomic(
+      {
+        localState: createEmptyDocument(),
+        committedBase: createEmptyDocument(),
+        syncMeta: next,
+      },
+      undefined,
+      {
+        expected: saved?.gate?.saveGeneration ?? 0,
+        settleFullOperationId: operation.operationId,
+        archiveFull: {
+          operation,
+          localState: createEmptyDocument(),
+          queuedDiffs: [],
+          archivedAt: `2026-01-0${String(index + 1)}T00:00:00Z`,
+          observedRevision: index + 1,
+        },
+      },
+    );
+    expect(result).toBe("written");
+  }
+  const archived = await backend.readFullWriteArchive();
+  expect(archived).toHaveLength(FULL_WRITE_ARCHIVE_LIMIT);
+  expect(archived.map(({ operation }) => operation.operationId)).toEqual(
+    Array.from(
+      { length: FULL_WRITE_ARCHIVE_LIMIT },
+      (_, index) => `operation-${String(index + 2)}`,
+    ),
+  );
+});
+
+it("reports the oldest unsaved change discarded by the sixth archive", async () => {
+  const backend = new MemoryLocalFirstBackend();
+  const amounts = [101, 102, 103, 104, 105, 150];
+  for (const [index, monthly] of amounts.entries()) {
+    const operation = {
+      kind: "full" as const,
+      operationId: `monthly-${String(monthly)}`,
+      baseRevision: index,
+      payload: JSON.stringify({ monthly }),
+      createdAt: "2026-01-01T00:00:00Z",
+      status: "ambiguous" as const,
+    };
+    const before = createEmptySyncMeta(index);
+    before.inFlight = operation;
+    await backend.writeAtomic({
+      localState: createEmptyDocument(),
+      committedBase: createEmptyDocument(),
+      syncMeta: before,
+    });
+    const saved = await backend.readAll();
+    const guard = {
+      expected: saved?.gate?.saveGeneration ?? 0,
+      settleFullOperationId: operation.operationId,
+      archiveFull: {
+        operation,
+        localState: createEmptyDocument(),
+        queuedDiffs: [],
+        archivedAt: "2026-01-02T00:00:00Z",
+        observedRevision: index + 1,
+      },
+      archiveCount: 0,
+    };
+    expect(
+      await backend.writeAtomic(
+        {
+          localState: createEmptyDocument(),
+          committedBase: createEmptyDocument(),
+          syncMeta: createEmptySyncMeta(index + 1),
+        },
+        undefined,
+        guard,
+      ),
+    ).toBe("written");
+    expect(guard.archiveCount).toBe(index + 1);
+    if (index === 4)
+      expect(fullWriteArchiveNotice(guard.archiveCount)).not.toContain("破棄");
+    if (index === 5)
+      expect(fullWriteArchiveNotice(guard.archiveCount)).toBe(
+        "未確定の変更を端末に退避しました（5件）。退避枠の上限により、最古の未保存の変更1件を退避から破棄しました。確定版を表示しています。",
+      );
+  }
+  const archived = await backend.readFullWriteArchive();
+  expect(archived).toHaveLength(FULL_WRITE_ARCHIVE_LIMIT);
+  expect(archived.map(({ operation }) => operation.payload)).toEqual(
+    amounts.slice(1).map((monthly) => JSON.stringify({ monthly })),
+  );
+});
 
 it("reloads the acknowledged full payload and its revision together", async () => {
   const backend = new MemoryLocalFirstBackend();

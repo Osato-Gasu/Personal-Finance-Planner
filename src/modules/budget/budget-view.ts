@@ -56,6 +56,7 @@ export interface BudgetExpenseParts {
   readonly item: Readonly<ExpenseItem>;
   readonly category: Readonly<BudgetCategory>;
   readonly actions: HTMLElement;
+  readonly remove: HTMLButtonElement;
   /** Null while no category is active, as an expense then has no editor. */
   readonly form: HTMLFormElement | null;
 }
@@ -488,18 +489,14 @@ export function createBudgetRenderer(options: {
       state: displayed(),
       initialRows: modelRows(options.store.getState()).map(
         ({ category, item }) => {
-          const field = labeledInput(
-            options.document,
-            category.name + "（仮）",
-            {
-              type: "number",
-              name: item.id,
-              value: String(item.amountYen),
-              min: "0",
-              step: "1",
-              required: true,
-            },
-          );
+          const field = labeledInput(options.document, category.name, {
+            type: "number",
+            name: item.id,
+            value: String(item.amountYen),
+            min: "0",
+            step: "1",
+            required: true,
+          });
           field.input.classList.add("is-provisional");
           field.input.title = "未編集（初期値）";
           commitEditedInput(field.input, () => {
@@ -1949,9 +1946,9 @@ export function createBudgetRenderer(options: {
       if (options.browserWindow.confirm(`${item.purpose}を削除しますか？`))
         performAction({ type: "delete-expense", itemId: item.id });
     });
-    row.append(duplicate, toggle, remove);
+    row.append(duplicate, toggle);
     if (activeCategories.length === 0)
-      return { item, category, actions: row, form: null };
+      return { item, category, actions: row, remove, form: null };
 
     let amountEdited = false;
     const markAmountEdited = () => {
@@ -2132,6 +2129,6 @@ export function createBudgetRenderer(options: {
         options.layout && amountEdited ? options.requestRender : undefined,
       );
     });
-    return { item, category, actions: row, form: replacement };
+    return { item, category, actions: row, remove, form: replacement };
   }
 }

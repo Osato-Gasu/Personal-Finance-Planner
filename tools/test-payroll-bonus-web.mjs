@@ -329,14 +329,27 @@ export async function checkPayrollBonusProtection(
     "185対照: 直接入力・モード変更・0への編集",
     twoRows,
     async ({ page, at, fill, reload }) => {
+      const openCommute = async () => {
+        const detail = page
+          .locator("details")
+          .filter({
+            has: page.locator("summary", { hasText: "車通勤・計算の前提" }),
+          })
+          .first();
+        if ((await detail.getAttribute("open")) === null)
+          await detail.locator(":scope > summary").click();
+      };
       await fill("base", "270000");
       await persisted(() => plan().baseMonthlyYen === 270000, "直接入力");
+      await openCommute();
       await at("car-commute").click();
       await persisted(
         () => plan().commutingAllowanceMode === "car-daily",
         "マウスのモード変更",
       );
+      await openCommute();
       await at("car-commute").press("Space");
+      await at("car-commute").press("Tab");
       await persisted(
         () => plan().commutingAllowanceMode === "none",
         "キーのモード変更",

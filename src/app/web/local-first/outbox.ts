@@ -171,6 +171,27 @@ export class SingleFlightOutbox {
     this.#meta.lastErrorKind = null;
   }
 
+  /** The latest server copy has superseded a full CAS base. Its fate was
+   * checked independently; only the stored copy may authorize this clearing. */
+  settleSupersededFull(operationId: string, revision: number): boolean {
+    const op = this.#meta.inFlight;
+    if (
+      this.#sending ||
+      op?.kind !== "full" ||
+      op.operationId !== operationId ||
+      revision <= op.baseRevision
+    )
+      return false;
+    this.#meta.inFlight = null;
+    this.#meta.serverRevision = revision;
+    this.#meta.consecutiveFailures = 0;
+    this.#meta.lastErrorKind = null;
+    this.#meta.lastErrorMessage = null;
+    this.#meta.lastSyncedAt = this.#now();
+    if (this.#meta.queuedDiffs.length === 0) this.#meta.unsyncedSince = null;
+    return true;
+  }
+
   /** The next step looks the open operation up before any send. */
   checkFirst(): void {
     if (this.#meta.inFlight)

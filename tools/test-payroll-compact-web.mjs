@@ -64,12 +64,12 @@ const inputs = {
 // fixed: the results stay on screen while the page scrolls.
 const sizes = [
   { name: "pc", width: 1280, height: 800, columns: 2, fixed: true },
-  { name: "phone", width: 390, height: 844, columns: 2, fixed: true },
-  { name: "phone-375", width: 375, height: 760, columns: 2, fixed: true },
-  { name: "short", width: 390, height: 500, columns: 2, fixed: true },
+  { name: "phone", width: 390, height: 844, columns: 1, fixed: true },
+  { name: "phone-375", width: 375, height: 760, columns: 1, fixed: true },
+  { name: "short", width: 390, height: 500, columns: 1, fixed: true },
   { name: "landscape", width: 844, height: 390, columns: 2, fixed: false },
-  { name: "phone-440", width: 390, height: 440, columns: 2, fixed: false },
-  { name: "phone-441", width: 390, height: 441, columns: 2, fixed: true },
+  { name: "phone-440", width: 390, height: 440, columns: 1, fixed: false },
+  { name: "phone-441", width: 390, height: 441, columns: 1, fixed: true },
   { name: "wide-440", width: 844, height: 440, columns: 2, fixed: false },
   { name: "wide-441", width: 844, height: 441, columns: 2, fixed: true },
   { name: "narrow", width: 320, height: 640, columns: 1, fixed: true },
@@ -84,7 +84,7 @@ const sizes = [
     name: "landscape-text200",
     width: 844,
     height: 390,
-    columns: 1,
+    columns: 2,
     fixed: false,
     text: "200%",
   },
@@ -202,6 +202,11 @@ export async function checkPayrollCompact(
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const at = (id) => page.locator("#payroll-" + id);
+    const openDetails = async () => {
+      const details = page.locator(".payroll-details");
+      if (!(await details.evaluate((element) => element.open)))
+        await details.locator("summary").click();
+    };
     const open = async () => {
       await at("base").waitFor();
       await waitConfirmed(page);
@@ -224,7 +229,7 @@ export async function checkPayrollCompact(
     try {
       await page.goto(origin + "/#/payroll");
       await open();
-      await run({ page, at, reload, unchanged });
+      await run({ page, at, openDetails, reload, unchanged });
       assert.deepEqual(errors, []);
       console.log("TASK-194 " + name + ": PASS");
     } catch (error) {
@@ -236,7 +241,7 @@ export async function checkPayrollCompact(
     }
   }
 
-  const SAMPLE = ["280,000円", "280,000円", "3,760,000円"];
+  const SAMPLE = ["300,000円", "300,000円", "3,600,000円"];
   const lookAround = async ({ page, at }) => {
     await page.locator(".payroll-details > summary").click();
     await page.locator(".payroll-details > summary").click();
@@ -256,16 +261,16 @@ export async function checkPayrollCompact(
     const { page, at, reload, unchanged } = tools;
     const label = page.getByTestId("payroll-sample-label");
     const check = async () => {
-      assert.equal(await label.textContent(), "入力例・税引前");
+      assert.equal(await label.textContent(), "仮・税引前");
       assert.deepEqual(await figures(page), SAMPLE);
       for (const [id, value] of [
-        ["base", "0"],
+        ["base", "300000"],
         ["allowance", "0"],
         ["overtime", "0"],
         ["annual-bonus", "0"],
         ["scheduled", "160"],
         ["rate", "1.25"],
-        ["daily-commuting-allowance", "800"],
+        ["daily-commuting-allowance", "0"],
         ["workdays", ""],
       ])
         assert.equal(await at(id).inputValue(), value, id);
@@ -328,13 +333,13 @@ export async function checkPayrollCompact(
   await scenario("計画なし・手当から開始", [], async ({ page, at, reload }) => {
     await at("allowance").fill("20000");
     await at("allowance").blur();
-    const expected = ["20,000円", "20,000円", "240,000円"];
+    const expected = ["320,000円", "320,000円", "3,840,000円"];
     assert.deepEqual(await figures(page), expected);
     await persisted(
       () => stored()[0]?.taxableAllowanceMonthlyYen === 20000,
       "手当",
     );
-    assert.equal(stored()[0].baseMonthlyYen, 0);
+    assert.equal(stored()[0].baseMonthlyYen, 300000);
     await reload();
     assert.deepEqual(await figures(page), expected);
   });
@@ -342,8 +347,10 @@ export async function checkPayrollCompact(
   await scenario(
     "計画なし・車通勤だけでは例のまま、日数で確定",
     [],
-    async ({ page, at }) => {
+    async ({ page, at, openDetails }) => {
+      await openDetails();
       await at("car-commute").click();
+      await openDetails();
       await at("workdays").waitFor();
       assert.deepEqual(await figures(page), SAMPLE);
       await at("workdays").fill("20");
@@ -444,11 +451,11 @@ export async function checkPayrollCompact(
     "別タブの値を取り込んだ保存は、結果にも同じ値を使う",
     [plan({ averageMonthlyOvertimeMinutes: 0 })],
     async ({ page, at }) => {
-      // While a send is still out, this screen is not redrawn with the other
-      // tab's change; its own edit is then merged into that newer plan.
+      // The other tab's confirmed value propagates immediately; this screen's
+      // own edit is then merged into that newer plan.
       let release;
       const held = new Promise((resolve) => (release = resolve));
-      await page.context().route("**/api/diff", async (route) => {
+      await page.route("**/api/diff", async (route) => {
         await held;
         await route.continue();
       });
@@ -462,8 +469,8 @@ export async function checkPayrollCompact(
       await delay(QUIET);
       assert.equal(
         await at("allowance").inputValue(),
-        "10000",
-        "この画面は前の値",
+        "20000",
+        "別タブの確定値を反映",
       );
       await at("base").fill("260000");
       assert.equal((await figures(page))[0], "280,000円");
@@ -482,6 +489,7 @@ export async function checkPayrollCompact(
     "車通勤の表示と非表示で値を保持",
     [plan({ commutingAllowanceMode: "car-daily" })],
     async ({ page, at }) => {
+      await page.locator(".payroll-details > summary").click();
       await at("workdays").waitFor();
       await at("car-commute").click();
       assert.ok(await at("workdays").isHidden());
@@ -508,7 +516,8 @@ export async function checkPayrollCompact(
       }),
     ],
     async (tools) => {
-      const { page, at, unchanged } = tools;
+      const { page, at, unchanged, openDetails } = tools;
+      await openDetails();
       await at("workdays").waitFor();
       assert.match(
         await page.locator("#payroll-commuting-mode-status").textContent(),
@@ -516,7 +525,6 @@ export async function checkPayrollCompact(
       );
       assert.ok(await at("car-commute").evaluate((node) => node.indeterminate));
       await unchanged(() => lookAround(tools));
-      await page.locator(".payroll-details > summary").click();
       assert.match(
         await page.getByTestId("payroll-legacy-commuting").textContent(),
         /12,345円/u,
@@ -574,19 +582,19 @@ export async function checkPayrollCompact(
             ? 2
             : 1,
         );
-      assert.equal(await columns(), 2);
+      assert.equal(await columns(), 1);
       await at("base").fill("999999999999");
       assert.equal(await columns(), 1);
       assert.deepEqual(await cutValues(page), []);
       assert.ok(await at("base").evaluate((n) => n === document.activeElement));
       await at("base").fill("250000");
-      assert.equal(await columns(), 2);
+      assert.equal(await columns(), 1);
       assert.deepEqual(await cutValues(page), []);
     },
     { width: 390, height: 844 },
   );
 
-  // Everything the screen can open: details, step settings, bonus rows.
+  // Everything the screen can open: details and bonus rows.
   const openAll = (page) =>
     page.evaluate(() => {
       for (const node of document.querySelectorAll("main details"))
@@ -647,9 +655,17 @@ export async function checkPayrollCompact(
           }),
         ),
         form: box(".payroll-form"),
+        columns: getComputedStyle(
+          document.querySelector(".payroll-form"),
+        ).gridTemplateColumns.split(" ").length,
         bonus: box(".payroll-bonus-block"),
         base: box("#payroll-base"),
         allowance: box("#payroll-allowance"),
+        overtimeRow: document
+          .querySelector("#payroll-overtime")
+          .closest(".payroll-field")
+          .getBoundingClientRect()
+          .toJSON(),
         open: document.querySelectorAll(".payroll-form details[open]").length,
       };
     });
@@ -748,13 +764,12 @@ export async function checkPayrollCompact(
           // (the same before this change), so only this screen is judged.
           if (!size.text) assert.equal(seen.pageOverflow, 0);
           assert.equal(seen.open, 0, "詳細と刻み設定は閉じる");
-          if (kind === "通常")
-            assert.equal(
-              seen.base.top === seen.allowance.top ? 2 : 1,
-              size.columns,
-              "列数",
-            );
-          assert.ok(seen.bonus.width >= seen.form.width - 1, "賞与は全幅");
+          if (kind === "通常") assert.equal(seen.columns, size.columns, "列数");
+          assert.equal(
+            Math.abs(seen.bonus.top - seen.overtimeRow.top) < 1,
+            size.columns === 2,
+            "賞与は2列では残業と同じ行、1列では独立した行",
+          );
           const closed = await auditTargets(page);
           allowsNone(closed, "押せる大きさ（閉）");
 
@@ -805,7 +820,7 @@ export async function checkPayrollCompact(
             const hidden = [];
             for (const [key, start] of [
               ["Tab", ".payroll-compact button"],
-              ["Shift+Tab", ".payroll-details .payroll-step-settings input"],
+              ["Shift+Tab", ".payroll-details-grid input"],
             ]) {
               const nodes = page.locator(start);
               await (key === "Tab" ? nodes.first() : nodes.last()).focus();
@@ -879,6 +894,7 @@ export async function checkPayrollCompact(
       60,
       "0.5",
       (item) => item.averageMonthlyOvertimeMinutes,
+      60,
     ],
     ["payroll-workdays", 10, "5", fuel("averageWorkdaysPerMonthTenths")],
     ["payroll-annual-bonus", 1, "50", (item) => item.bonuses[0].grossYen],
@@ -893,7 +909,13 @@ export async function checkPayrollCompact(
     ["payroll-gasoline-price", 1, "50", fuel("gasolinePriceYenPerLiter")],
     ["payroll-distance", 10, "5", fuel("roundTripDistanceKmTenths")],
     ["payroll-efficiency", 10, "5", fuel("fuelEfficiencyKmPerLiterTenths")],
-  ].map(([key, scale, width, stored]) => ({ key, scale, width, stored }));
+  ].map(([key, scale, width, stored, step = 1]) => ({
+    key,
+    scale,
+    width,
+    stored,
+    step,
+  }));
   // Half of the required 44px, just inside its edge.
   const EDGE = TARGET_PX / 2 - 1.5;
 
@@ -936,12 +958,16 @@ export async function checkPayrollCompact(
       const change = (await units(target)) - before;
       // Back to where it was, whatever the press did.
       const back = change > 0 ? target.minus : target.plus;
-      for (let left = Math.min(Math.abs(change), 4); left > 0; left -= 1)
+      for (
+        let left = Math.min(Math.abs(change / target.step), 4);
+        left > 0;
+        left -= 1
+      )
         if ((await units(target)) !== before) await click(back);
-      return change === sign
+      return change === sign * target.step
         ? ""
         : `${target.name} の${sign < 0 ? "−" : "＋"}を${way}で1回押すと` +
-            `${String(change)}単位動く（正しくは${String(sign)}）`;
+            `${String(change)}単位動く（正しくは${String(sign * target.step)}）`;
     };
     /** Presses next to the buttons; whatever moves a value is returned. */
     const pressBeside = async (target) => {
@@ -971,15 +997,16 @@ export async function checkPayrollCompact(
           }
       return found;
     };
-    const target = (key, scale, name, row) => ({
+    const target = (key, scale, name, row, step) => ({
       key,
       scale,
       name,
+      step,
       input: row.locator("input"),
       minus: row.locator("button").nth(0),
       plus: row.locator("button").nth(1),
     });
-    const fields = steppers.map(({ key, scale }) =>
+    const fields = steppers.map(({ key, scale, step }) =>
       target(
         key,
         scale,
@@ -987,16 +1014,7 @@ export async function checkPayrollCompact(
         page.locator(
           `.payroll-form [data-numeric-key="${key}"] > .numeric-control-row`,
         ),
-      ),
-    );
-    const widths = steppers.map(({ key, scale }) =>
-      target(
-        key,
-        scale,
-        key + "の刻み幅",
-        page.locator(
-          `.step-panel[data-step-item="${key}"] .step-quantity > .numeric-control-row`,
-        ),
+        step,
       ),
     );
     // Nothing that steps on this screen is left out.
@@ -1006,7 +1024,7 @@ export async function checkPayrollCompact(
           ".payroll-form :is([data-numeric-direction], [data-step-direction]):visible",
         )
         .count(),
-      2 * (fields.length + widths.length),
+      2 * fields.length,
       "増減ボタンの数",
     );
     for (const [index, field] of fields.entries())
@@ -1058,16 +1076,8 @@ export async function checkPayrollCompact(
 
     await pressAll(fields);
     await unchanged(() => besideAll(fields));
-    // The step width editor is a device preference: its buttons move its own
-    // value and never the plan. It starts above its lowest value, 1.
-    await unchanged(async () => {
-      for (const [index, one] of widths.entries()) {
-        await one.input.fill(steppers[index].width);
-        await one.input.blur();
-      }
-      await pressAll(widths);
-      await besideAll(widths);
-    });
+    // Compact payroll intentionally has no step-width preference panel.
+    assert.equal(await page.locator(".payroll-step-settings").count(), 0);
 
     // The checks above have to notice a screen that steps twice, and one that
     // steps when pressed beside a button.
@@ -1130,7 +1140,8 @@ export async function checkPayrollCompact(
     const saved = () =>
       steppers.map(({ key, stored: read }) => key + "=" + read(stored()[0]));
     const expected = steppers.map(
-      ({ key, stored: read }) => key + "=" + String(read(original) + 1),
+      ({ key, stored: read, step }) =>
+        key + "=" + String(read(original) + step),
     );
     await delay(QUIET);
     await persisted(

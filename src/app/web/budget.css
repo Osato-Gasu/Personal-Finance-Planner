@@ -1,5 +1,10 @@
 /* TASK-192: household screen of the synced version only. Columns follow the
    width and the text size, so they need no breakpoints of their own. */
+/* TASK-210: an author rule (e.g. the form-grid label layout below) can beat
+   the UA's [hidden] rule on specificity; never let a hidden field show. */
+.budget-page [hidden] {
+  display: none !important;
+}
 main:has(.budget-page) {
   /* Inputs would show above the fixed summary through the padding. */
   padding-top: 0;
@@ -8,7 +13,6 @@ main:has(.budget-page) {
 #details:has(> .budget-page) {
   display: block;
   box-sizing: border-box;
-  max-width: 49.25rem;
   padding: 0 1.5rem 1rem;
   line-height: 1.45;
 }
@@ -42,13 +46,14 @@ main:has(.budget-page) {
 .budget-page .budget-figures {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.15rem 1rem;
+  gap: 0.5rem;
 }
 .budget-page .budget-figures > .budget-figure {
   display: flex;
   flex: 1 1 5.5rem;
   flex-direction: column;
   justify-content: space-between;
+  padding: 0.4rem 0.6rem;
 }
 .budget-page .budget-figure > span {
   font-size: 0.76rem;
@@ -459,12 +464,41 @@ main:has(.budget-page) {
 .budget-page .budget-expense .budget-row-amount {
   font-weight: 500;
 }
-.budget-page .budget-expense > summary {
+/* TASK-210: an expense row is a flat, always-visible table row now (mock's
+   費目名／周期／月負担／削除×), not an accordion. Only its own "詳細を編集"
+   fold (category/用途/メモ/共有割合/複製/無効化) stays collapsed. */
+.budget-page .budget-expense {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
   min-height: 44px;
+  padding: 0.35rem 0.25rem;
   overflow-wrap: anywhere;
 }
-.budget-page .budget-expense > summary > span {
-  min-width: 0;
+.budget-page .budget-expense > form {
+  display: contents;
+}
+.budget-page .budget-expense .budget-month-cycle {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.budget-page .budget-expense .budget-row-remove {
+  flex: 0 0 auto;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid #e6b3ab;
+  background: #fef2f2;
+  color: #9c3b2e;
+  font-size: 1rem;
+  line-height: 1;
+  order: 1;
+}
+.budget-page .budget-expense .budget-manage {
+  flex-basis: 100%;
 }
 .budget-page .budget-cycle-help > summary {
   width: fit-content;

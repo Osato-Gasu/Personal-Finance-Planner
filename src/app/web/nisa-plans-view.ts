@@ -1,26 +1,24 @@
-import {
-  activeCashflow,
-  onPlanChange,
-  owner,
-  band,
-  fold,
-  single,
-  today,
-} from "./plan-display";
+import { band, fold, onPlanChange, owner, single, today } from "./plan-display";
 import { drawChart, showNisaSimulator } from "./nisa-simulator-view";
 import { shiftMonth } from "./savings-edit";
 import type { NisaScenarioInput } from "../../domain/nisa-scenario";
-import { emptyCashflow, storeNisaPlan } from "../../domain/cashflow";
 import {
-  nisaBucketLabels,
-  nisaBuckets,
-  nisaMonthEnd,
-  projectNisaCash,
-  type NisaCashOrder,
-  type NisaCashPlan,
-} from "../../domain/nisa-cashflow";
-import type { InvestmentScenario, NisaPlan } from "../../domain/nisa";
+  emptyCashflow,
+  latestNisaPlans,
+  linkedNisaPlan,
+  storeNisaPlan,
+} from "../../domain/cashflow";
+import { nisaMonthEnd, projectNisaCash } from "../../domain/nisa-cashflow";
+import {
+  buildNisaCashPlanFromSimpleInput,
+  defaultSimpleNisaInput,
+  simpleInputFromLegacyNisaPlan,
+  simpleInputFromNisaCashPlan,
+  type SimpleNisaInput,
+} from "../../domain/nisa-simple-plan";
+import type { NisaPlan } from "../../domain/nisa";
 import type { AppState } from "../../domain/state";
+import { exactStorageInteger, formatStepValue } from "../numeric-input";
 import { resolveAdultNisaRule } from "../../rules/jp/nisa/rules-2024";
 
 function element<K extends keyof HTMLElementTagNameMap>(
@@ -48,132 +46,8 @@ function input(
   return field;
 }
 
-function select<T extends string>(
-  parent: HTMLElement,
-  label: string,
-  choices: readonly (readonly [T, string])[],
-  value?: T,
-) {
-  const control = element(element(parent, "label", label), "select");
-  control.setAttribute("aria-label", label);
-  for (const [key, title] of choices) control.add(new Option(title, key));
-  if (value !== undefined) control.value = value;
-  return control;
-}
-
-function button(parent: HTMLElement, title: string, run: () => void) {
-  const control = element(parent, "button", title);
-  control.type = "button";
-  control.onclick = run;
-  return control;
-}
-
-function integer(field: HTMLInputElement) {
-  const value = field.valueAsNumber;
-  if (!Number.isSafeInteger(value))
-    throw Error("金額と率は空欄にせず整数を入力してください。");
-  return value;
-}
-
 function yen(value: number | null) {
   return value === null ? "対象期間前" : value.toLocaleString("ja-JP") + "円";
-}
-
-function legacyOrders(plan: NisaPlan): NisaCashOrder[] {
-  const timing = plan.contributionTiming;
-  const dateFor = (month: string) =>
-    timing === "beginning" ? month + "-01" : nisaMonthEnd(month);
-  const regular = nisaBuckets.flatMap((bucket) => {
-    const amount =
-      bucket === "tsumitate" ? plan.monthlyTsumitateYen : plan.monthlyGrowthYen;
-    return amount === 0
-      ? []
-      : [
-          {
-            id: "legacy-monthly-" + bucket,
-            kind: "buy" as const,
-            bucket,
-            date: dateFor(plan.startMonth),
-            yen: amount ?? -1,
-            cadence: "monthly" as const,
-            timing,
-            trialDate: timing,
-          },
-        ];
-  });
-  return [
-    ...regular,
-    ...plan.additionalPurchases.map(({ id, bucket, month, amountYen }) => ({
-      id: "legacy-additional-" + id,
-      kind: "buy" as const,
-      bucket,
-      date: dateFor(month),
-      yen: amountYen ?? -1,
-      cadence: "once" as const,
-      timing,
-      trialDate: timing,
-    })),
-  ];
-}
-
-function showNisaPoints(
-  panel: HTMLElement,
-  model: ReturnType<typeof projectNisaCash>,
-) {
-  panel.replaceChildren();
-  const table = element(panel, "table");
-  table.setAttribute("aria-label", "NISA評価と使用中の枠");
-  const headings = element(element(table, "thead"), "tr");
-  for (const label of [
-    "月末",
-    "名目評価",
-    "実質評価",
-    "枠別の時価・簿価・売却可能額",
-    "利用可能な枠",
-  ])
-    element(headings, "th", label);
-  const body = element(table, "tbody");
-  for (const point of model.points) {
-    const row = element(body, "tr");
-    element(row, "th", point.month).scope = "row";
-    element(row, "td", yen(point.marketYen));
-    element(row, "td", yen(point.realYen));
-    const detail = element(row, "td");
-    for (const bucket of nisaBuckets) {
-      const amount = point.buckets[bucket];
-      element(
-        detail,
-        "div",
-        nisaBucketLabels[bucket] +
-          " " +
-          yen(amount.marketYen) +
-          "／簿価 " +
-          yen(amount.bookYen) +
-          "／当月の残り売却可能額 " +
-          yen(amount.sellableYen),
-      );
-      element(
-        detail,
-        "small",
-        "年内買付 " +
-          yen(amount.boughtYen) +
-          "／再利用待ち " +
-          yen(amount.waitingYen) +
-          "／年間残り " +
-          yen(point.annualRemainingYen[bucket]),
-      );
-    }
-    element(
-      row,
-      "td",
-      "総枠 " +
-        yen(point.remainingYen.total) +
-        "／成長内数 " +
-        yen(point.remainingYen.growth) +
-        "／年間合計残り " +
-        yen(point.annualRemainingYen.combined),
-    );
-  }
 }
 
 export function showNisaPlans(
@@ -187,319 +61,103 @@ export function showNisaPlans(
   box.className = "savings";
 
   const member = owner(state);
-  const { nisa } = activeCashflow(state);
+  const linked = linkedNisaPlan(data);
+  const draftPlan = single(latestNisaPlans(data, member.id))[0];
+  // TASK-210 判断B: the once-linked version is the single source of truth on
+  // first display; a diverging unlinked draft never silently replaces it.
+  const old = linked && linked.memberId === member.id ? linked : draftPlan;
   const legacy = single(
     state.nisaPlans.filter((p) => p.memberId === member.id),
   )[0];
+  const legacyScenario = state.investmentScenarios.find(
+    ({ id }) => id === legacy?.activeScenarioId,
+  );
+
   const form = element(box, "div");
   form.className = "nisa-simulator";
-  edit(nisa, nisa ? undefined : legacy);
-  if (!nisa && !legacy)
+  edit(old, old ? undefined : legacy);
+  if (!old && !legacy)
     showNisaSimulator(fold(box, "NISAを試算する"), null, draft);
 
-  function edit(old?: NisaCashPlan, legacy?: NisaPlan) {
+  function edit(current?: typeof old, legacyPlan?: NisaPlan) {
     form.replaceChildren();
     const summary = band(form);
     const showUnused = () =>
-      summary(["毎月の積立額", "0円"], ["NISA計画", "未利用"]);
-    if (!old) showUnused();
+      summary(
+        ["毎月の積立額", "0円"],
+        ["積立元本", "0円"],
+        ["将来の評価額", "0円"],
+      );
+    if (!current) showUnused();
     const chart = element(form, "div");
     chart.className = "nisa-simulator-chart";
     const message = element(form, "p");
     message.setAttribute("role", "alert");
-    const primary = element(form, "fieldset");
-    primary.className = "plan-fields";
-    primary.disabled = !commit;
-    const panel = element(fold(form, "基準日・枠・注文の詳細"), "fieldset");
+    const panel = element(form, "fieldset");
+    panel.className = "nisa-plan-fields";
     panel.disabled = !commit;
-    const planId = old?.id ?? crypto.randomUUID();
-    const from = nisaMonthEnd(shiftMonth(today().slice(0, 7), -1));
-    const name = input(panel, "NISA計画名", "text", old?.name ?? "NISA計画");
-    const birth = input(
+
+    const initial: SimpleNisaInput = current
+      ? simpleInputFromNisaCashPlan(current)
+      : legacyPlan
+        ? simpleInputFromLegacyNisaPlan(legacyPlan, legacyScenario)
+        : defaultSimpleNisaInput;
+
+    const monthly = input(
       panel,
-      "生年月日",
-      "date",
-      old?.birthDate ?? member.birthDate ?? "",
+      "毎月積立額（円）",
+      "number",
+      initial.monthlyContributionYen,
     );
-    birth.readOnly = true;
-    const resident = input(
+    const opening = input(
       panel,
-      "日本国内の居住者であることを確認",
-      "checkbox",
+      "開始時評価額（円）",
+      "number",
+      initial.openingValueYen,
     );
-    resident.checked = old?.resident ?? legacy?.japanResidentConfirmed ?? false;
-    const cutoff = input(
+    const rate = input(
       panel,
-      "NISA基準日（月末・JST）",
-      "date",
-      old?.cutoff ?? from,
+      "仮定利回り%",
+      "text",
+      formatStepValue(initial.assumedAnnualReturnBasisPoints, 100),
     );
-    const target = input(
-      panel,
-      "NISA試算終了月",
-      "month",
-      old?.targetMonth ??
-        legacy?.targetMonth ??
-        shiftMonth(from.slice(0, 7), 12),
-    );
-    const legacyScenario = state.investmentScenarios.find(
-      ({ id }) => id === legacy?.activeScenarioId,
-    );
-    const rates: {
-      key: keyof Pick<
-        InvestmentScenario,
-        | "annualReturnBasisPoints"
-        | "annualFeeBasisPoints"
-        | "annualInflationBasisPoints"
-      >;
-      label: string;
-    }[] = [
-      { key: "annualReturnBasisPoints", label: "年率リターン（bp）" },
-      { key: "annualFeeBasisPoints", label: "年率費用（bp）" },
-      { key: "annualInflationBasisPoints", label: "年率インフレ（bp）" },
-    ];
-    const [rate, fee, inflation] = rates.map(({ key, label }) =>
-      input(
-        panel,
-        label,
-        "number",
-        old?.rates[key] ?? legacyScenario?.[key] ?? 0,
-      ),
-    ) as [HTMLInputElement, HTMLInputElement, HTMLInputElement];
-    element(
-      panel,
-      "p",
-      "100bpは1％。基準日までに反映済みの取引を含めた数値を枠別に入れてください。確認済みの0円は0と入力します。",
-    );
-    if (legacy)
-      element(
-        panel,
-        "p",
-        "旧案の月単位の積立は月初または月末の試算日として表示します。既存案の合計時価と簿価は枠別に配分していません。",
-      );
-    const markets = new Map<string, HTMLInputElement>();
-    const [tsumitate, growth] = nisaBuckets.map((bucket) => {
-      const group = element(panel, "fieldset");
-      element(group, "legend", nisaBucketLabels[bucket]);
-      const opening = old?.opening[bucket];
-      const market = input(
-        group,
-        "基準日時価（円）",
-        "number",
-        opening?.marketYen ?? (legacy ? "" : 0),
-      );
-      markets.set(bucket, market);
-      const book = input(
-        group,
-        "基準日簿価（円）",
-        "number",
-        opening?.bookYen ?? (legacy ? "" : 0),
-      );
-      const annual = input(
-        group,
-        "基準年の買付使用額（円）",
-        "number",
-        opening?.boughtYen ?? (legacy ? "" : 0),
-      );
-      const reuse = input(
-        group,
-        "翌年再利用待ち簿価（円）",
-        "number",
-        opening?.waitingYen ?? (legacy ? "" : 0),
-      );
-      return () => ({
-        marketYen: integer(market),
-        bookYen: integer(book),
-        boughtYen: integer(annual),
-        waitingYen: integer(reuse),
-      });
-    }) as [
-      () => NisaCashPlan["opening"]["tsumitate"],
-      () => NisaCashPlan["opening"]["growth"],
-    ];
-    const orders = element(panel, "div");
-    const readers = new Map<string, () => NisaCashOrder>();
-    const amounts = new Map<
-      string,
-      { field: HTMLInputElement; group: HTMLFieldSetElement; label: string }
-    >();
-    for (const order of old?.orders ?? (legacy ? legacyOrders(legacy) : []))
-      addOrder(order.kind, order);
-    if (!old && !legacy)
-      addOrder("buy", {
-        id: crypto.randomUUID(),
-        kind: "buy",
-        cadence: "monthly",
-        bucket: "tsumitate",
-        timing: "end",
-        date: nisaMonthEnd(today().slice(0, 7)),
-        yen: 0,
-      });
-    if (commit) {
-      button(panel, "積立予定を追加", () => {
-        addOrder("buy");
-        invalidatePreview();
-      });
-      button(panel, "月末取り崩しを追加", () => {
-        addOrder("sell");
-        invalidatePreview();
-      });
-    }
-    function addOrder(kind: NisaCashOrder["kind"], source?: NisaCashOrder) {
-      const id = source?.id ?? crypto.randomUUID();
-      const group = element(orders, "fieldset");
-      const buy = kind === "buy";
-      element(group, "legend", buy ? "NISA積立予定" : "NISA月末取り崩し");
-      const bucket = select(
-        group,
-        buy ? "積立する枠" : "取り崩す枠",
-        nisaBuckets.map((key) => [key, nisaBucketLabels[key]]),
-        source?.bucket,
-      );
-      const date = input(
-        group,
-        buy ? "積立初回日" : "月末受取日",
-        "date",
-        source?.date ?? "",
-      );
-      const amount = input(
-        group,
-        buy ? "積立額（円）" : "受取額（円）",
-        "number",
-        source && source.yen >= 0 ? source.yen : "",
-      );
-      if (buy)
-        amounts.set(id, {
-          field: amount,
-          group,
-          label:
-            source?.kind === "buy"
-              ? [
-                  source.date,
-                  nisaBucketLabels[source.bucket],
-                  source.cadence === "monthly" ? "毎月" : "単発",
-                  id,
-                ].join(" ")
-              : "追加した積立 " + id,
-        });
-      const cadence = buy
-        ? select(
-            group,
-            "積立の繰返し",
-            [
-              ["once", "この日だけ"],
-              ["monthly", "毎月"],
-            ],
-            source?.kind === "buy" ? source.cadence : undefined,
-          )
-        : undefined;
-      const timing = buy
-        ? select(
-            group,
-            "運用区分",
-            [
-              ["", "選択"],
-              ["beginning", "月初相当"],
-              ["end", "月末相当"],
-            ],
-            source?.kind === "buy" ? source.timing : "",
-          )
-        : undefined;
-      if (source?.kind === "buy" && source.trialDate) {
-        element(
-          group,
-          "p",
-          "旧案の試算日です。日付・運用区分・繰返しを変更すると明示日程に切り替わります。",
+    rate.inputMode = "decimal";
+    const period = input(panel, "積立期間年", "number", initial.periodYears);
+
+    const version = crypto.randomUUID();
+    const planId = current?.id ?? crypto.randomUUID();
+    const cutoff =
+      current?.cutoff ?? nisaMonthEnd(shiftMonth(today().slice(0, 7), -1));
+
+    function readInput(): SimpleNisaInput {
+      const monthlyValue = monthly.valueAsNumber;
+      const openingValue = opening.valueAsNumber;
+      const periodValue = period.valueAsNumber;
+      const rateBasisPoints = /^-?\d+(?:\.\d{1,2})?$/.test(rate.value)
+        ? exactStorageInteger(rate.value, 100)
+        : null;
+      if (
+        !Number.isSafeInteger(monthlyValue) ||
+        monthlyValue < 0 ||
+        !Number.isSafeInteger(openingValue) ||
+        openingValue < 0 ||
+        rateBasisPoints === null ||
+        !Number.isSafeInteger(periodValue) ||
+        periodValue < 1 ||
+        periodValue > 100
+      )
+        throw Error(
+          "毎月積立額・開始時評価額は0以上の整数、仮定利回りは小数第2位まで、積立期間年は1〜100の整数で入力してください。",
         );
-      }
-      readers.set(id, () => {
-        if (old && source?.kind === "buy" && amount.disabled) return source;
-        const common = {
-          id,
-          bucket: bucket.value as NisaCashOrder["bucket"],
-          date: date.value,
-          yen: integer(amount),
-        };
-        if (!cadence || !timing) return { ...source, ...common, kind: "sell" };
-        const phase = timing.value;
-        if (phase !== "beginning" && phase !== "end")
-          throw Error("積立の運用区分を選択してください。");
-        const frequency = cadence.value === "monthly" ? "monthly" : "once";
-        const useTrial =
-          source?.kind === "buy" &&
-          source.trialDate === phase &&
-          source.date === common.date &&
-          source.cadence === frequency;
-        if (
-          source?.kind === "buy" &&
-          source.bucket === common.bucket &&
-          source.date === common.date &&
-          phase === source.timing &&
-          frequency === source.cadence
-        )
-          return { ...source, yen: common.yen };
-        return {
-          ...common,
-          kind: "buy",
-          cadence: frequency,
-          timing: phase,
-          ...(useTrial ? { trialDate: phase } : {}),
-        };
-      });
-      if (commit)
-        button(group, "この予定を削除", () => {
-          if (!confirm("この予定を削除しますか？")) return;
-          readers.delete(id);
-          amounts.delete(id);
-          group.remove();
-          invalidatePreview();
-        });
+      return {
+        monthlyContributionYen: monthlyValue,
+        openingValueYen: openingValue,
+        assumedAnnualReturnBasisPoints: rateBasisPoints,
+        periodYears: periodValue,
+      };
     }
 
-    const pick = select(
-      primary,
-      "編集する積立",
-      [
-        ["", "明細を選択"],
-        ...[...amounts].map(([id, a]) => [id, a.label] as const),
-      ],
-      amounts.size === 1 ? [...amounts.keys()][0] : "",
-    );
-    const slot = element(primary, "div");
-    const bucket = select(
-      primary,
-      "開始評価額の枠",
-      nisaBuckets.map((b) => [b, nisaBucketLabels[b]]),
-      "tsumitate",
-    );
-    const openingSlot = element(primary, "div");
-    const homes = new Map<HTMLInputElement, HTMLElement>();
-    for (const field of markets.values())
-      if (field.parentElement?.parentElement)
-        homes.set(field, field.parentElement.parentElement);
-    function place() {
-      for (const [id, { field, group }] of amounts) {
-        field.disabled = id !== pick.value;
-        group.disabled = id !== pick.value;
-        if (field.parentElement)
-          (id === pick.value ? slot : group).append(field.parentElement);
-      }
-      for (const [key, field] of markets) {
-        field.disabled = key !== bucket.value;
-        if (field.parentElement)
-          (key === bucket.value ? openingSlot : homes.get(field))?.append(
-            field.parentElement,
-          );
-      }
-    }
-    pick.onchange = bucket.onchange = place;
-    place();
-    if (rate.parentElement && target.parentElement)
-      primary.append(rate.parentElement, target.parentElement);
-    const results = fold(form, "月末の評価と利用枠");
-    const output = element(results, "div");
-    const version = crypto.randomUUID();
-    function render(plan: NisaCashPlan) {
+    function render(plan: ReturnType<typeof buildNisaCashPlanFromSimpleInput>) {
       const projected = projectNisaCash(plan);
       const points = projected.points.map((p, month) => ({
         month,
@@ -507,9 +165,9 @@ export function showNisaPlans(
         principalYen: p.buckets.tsumitate.bookYen + p.buckets.growth.bookYen,
       }));
       const end = points.at(-1);
-      if (!end) throw Error("期間を確認してください。");
+      if (!end) throw Error("積立期間を確認してください。");
       const gainYen = end.valueYen - end.principalYen;
-      const monthly = plan.orders.reduce(
+      const monthlyTotal = plan.orders.reduce(
         (sum, order) =>
           order.kind === "buy" && order.cadence === "monthly"
             ? sum + order.yen
@@ -517,116 +175,96 @@ export function showNisaPlans(
         0,
       );
       summary(
-        ["毎月の積立額", yen(monthly)],
+        ["毎月の積立額", yen(monthlyTotal)],
         ["積立元本", yen(end.principalYen)],
         ["将来の評価額", yen(end.valueYen)],
       );
-      drawChart(chart, { ...end, gainYen, points }, "簿価", end.month / 12);
-      showNisaPoints(output, projected);
+      drawChart(chart, { ...end, gainYen, points }, "積立元本", end.month / 12);
     }
+
     function update(publish: boolean) {
       message.textContent = "";
       try {
-        if (!old && !member.birthDate)
+        if (!current && !member.birthDate)
           throw Error("手取り計算で本人の生年月日を登録してください。");
-        if (!resident.checked)
-          throw Error("日本国内の居住者であることを確認してください。");
+        const simple = readInput();
         const startYear =
-          Number(cutoff.value.slice(0, 4)) +
-          (cutoff.value.slice(5, 7) === "12" ? 1 : 0);
+          Number(cutoff.slice(0, 4)) + (cutoff.slice(5, 7) === "12" ? 1 : 0);
         const rule = resolveAdultNisaRule(String(startYear) + "-01-01");
         if (!rule) throw Error("対象年のNISA制度の版を確認してください。");
-        const plan: NisaCashPlan = {
-          ...old,
+        const plan = buildNisaCashPlanFromSimpleInput(simple, {
           id: planId,
           version,
-          name: old && name.value === old.name ? old.name : name.value.trim(),
           memberId: member.id,
-          birthDate: old?.birthDate ?? member.birthDate ?? "",
-          resident: true,
-          cutoff: cutoff.value,
-          targetMonth: target.value,
+          birthDate: current?.birthDate ?? member.birthDate ?? "",
+          resident:
+            current?.resident ?? legacyPlan?.japanResidentConfirmed ?? false,
+          cutoff,
           ruleId:
-            old && old.cutoff === cutoff.value ? old.ruleId : rule.metadata.id,
-          rates: {
-            annualReturnBasisPoints: integer(rate),
-            annualFeeBasisPoints: integer(fee),
-            annualInflationBasisPoints: integer(inflation),
-          },
-          opening: { tsumitate: tsumitate(), growth: growth() },
-          orders: Array.from(readers.values(), (read) => read()),
-        };
-        if (old || publish) render(plan);
+            current && current.cutoff === cutoff
+              ? current.ruleId
+              : rule.metadata.id,
+          name: current?.name,
+        });
+        render(plan);
         if (publish && commit) {
           if (
-            old &&
-            JSON.stringify({ ...plan, version: old.version }) ===
-              JSON.stringify(old)
+            current &&
+            JSON.stringify({ ...plan, version: current.version }) ===
+              JSON.stringify(current)
           )
             return;
+          const link = data.nisaLink;
           const saved = storeNisaPlan(data, plan);
-          commit({
-            ...state,
-            cashflow: {
-              ...saved,
-              nisaPlans: [...(data.nisaPlans ?? []), plan],
-            },
-          });
+          if (link?.planId === plan.id) {
+            saved.nisaLink = {
+              ...link,
+              version: plan.version,
+              offsets: link.offsets.map((offset) => ({
+                ...offset,
+                sourceVersion: offset.sourceVersion ?? link.version,
+              })),
+            };
+          }
+          commit({ ...state, cashflow: saved });
         }
       } catch (error) {
         chart.replaceChildren();
-        if (old) summary();
+        if (current) summary();
         else showUnused();
-        output.replaceChildren();
         message.textContent =
           error instanceof Error ? error.message : "計画を確認してください。";
       }
     }
-    function invalidatePreview() {
-      for (const option of Array.from(pick.options))
-        if (option.value && !amounts.has(option.value)) option.remove();
-      for (const [id, a] of amounts)
-        if (!Array.from(pick.options).some((o) => o.value === id))
-          pick.add(new Option(a.label, id));
-      if (!amounts.has(pick.value)) {
-        slot.replaceChildren();
-        if (amounts.size === 1) pick.value = [...amounts.keys()][0] ?? "";
-      }
-      place();
-      update(!!old);
-    }
-    for (const area of [primary, panel]) {
-      area.addEventListener("input", (e) => {
-        if (e.target !== pick && e.target !== bucket) update(false);
-      });
-      onPlanChange(area, (e) => {
-        const field = e.target as HTMLInputElement | null;
-        if (!field || e.target === pick || e.target === bucket) return;
-        if (!old && !legacy && field.type === "number") {
-          if (!member.birthDate || !resident.checked)
-            field.value = field.defaultValue;
-          update(true);
-        } else if (field !== resident || old) {
-          update(!!old);
-        } else {
-          update(false);
-        }
-      });
-    }
-    if (old) {
+
+    panel.addEventListener("input", () => update(false));
+    onPlanChange(panel, () => update(true));
+
+    if (current) {
       try {
-        render(old);
+        render(
+          buildNisaCashPlanFromSimpleInput(initial, {
+            id: planId,
+            version,
+            memberId: member.id,
+            birthDate: current.birthDate,
+            resident: current.resident,
+            cutoff,
+            ruleId: current.ruleId,
+            name: current.name,
+          }),
+        );
       } catch (error) {
         message.textContent =
           error instanceof Error ? error.message : "計画を確認してください。";
       }
-    } else if (commit) {
-      button(
-        form,
-        legacy ? "入力した条件で正式計画を確定" : "NISAをオンにする",
-        () => update(true),
-      );
-      update(false);
+    } else {
+      // Render-only preview; never autosaves until a real edit happens.
+      try {
+        update(false);
+      } catch {
+        /* handled inside update() */
+      }
     }
   }
 }
