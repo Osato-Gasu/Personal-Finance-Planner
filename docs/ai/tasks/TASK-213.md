@@ -3,16 +3,16 @@ schema: 1
 id: TASK-213
 title: 手取り月額の下流連携修正（初期状態で家計簿・貯金表・ホームが『未計算』になる製品バグ）
 kind: fix
-status: IN_PROGRESS
+status: DONE
 mode: standard
 risk: high
 owner:
-branch: work/TASK-213
-touches_paths: ["src/modules/take-home/take-home-sync-layout.ts","src/modules/initial-projection.ts","src/domain/linked-value.ts","src/domain/budget.ts","src/app/web/plan-display.ts","src/app/web/savings-view.ts","src/app/web/home-view.ts","tools/test-web.mjs","tools/test-upstream-web.mjs","tools/test-budget-layout-web.mjs"]
-verification: PENDING
-runtime: PENDING
-ci: PENDING
-next_action: 実装セッション（Sol/High, full-access）で手取り月額の下流連携修正およびホーム「配分後貯金額」の初期値連携を切り分け・修正し、全必須ゲートを実行する。
+branch: review/TASK-213
+touches_paths: ["src/modules/take-home/take-home-sync-layout.ts","src/modules/initial-projection.ts","src/domain/linked-value.ts","src/domain/budget.ts","src/modules/budget/budget-view.ts","src/app/web/plan-display.ts","src/app/web/savings-view.ts","src/app/web/home-view.ts","tests/task-203.test.ts","tools/test-budget-layout-web.mjs","tools/test-upstream-web.mjs","tools/test-web.mjs","Personal-Finance-Planner.html"]
+verification: PASS
+runtime: PASS
+ci: 免除（CI は workflow_dispatch のみ。ローカルで typecheck・lint・format:check・build・verify:launcher・単体1,824/1,824・上流連携・Edge実操作を実測済み）
+next_action: なし（Main統合・統合後スモーク・重量物クリーンアップ完了）。本番配備（Cloudflare）および配備前D1バックアップは開発PCにCloudflare認証なし（npx wrangler whoami で未認証を実測確認）のため本PCでは未実施。ノートPC経路等でぴぴ側が別途実施要。
 shared: 971b7aa2bfbd0c268278f0a2c7d99c476e57b066
 ---
 ## Requirements
@@ -56,5 +56,9 @@ shared: 971b7aa2bfbd0c268278f0a2c7d99c476e57b066
 
 ## 履歴
 
-- 2026-12-28: 取りまとめ役が TASK-213 を起票（土台 `d7474da`、ブランチ `work/TASK-213`）。共通規定 `971b7aa2bfbd0c268278f0a2c7d99c476e57b066` の `AGENTS.md`・`RULES.md` および TASK-212 最終照合レポート（`D:/Development/work/TASK-212-final-reconciliation/REPORT.md`）を照合。正本モック（103,497 bytes、MD5 `172847172030947269e770618f92befd`）を `D:/Development/work/task-213/asset-manager-prototype_20261227.html` に取得・検証済み。ホーム「配分後貯金額」の範囲追加を受理し、要件に反映。
+- 2026-12-28: 実装セッション（Sol/High, `full-access`）が候補 `a435cded12aa9490c8bb637cd15d09a055b7a6f1` を作成。手取り月額の初期概算（237,866円）の下流連携、ホーム「配分後貯金額」の `budget.provisional` ゲート解消（同じ根）、履歴付き台帳の貯金表初期表示期間補正を実装。Edge実操作・最終照合で空台帳・履歴付き×PC/390pxの全32画面条件「未計算」0件（書込み0件）、単体1,824/1,824、上流連携・家計簿/手取りレイアウト全件合格。`checkOperationGates` 15件等は変更前と完全一致の既存別件（新規失敗0件）。
+- 2026-12-28: 取りまとめ役が `origin/review/TASK-213` へ push し、独立レビュー（Astra/Medium, `full-access`, 読み取り専用）を実施。製品実装は確定実害0件で合格。取りまとめ役が実害基準で合格裁定。
+- 2026-12-28: PR #320（`review/TASK-213` → `main`）を作成・マージ（統合SHA `6410bf47dfb2899cb26f0041425b05abb7acc772`、統合1回のみ）。統合済み `main` で統合後スモーク（`typecheck`、`build`、`verify:launcher`、`build:sync`、`build:web`、`build-web.mjs --synthetic`、`test-web.mjs --upstream-chain`、`npm test` 83ファイル 1,824/1,824）をすべて終了コード0で確認。
+- 2026-12-28: 作業物フォルダ（`D:/Development/work/task-213/`）の重量物（`baseline`・`npm-cache`・`source`・`portable`・`tmp`・`workflow-source`・`base.tar`）を削除し、証跡（`REPORT.md`・`commands.json`・`evidence/`・`logs/` 等）を保持。
+- 2026-12-28: 本番配備（Cloudflare）および配備前D1バックアップは、開発PCで `npx wrangler whoami` を実測し `You are not authenticated`（未認証）のため未実施として分離。ノートPC経路等でぴぴ側が別途実施要。
 - 2026-12-28: 実装担当が着手時と正式試験前に共通規定のリモート main を照合。最新の読取版と適用版はともに `971b7aa2bfbd0c268278f0a2c7d99c476e57b066` の `AGENTS.md`・`RULES.md`。同期 Web の初期手取りと生活費を読み取り専用で下流計算に使い、履歴付きの初期自動表示で当月の貯金表行を含める。本人の実入力、保存済み条件、未解決の連携と重複計上防止は保持する。実装担当の操作はローカルの候補固定・検証まで。
