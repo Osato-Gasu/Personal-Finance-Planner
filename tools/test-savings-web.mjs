@@ -759,29 +759,50 @@ export async function checkCashflowRepayment(
     const entry = await page.goto(origin + "/#/repayment-plans");
     assert.equal(entry?.status(), 200);
     assert.equal(entry.request().redirectedFrom(), null);
-    const initial = readState().revision;
-    await button("返済案を作る").click();
-    await field("返済案の名前").fill("合成返済");
+    await page.getByText("計算条件", { exact: true }).click();
+    await field("計画名").fill("合成返済");
     await field("開始基準日（月末・JST）").fill("2026-12-31");
-    await button("借入先を追加").click();
     await field("借入先の名前").fill("合成借入先");
-    await field("開始元本（円）").fill("300");
+    await page.getByText("利息・返済日・月別設定", { exact: true }).click();
     await field("初回定例返済日").fill("2027-01-10");
     await field("毎月の返済日（1〜31）").fill("10");
+    const beforeDay = readState().revision;
+    await field("毎月の返済日（1〜31）").press("Tab");
+    await waitNavConfirmed(page, beforeDay + 1);
+    const beforeMonthly = readState().revision;
     await field("毎月の返済設定額（円）").fill("150");
+    await field("毎月の返済設定額（円）").press("Tab");
+    await waitNavConfirmed(page, beforeMonthly + 1);
+    const initial = readState().revision;
+    const firstSaveCount = saves;
+    assert.equal(
+      JSON.parse(readState().payload).cashflow.repaymentPlans.at(-1).loans[0]
+        .monthly,
+      150,
+    );
+    await field("開始元本（円）").fill("300");
     interrupt("post");
-    await confirm("返済計画を保存");
-    await page
-      .locator("#status")
-      .filter({ hasText: "保存結果を確認できません" })
-      .waitFor({ timeout: 8000 });
-    assert.equal(readState().revision, initial + 1);
-    await button("再読込").click();
+    await field("開始元本（円）").press("Tab");
     await waitNavConfirmed(page, initial + 1);
-    assert.equal(saves, 1);
     assert.equal(readState().revision, initial + 1);
+    assert.equal(saves, firstSaveCount + 1);
+    assert.equal(
+      JSON.parse(readState().payload).cashflow.repaymentPlans.at(-1).loans[0]
+        .principal,
+      300,
+    );
 
     const review = async () => {
+      const entries = page
+        .locator(".savings details")
+        .filter({
+          has: page.locator("summary", {
+            hasText: "収支の明細・取り込み・連携",
+          }),
+        })
+        .first();
+      if ((await entries.getAttribute("open")) === null)
+        await entries.locator(":scope > summary").click();
       await page
         .getByText("既存の収支行との対応を確認", { exact: true })
         .click();
@@ -791,17 +812,18 @@ export async function checkCashflowRepayment(
     };
     await page.getByRole("link", { name: "貯金表", exact: true }).click();
     await review();
+    const beforeConflict = readState().payload;
     interrupt("conflict");
     await confirm("表示した連携内容を保存");
     await page
       .locator("#status")
-      .filter({ hasText: "別の端末で更新されました" })
+      .filter({ hasText: "保存結果を確認できません" })
       .waitFor({ timeout: 8000 });
-    assert.equal(await page.getByText("保存結果を確認できません").count(), 0);
     assert.equal(readState().revision, initial + 2);
+    assert.equal(readState().payload, beforeConflict);
     await button("再読込").click();
     await waitNavVersion(page, initial + 2);
-    assert.equal(saves, 2);
+    assert.equal(saves, firstSaveCount + 2);
     await review();
     interrupt("get");
     await confirm("表示した連携内容を保存");
@@ -837,7 +859,7 @@ export async function checkCashflowRepayment(
     await page.reload();
     await text("連携中：合成返済");
     await text("月末借金 150円");
-    assert.equal(saves, 3);
+    assert.equal(saves, firstSaveCount + 3);
     const base = readState().revision;
     const balance = field("2026-12 月末残高（円）");
     await balance.fill("0");
