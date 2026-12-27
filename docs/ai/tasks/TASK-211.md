@@ -3,7 +3,7 @@ schema: 1
 id: TASK-211
 title: "世帯の相手収入を家計簿・貯金表の予測へ反映"
 kind: fix
-status: MERGED
+status: DONE
 mode: strict
 risk: high
 owner: Codex gpt-6.2-sol（実装）・Codex gpt-6.2-astra（独立実装レビュー）・Claude Code（統合・取りまとめ）
@@ -12,7 +12,7 @@ touches_paths: ["docs/ai/tasks/TASK-211.md","src/app/web/monthly-forecast.ts","s
 verification: PASS
 runtime: PENDING
 ci: FAIL
-next_action: 本番配備（D1バックアップ→新Version ID確認→主要ルート応答確認）が実行環境に本番wrangler設定・D1バインディング・認証がなく未実行。配備権限のある環境での配備実行とDONE記録が必要。
+next_action: なし（本番配備・配備後確認は完了）。ブラウザでの画面操作・見た目の確認と、JSONバックアップの保存と復元の実操作は利用者側で未実施のまま（runtime PENDING）。
 shared:
 ---
 
@@ -75,3 +75,15 @@ TASK-210のコード・設計・候補・試験の変更、他の計算式・税
 - 再開時と正式試験前に Project Main `a07c58a2ca24dd8d6d5df1aa5cda956141b8263c` の AGENTS.md／PROJECT.md／BACKLOG.md と、共通 Main `971b7aa2bfbd0c268278f0a2c7d99c476e57b066` の AGENTS.md／RULES.md を照合。共通規定の最新読取版・固定適用版は同じ。
 - 生活費の置換と費目重複除外で、当月の実効行が支出かを共通に判定。実効行が収入の場合は手入力収入として計上する。修正前の再現は終了コード1で、1月の支出60,000円、月末690,000円。修正後は1月の収入450,000円・支出120,000円・月末630,000円、2月初630,000円・収入500,000円・支出110,000円・月末1,020,000円。
 - 専用回帰24件、全83ファイル1,809件が合格。Project の merge_check と npm run build:sync はすべて終了コード0。同期 Web ビルドはバンドルサイズの警告あり。修正候補の独立再レビューは進行役の手配待ち。
+
+## 本番配備記録（DONE）
+
+- 対象：Main `fe06766`（統合 `5e7b4a6` の後に docs のみ。`5e7b4a6..fe06766` のコード差分なし）。Worker `pfp-owner-20261215`。
+- 配備前の現行 Version：`323dcaf3-03db-486c-86ce-4532f86383eb`（`wrangler deployments status` で確認）。
+- D1 バックアップ：`pfp-owner-20261215` を `wrangler d1 export --remote` で取得し、配備より前に保存。64,326 バイト。終了コード 0。保存先は利用者の Documents 配下 `pfp-backups/TASK-211-predeploy-fe06766-20261227/backup.sql`。
+- ビルド：`npm run build:sync` 終了コード 0。
+- 配備：`wrangler deploy --config`（本番構成）終了コード 0。新しい Version ID：`2693f78d-49a2-4149-ab64-f1de36c1d5a8`（前回 `323dcaf3` と異なる）。
+- 配備後の現行 Version：`2693f78d-49a2-4149-ab64-f1de36c1d5a8`（100%）。
+- 主要ルート（`/`・`/index.html`・`/manifest.webmanifest`・`/sw.js`・`/api/state`）：直接 302、リダイレクト追従で 200。終了コード 0。
+- 配備の証跡：`TASK-211-prod-fe06766` 配下の `evidence/`。
+- 配備では新規コードの試験・再レビューは実施していない（配備専任の指示）。統合後スモークは統合記録のとおり。
