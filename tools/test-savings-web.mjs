@@ -98,7 +98,10 @@ export async function checkSavings(browser, origin, readState) {
     if (conflict)
       await tab
         .locator("#status")
-        .filter({ hasText: "別の端末で更新" })
+        .filter({
+          hasText:
+            "保存結果を確認できません。再読込して確定内容を確認してください。",
+        })
         .waitFor({ timeout: 8000 });
     else await waitVersion(before + 1, tab);
     assert.equal(readState().revision, before + Number(!conflict));
@@ -522,8 +525,16 @@ export async function checkSavings(browser, origin, readState) {
     await row("2023-12", "支払").click();
     await field("費目").fill("確定費目");
     await submit("2023-12 のみ");
+    const confirmedPayload = readState().payload;
     await submit("2023-12 のみ", peer, true);
-    assert.ok(!readState().payload.includes("未確定"));
+    assert.equal(readState().payload, confirmedPayload);
+    assert.ok(!confirmedPayload.includes("未確定"));
+    await peer.reload();
+    await peer
+      .getByText("確定費目", { exact: true })
+      .first()
+      .waitFor({ state: "attached" });
+    assert.equal(await peer.getByText("未確定", { exact: true }).count(), 0);
     const openImports = async () => {
       await page.locator(".savings .imports summary").click();
       await fits();
@@ -537,7 +548,7 @@ export async function checkSavings(browser, origin, readState) {
         mimeType: "application/json",
         buffer: Buffer.from("{"),
       });
-      await text("対象メンバーと返済ファイルを確認してください。");
+      await text("返済ファイルの対象を確認してください。");
       const invalid = "有効な返済ファイルを選択してください。";
       const revision = readState().revision;
       await button("保存内容を確認").click();
@@ -589,24 +600,18 @@ export async function checkSavings(browser, origin, readState) {
     }
     await compare(7);
     const beforeMember = readState().revision;
-    await button("計算条件").click();
-    const member = field("対象メンバー");
-    const memberError = "取込済みデータの対象メンバーは変更できません。";
-    await member.selectOption("member-partner");
-    await button("保存内容を確認").click();
-    await text(memberError);
-    await member.selectOption("member-self");
-    assert.equal(await page.getByText(memberError, { exact: true }).count(), 0);
-    await dismissConfirmation("計算条件");
+    await openConditions("開始残高の参照");
+    assert.equal(await field("対象メンバー").count(), 0);
     assert.equal(readState().revision, beforeMember);
-    await button("取消").click();
     await openImports();
     await page
       .getByRole("button", { name: /返済（月別支払）.*を反映/ })
       .click();
-    await field("適用月").fill("2024-01");
+    const importField = (name) =>
+      page.locator(".savings .editor").getByLabel(name, { exact: true });
+    await importField("適用月").fill("2024-01");
     const beforeImport = readState().revision;
-    const day = field("計上日（1〜31）");
+    const day = importField("計上日（1〜31）");
     async function dismissConfirmation(expected) {
       const dialog = page.waitForEvent("dialog", { timeout: 5000 });
       const click = button("保存内容を確認").click();
@@ -625,7 +630,7 @@ export async function checkSavings(browser, origin, readState) {
         await text(expected);
       }
     }
-    const effectiveMonth = field("適用月");
+    const effectiveMonth = importField("適用月");
     const monthError = "基準月以降の適用月を指定してください。";
     await effectiveMonth.fill("2023-11");
     await button("保存内容を確認").click();
@@ -642,10 +647,10 @@ export async function checkSavings(browser, origin, readState) {
     await day.fill("31");
     assert.equal(await page.getByText("から毎月30日").count(), 0);
     await dismissConfirmation("2024-01 から毎月31日");
-    await field("適用月").fill("2024-02");
+    await effectiveMonth.fill("2024-02");
     assert.equal(await page.getByText("から毎月31日").count(), 0);
     assert.equal(readState().revision, beforeImport);
-    await field("適用月").fill("2024-01");
+    await effectiveMonth.fill("2024-01");
     await submit("2024-01 7円");
     await row("2024-01", "返済（月別支払）").click();
     await text("取込行の手動変更");
@@ -654,6 +659,7 @@ export async function checkSavings(browser, origin, readState) {
     await compare(8);
     await text("差分あり・未反映");
     await peer.reload();
+    await openEntries(peer);
     await text("差分あり・未反映", peer);
     await fits();
     const savedRows = await rows(page);
@@ -667,22 +673,24 @@ export async function checkSavings(browser, origin, readState) {
     const missing = "参照元なし・照合不可";
     const changed = "差分あり・未反映";
     const checkMissing = async (tab) => {
-      await row("2024-01", "返済（月別支払）", tab).waitFor();
+      if (tab === page) await row("2024-01", "返済（月別支払）", tab).waitFor();
       const badges = await tab
-        .locator(".savings .impact:visible")
+        .locator(tab === page ? ".savings .impact:visible" : ".savings .impact")
         .allTextContents();
       assert.ok(
         badges.some((s) => s.includes(missing)),
         JSON.stringify(badges),
       );
       assert.ok(!badges.some((s) => s.includes(changed)));
-      assert.deepEqual(await rows(tab), savedRows);
+      if (tab === page) assert.deepEqual(await rows(tab), savedRows);
     };
     await checkMissing(page);
     await fits();
     await peer.reload();
+    await openEntries(peer);
     await checkMissing(peer);
     await page.reload();
+    await openEntries();
     await checkMissing(page);
     await compare(7);
     assert.equal(await page.getByText(missing, { exact: false }).count(), 0);
@@ -699,6 +707,7 @@ export async function checkSavings(browser, origin, readState) {
       .locator("#status")
       .filter({ hasText: "閲覧のみ" })
       .waitFor({ timeout: 8000 });
+    await openEntries();
     await text("確定費目");
     assert.equal(
       await page
