@@ -3,16 +3,16 @@ schema: 1
 id: TASK-212
 title: 資産管理 Phase1残存解消（未計算原因確定とWeb全体試験の新仕様整合化）
 kind: fix
-status: DRAFT
+status: BLOCKED
 mode: standard
-risk: normal
+risk: high
 owner:
 branch: work/TASK-212
-touches_paths: []
+touches_paths: [src/app/web/local-first/**, src/app/web/sync.ts]
 verification: NOT_RUN
 runtime: PENDING
 ci: NOT_NEEDED
-next_action: 実装（別セッション Sol/Medium）へ起動の一言で引き継ぐ
+next_action: 候補SHA 7689bb90deab0cbdc707887f29e8b60f83e497ee の独立レビュー待ち（手配owner=ぴぴ、台帳asset-task212-review-arrange-20261228）。レビュー結果が届くまで新規実装・試験追加・Main統合はしない。
 shared: ff13a4cbe770af153cc3573dbf82f604bba2c7c6
 ---
 ## Requirements
@@ -84,3 +84,7 @@ TASK-210 の Phase 1 判定で不合格となった残存2系統のみを解消�
 ## 履歴
 
 - 2026-12-27: オーケストレーターがTASK-212を起票。土台は review/TASK-210-phase1（固定SHA ff13a4c）。TASK-210のPhase1完了判定で残存した2系統（「未計算」表示、Web全体試験の停止）のみを範囲とする後継TASK。
+- 2026-12-27〜28: ②Web全体試験・上流連携試験を新仕様（表形式・自動保存・即時貫通）へ整合化する作業を実装セッション（Sol/Medium）へ繰り返し委任。旧アコーディオン/保存ボタン待ち、旧API前提（`/api/save`↔`/api/diff`）、旧セレクタ等、多数の個別停止点を順次解消。途中、貯金表連携の競合後再読込で、サーバー最新版を取得できても確定版・画面が進まない同期中核バグ（`outbox.ts`のfull write 409後の`inFlight`保持→`save-coordinator.ts`の結果不明保留→`sync.ts`の`load()`が`display()`を呼ばない経路）を発見・確定。返済計画の遅延409でも同系統を再現し、影響範囲が単一画面に限らないことを確認。
+- 2026-12-28: ユーザー（ぴぴ）がGemini照会の推奨(A)を採用。修正方針：サーバー最新版が`inFlight`のbaseRevisionより新しいと検知したら、操作スタンプまたは正規化ペイロード比較で自端末変更の受理済みを判定し、一致なら`inFlight`をクリアして確定版へ進める／不一致なら退避スロット（5世代上限、サイレントにしない）へ保全してからクリアする、という方針で実装を許可。候補SHA `7689bb90deab0cbdc707887f29e8b60f83e497ee` で実装・単体試験追加（`tests/task-202-save-coordinator.test.ts`）・隔離していた2検査の復帰合格・個別ゲート全件合格まで完了。
+- 同候補実行中に、今回の同期修正と無関係な別系統の不整合（`checkOperationGates`、TASK-187系、14件）を発見。修正前SHA `f660f903` でも同じ代表ケースが同じタイムアウトで失敗することを確認し、本TASKの②範囲外・既存の別系統と確定。ぴぴの判断によりTASK-212の②範囲には含めず、別件として切り出し（TASK-212側ではこの14件に触れず、合格扱いにもしない）。
+- 候補SHA `7689bb90` は重要領域（同期中核の製品修正）のため、独立レビューの手配はぴぴが行う（台帳 asset-task212-review-arrange-20261228、owner=ぴぴ）。オーケストレーターはレビューを手配せず、SHA・push済み状態を保全して待機中。レビュー結果・次指示が届くまで新規実装・試験追加・Main統合は行わない。
