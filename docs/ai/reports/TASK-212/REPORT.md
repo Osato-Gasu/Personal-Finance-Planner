@@ -123,3 +123,20 @@ CI は未実行。試験ハーネスを変更する候補では `tools/**` が C
 - **判定 (a): 試験 transport の古い／不正確な前提による誤 FAIL。** `tools/test-web.mjs:2522-2524` の `checkOperation()` は照会 ID を見ず、元操作にも新操作にも `{found:true,newRevision:2}` を返す。新 outbox の生成時に `SingleFlightOutbox` コンストラクタが `checkFirst()` で操作を曖昧状態にする（`outbox.ts:74-82,174-177`）。`outbox.ts:196-211` は送信前にその ID を照会し、この偽陽性を確定とみなして送信しない。revision 2 は新操作の基点と同じであり、新操作の成功を示す応答ではない。`controller.ts:4815-4866` はその確定応答を反映するため、outbox が空になる。原因は revision 比較や保留差分生成の失敗ではなく、ID を区別しない試験スタブ。
 - 再現: `node tools/test-web.mjs --pending-edits` で既報と同じ `restored.transmissions.length` 0対1の FAIL。短縮診断用に一時的に対象ケースを直接呼び、ログを追加して同じ失敗を再現した。次に試験スタブだけを一時変更し、`originalOperationId` の照会は `{found:true,newRevision:2}`、新 ID の照会は `{found:false}` としたところ、対象の `TASK-171: atomic row edits preserve stable IDs, empty values and tombstones` が連続2回 PASS した。診断用変更はすべて戻し、製品コードと試験コードの作業差分がないことを確認した。
 - 次の手: 進行役の指示で TASK-171 試験スタブを ID 別の応答に修正し、対象試験と Web 全体試験を再実行する。製品側の修正はこの診断からは不要。通常保存・競合解消・TASK-197/202 の outbox 契約へのリグレッションを示す証拠はない。Web 全体の PASS は未達のまま。
+
+## TASK-171 試験スタブ修正と全体試験の再開（2026-12-27）
+
+- 着手時 `work/TASK-212` HEAD は `e23e059c4152c351e242f478156fd14ec294765b`、作業領域はクリーン。既存TASKの経路と、今回の試験スタブ修正・報告・作業枝 push の指示を照合した。`git ls-remote origin refs/heads/main refs/heads/work/TASK-212` は github.com:443 への接続失敗で、最新リモート文書・枝先頭の直接照合は今回もできなかった。直前の照合版は Project Main `5b6a5aa9cb84ae6222aca1a72db50c101aaef376`、共通 Main `971b7aa2bfbd0c268278f0a2c7d99c476e57b066`。
+- `tools/test-web.mjs` の TASK-171 `checkPendingBudgetRows` 内の `checkOperation(operationId)` だけを修正。`originalOperationId` なら `{found:true,newRevision:2}`、新しい ID なら `{found:false}` を返す。再送1件・新 ID・3差分の厳密な期待値は変更していない。製品コードの変更なし。
+
+| 実測コマンド | 終了コード | 合格/全体・結果 |
+| --- | ---: | --- |
+| `node tools/test-web.mjs --pending-edits` | 0 | TASK-171 の保留家計行まで PASS。スクリプトに総件数の出力なし。 |
+| `node tools/test-web.mjs` | 1 | 表示された89件 PASS 後、TASK-171 の保留家計行も通過。次の `checkUpstreamConfirmation` (`tools/test-web.mjs:1860`) で `getByLabel('本人の既定負担割合').first()` が入力欄ではなく `div[role=group].budget-presets` に解決され、`.fill('44')` が失敗。全体総件数は未出力。 |
+| `node tools/test-web.mjs --upstream-chain` | 0 | 最終 import・legacy parity・verified saves・approved cashflow・reload まで PASS。スクリプトに総件数の出力なし。 |
+| `node tools/test-web.mjs --payroll-compact` | 0 | 52/52。 |
+| `npm test -- --reporter=dot --testTimeout=15000` | 0 | 1,792/1,792。 |
+| `node tools/test-web.mjs --task-209` | 0 | 64/64。 |
+| `npm run lint` / `npm run format:check` / `git diff --check` | 0 / 0 / 0 | 差分検査 PASS。 |
+
+結論: TASK-171 の誤FAILは解消した。②の Web 全体試験は次の別の旧セレクタで停止したため未完了。今回の指定はスタブだけの修正なので、他の試験コードは変更していない。次の手は進行役が `checkUpstreamConfirmation` と同じ `getByLabel('本人の既定負担割合').first()` を使う後続箇所の入力欄指定を実DOMと照合し、試験期待を保ったまま更新して Web 全体試験を終端まで再実行すること。①・④と関連試験106件の出典特定は対象外。CI未実行。`tools/**` の変更があるためCI実行を推奨する。Main統合・本番配備なし。

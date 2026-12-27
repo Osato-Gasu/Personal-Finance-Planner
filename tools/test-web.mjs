@@ -2519,8 +2519,10 @@ async function checkPendingBudgetRows(browser, origin, initial) {
               transmissions.push(operation);
               return { kind: "confirmed", newRevision: 3 };
             },
-            async checkOperation() {
-              return { found: true, newRevision: 2 };
+            async checkOperation(operationId) {
+              return operationId === originalOperationId
+                ? { found: true, newRevision: 2 }
+                : { found: false };
             },
           },
         });
