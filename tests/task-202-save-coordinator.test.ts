@@ -1,7 +1,10 @@
 import { expect, it, vi } from "vitest";
 import { LocalFirstController } from "../src/app/web/local-first/controller";
 import { MemoryLocalFirstBackend } from "../src/app/web/local-first/idb-store";
-import { FULL_WRITE_ARCHIVE_LIMIT } from "../src/app/web/local-first/idb-store";
+import {
+  FULL_WRITE_ARCHIVE_LIMIT,
+  fullWriteArchiveNotice,
+} from "../src/app/web/local-first/idb-store";
 import { fullWriteMatchesServer } from "../src/app/web/local-first/save-coordinator";
 import type { OutboxTransport } from "../src/app/web/local-first/outbox";
 import type {
@@ -168,6 +171,64 @@ it("keeps only the latest archived full write generations", async () => {
       { length: FULL_WRITE_ARCHIVE_LIMIT },
       (_, index) => `operation-${index + 2}`,
     ),
+  );
+});
+
+it("reports the oldest unsaved change discarded by the sixth archive", async () => {
+  const backend = new MemoryLocalFirstBackend();
+  const amounts = [101, 102, 103, 104, 105, 150];
+  for (const [index, monthly] of amounts.entries()) {
+    const operation = {
+      kind: "full" as const,
+      operationId: `monthly-${String(monthly)}`,
+      baseRevision: index,
+      payload: JSON.stringify({ monthly }),
+      createdAt: "2026-01-01T00:00:00Z",
+      status: "ambiguous" as const,
+    };
+    const before = createEmptySyncMeta(index);
+    before.inFlight = operation;
+    await backend.writeAtomic({
+      localState: createEmptyDocument(),
+      committedBase: createEmptyDocument(),
+      syncMeta: before,
+    });
+    const saved = await backend.readAll();
+    const guard = {
+      expected: saved?.gate?.saveGeneration ?? 0,
+      settleFullOperationId: operation.operationId,
+      archiveFull: {
+        operation,
+        localState: createEmptyDocument(),
+        queuedDiffs: [],
+        archivedAt: "2026-01-02T00:00:00Z",
+        observedRevision: index + 1,
+      },
+      archiveCount: 0,
+    };
+    expect(
+      await backend.writeAtomic(
+        {
+          localState: createEmptyDocument(),
+          committedBase: createEmptyDocument(),
+          syncMeta: createEmptySyncMeta(index + 1),
+        },
+        undefined,
+        guard,
+      ),
+    ).toBe("written");
+    expect(guard.archiveCount).toBe(index + 1);
+    if (index === 4)
+      expect(fullWriteArchiveNotice(guard.archiveCount)).not.toContain("破棄");
+    if (index === 5)
+      expect(fullWriteArchiveNotice(guard.archiveCount)).toBe(
+        "未確定の変更を端末に退避しました（5件）。退避枠の上限により、最古の未保存の変更1件を退避から破棄しました。確定版を表示しています。",
+      );
+  }
+  const archived = await backend.readFullWriteArchive();
+  expect(archived).toHaveLength(FULL_WRITE_ARCHIVE_LIMIT);
+  expect(archived.map(({ operation }) => operation.payload)).toEqual(
+    amounts.slice(1).map((monthly) => JSON.stringify({ monthly })),
   );
 });
 

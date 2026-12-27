@@ -11,7 +11,10 @@ import {
   type ConflictReport,
 } from "./local-first/controller";
 import { readDocValueAtPath } from "./local-first/document-path";
-import type { OlderVersionHold } from "./local-first/idb-store";
+import {
+  fullWriteArchiveNotice,
+  type OlderVersionHold,
+} from "./local-first/idb-store";
 import { isBlockedByInner } from "./local-first/tab-edits";
 import type { ConflictChoice, ConflictItem } from "./local-first/types";
 import { createCanonicalRetry } from "./canonical-retry";
@@ -1907,7 +1910,7 @@ async function load(
     setStatus("確定済み");
     await display(copy, true, initialMonth, openTakeHomePlans, readMark);
     if (fullSettlement?.state === "archived") {
-      const message = `未確定の変更を端末に退避しました（${String(fullSettlement.count)}件）。確定版を表示しています。`;
+      const message = fullWriteArchiveNotice(fullSettlement.count);
       console.warn(message);
       if (id === epoch) setStatus(message, true);
     }

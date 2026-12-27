@@ -42,6 +42,16 @@ export const SNAPSHOT_KEYS = {
 /** Bound local history; the newest five unresolved writes remain inspectable. */
 export const FULL_WRITE_ARCHIVE_LIMIT = 5;
 
+/** `count` includes entries evicted by the write that just completed. */
+export function fullWriteArchiveNotice(count: number): string {
+  const retained = Math.min(count, FULL_WRITE_ARCHIVE_LIMIT);
+  const evicted = Math.max(0, count - FULL_WRITE_ARCHIVE_LIMIT);
+  const warning = evicted
+    ? `退避枠の上限により、最古の未保存の変更${String(evicted)}件を退避から破棄しました。`
+    : "";
+  return `未確定の変更を端末に退避しました（${String(retained)}件）。${warning}確定版を表示しています。`;
+}
+
 export type ClearMode =
   | { mode: "all" }
   | { mode: "token"; token: string }
@@ -71,6 +81,7 @@ export interface WriteGuard {
   consume?: PendingConsumption;
   /** Stored with the replacement snapshot in the same transaction. */
   archiveFull?: ArchivedFullWrite;
+  /** Retained entries plus entries evicted by this write. */
   archiveCount?: number;
   settleFullOperationId?: string;
 }
@@ -300,15 +311,16 @@ export class MemoryLocalFirstBackend implements LocalFirstIdbBackend {
     this.#rights = openRights(this.#rights, next);
     this.#snapshot = next;
     if (guard?.archiveFull) {
-      this.#fullWriteArchive = [
+      const updated = [
         ...this.#fullWriteArchive.filter(
           (entry) =>
             entry.operation.operationId !==
             guard.archiveFull?.operation.operationId,
         ),
         structuredClone(guard.archiveFull),
-      ].slice(-FULL_WRITE_ARCHIVE_LIMIT);
-      guard.archiveCount = this.#fullWriteArchive.length;
+      ];
+      this.#fullWriteArchive = updated.slice(-FULL_WRITE_ARCHIVE_LIMIT);
+      guard.archiveCount = updated.length;
     }
     if (guard) guard.gate = structuredClone(this.#gate);
     return Promise.resolve("written");
@@ -800,16 +812,17 @@ export function createIndexedDbBackend(
           stores.state.put(snapshot.committedBase, SNAPSHOT_KEYS.committedBase);
           stores.state.put(snapshot.syncMeta, SNAPSHOT_KEYS.syncMeta);
           if (guard?.archiveFull) {
-            const retained = [
+            const updated = [
               ...archive.filter(
                 (item) =>
                   item.operation.operationId !==
                   guard.archiveFull?.operation.operationId,
               ),
               guard.archiveFull,
-            ].slice(-FULL_WRITE_ARCHIVE_LIMIT);
+            ];
+            const retained = updated.slice(-FULL_WRITE_ARCHIVE_LIMIT);
             stores.state.put(retained, SNAPSHOT_KEYS.fullWriteArchive);
-            guard.archiveCount = retained.length;
+            guard.archiveCount = updated.length;
           }
           stores.state.put(next, SNAPSHOT_KEYS.gate);
           stores.state.put(
