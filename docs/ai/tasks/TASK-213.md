@@ -12,7 +12,7 @@ touches_paths: ["src/modules/take-home/take-home-sync-layout.ts","src/modules/in
 verification: PASS
 runtime: PASS
 ci: 免除（CI は workflow_dispatch のみ。ローカルで typecheck・lint・format:check・build・verify:launcher・単体1,824/1,824・上流連携・Edge実操作を実測済み）
-next_action: なし（Main統合・統合後スモーク・重量物クリーンアップ完了）。本番配備（Cloudflare）および配備前D1バックアップは開発PCにCloudflare認証なし（npx wrangler whoami で未認証を実測確認）のため本PCでは未実施。ノートPC経路等でぴぴ側が別途実施要。
+next_action: なし（Main統合・統合後スモーク・重量物クリーンアップ・本番配備 完了）。本番配備 Version `e8440b3d-d954-49cb-b354-670e4cfb2370`（配備前 `b3e8d87a`）。
 shared: 971b7aa2bfbd0c268278f0a2c7d99c476e57b066
 ---
 ## Requirements
@@ -62,3 +62,4 @@ shared: 971b7aa2bfbd0c268278f0a2c7d99c476e57b066
 - 2026-12-28: 作業物フォルダ（`D:/Development/work/task-213/`）の重量物（`baseline`・`npm-cache`・`source`・`portable`・`tmp`・`workflow-source`・`base.tar`）を削除し、証跡（`REPORT.md`・`commands.json`・`evidence/`・`logs/` 等）を保持。
 - 2026-12-28: 本番配備（Cloudflare）および配備前D1バックアップは、開発PCで `npx wrangler whoami` を実測し `You are not authenticated`（未認証）のため未実施として分離。ノートPC経路等でぴぴ側が別途実施要。
 - 2026-12-28: 実装担当が着手時と正式試験前に共通規定のリモート main を照合。最新の読取版と適用版はともに `971b7aa2bfbd0c268278f0a2c7d99c476e57b066` の `AGENTS.md`・`RULES.md`。同期 Web の初期手取りと生活費を読み取り専用で下流計算に使い、履歴付きの初期自動表示で当月の貯金表行を含める。本人の実入力、保存済み条件、未解決の連携と重複計上防止は保持する。実装担当の操作はローカルの候補固定・検証まで。
+- 2026-12-28: 本番配備（ぴぴの指示・TASK-212と同じ手順）。対象 Main `b49009ee`（`origin/main` 先頭、統合SHA `6410bf47`）。開発PCで `npx wrangler whoami` を再実測し認証済み（senritu1007 アカウント）。配備前 D1 バックアップ：`wrangler d1 export pfp-owner-20261215 --remote` 終了コード0、64,326バイト、保存先は利用者の Documents 配下 `pfp-backups/TASK-213-predeploy-b49009e-20261228/backup.sql`。ビルド `npm ci`・`npm run build:sync` 終了コード0。配備前の現行 100% は `b3e8d87a`（`wrangler deployments list` で確認）。配備 `wrangler deploy --config wrangler-production.toml` 終了コード0、新 Version ID `e8440b3d-d954-49cb-b354-670e4cfb2370`（100%、`b3e8d87a` と異なる）。主要ルート（`/`・`/index.html`・`/manifest.webmanifest`・`/sw.js`・`/api/state`）は直接 302、追従で 200。200 は Cloudflare Access のサインイン画面であり、アプリ本体の画面応答と配備後スモークはこの環境から未確認（Access 保護のため）。
