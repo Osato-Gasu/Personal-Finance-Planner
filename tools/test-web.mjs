@@ -3372,13 +3372,11 @@ async function checkPayrollDiffRecovery(browser, origin, readState, setState) {
       });
       assert.equal(await baseSalary.inputValue(), "398000");
 
-      // (b) Tab 1 has an unsaved displayName in #/home while Tab 2 commits payroll -> unsaved input MUST NOT be wiped!
-      await page.getByRole("link", { name: "ホーム", exact: true }).click();
-      await page
-        .getByRole("button", { name: "表示名を保存" })
-        .first()
-        .waitFor();
-      await page.getByRole("textbox").first().fill("入力途中の名");
+      // (b) A focused budget edit stays intact while the peer commits payroll.
+      await page.getByRole("link", { name: "家計簿", exact: true }).click();
+      const unsavedShare = page.locator('input[name="global-share"]').first();
+      await unsavedShare.waitFor();
+      await unsavedShare.fill("46");
       const unsavedGuardRev = readState().revision;
       await tab2
         .getByRole("spinbutton", { name: /基本給/ })
@@ -3390,18 +3388,18 @@ async function checkPayrollDiffRecovery(browser, origin, readState, setState) {
         .blur();
       await waitNavVersion(tab2, unsavedGuardRev + 1);
       await waitNavConfirmed(tab2);
-      // Tab 1 refreshes canonical state in background without clearing the unsaved textbox!
+      // Tab 1 refreshes canonical state without clearing the focused edit.
       await waitNavVersion(page, unsavedGuardRev + 1);
       await waitNavConfirmed(page);
       assert.equal(
-        await page.getByRole("textbox").first().inputValue(),
-        "入力途中の名",
+        await unsavedShare.inputValue(),
+        "46",
       );
-      await page.getByRole("button", { name: "表示名を保存" }).first().click();
+      await unsavedShare.blur();
       await waitNavVersion(page, unsavedGuardRev + 2);
       await waitNavConfirmed(page);
       const afterUnsavedSave = JSON.parse(readState().payload);
-      assert.equal(afterUnsavedSave.members[0].displayName, "入力途中の名");
+      assert.equal(afterUnsavedSave.budget.burdenRatioBps, 4600);
       assert.equal(afterUnsavedSave.payrollPlans[0].baseMonthlyYen, 398500);
 
       // (d) Tab 1 edits #/budget while Tab 2 commits #/payroll -> saving #/budget preserves BOTH budget and peer payroll!
@@ -3425,7 +3423,7 @@ async function checkPayrollDiffRecovery(browser, origin, readState, setState) {
       await waitNavVersion(page, budgetGuardRev + 1);
       await waitNavConfirmed(page);
       assert.equal(await budgetShareInput.inputValue(), "47");
-      await page.getByRole("button", { name: "世帯設定を保存" }).click();
+      await budgetShareInput.blur();
       await waitNavVersion(page, budgetGuardRev + 2);
       await waitNavConfirmed(page);
       const afterBudgetSave = JSON.parse(readState().payload);
@@ -3480,6 +3478,7 @@ async function checkPayrollDiffRecovery(browser, origin, readState, setState) {
           await det.locator(":scope > summary").click();
         }
       };
+      await openPayrollDetails(page);
       const carToggle1 = page.getByLabel("車で通勤");
       if (!(await carToggle1.isChecked())) {
         const carRev = readState().revision;
