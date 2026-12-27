@@ -12,7 +12,7 @@ touches_paths: ["src/app/web/local-first/controller.ts","src/app/web/local-first
 verification: PASS
 runtime: PASS
 ci: PASS（governance以外。governanceはmain既存TASK-205/206/209/210のfrontmatter欠落に起因する無関係の既知不合格 — TASK-211記録と同一原因。TASK-212自身のtouches_paths形式はDONE記録時に是正済み）
-next_action: なし（Main統合・統合後スモーク完了）。本番配備は開発PCにCloudflare認証なしのため本TASKでは未実施（ノートPC経路でぴぴ側が別途実施）。
+next_action: なし（Main統合・統合後スモーク・本番配備完了）。配備 Version `b3e8d87a-5d3b-488e-ab39-28d85a8d21e3`（配備前 `2693f78d`）。アプリ画面の目視確認は利用者のブラウザでの Cloudflare Access サインイン後に実施。
 shared: ff13a4cbe770af153cc3573dbf82f604bba2c7c6
 ---
 ## Requirements
@@ -102,3 +102,4 @@ TASK-210 の Phase 1 判定で不合格となった残存2系統のみを解消�
 - 本番配備：開発PCの実行環境には本番Cloudflare/wrangler認証が無く（`npx wrangler whoami`で未認証を実測確認）、実行不可。過去のTASK-205/206/209でも同様に「開発PCにCloudflare認証なし、ノートPC経路でぴぴ側が別途実施」と記録されている既定の役割分担に従い、本TASKでは本番配備を実施しない。配備はぴぴ側で別途実施を要する。
 - クリーンアップ：Main統合が完了したため、`work/TASK-212`・`merge/task212-into-main`はリモートに残しても実害はないが、整理の観点から削除可能（削除は破壊的操作のため、ぴぴの明示指示を待って実施する）。`review/TASK-210-phase1`も同様。
 - 未着手のまま残る項目：①「未計算」表示の原因確定・モック比較0件化・同シードでの実機Edge確認は、本TASK全期間を通じて一度も着手していない（権威あるモックHTMLの所在が最後まで確認できなかったため）。「関連試験106件」の出所も最後まで不明。いずれも別途ぴぴからの回答・指示が必要。
+- 2026-12-28: 本番配備（ぴぴの指示・TASK-211と同じ手順）。対象 Main `d7474da`（`origin/main` 先頭）。配備前 D1 バックアップ：`wrangler d1 export pfp-owner-20261215 --remote` 終了コード0、64,326バイト、保存先は利用者の Documents 配下 `pfp-backups/TASK-212-predeploy-d7474da-20261228/backup.sql`。ビルド `npm ci`・`npm run build:sync` 終了コード0。配備 `wrangler deploy --config wrangler-production.toml` 終了コード0、新 Version ID `b3e8d87a-5d3b-488e-ab39-28d85a8d21e3`（前回 `2693f78d` と異なる、100%）。主要ルート（`/`・`/index.html`・`/manifest.webmanifest`・`/sw.js`・`/api/state`）は直接 302、追従で 200。ただし 200 は Cloudflare Access のサインイン画面であり、アプリ本体の画面応答はこの環境から未確認（Access 保護のため）。
