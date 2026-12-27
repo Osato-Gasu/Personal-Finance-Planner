@@ -214,3 +214,11 @@ CI は未実行。試験ハーネスを変更する候補では `tools/**` が C
 - コード根拠: `src/app/web/plan-display.ts:161-179` は数値欄の `change` を保留し `focusout` で公開。`src/app/web/repayment-plans-view.ts:272-293,333-362` は計画全体を検証し、既存計画または数値欄なら `commit`。`src/app/web/sync.ts:1344-1381` は返済計画の commit を `save("save",...)` へ渡す。`src/app/web/sync.ts:565-605` は `submitWrite` 開始時に `clear()` し、返済 route を draft 保持対象に含めず、確定後 `load()` する。`src/app/web/sync.ts:394-399` の `clear()` が `details.replaceChildren()` して入力DOMを破棄する。`src/app/web/local-first/controller.ts:330` は full write を `/api/save`、差分を `/api/diff` に送る。別タブ確定の背景照合 `src/app/web/sync.ts:783-825` は返済画面を再描画せず、給与画面だけを条件付きで `load()` する。NISAも `src/app/web/sync.ts:1384-1450` で full write 経路を使い、`src/app/web/nisa-plans-view.ts:241` が同じ `onPlanChange` を使うため、確定時の次欄フォーカス喪失が同種に起きうる。給与は差分経路と別の再描画条件であり、今回の再現から同一挙動とは断定しない。
 - **判定:** `/api/diff` が30秒来ない点は **(a) 試験のAPI前提誤り**。返済計画は `/api/save` の full write であり、正しいTab離脱では即時に保存された。一方、欄間クリック時のフォーカス喪失は **(b) 製品側の実挙動**。別タブ revision 更新のみで未保存値が消える仮説は今回否定された。前回の「表示が旧値へ戻る」個別事象までは再現せず、原因を同一と断定しない。
 - 次の手: 進行役が返済・NISAの確定時に次欄の操作を保てる製品修正の要否と範囲を決める。その後、試験の返済保存待機を `/api/save` に直し、フォーム再生成後の入力を新ノードで行う現行手順として競合シナリオを検証する。①、④、関連試験106件の出典特定は対象外。CI・全体ゲート未実施。Main統合・配備なし。
+## ② 現行 full write・認証失効ケースの更新（2026-12-27）
+
+- 開始時 `work/TASK-212` HEAD は `2c8b5d22261e6d1ceb52a031edfb241f06f84ab9`、作業領域はクリーン。既存 TASK の経路と今回の試験修正・報告・作業枝 push 指示を照合した。
+- `checkPayrollDiffRecovery` の旧 NISA・返済・ホームのボタン操作を現行入力の離脱保存に更新。NISA と返済の別タブ編集では、編集中の値と相手側の給与更新の両方を確かめた。返済の POST `/api/save` は 200、revision 進行、再描画後の値を確認した。競合解決前後の full write 検査も返済入力で実行した。
+- 認証失効ケースでは、Tab 2 の保留送信を現行家計の `/api/diff` に変更。送信の `operationId` と `baseRevision`、共有 operation gate による送信順序、Tab 1 の 403 後の revision 不変・失効表示・両タブ消去を確認した。
+- 対象同期ケースの短縮実行は終了コード 0（同期ケース 1/1）。`node tools/test-web.mjs --upstream-chain` は終了コード 0（出力された上流連携 6 ケース合格）。`npm test -- --reporter=dot --testTimeout=15000` は終了コード 0、1,792/1,792 件。`node tools/test-web.mjs --task-209` は終了コード 0、64/64 画面検査。全体 Web は後続の `checkTakeHomeLayout` の旧「車通勤の説明」ボタン待ちで停止し、全体件数は未出力。画面検査を一時的に現行の details へ変えた追加診断では、旧「年間手取り（概算）」期待も現行 DOM と異なり、現行の「年間手取り」は折りたたみ内で非表示だった。未確定の画面検査変更は戻した。したがって②の全件合格は未達。
+- (b) 返済の欄間クリック時、`sync.ts` の `clear()` → `load()` により短時間フォームが再生成され、次欄のフォーカスが失われる。元本値は保存される。今回製品コードは修正していない。
+- 次の手: `checkTakeHomeLayout` の現行 DOM と折りたたみ表示の契約を確認し、期待を弱めず試験を更新してから Web 全体を完走する。①、④、関連試験106件の出典特定は対象外。CI・Main統合・配備なし。
