@@ -57,3 +57,4 @@ shared: 971b7aa2bfbd0c268278f0a2c7d99c476e57b066
 ## 履歴
 
 - 2026-12-28: 取りまとめ役が TASK-213 を起票（土台 `d7474da`、ブランチ `work/TASK-213`）。共通規定 `971b7aa2bfbd0c268278f0a2c7d99c476e57b066` の `AGENTS.md`・`RULES.md` および TASK-212 最終照合レポート（`D:/Development/work/TASK-212-final-reconciliation/REPORT.md`）を照合。正本モック（103,497 bytes、MD5 `172847172030947269e770618f92befd`）を `D:/Development/work/task-213/asset-manager-prototype_20261227.html` に取得・検証済み。ホーム「配分後貯金額」の範囲追加を受理し、要件に反映。
+- 2026-12-28: 実装担当が着手時と正式試験前に共通規定のリモート main を照合。最新の読取版と適用版はともに `971b7aa2bfbd0c268278f0a2c7d99c476e57b066` の `AGENTS.md`・`RULES.md`。同期 Web の初期手取りと生活費を読み取り専用で下流計算に使い、履歴付きの初期自動表示で当月の貯金表行を含める。本人の実入力、保存済み条件、未解決の連携と重複計上防止は保持する。実装担当の操作はローカルの候補固定・検証まで。

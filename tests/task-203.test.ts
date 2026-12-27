@@ -16,6 +16,8 @@ import {
   type AppState,
 } from "../src/domain/state";
 import { calculateBudgetSummary } from "../src/domain/budget";
+import { monthlyHomeAllocation } from "../src/app/web/home-view";
+import { readLiveBudget } from "../src/app/web/plan-display";
 import { Store } from "../src/app/store";
 import { businessState } from "../src/sync/state";
 import worker, { type Env } from "../src/sync/worker";
@@ -38,6 +40,42 @@ it("keeps the fixed example on the take-home screen without writing", () => {
   expect(initialTakeHome(state, date)?.annualTakeHomeYen).toBeGreaterThan(
     model?.annualTakeHomeYen ?? 0,
   );
+});
+it.each(["detailed", "simple"] as const)(
+  "uses the displayed initial take-home and %s living costs in the live budget and home",
+  (mode) => {
+    const state = createInitialState();
+    state.budget.mode = mode;
+    const before = structuredClone(state);
+    const monthly = initialTakeHome(state, date)?.averageMonthlyTakeHomeYen;
+    expect(monthly).toBe(237866);
+    expect(readLiveBudget(state, date).summary.self).toMatchObject({
+      incomeYen: monthly,
+      expenseYen: 130000,
+      remainingYen: 107866,
+      unresolvedIncome: false,
+    });
+    expect(monthlyHomeAllocation(state, date).remaining).toBe(107866n);
+    expect(state).toEqual(before);
+  },
+);
+it("preserves a manual amount and leaves an unavailable link unresolved", () => {
+  const state = createInitialState();
+  const [self] = state.members;
+  const [target] = state.incomeTargets;
+  if (!self || !target) throw Error("missing self income");
+  self.birthDate = "1990-07-01";
+  expect(readLiveBudget(state, date).summary.self.unresolvedIncome).toBe(true);
+  expect(monthlyHomeAllocation(state, date).remaining).toBeNull();
+
+  delete self.birthDate;
+  state.budgetIncomePolicies = [];
+  target.manualYen = 0;
+  expect(readLiveBudget(state, date).summary.self).toMatchObject({
+    incomeYen: 0,
+    unresolvedIncome: false,
+  });
+  expect(monthlyHomeAllocation(state, date).remaining).toBe(-130000n);
 });
 it("keeps the original simple amount across adoption including zero", () => {
   const state = createInitialState();

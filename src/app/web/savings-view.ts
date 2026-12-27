@@ -588,6 +588,9 @@ export function showSavings(
     end = initialEnd(monthEndDate(anchor.month));
   if (householdOpening && householdOpening.date.slice(0, 7) >= end)
     end = initialEnd(householdOpening.date);
+  // A confirmed month-end can predate the default window. Include today's
+  // month so the initial live budget has a row to feed.
+  if (useLiveBudget && !state.savingsScenarios && end < current) end = current;
   function cancel() {
     editor.replaceChildren();
     editor.hidden = true;
@@ -2331,7 +2334,7 @@ export function showSavings(
     }
     action(actions, "表示中の表をCSV保存", () => exportFile(months), "quiet");
 
-    if (preview || !state.savingsScenarios || budget?.provisional)
+    if (preview || !state.savingsScenarios || budget?.provisionalExpense)
       el(grid, "p", modelNotice, "model-note");
     const missingIncome = !householdOpening && budget?.incomeYen === null;
     if (missingIncome)

@@ -29,7 +29,10 @@ import { checkOperationGates } from "./test-operation-gates-web.mjs";
 import { checkPayrollBonusProtection } from "./test-payroll-bonus-web.mjs";
 import { checkTabEdits } from "./test-tab-edits-web.mjs";
 import { checkTabEditsScreen } from "./test-tab-edits-screen-web.mjs";
-import { checkUpstreamChain } from "./test-upstream-web.mjs";
+import {
+  checkInitialIncomeChain,
+  checkUpstreamChain,
+} from "./test-upstream-web.mjs";
 import { checkTakeHomeLayout } from "./test-take-home-layout-web.mjs";
 import { checkBudgetLayout } from "./test-budget-layout-web.mjs";
 import { checkPayrollNoop } from "./test-payroll-noop-web.mjs";
@@ -792,7 +795,10 @@ async function check(kind, layouts = false) {
   try {
     const origin = "http://127.0.0.1:" + server.address().port;
     if (kind === "sync") {
+      const initial = current;
       const chain = async () => {
+        current = initial;
+        await checkInitialIncomeChain(browser, origin, () => current);
         current = undefined;
         await checkUpstreamChain(browser, origin, () => current);
       };
@@ -800,7 +806,6 @@ async function check(kind, layouts = false) {
         await chain();
         return;
       }
-      const initial = current;
       if (task209Only) {
         await checkTask209Themes(context, origin, () => current);
         return;

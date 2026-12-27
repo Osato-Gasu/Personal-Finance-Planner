@@ -122,7 +122,7 @@ export function monthlyHomeAllocation(state: AppState, date = today()) {
     if (budget.remainingYen !== null) budget.remainingYen += includedYen;
   }
   const remaining =
-    budget.remainingYen === null || budget.provisional || unresolvedOverlap
+    budget.remainingYen === null || unresolvedOverlap
       ? null
       : BigInt(budget.remainingYen) - allocatedNisa - allocatedDebt;
   return { budget, allocatedNisa, allocatedDebt, remaining };

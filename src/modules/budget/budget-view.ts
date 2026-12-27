@@ -3,6 +3,7 @@ import {
   initialSimpleExpenseYen,
   initialBudget,
   modelRows,
+  resolveProjectedBudgetIncome,
 } from "../initial-projection";
 import {
   exactStorageInteger,
@@ -444,6 +445,7 @@ export function createBudgetRenderer(options: {
       const summaryResult = tryCalculateBudgetSummary(
         layout ? initialBudget(displayed()) : options.store.getState(),
         referenceDate,
+        layout ? resolveProjectedBudgetIncome : resolveIncomeTarget,
       );
       const { budget, members } = options.store.getState();
       if (layout)
@@ -716,7 +718,10 @@ export function createBudgetRenderer(options: {
       state.incomeTargets.find((target) => target.memberId === partner.id),
       "partner income target is missing",
     );
-    const selfResolved = resolveIncomeTarget(state, selfTarget.id, initialDate);
+    const resolveIncome = options.layout
+      ? resolveProjectedBudgetIncome
+      : resolveIncomeTarget;
+    const selfResolved = resolveIncome(state, selfTarget.id, initialDate);
     const partnerResolved = resolveIncomeTarget(
       state,
       partnerTarget.id,
@@ -1057,7 +1062,7 @@ export function createBudgetRenderer(options: {
         : section,
     );
     return (day) => {
-      const currentSelf = resolveIncomeTarget(state, selfTarget.id, day);
+      const currentSelf = resolveIncome(state, selfTarget.id, day);
       const currentPartner = resolveIncomeTarget(state, partnerTarget.id, day);
       for (const [field, resolved] of [
         [selfIncome.input, currentSelf],

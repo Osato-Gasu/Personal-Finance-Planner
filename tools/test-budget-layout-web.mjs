@@ -81,13 +81,9 @@ export async function checkBudgetLayout(browser, origin, writeState, read) {
   for (const [name, width, height] of views) {
     const { context, page, posts } = await open(build(), [width, height]);
     assert.deepEqual(await figures(page), [
-      // Known pre-existing bug, unrelated to TASK-210, reproduced on main:
-      // the partner's manual income (200,000円) is not summed into the
-      // household total here, so the real total/remaining would be
-      // 500,000円/360,000円. Tracked separately, not fixed in this candidate.
-      "300,000円",
+      "500,000円",
       "140,000円",
-      "160,000円",
+      "360,000円",
     ]);
     assert.deepEqual(
       await page.locator(".budget-row-amount").allTextContents(),
@@ -107,11 +103,7 @@ export async function checkBudgetLayout(browser, origin, writeState, read) {
       3,
       name,
     );
-    // Known pre-existing bug, unrelated to TASK-210: createBudgetSyncLayout's
-    // household() never renders the `partner` fields it is given, so
-    // partner-income/.budget-person do not exist in this layout at all
-    // (the same root cause behind "世帯の相手収入が合算されない"; tracked
-    // separately, not fixed in this candidate). Checking self's width alone.
+    // Check the rendered page width with both incomes in the summary.
     const layout = await page.evaluate(() => ({
       side: [document.documentElement, document.querySelector("main")].some(
         (element) => element.scrollWidth > element.clientWidth,
@@ -238,6 +230,7 @@ export async function checkBudgetLayout(browser, origin, writeState, read) {
     });
     const linked = (plans) =>
       build((state) => {
+        state.incomeTargets[1].manualYen = 100_000;
         state.takeHomePlans = plans;
         state.links = plans.map(({ id }) => ({
           id: "link",
@@ -249,28 +242,25 @@ export async function checkBudgetLayout(browser, origin, writeState, read) {
         }));
       });
     const { context, page, posts } = await open(linked([plan()]));
-    // Known pre-existing bug (see above): the partner's 200,000円 is not
-    // summed in, so these are self-only figures (would be 450,000/310,000
-    // once that separate TASK fixes it).
     assert.deepEqual(await figures(page), [
-      "250,000円",
+      "350,000円",
       "140,000円",
-      "110,000円",
+      "210,000円",
     ]);
-    writeState(linked([plan(-400_000 + 160_000)]));
+    writeState(linked([plan(-240_000)]));
     await page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
-    await page.getByTestId("household-income").getByText("10,000円").waitFor();
+    await page.getByTestId("household-income").getByText("110,000円").waitFor();
     assert.deepEqual(await figures(page), [
-      "10,000円",
+      "110,000円",
       "140,000円",
-      "-130,000円",
+      "-30,000円",
     ]);
     assert.deepEqual(posts, []);
     await context.close();
   }
 
   {
-    // An automatic income without a source is never shown as 0.
+    // A known member without usable salary still has an unresolved link.
     const { context, page } = await open(
       build((state) => {
         state.budgetIncomePolicies = [

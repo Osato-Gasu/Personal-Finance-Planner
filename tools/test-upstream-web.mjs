@@ -57,6 +57,55 @@ function initialArchive(state) {
   };
 }
 
+export async function checkInitialIncomeChain(browser, origin, readState) {
+  const before = structuredClone(readState());
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  await page.clock.setFixedTime(fixed);
+  const writes = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST") writes.push(request.url());
+  });
+  const total = (label) =>
+    page.locator(".plan-band span").filter({ hasText: label });
+  const home = (label) =>
+    page.locator(".home-flow a").filter({ hasText: label });
+  const navigate = (name) =>
+    page.getByRole("link", { name, exact: true }).click();
+  try {
+    const monthly = displayYen(237866);
+    const expense = displayYen(130000);
+    const remaining = displayYen(107866);
+    await page.goto(origin);
+    await navigate("ホーム");
+    await home("配分後の貯金額")
+      .getByText(remaining, { exact: true })
+      .waitFor();
+    await home("月手取り").getByText(monthly, { exact: true }).waitFor();
+    await navigate("手取り計算");
+    await page
+      .getByTestId("take-home-result-average-monthly")
+      .getByText(monthly, { exact: true })
+      .waitFor();
+    await navigate("家計簿");
+    for (const [key, value] of [
+      ["household-income", monthly],
+      ["household-expense", expense],
+      ["household-remaining", remaining],
+    ]) {
+      await page.getByTestId(key).getByText(value, { exact: true }).waitFor();
+    }
+    await navigate("貯金表");
+    await total("当月の純増額").getByText(remaining, { exact: true }).waitFor();
+    assert.deepEqual(writes, []);
+    assert.deepEqual(readState(), before);
+    console.log("TASK-213 initial income chain: PASS (1/1)");
+  } finally {
+    await context.close();
+  }
+}
+
 export async function checkUpstreamChain(browser, origin, readState) {
   const { upstreamHistory } = await import("../dist/test-only/migration.mjs");
   const archive = initialArchive(upstreamHistory());

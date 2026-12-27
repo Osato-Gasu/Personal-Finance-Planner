@@ -11,6 +11,7 @@ import {
   canPreviewSimple,
   initialSimpleExpenseYen,
   initialBudget,
+  resolveProjectedBudgetIncome,
 } from "../../modules/initial-projection";
 import { jstDate, monthEndDate } from "../../domain/month-end";
 import type { AppState } from "../../domain/state";
@@ -83,10 +84,12 @@ export function readLiveBudget(state: AppState, date = today()) {
       : current,
   );
   const portions = new Map<string, RationalAmount>();
-  const summary = calculateBudgetSummary(projected, date, (item, amount) =>
-    portions.set(item.id, amount),
+  const summary = calculateBudgetSummary(
+    projected,
+    date,
+    (item, amount) => portions.set(item.id, amount),
+    resolveProjectedBudgetIncome,
   );
-  const provisionalIncome = projected.incomeTargets !== current.incomeTargets;
   const provisionalExpense =
     simple ||
     (projected.budget.mode === "detailed" &&
@@ -96,9 +99,7 @@ export function readLiveBudget(state: AppState, date = today()) {
   return {
     summary,
     portions: projected.budget.mode === "detailed" ? portions : null,
-    provisionalIncome,
     provisionalExpense,
-    provisional: provisionalIncome || provisionalExpense,
   };
 }
 export function household(state: AppState, date = today()) {
