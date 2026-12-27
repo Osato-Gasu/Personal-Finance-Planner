@@ -50,3 +50,14 @@ CI は未実行。試験ハーネスを変更する候補では `tools/**` が C
 - 通常権限での `git ls-remote` は github.com:443 に接続できず、`git fetch` は `.git/FETCH_HEAD` の書込み拒否で失敗。最新 GitHub 文書の再照合は未実施。昇格した Git 操作で候補 `7fcb056` を `work/TASK-212` へ push 成功。
 
 結論: ②は未完了。次は TASK-185 の詳細欄開閉と Space 時の保存契約を単独で切り分け、上流試験の最終結果を確認し、両全体試験を全件合格させる。106 件の出所は TASK-210 の元実行記録または進行役へ照会する。①④は正本モックとシード手配後に実施する。
+
+## ② 継続実測（2026-12-27）
+
+- 着手時 `work/TASK-212` HEAD `1f2f761adb2d0d899871ee014f37afee12be7031`、作業領域クリーン。通常権限の `git fetch` は `.git/FETCH_HEAD` 書込拒否、`git ls-remote` は github.com:443 への接続失敗。GitHub の最新文書・枝先頭は直接再照合できなかった。TASK-212 の記録済み条件と今回の継続指示で②の試験ハーネスだけを変更した。
+- 上流試験の末尾を、簡易集計の現行ラベルと入力離脱時の自動保存に変更。既存の `/api/save`、改訂番号、リンク元・予定額の厳密検査は維持した。`node tools/test-web.mjs --upstream-chain` は終了 0。スクリプトは総件数を出力しないが、最終の import・legacy parity・verified saves・approved cashflow・reload まで到達した。
+- TASK-185 は廃止済み刻み幅パネル操作を除去し、車通勤詳細を再描画ごとに開くよう変更。モード往復は有効な出勤日数を設定して車通勤の保存を確認後、元へ戻す。保存済み基本給と同値の打ち直しでは金額が同じでも `origin.baseMonthlyYen: actual` へ由来が変わる実測を得たため、送信と変更後の状態を厳密比較するよう更新した。`node tools/test-web.mjs --payroll-noop` は終了 0、出力された TASK-185 の 21/21 シナリオ PASS。
+- `node tools/test-web.mjs` は終了 1。TASK-186 対照と TASK-185 は全件 PASS したが、後続 TASK-194 の旧給与レイアウト・旧表示・車通勤詳細・入力由来・同時保存に関する 42 シナリオが FAIL。全体の合格/総件数はスクリプトが出力しないため未確認。特に `入力例・税引前` と現行 `仮・税引前`、旧 `.payroll-step-settings`、賞与全幅と2列の旧期待、増減ボタン44個と現行22個の差がある。42件の期待値を一括緩和せず、製品仕様と現行DOMを照合して `tools/test-payroll-compact-web.mjs` の各検査を整合化する必要がある。
+- `npm test -- --reporter=dot --testTimeout=15000`: 終了 0、1,792/1,792。`node tools/test-web.mjs --task-209`: 終了 0、64/64。関連試験106件は出典未特定、進行役へ照会済み。①④は今回対象外。
+- 製品コードと `risk_paths` の変更なし。製品修正に由来する独立レビュー基準に該当しない。CI 未実行。`tools/**` の変更があるため CI 実行を推奨する。
+
+結論: ②は上流試験と TASK-185 の停止を解消したが、Web 全体試験の TASK-194 で未完了。次は TASK-194 の42件を新仕様の操作・表示・保存契約に照合し、同じコマンドを完走させる。全件合格までは②を完了扱いにしない。

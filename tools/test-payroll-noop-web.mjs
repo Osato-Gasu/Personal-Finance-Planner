@@ -97,18 +97,7 @@ async function touchNothing(page) {
   for (let index = 0; index < 60; index += 1) await page.keyboard.press("Tab");
   for (let index = 0; index < 10; index += 1)
     await page.keyboard.press("Shift+Tab");
-  // The step width editor is a device preference, not a payroll value.
-  // Leave the focused help first: the event-level page has no styles, so a help
-  // closing under the pointer would move the target of the next click.
   await page.evaluate(() => document.activeElement?.blur());
-  const panel = page.locator('.step-panel[data-step-item="payroll-base"]');
-  await panel.locator("summary").click();
-  await panel.locator("input").fill("500");
-  await panel.locator("input").blur();
-  await panel
-    .getByRole("button", { name: "刻み幅を確定" })
-    .click({ force: true });
-  await panel.locator("summary").click();
 }
 
 // Steps that cannot move the value: a lower bound and an empty field.
@@ -149,6 +138,11 @@ export async function checkPayrollNoop(
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const at = (id) => page.locator("#payroll-" + id);
+    const openDetails = async () => {
+      const details = page.locator(".payroll-details");
+      if (!(await details.evaluate((element) => element.open)))
+        await details.locator("summary").click();
+    };
     const open = async () => {
       await at("base").waitFor();
       await waitConfirmed(page);
@@ -173,7 +167,7 @@ export async function checkPayrollNoop(
     try {
       await page.goto(origin + "/#/payroll");
       await open();
-      await run({ page, context, at, reload, unchanged });
+      await run({ page, context, at, openDetails, reload, unchanged });
       assert.deepEqual(errors, []);
       console.log("TASK-185 " + name + ": PASS");
     } catch (error) {
@@ -316,8 +310,10 @@ export async function checkPayrollNoop(
     await scenario(
       "計画なし・モード変更（" + way + "）と出勤日数で作成",
       [],
-      async ({ at, reload }) => {
+      async ({ at, openDetails, reload }) => {
+        await openDetails();
         await act(at("car-commute"));
+        await openDetails();
         await at("workdays").fill("20");
         await persisted(
           () => stored()[0]?.commutingAllowanceMode === "car-daily",
@@ -331,8 +327,16 @@ export async function checkPayrollNoop(
     await scenario(
       "計画なし・モードを往復（" + way + "）して作成",
       [],
-      async ({ at, reload }) => {
+      async ({ at, openDetails, reload }) => {
+        await openDetails();
         await act(at("car-commute"));
+        await openDetails();
+        await at("workdays").fill("20");
+        await persisted(
+          () => stored()[0]?.commutingAllowanceMode === "car-daily",
+          "車通勤への変更",
+        );
+        await openDetails();
         await act(at("car-commute"));
         await persisted(
           () => stored()[0]?.commutingAllowanceMode === "none",
@@ -348,18 +352,20 @@ export async function checkPayrollNoop(
   await scenario(
     "計画あり・0への編集、モード往復、編集直後のヘルプ",
     [plan({ taxableAllowanceMonthlyYen: 10000 })],
-    async ({ page, at, reload }) => {
+    async ({ page, at, openDetails, reload }) => {
       await at("allowance").fill("0");
       await page.getByRole("button", { name: "手当（月）の説明" }).click();
       await persisted(
         () => stored()[0].taxableAllowanceMonthlyYen === 0,
         "0への編集",
       );
+      await openDetails();
       await at("car-commute").click();
       await persisted(
         () => stored()[0].commutingAllowanceMode === "car-daily",
         "マウス",
       );
+      await openDetails();
       await at("car-commute").press("Space");
       await persisted(
         () => stored()[0].commutingAllowanceMode === "none",
@@ -385,19 +391,28 @@ export async function checkPayrollNoop(
     },
   );
 
-  // Typing digit by digit passes through other values, so only the end counts.
+  // Typing digit by digit passes through other values and marks the salary as
+  // an actual input. The final amount is identical, but provenance changes.
   await scenario(
-    "保存済みと同じ値の打ち直しは内容を変えない",
+    "保存済みと同じ値の打ち直しは実績由来に更新する",
     [plan()],
     async ({ page, at, reload }) => {
       const before = stored();
+      const sent = writes();
       await at("base").focus();
       await page.keyboard.press("Control+A");
       await page.keyboard.type("250000");
       await page.keyboard.press("Tab");
       await delay(QUIET);
       await reload();
-      assert.deepEqual(stored(), before);
+      assert.ok(writes() > sent, "由来更新の送信");
+      assert.deepEqual(
+        stored(),
+        before.map((item) => ({
+          ...item,
+          origin: { ...item.origin, baseMonthlyYen: "actual" },
+        })),
+      );
     },
   );
 

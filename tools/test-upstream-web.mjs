@@ -667,7 +667,12 @@ export async function checkUpstreamChain(browser, origin, readState) {
     );
     assert.ok(beforeBudgetSource, "approved budget link source must exist");
     await navigate("家計簿");
-    await field("月間世帯生活費").fill("17000");
+    assert.equal(
+      await page.getByRole("radio", { name: "簡易集計" }).isChecked(),
+      true,
+    );
+    const concurrentExpense = field("月間生活費（負担割合の適用前）");
+    await concurrentExpense.fill("17000");
     const peerTab = await context.newPage();
     try {
       await peerTab.clock.setFixedTime(fixed);
@@ -685,7 +690,7 @@ export async function checkUpstreamChain(browser, origin, readState) {
         .locator("#nav-sync-status .nav-sync-meta")
         .filter({ hasText: `v${concurrentRev + 1}` })
         .waitFor();
-      await confirmedWrite(() => button("簡易生活費を保存").click());
+      await confirmedWrite(() => concurrentExpense.press("Tab"));
       const afterConcurrent = getState();
       assert.equal(
         afterConcurrent.payrollPlans.find((p) => p.id === payrollId)
