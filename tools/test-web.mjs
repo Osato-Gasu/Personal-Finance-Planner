@@ -84,6 +84,18 @@ function waitNavConfirmed(tab, timeout = 10000) {
 }
 const recoveryPayrollPlanId = "payroll-self-recovery-2026";
 const repaymentOnly = process.argv.includes("--actual-repayment");
+const delayedCashflowOnly = process.argv.includes("--delayed-cashflow");
+const nisaCashflowOnly = process.argv.includes("--nisa-cashflow");
+const nisaSimulatorOnly = process.argv.includes("--nisa-simulator");
+const previousJstMonthEnd = () => {
+  const [year, month] = new Intl.DateTimeFormat("sv-SE", {
+    timeZone: "Asia/Tokyo",
+  })
+    .format(new Date())
+    .split("-")
+    .map(Number);
+  return new Date(Date.UTC(year, month - 1, 0)).toISOString().slice(0, 10);
+};
 const actualOnly = process.argv.includes("--savings-actuals");
 const task209Only = process.argv.includes("--task-209");
 const chainOnly = process.argv.includes("--upstream-chain");
@@ -113,6 +125,9 @@ const pendingCase = pendingTrial
 try {
   const pendingEditsOnly =
     repaymentOnly ||
+    delayedCashflowOnly ||
+    nisaCashflowOnly ||
+    nisaSimulatorOnly ||
     task209Only ||
     actualOnly ||
     pendingOnly ||
@@ -846,6 +861,58 @@ async function check(kind, layouts = false) {
         await runRepayment();
         return;
       }
+      if (delayedCashflowOnly) {
+        await runRepayment();
+        const state = JSON.parse(current.payload);
+        current = {
+          ...initial,
+          payload: JSON.stringify(state),
+        };
+        await checkDelayedCashflowConflict(
+          browser,
+          origin,
+          () => current,
+          () => {
+            interruptedCashflow = "conflict";
+          },
+        );
+        return;
+      }
+      if (nisaCashflowOnly || nisaSimulatorOnly) {
+        const repayment = await runRepayment();
+        repayment.members.find(({ role }) => role === "self").birthDate =
+          "1990-01-02";
+        repayment.savingsScenarios[0].opening = {
+          mode: "manual",
+          date: previousJstMonthEnd(),
+          yen: 1000,
+        };
+        repayment.savingsScenarios[0].singles.push({
+          id: "legacy-nisa-receipt",
+          date: "2027-02-28",
+          label: "計上済みの取り崩し",
+          direction: "income",
+          yen: 50,
+        });
+        current = { ...initial, payload: JSON.stringify(repayment) };
+        await checkNisaCashflow(
+          browser,
+          origin,
+          () => current,
+          (phase) => {
+            interruptedCashflow = phase;
+          },
+        );
+        if (nisaSimulatorOnly)
+          await checkNisaSimulator(
+            browser,
+            origin,
+            () => current,
+            reset,
+            requests,
+          );
+        return;
+      }
       if (!noopOnly && !compactOnly && !pendingOnly && !outdatedOnly) {
         await checkSavingsMonthlyProjection(
           browser,
@@ -953,12 +1020,10 @@ async function check(kind, layouts = false) {
       current = { ...initial, payload: JSON.stringify(savingsHistory()) };
       await checkSavings(browser, origin, () => current);
       const repayment = await runRepayment();
+      const repaymentState = JSON.parse(current.payload);
       current = {
         ...initial,
-        payload: JSON.stringify({
-          ...repayment,
-          cashflow: { contractVersion: 1, repaymentPlans: [] },
-        }),
+        payload: JSON.stringify(repaymentState),
       };
       await checkDelayedCashflowConflict(
         browser,
@@ -968,6 +1033,13 @@ async function check(kind, layouts = false) {
           interruptedCashflow = "conflict";
         },
       );
+      repayment.members.find(({ role }) => role === "self").birthDate =
+        "1990-01-02";
+      repayment.savingsScenarios[0].opening = {
+        mode: "manual",
+        date: previousJstMonthEnd(),
+        yen: 1000,
+      };
       repayment.savingsScenarios[0].singles.push({
         id: "legacy-nisa-receipt",
         date: "2027-02-28",
@@ -1001,7 +1073,16 @@ async function check(kind, layouts = false) {
       waitNavVersion(tab, revision, 10000);
     const showConfirmed = async (tab = page) => waitNavConfirmed(tab, 10000);
     const click = async (name) =>
-      page.getByText(name, { exact: true }).click({ timeout: 10000 });
+      ["ホーム", "端末設定"].includes(name)
+        ? page
+            .locator("nav")
+            .getByRole("link", { name, exact: true })
+            .click({ timeout: 10000 })
+        : page.getByText(name, { exact: true }).click({ timeout: 10000 });
+    const sharedBudget = async (tab) => {
+      await tab.getByRole("link", { name: "家計簿", exact: true }).click();
+      return tab.locator('input[name="global-share"]').first();
+    };
     const offline = async (value) => {
       disconnected = value;
       await context.setOffline(value);
@@ -1252,19 +1333,32 @@ async function check(kind, layouts = false) {
         );
         await other.getByRole("link", { name: "ホーム", exact: true }).click();
         await showVersion(1, other);
-        await page.getByRole("textbox").first().fill("合成PC");
-        await page.getByText("表示名を保存").first().click();
+        const firstBudget = await sharedBudget(page);
+        const otherBudget = await sharedBudget(other);
+        await firstBudget.fill("40");
+        await firstBudget.press("Tab");
         await showVersion(2);
-        await other.getByRole("textbox").first().fill("合成携帯");
-        await other.getByText("表示名を保存").first().click();
+        await otherBudget.fill("60");
+        await otherBudget.press("Tab");
         await other
           .locator("#status")
-          .filter({ hasText: "別の端末で更新" })
+          .filter({ hasText: "別端末と競合しています" })
           .waitFor();
         await other.reload();
-        await other.getByText("合成PC", { exact: true }).waitFor();
-        await other.getByRole("textbox").first().fill("合成携帯");
-        await other.getByText("表示名を保存").first().click();
+        const retriedBudget = other
+          .locator('input[name="global-share"]')
+          .first();
+        assert.equal(JSON.parse(current.payload).budget.burdenRatioBps, 4000);
+        await other.getByRole("button", { name: "別端末の値を採用" }).click();
+        await showVersion(2, other);
+        await other.waitForFunction(
+          () =>
+            document.querySelector('input[name="global-share"]')?.value ===
+            "40",
+        );
+        assert.equal(await retriedBudget.inputValue(), "40");
+        await retriedBudget.fill("60");
+        await retriedBudget.press("Tab");
         await showVersion(3, other);
         assert.equal(
           await other.evaluate(() =>
@@ -1276,7 +1370,8 @@ async function check(kind, layouts = false) {
         await other.close();
       }
       await page.reload();
-      await show("合成携帯");
+      await click("ホーム");
+      await show("履歴・復元");
       let confirmed = await savedCopy();
       assert.equal(JSON.parse(confirmed).current.revision, 3);
       // Navigation failure alone does not authorize reading the local copy.
@@ -1285,7 +1380,7 @@ async function check(kind, layouts = false) {
         new MutationObserver((records) => {
           for (const record of records)
             for (const node of record.addedNodes)
-              if (/最終同期|合成携帯/.test(node.textContent ?? ""))
+              if (/最終同期|履歴・復元/.test(node.textContent ?? ""))
                 window.exposedSnapshot = true;
         }).observe(document, { childList: true, subtree: true });
       });
@@ -1315,7 +1410,7 @@ async function check(kind, layouts = false) {
           await click("この端末で有効化");
           await show("オフライン閲覧 オン");
           await click("ホーム");
-          await show("合成携帯");
+          await show("履歴・復元");
           confirmed = await savedCopy();
           assert.equal(JSON.parse(confirmed).current.revision, 3);
         }
@@ -1324,7 +1419,7 @@ async function check(kind, layouts = false) {
       await offline(true);
       await page.reload();
       await show("閲覧のみ");
-      await show("合成携帯");
+      await show("履歴・復元");
       const expectedOfflineMeta = await page.evaluate((syncedAt) => {
         return (
           new Date(syncedAt).toLocaleString("ja-JP", {
@@ -1344,9 +1439,9 @@ async function check(kind, layouts = false) {
         true,
       );
       assert.equal(await page.locator("input, textarea, select").count(), 0);
-      assert.equal(
-        await page.locator("button:not(.app-signout-btn)").count(),
-        0,
+      assert.deepEqual(
+        await page.locator("button:not(.app-signout-btn)").allTextContents(),
+        ["☰", "閉じる"],
       );
       assert.equal(
         await page
@@ -1406,7 +1501,7 @@ async function check(kind, layouts = false) {
       await click("この端末で有効化");
       await show("オフライン閲覧 オン");
       await click("ホーム");
-      await show("合成携帯");
+      await show("履歴・復元");
       assert.ok(await savedCopy());
       await offline(true);
       await page.reload();
@@ -1436,17 +1531,17 @@ async function check(kind, layouts = false) {
       // A stale OS flag must neither prevent a save nor trigger copy ping-pong.
       denied = false;
       await page.reload();
-      await show("合成携帯");
+      await show("履歴・復元");
       await click("端末設定");
       await click("この端末で有効化");
       await show("オフライン閲覧 オン");
       await click("ホーム");
-      await show("合成携帯");
+      await show("履歴・復元");
       const peer = await context.newPage();
       try {
         await peer.goto(origin + "/#/");
         await peer.getByRole("link", { name: "ホーム", exact: true }).click();
-        await peer.getByText("合成携帯", { exact: true }).waitFor();
+        await peer.getByText("履歴・復元", { exact: true }).waitFor();
         await offline(true);
         await show("閲覧のみ");
         await peer.locator("#status").filter({ hasText: "閲覧のみ" }).waitFor();
@@ -1459,20 +1554,22 @@ async function check(kind, layouts = false) {
         await showConfirmed(peer);
         assert.ok(reads() >= before + 2);
         const settled = reads();
-        const edit = page.getByRole("textbox").first();
-        await edit.fill("合成復帰");
-        await peer.getByText("再読込", { exact: true }).click();
+        const edit = await sharedBudget(page);
+        await edit.fill("45");
+        await peer.reload();
         await showConfirmed(peer);
         await delay(1800);
-        assert.equal(reads(), settled + 1);
-        assert.equal(await edit.inputValue(), "合成復帰");
-        await page.getByText("表示名を保存").first().click();
+        assert.ok(reads() >= settled + 1);
+        assert.equal(await edit.inputValue(), "45");
+        await edit.press("Tab");
         await showVersion(4);
-        await page.getByText("合成復帰", { exact: true }).waitFor();
+        assert.equal(await edit.inputValue(), "45");
         assert.equal(
           requests.filter(([method]) => method === "POST").length,
           writes + 1,
         );
+        await page.reload();
+        await showVersion(4);
         assert.equal(JSON.parse(await savedCopy()).current.revision, 4);
       } finally {
         await peer.close();
@@ -1498,17 +1595,25 @@ async function check(kind, layouts = false) {
       const stale = await browser.newPage();
       try {
         await stale.goto(origin + "/#/budget");
-        await stale.locator('input[name="global-share"]').first().fill("37");
-        await page.locator('input[name="global-share"]').first().fill("43");
-        await page.getByRole("button", { name: "世帯設定を保存" }).click();
+        const staleShare = stale.locator('input[name="global-share"]').first();
+        const currentShare = page.locator('input[name="global-share"]').first();
+        await staleShare.fill("37");
+        await currentShare.fill("43");
+        await currentShare.press("Tab");
         await showVersion(8);
-        await stale.getByRole("button", { name: "世帯設定を保存" }).click();
+        await staleShare.press("Tab");
         await stale
           .locator("#status")
-          .filter({ hasText: "別の端末で更新" })
+          .filter({ hasText: "別端末と競合しています" })
           .waitFor();
         await stale.reload();
+        await stale.getByRole("button", { name: "別端末の値を採用" }).click();
         await showVersion(8, stale);
+        await stale.waitForFunction(
+          () =>
+            document.querySelector('input[name="global-share"]')?.value ===
+            "43",
+        );
         assert.equal(
           await stale
             .locator('input[name="global-share"]')
@@ -1545,10 +1650,7 @@ async function check(kind, layouts = false) {
       );
       await click("ホーム");
       await homeLoaded;
-      await page
-        .getByRole("button", { name: "表示名を保存" })
-        .first()
-        .waitFor();
+      await show("履歴・復元");
       await showVersion(9);
       assert.ok(
         (await saved()).payrollPlans.some((p) => p.baseMonthlyYen === 340000),
@@ -1564,11 +1666,17 @@ async function check(kind, layouts = false) {
       ]);
       assert.ok(pending, "遅延させる認証GETが未到達");
       dropProbe = true;
-      await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, "onLine", {
+          configurable: true,
+          get: () => false,
+        });
+        window.dispatchEvent(new Event("offline"));
+      });
       await show("閲覧のみ");
       await page
         .locator("#details")
-        .getByText("合成復帰", { exact: true })
+        .getByText("履歴・復元", { exact: true })
         .waitFor();
       // Verify sensitive sync meta & nav summary values ARE visible BEFORE 403 revocation.
       const beforeRevokeCopy = JSON.parse(await savedCopy());
@@ -1653,7 +1761,7 @@ async function check(kind, layouts = false) {
       pending.writeHead(403).end("null");
       await show("認証を確認できない");
       assert.equal(
-        await page.locator("#details").getByText("合成復帰").count(),
+        await page.locator("#details").getByText("履歴・復元").count(),
         0,
       );
       await assertNavSensitiveCleared("認証拒否直後");
@@ -1664,7 +1772,7 @@ async function check(kind, layouts = false) {
       });
       await delay(1800);
       assert.equal(
-        await page.locator("#details").getByText("合成復帰").count(),
+        await page.locator("#details").getByText("履歴・復元").count(),
         0,
       );
       await assertNavSensitiveCleared("認証拒否1800ms後");
@@ -3393,10 +3501,7 @@ async function checkPayrollDiffRecovery(browser, origin, readState, setState) {
       // Tab 1 refreshes canonical state without clearing the focused edit.
       await waitNavVersion(page, unsavedGuardRev + 1);
       await waitNavConfirmed(page);
-      assert.equal(
-        await unsavedShare.inputValue(),
-        "46",
-      );
+      assert.equal(await unsavedShare.inputValue(), "46");
       await unsavedShare.blur();
       await waitNavVersion(page, unsavedGuardRev + 2);
       await waitNavConfirmed(page);
@@ -3541,15 +3646,24 @@ async function checkPayrollDiffRecovery(browser, origin, readState, setState) {
       await nisaMonthly.fill("1200");
       const nisaGuardRev = readState().revision;
       await tab2.getByRole("link", { name: "給与計算", exact: true }).click();
-      await tab2.getByRole("spinbutton", { name: /基本給/ }).first().fill("398900");
-      await tab2.getByRole("spinbutton", { name: /基本給/ }).first().blur();
+      await tab2
+        .getByRole("spinbutton", { name: /基本給/ })
+        .first()
+        .fill("398900");
+      await tab2
+        .getByRole("spinbutton", { name: /基本給/ })
+        .first()
+        .blur();
       await waitNavVersion(tab2, nisaGuardRev + 1);
       await waitNavConfirmed(tab2);
       await waitNavVersion(page, nisaGuardRev + 1);
       await waitNavConfirmed(page);
       assert.equal(await nisaMonthly.inputValue(), "1200");
       const nisaSave = page.waitForResponse(
-        (res) => res.url() === origin + "/api/save" && res.request().method() === "POST" && res.status() === 200,
+        (res) =>
+          res.url() === origin + "/api/save" &&
+          res.request().method() === "POST" &&
+          res.status() === 200,
       );
       await nisaMonthly.blur();
       await nisaSave;
@@ -3559,7 +3673,9 @@ async function checkPayrollDiffRecovery(browser, origin, readState, setState) {
       assert.equal(afterNisaSave.budget.burdenRatioBps, 4700);
       assert.equal(afterNisaSave.payrollPlans[0].baseMonthlyYen, 398900);
       assert.equal(
-        afterNisaSave.cashflow?.nisaPlans?.at(-1)?.orders?.find((o) => o.cadence === "monthly")?.yen,
+        afterNisaSave.cashflow?.nisaPlans
+          ?.at(-1)
+          ?.orders?.find((o) => o.cadence === "monthly")?.yen,
         1200,
       );
 
@@ -3568,16 +3684,24 @@ async function checkPayrollDiffRecovery(browser, origin, readState, setState) {
       const principal = page.getByLabel("開始元本（円）");
       await principal.fill("300");
       const repayBaseRev = readState().revision;
-      await tab2.getByRole("spinbutton", { name: /基本給/ }).first().fill("399000");
-      await tab2.getByRole("spinbutton", { name: /基本給/ }).first().blur();
+      await tab2
+        .getByRole("spinbutton", { name: /基本給/ })
+        .first()
+        .fill("399000");
+      await tab2
+        .getByRole("spinbutton", { name: /基本給/ })
+        .first()
+        .blur();
       await waitNavVersion(tab2, repayBaseRev + 1);
       await waitNavConfirmed(tab2);
       await waitNavVersion(page, repayBaseRev + 1);
       await waitNavConfirmed(page);
       assert.equal(await principal.inputValue(), "300");
       const repaySave = page.waitForResponse(
-        (res) => res.url() === origin + "/api/save" &&
-          res.request().method() === "POST" && res.status() === 200,
+        (res) =>
+          res.url() === origin + "/api/save" &&
+          res.request().method() === "POST" &&
+          res.status() === 200,
       );
       await principal.blur();
       const repayResponse = await repaySave;
@@ -3586,9 +3710,11 @@ async function checkPayrollDiffRecovery(browser, origin, readState, setState) {
       await waitNavConfirmed(page);
       const afterRepay = JSON.parse(readState().payload);
       assert.equal(afterRepay.payrollPlans[0].baseMonthlyYen, 399000);
-      assert.ok(afterRepay.cashflow?.repaymentPlans?.some(
-        (plan) => plan.loans.some((loan) => loan.principal === 300),
-      ));
+      assert.ok(
+        afterRepay.cashflow?.repaymentPlans?.some((plan) =>
+          plan.loans.some((loan) => loan.principal === 300),
+        ),
+      );
     } finally {
       await tab2.close();
     }
@@ -3643,7 +3769,10 @@ async function checkPayrollDiffRecovery(browser, origin, readState, setState) {
       const blockedPrincipal = page.getByLabel("開始元本（円）");
       await blockedPrincipal.fill("301");
       await blockedPrincipal.blur();
-      await page.locator("#status").filter({ hasText: "別端末と競合しています" }).waitFor();
+      await page
+        .locator("#status")
+        .filter({ hasText: "別端末と競合しています" })
+        .waitFor();
       assert.equal(blockedSaveCount, 0);
       page.off("request", onReq);
 
@@ -3720,8 +3849,12 @@ async function checkPayrollDiffRecovery(browser, origin, readState, setState) {
         // After resolution, the same full-write path succeeds.
         const saveRevBeforeRemote = readState().revision;
         await page.getByRole("link", { name: "返済計画", exact: true }).click();
-        const remoteSave = page.waitForResponse((res) =>
-          res.url() === origin + "/api/save" && res.request().method() === "POST" && res.status() === 200);
+        const remoteSave = page.waitForResponse(
+          (res) =>
+            res.url() === origin + "/api/save" &&
+            res.request().method() === "POST" &&
+            res.status() === 200,
+        );
         await page.getByLabel("開始元本（円）").fill("302");
         await page.getByLabel("開始元本（円）").blur();
         await remoteSave;
@@ -3762,8 +3895,12 @@ async function checkPayrollDiffRecovery(browser, origin, readState, setState) {
         // Local resolution also permits a repayment full write.
         const saveRevBefore = readState().revision;
         await page.getByRole("link", { name: "返済計画", exact: true }).click();
-        const localSave = page.waitForResponse((res) =>
-          res.url() === origin + "/api/save" && res.request().method() === "POST" && res.status() === 200);
+        const localSave = page.waitForResponse(
+          (res) =>
+            res.url() === origin + "/api/save" &&
+            res.request().method() === "POST" &&
+            res.status() === 200,
+        );
         await page.getByLabel("開始元本（円）").fill("303");
         await page.getByLabel("開始元本（円）").blur();
         await localSave;

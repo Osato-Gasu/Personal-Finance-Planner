@@ -1,5 +1,6 @@
 import {
   createEmptyGate,
+  type ArchivedFullWrite,
   type LocalFirstDocument,
   type LocalFirstSnapshot,
   type OperationGate,
@@ -36,7 +37,10 @@ export const SNAPSHOT_KEYS = {
   syncMeta: "syncMeta",
   gate: "operationGate",
   sendRights: "sendRights",
+  fullWriteArchive: "fullWriteArchive",
 } as const;
+/** Bound local history; the newest five unresolved writes remain inspectable. */
+export const FULL_WRITE_ARCHIVE_LIMIT = 5;
 
 export type ClearMode =
   | { mode: "all" }
@@ -65,6 +69,10 @@ export interface WriteGuard {
   /** The gate record after a successful write. */
   gate?: OperationGate;
   consume?: PendingConsumption;
+  /** Stored with the replacement snapshot in the same transaction. */
+  archiveFull?: ArchivedFullWrite;
+  archiveCount?: number;
+  settleFullOperationId?: string;
 }
 
 /** Records to store together; what is left out stays as it is. */
@@ -170,6 +178,7 @@ export type PendingResendResult =
 
 export interface LocalFirstIdbBackend {
   readAll(): Promise<LocalFirstSnapshot | null>;
+  readFullWriteArchive?(): Promise<ArchivedFullWrite[]>;
   writeAtomic(
     snapshot: LocalFirstSnapshot,
     isWriteAllowed?: () => boolean,
@@ -214,6 +223,7 @@ export class MemoryLocalFirstBackend implements LocalFirstIdbBackend {
   #snapshot: LocalFirstSnapshot | null = null;
   #gate: OperationGate = createEmptyGate();
   #rights: SendRights = {};
+  #fullWriteArchive: ArchivedFullWrite[] = [];
   #failNextWrite: Error | null = null;
   #failNextClear: Error | null = null;
 
@@ -231,6 +241,10 @@ export class MemoryLocalFirstBackend implements LocalFirstIdbBackend {
         ? structuredClone({ ...this.#snapshot, gate: this.#gate })
         : null,
     );
+  }
+
+  readFullWriteArchive(): Promise<ArchivedFullWrite[]> {
+    return Promise.resolve(structuredClone(this.#fullWriteArchive));
   }
 
   compareAndSet(decide: GateDecision): Promise<boolean> {
@@ -272,11 +286,30 @@ export class MemoryLocalFirstBackend implements LocalFirstIdbBackend {
       guard.stale = true;
       return Promise.resolve("stale");
     }
+    if (
+      guard?.settleFullOperationId &&
+      this.#snapshot?.syncMeta.inFlight?.operationId !==
+        guard.settleFullOperationId
+    ) {
+      guard.stale = true;
+      return Promise.resolve("stale");
+    }
     const { localState, committedBase, syncMeta } = snapshot;
     const next = structuredClone({ localState, committedBase, syncMeta });
     this.#gate = nextGate(this.#gate, this.#snapshot, next);
     this.#rights = openRights(this.#rights, next);
     this.#snapshot = next;
+    if (guard?.archiveFull) {
+      this.#fullWriteArchive = [
+        ...this.#fullWriteArchive.filter(
+          (entry) =>
+            entry.operation.operationId !==
+            guard.archiveFull?.operation.operationId,
+        ),
+        structuredClone(guard.archiveFull),
+      ].slice(-FULL_WRITE_ARCHIVE_LIMIT);
+      guard.archiveCount = this.#fullWriteArchive.length;
+    }
     if (guard) guard.gate = structuredClone(this.#gate);
     return Promise.resolve("written");
   }
@@ -296,6 +329,7 @@ export class MemoryLocalFirstBackend implements LocalFirstIdbBackend {
       this.#snapshot = null;
       this.#gate = createEmptyGate();
       this.#rights = {};
+      this.#fullWriteArchive = [];
       return Promise.resolve("cleared");
     }
     if (target.mode === "token") {
@@ -309,11 +343,13 @@ export class MemoryLocalFirstBackend implements LocalFirstIdbBackend {
       this.#snapshot = null;
       this.#gate = createEmptyGate();
       this.#rights = {};
+      this.#fullWriteArchive = [];
       return Promise.resolve("cleared");
     }
     this.#snapshot = null;
     this.#gate = createEmptyGate();
     this.#rights = {};
+    this.#fullWriteArchive = [];
     return Promise.resolve("cleared");
   }
 }
@@ -447,10 +483,12 @@ export function createIndexedDbBackend(
         gate: OperationGate;
         pending: PendingRecords;
         rights: SendRights;
+        archive: ArchivedFullWrite[];
       },
       stores: { state: IDBObjectStore; pending: IDBObjectStore },
     ) => T,
     onAbortReady?: (abort: () => void) => void,
+    readArchive = false,
   ): Promise<T> => {
     const db = await openDb();
     return new Promise<T>((resolve, reject) => {
@@ -475,6 +513,9 @@ export function createIndexedDbBackend(
       let failure: Error | undefined;
       const main = readMain(state);
       const rightsReq = state.get(SNAPSHOT_KEYS.sendRights);
+      const archiveReq = readArchive
+        ? state.get(SNAPSHOT_KEYS.fullWriteArchive)
+        : undefined;
       const pendingReq = pending.getAll();
       // Requests of one transaction succeed in order: all are ready here.
       pendingReq.onsuccess = () => {
@@ -492,6 +533,8 @@ export function createIndexedDbBackend(
                 rejected: all.filter(isOperationRecord),
               },
               rights: (rightsReq.result as SendRights | undefined) ?? {},
+              archive:
+                (archiveReq?.result as ArchivedFullWrite[] | undefined) ?? [],
             },
             { state, pending },
           );
@@ -516,6 +559,21 @@ export function createIndexedDbBackend(
     }));
 
   return {
+    async readFullWriteArchive(): Promise<ArchivedFullWrite[]> {
+      const db = await openDb();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(LOCAL_FIRST_STORE_NAME, "readonly");
+        const req = tx
+          .objectStore(LOCAL_FIRST_STORE_NAME)
+          .get(SNAPSHOT_KEYS.fullWriteArchive);
+        tx.oncomplete = () =>
+          resolve((req.result as ArchivedFullWrite[] | undefined) ?? []);
+        tx.onerror = () =>
+          reject(tx.error ?? new Error("IndexedDB archive read failed"));
+        tx.onabort = () =>
+          reject(tx.error ?? new Error("IndexedDB archive read aborted"));
+      });
+    },
     async readAll(): Promise<LocalFirstSnapshot | null> {
       const db = await openDb();
       return new Promise<LocalFirstSnapshot | null>((resolve, reject) => {
@@ -691,7 +749,7 @@ export function createIndexedDbBackend(
       return transact<WriteResult>(
         "readwrite",
         "write",
-        ({ saved, gate, pending, rights }, stores) => {
+        ({ saved, gate, pending, rights, archive }, stores) => {
           const token = snapshot.syncMeta.sessionToken;
           const storedToken = saved?.syncMeta.sessionToken;
           // Never overwrite a newer session generation written by another tab.
@@ -701,6 +759,14 @@ export function createIndexedDbBackend(
           )
             return "skipped-mismatch";
           if (guard && guard.expected !== gate.saveGeneration) {
+            guard.stale = true;
+            return "stale";
+          }
+          if (
+            guard?.settleFullOperationId &&
+            saved?.syncMeta.inFlight?.operationId !==
+              guard.settleFullOperationId
+          ) {
             guard.stale = true;
             return "stale";
           }
@@ -733,6 +799,18 @@ export function createIndexedDbBackend(
           stores.state.put(snapshot.localState, SNAPSHOT_KEYS.localState);
           stores.state.put(snapshot.committedBase, SNAPSHOT_KEYS.committedBase);
           stores.state.put(snapshot.syncMeta, SNAPSHOT_KEYS.syncMeta);
+          if (guard?.archiveFull) {
+            const retained = [
+              ...archive.filter(
+                (item) =>
+                  item.operation.operationId !==
+                  guard.archiveFull?.operation.operationId,
+              ),
+              guard.archiveFull,
+            ].slice(-FULL_WRITE_ARCHIVE_LIMIT);
+            stores.state.put(retained, SNAPSHOT_KEYS.fullWriteArchive);
+            guard.archiveCount = retained.length;
+          }
           stores.state.put(next, SNAPSHOT_KEYS.gate);
           stores.state.put(
             openRights(rights, snapshot),
@@ -743,6 +821,7 @@ export function createIndexedDbBackend(
           return "written";
         },
         consume?.onAbortReady,
+        Boolean(guard?.archiveFull),
       );
     },
 
@@ -814,6 +893,10 @@ export class AtomicLocalStore {
 
   load(): Promise<LocalFirstSnapshot | null> {
     return this.#backend.readAll();
+  }
+
+  readFullWriteArchive(): Promise<ArchivedFullWrite[]> {
+    return this.#backend.readFullWriteArchive?.() ?? Promise.resolve([]);
   }
 
   readPending() {

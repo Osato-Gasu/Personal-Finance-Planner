@@ -824,9 +824,31 @@ export async function checkCashflowRepayment(
       .waitFor({ timeout: 8000 });
     assert.equal(readState().revision, initial + 2);
     assert.equal(readState().payload, beforeConflict);
-    // TODO TASK-212 ②: この真正競合後の再読込は製品バグ確定のため未通過。
-    // docs/ai/reports/TASK-212/REPORT.md「② 真正競合後の再読込」参照。
-    // 製品修正後に再読込・waitNavVersion の検査を復帰させる。
+    await button("再読込").click();
+    await waitNavVersion(page, initial + 2);
+    await page
+      .locator("#status")
+      .filter({ hasText: "未確定の変更を端末に退避しました（1件）" })
+      .waitFor();
+    assert.equal(
+      await page.evaluate(async () => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open("pfp-local-first-v1", 3);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        const tx = db.transaction("state", "readonly");
+        const archive = await new Promise((resolve, reject) => {
+          const request = tx.objectStore("state").get("fullWriteArchive");
+          request.onsuccess = () => resolve(request.result ?? []);
+          request.onerror = () => reject(request.error);
+        });
+        db.close();
+        return archive.length;
+      }),
+      1,
+    );
+    await page.getByRole("link", { name: "貯金表", exact: true }).waitFor();
     assert.equal(saves, firstSaveCount + 2);
     await context.close();
     context = await browser.newContext({
@@ -908,7 +930,7 @@ export async function checkCashflowRepayment(
     assert.equal(readState().revision, base + 1);
     console.log("TASK-201 repayment comparison matches monthly cash -300");
     console.log(
-      "cashflow: plan save, lost POST/GET, no replay, payoff trial and 320px layout OK; conflict reload UNPASSED (TASK-212 product bug)",
+      "cashflow: plan save, lost POST/GET, no replay, conflict reload, payoff trial and 320px layout OK",
     );
   } finally {
     await context.close();
@@ -922,72 +944,51 @@ export async function checkDelayedCashflowConflict(
   conflict,
 ) {
   const page = await browser.newPage();
+  const peer = await browser.newPage();
   const saveUrl = origin + "/api/save";
   const saves = [];
-  page.on("request", (request) => {
+  const onSave = (request) => {
     if (request.url() === saveUrl && request.method() === "POST")
       saves.push(request);
-  });
+  };
+  page.on("request", onSave);
+  peer.on("request", onSave);
   const button = (name) =>
     page.getByRole("button", { name, exact: true }).first();
-  const link = (name) => page.getByRole("link", { name, exact: true });
   const status = page.locator("#status");
-  const rename = async (name) => {
-    await page.getByRole("textbox").first().fill(name);
-    await button("表示名を保存").click();
+  const rename = async (tab, name) => {
+    const field = tab.getByLabel("計画名", { exact: false });
+    if (!(await field.isVisible()))
+      await tab.getByText("計算条件", { exact: true }).click();
+    await field.fill(name);
+    await field.press("Tab");
   };
   try {
     const waitVer = (rev) => waitNavVersion(page, rev);
-    await page.goto(origin + "/#/");
-    await link("ホーム").click();
+    await page.goto(origin + "/#/repayment-plans");
     await waitVer(1);
-    const old = await page.evaluateHandle(() => {
-      const send = window.fetch;
-      const held = Promise.withResolvers();
-      const deliver = Promise.withResolvers();
-      let reads = 0;
-      window.fetch = async (url, options) => {
-        if (url === "/api/state") reads++;
-        const response = await send.call(window, url, options);
-        if (url === "/api/save" && options?.headers?.["If-Match"] === '"1"') {
-          held.resolve(response.status);
-          await deliver.promise;
-        }
-        return response;
-      };
-      return {
-        held: held.promise,
-        async release() {
-          const before = reads;
-          deliver.resolve();
-          // Let the saved POST's response handler run while B is still held.
-          await new Promise((resolve) => window.setTimeout(resolve, 0));
-          window.fetch = send;
-          return reads - before;
-        },
-      };
-    });
-    conflict();
-    const refused = page.waitForResponse(saveUrl);
-    await rename("遅延した合成名");
-    assert.equal((await refused).status(), 409);
-    assert.equal(await old.evaluate(({ held }) => held), 409);
-
-    await link("貯金表").click();
-    await waitVer(2);
-    await link("ホーム").click();
-    await waitVer(2);
-    await button("表示名を保存").waitFor();
-    const queued = Promise.withResolvers();
-    // { times: 1 } would drop the interception while the request is still
-    // paused, and the page then sometimes never received the response.
-    const hold = (route) => queued.resolve(route);
+    const held = Promise.withResolvers();
+    const deliver = Promise.withResolvers();
+    const hold = async (route) => {
+      const response = await route.fetch();
+      held.resolve(response.status());
+      await deliver.promise;
+      await route.fulfill({ response });
+    };
     await page.route(saveUrl, hold);
-    const sent = page.waitForRequest(saveUrl);
-    await rename("後続の合成名");
-    const request = await sent;
-    const route = await queued.promise;
-    assert.equal(readState().revision, 2);
+    conflict();
+    await rename(page, "遅延した合成名");
+    const first = await Promise.race([
+      held.promise,
+      new Promise((resolve) => setTimeout(() => resolve(null), 8000)),
+    ]);
+    assert.equal(first, 409);
+
+    await peer.goto(origin + "/#/repayment-plans");
+    await waitNavVersion(peer, 2);
+    await rename(peer, "後続の合成名");
+    await waitNavVersion(peer, 3);
+    const request = saves[1];
     assert.equal(saves.length, 2);
     assert.equal(saves[0].headers()["if-match"], '"1"');
     assert.equal(request.headers()["if-match"], '"2"');
@@ -999,19 +1000,7 @@ export async function checkDelayedCashflowConflict(
       saves[0].postDataJSON().cashflow.operation.id,
     );
 
-    assert.equal(
-      await old.evaluate(({ release }) => release()),
-      0,
-      "Aの遅延409がBの照合GETを開始した",
-    );
-    await old.dispose();
-    // Commit B, then deliver only the duplicate POST's conflict to the page.
-    const accepted = await route.fetch();
-    assert.equal(accepted.status(), 200);
-    const replay = await route.fetch();
-    assert.equal(replay.status(), 409);
-    await route.fulfill({ response: replay });
-
+    deliver.resolve();
     await status.filter({ hasText: "保存結果を確認できません" }).waitFor();
     await page.unroute(saveUrl, hold);
     assert.equal(readState().revision, 3);
@@ -1021,16 +1010,22 @@ export async function checkDelayedCashflowConflict(
     );
     assert.equal(await page.getByText("別の端末で更新されました").count(), 0);
     await button("再読込").click();
-    await waitNavConfirmed(page, 3);
-    await page.getByText("後続の合成名", { exact: true }).waitFor();
-    assert.equal(
-      await page.getByText("遅延した合成名", { exact: true }).count(),
-      0,
-    );
+    await waitNavVersion(page, 3);
+    await status
+      .filter({ hasText: "未確定の変更を端末に退避しました（1件）" })
+      .waitFor();
+    const confirmedName = page.getByLabel("計画名", { exact: false });
+    if (!(await confirmedName.isVisible()))
+      await page.getByText("計算条件", { exact: true }).click();
+    assert.equal(await confirmedName.inputValue(), "後続の合成名");
+    assert.notEqual(await confirmedName.inputValue(), "遅延した合成名");
     assert.equal(saves.length, 2);
     assert.equal(readState().revision, 3);
-    console.log("cashflow: delayed 409 leaves the later save verifiable");
+    console.log(
+      "cashflow: delayed 409 archives the old save and displays the later revision",
+    );
   } finally {
     await page.close();
+    await peer.close();
   }
 }

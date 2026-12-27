@@ -1,5 +1,10 @@
 # TASK-212 実装担当の返却報告
 
+## ② 後続フェーズ着手解釈（2026-12-28）
+
+- `work/TASK-212` の開始時 HEAD は `f660f903d5ef54e43d23252f3f3373726162db3e`、作業領域はクリーンで GitHub の作業枝先頭と一致。Project Main `5b6a5aa9cb84ae6222aca1a72db50c101aaef376` の `AGENTS.md`・`docs/ai/PROJECT.md`・`docs/ai/BACKLOG.md`、共通 Main `971b7aa2bfbd0c268278f0a2c7d99c476e57b066` の `AGENTS.md`・`RULES.md` を同一コミット指定で読んだ。TASK-212 の既存適用経路と今回の実装・作業枝 push 許可を維持する。open PR は該当なし。Git HTTPS は接続不可、GitHub 連携で照合。
+- 今回は full write の競合後、受理を操作 ID または正規化ペイロードで確かめ、未受理の編集を端末内の独立スロットに原文保存してからサーバー確定版を表示する。未確認の保存は成功扱いせず、退避失敗時は操作を残す。貯金表の真正競合と返済計画の遅延 409 の双方、Web 全体、指定された回帰試験の合格を判定条件とする。独立レビューは進行役が判断する。
+
 - 結論: 未完了。候補の製品・試験コード変更は行っていない。受入①②④と全ゲートの合格判定はできない。
 - 対象: `work/TASK-212`、着手時 `350afddc4652d7934d070550351936b594c2ffc8`（ローカル HEAD と一致）。作業領域は着手時クリーン。
 - 参照: Project Main `5b6a5aa9cb84ae6222aca1a72db50c101aaef376` の `AGENTS.md`、`docs/ai/PROJECT.md`、`docs/ai/BACKLOG.md` を GitHub 経由で読取。共通 Main `971b7aa2bfbd0c268278f0a2c7d99c476e57b066` の `AGENTS.md`、`RULES.md` を同一 SHA 指定で読取。TASK-212 の既存記録に適用版の明記なし。Git の HTTPS 接続は失敗したため、リモート枝先頭の Git による直接照合は未実施。
@@ -339,3 +344,27 @@ CI は未実行。試験ハーネスを変更する候補では `tools/**` が C
 - 追加停止点を切り分けるため一時的に同ケースの操作を現行の返済計画名の自動保存へ置き換えた。最初の `/api/save` の409を捕捉し、応答を保留したまま貯金表へ移ると、サーバーが v2 に進んでも可視ナビの v2 待ちが8秒でタイムアウトした（終了コード1、件数未出力）。既知の full write `inFlight` 保留による画面更新停止と同系統の製品内部問題が疑われる。未確定操作を守る条件や成功判定を試験側で緩めず、遅延409ケースへの診断用差分は戻した。**この追加ケースも未通過**。`node tools/test-web.mjs --upstream-chain`、`--payroll-compact`、`--pending-edits`、`--take-home-layout`、`--task-209` は全体試験に内部ロジック疑いの停止点が残るため今回の最終ゲートとして未実施。②は製品バグ以外の試験整合化を完走できておらず、完了判定しない。
 - **次の手:** 進行役が追加の遅延409ケースを既知バグと同じ修正対象に含めるかを判定し、製品修正を別途許可した後、競合後の再読込と遅延409の双方を復帰・整合化して全体試験を完走する。その後に指定の個別ゲートの終了コードと合格件数を記録する。製品コード、同期状態の安全契約、①全体・関連試験106件の出典特定、Main統合・配備は今回変更しない。
 - `npm test -- --reporter=dot --testTimeout=15000` は終了コード0、82/82ファイル・1,792/1,792件。`npx prettier --write tools/test-savings-web.mjs`、`node --check tools/test-savings-web.mjs`、`git diff --check` は終了コード0。全体 Web 試験と上記の個別ゲートを全件合格とは判定していない。
+
+## ② 後続フェーズ：409 後の確定版採用と未確定操作の退避（2026-12-28）
+
+- 開始時 `work/TASK-212` HEAD は `f660f903d5ef54e43d23252f3f3373726162db3e`、作業領域クリーン。GitHub 上の作業枝先頭と一致し、TASK-212 の open PR は見つからなかった。Project Main `5b6a5aa9cb84ae6222aca1a72db50c101aaef376` の `AGENTS.md`・`docs/ai/PROJECT.md`・`docs/ai/BACKLOG.md`、共通 Main `971b7aa2bfbd0c268278f0a2c7d99c476e57b066` の `AGENTS.md`・`RULES.md` を照合した。TASK-212 の記録済み経路と、進行役の製品修正・試験・報告・作業枝 push 指示に従った。
+- **一致判定:** 最新 `/api/state` の revision が full `inFlight.baseRevision` より大きい場合に限り判定する。サーバーの操作スタンプがあれば `operationId` と `baseRevision + 1` に一致したときだけ受理済みとする。スタンプがなければ `businessState` と `comparableJson` で正規化したペイロードを比較する。revision の進行だけでは成功扱いしない。後続の queued diff または端末内編集があれば、full の一致時でも編集を退避する。操作が送信中、別タブ所有、保留シリーズ、保存未検証などの場合は確定版への切替を保留する。
+- **退避と確定版:** 既存 `pfp-local-first-v1` の `state` オブジェクトストアに `fullWriteArchive` キーを追加し、別の確定版スナップショットから厳密に分離した。退避項目には full 操作 ID・基点 revision・ペイロード・操作時刻、当時の localState、後続 queued diff、退避時刻、観測したサーバー revision を保持する。最新5世代を残し、同じ操作 ID は重複させない。保存世代と旧操作 ID のガードを通した IndexedDB の同一トランザクションで退避と確定版への置換を行い、失敗・競合時は `inFlight` を残す。成功後だけ outbox をクリアし、端末の確定版と revision を更新する。退避時は画面の `#status` と `console.warn` に「未確定の変更を端末に退避しました（N件）」を表示し、存在と保持件数を示す。端末データ消去時は退避も消去する。
+- **復帰した回帰検査:** 貯金表連携の真正 409 で、再読込後のナビ revision、確定画面、退避通知、IndexedDB の退避1件、余分な再送なしを検査する。返済計画の遅延 409 は、A の409応答を保持中に B が新版を確定し、その後 A に409を渡す２ページケースへ更新した。A の再読込後に B の revision と計画名、退避通知、追加保存なしを確認する。両ケースの短縮実行は終了コード0。
+- **他画面とハーネス:** 給与 `/api/diff`、家計自動保存、NISA 計画と試算、上流連携、オフライン副本を Web 検査の既存ケースで実行する。給与と家計の diff 競合は独立した経路であり、full write の退避条件を適用していない。NISA や他の full write で同種の遅延 409 を個別注入した実証は今回なく、同一の共通 full write 経路に対する保護までの確認である。旧 NISA 画面の廃止済み操作とホームの表示名編集は現行の試算欄・自動保存・家計の明示的競合選択へ置き換えた。拡大文字で極端に長い NISA 金額が切れる箇所は CSS の折返しを修正し、同じ画面幅検査を通した。
+- **全体 Web の残存停止:** `node tools/test-web.mjs` は貯金表・返済の２つの 409、NISA、給与 `/api/diff`、家計、上流連携、手取り、端末副本を通過した後、最後の `checkOperationGates` で終了コード1。TASK-187 の「保留編集が解消した後に待機タブが進む」1件と「解決済み操作の後続差分を新基点で再送する」13件、計14件が失敗した。全体総件数はハーネスから未出力。代表の `resolved operation: 1: edits another tab added are settled with the operation` を単独実行しても `timed out waiting for rebased send`。さらに診断時だけ `controller.ts`・`idb-store.ts`・`outbox.ts`・`save-coordinator.ts`・`types.ts` を開始 SHA `f660f903d5ef54e43d23252f3f3373726162db3e` の内容として Vite に与えた同一ケースも、終了コード1・同じタイムアウトだった。診断用のコード変更は戻した。従って少なくともこの代表停止は今回の full write 修正に起因しない既存の別系統であり、14件全体の原因までは実証していない。操作ゲートを弱めて通した結果ではなく、②全体 Web 完走・全件合格は未達とする。
+
+| 実測コマンド | 終了コード | 件数・結果 |
+| --- | ---: | --- |
+| `node tools/test-web.mjs --actual-repayment` | 0 | 貯金表連携の競合後再読込を含む出力2項目が合格。 |
+| `node tools/test-web.mjs --delayed-cashflow` | 0 | 上記に遅延409を加えた出力3項目が合格。 |
+| `node tools/test-web.mjs` | 1 | 対象２検査は合格。TASK-187 操作ゲート14件失敗。全体総件数は未出力。 |
+| `node tools/test-web.mjs --upstream-chain` | 0 | 出力6項目が合格。 |
+| `node tools/test-web.mjs --payroll-compact` | 0 | TASK-194 の PASS 出力52件。 |
+| `node tools/test-web.mjs --pending-edits` | 0 | PASS 出力82件、TASK-171 保留編集の出力4項目。観測ログ1件は合格件数に含めない。 |
+| `node tools/test-web.mjs --take-home-layout` | 0 | 出力8項目が合格。 |
+| `npm test -- --reporter=dot --testTimeout=15000` | 0 | 82/82ファイル、1,796/1,796件。新しい一致判定・受理済み判定・退避保存・5世代上限の4件を含む。 |
+| `node tools/test-web.mjs --task-209` | 0 | 64/64画面検査。 |
+| `npm run typecheck`、`npx prettier --check`（変更コード）、`git diff --check` | 0 | すべて合格。 |
+
+- **次の手:** 進行役へ今回の full write 系統２検査が合格したことと、全体 Web に残る TASK-187 の別系統14件を渡す。TASK-187 は既存 SHA でも失敗する代表ケースを起点に、保留シリーズから新基点へ進む条件を別タスクで診断・修正し、その後 Web 全体を再実行する。①の全体解決・関連試験106件の出典特定、独立レビューの手配、Main統合、配備は今回の対象外。

@@ -8,11 +8,13 @@ import {
 import { businessState } from "../../../sync/state";
 import { upgradeLegacyRatioDiff } from "../../../sync/diff-api";
 import type {
+  ArchivedFullWrite,
   DomainDiff,
   LocalFirstDocument,
   OutboxOperation,
   SyncMeta,
 } from "./types";
+import { comparableJson } from "../../../data/file-storage";
 import type {
   OperationCheckResult,
   OutboxSendOutcome,
@@ -110,6 +112,45 @@ export function pendingDisplayBase(
         },
       }
     : server;
+}
+
+/** Prefer the server's operation stamp. Without one, compare normalized
+ * business payloads, never a matching revision alone. */
+export function fullWriteMatchesServer(
+  op: OutboxOperation,
+  server: AppState,
+  operation?: { id: string; revision: number },
+): boolean {
+  if (op.kind !== "full") return false;
+  const stamp = server.cashflow?.operation ?? operation;
+  if (stamp)
+    return (
+      stamp.id === op.operationId && stamp.revision === op.baseRevision + 1
+    );
+  try {
+    return (
+      comparableJson(JSON.stringify(businessState(op.payload))) ===
+      comparableJson(JSON.stringify(server))
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function archivedFullWrite(
+  operation: OutboxOperation & { kind: "full" },
+  localState: LocalFirstDocument,
+  queuedDiffs: readonly DomainDiff[],
+  observedRevision: number,
+  archivedAt: string,
+): ArchivedFullWrite {
+  return {
+    operation,
+    localState,
+    queuedDiffs: [...queuedDiffs],
+    observedRevision,
+    archivedAt,
+  };
 }
 
 /** One sender per controller. The outbox owns both the CAS base and the

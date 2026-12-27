@@ -1861,6 +1861,15 @@ async function load(
     if (id !== epoch) return;
     establish(localStorage, expected, startedAt);
     authRevoked = false;
+    const fullSettlement =
+      current && localFirst.hasFullWrite()
+        ? await localFirst.settleFullWriteAgainstLatest(
+            current.revision,
+            businessState(current.payload),
+            current.operation,
+          )
+        : null;
+    if (id !== epoch) return;
     if (view && localFirst.hasFullWrite()) {
       showPending(view);
       return;
@@ -1897,6 +1906,11 @@ async function load(
     if (id !== epoch) return;
     setStatus("確定済み");
     await display(copy, true, initialMonth, openTakeHomePlans, readMark);
+    if (fullSettlement?.state === "archived") {
+      const message = `未確定の変更を端末に退避しました（${String(fullSettlement.count)}件）。確定版を表示しています。`;
+      console.warn(message);
+      if (id === epoch) setStatus(message, true);
+    }
   } catch (e) {
     if (id === epoch && view && !(e instanceof Revoked)) showPending(view);
     else report(id, e);

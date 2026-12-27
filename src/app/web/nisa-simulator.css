@@ -91,7 +91,7 @@ main:has(.nisa-simulator) {
 .nisa-simulator-figure > strong {
   display: block;
   font-size: 0.9rem;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .nisa-simulator-band.is-previous .nisa-simulator-figure {
   border-style: dashed;
