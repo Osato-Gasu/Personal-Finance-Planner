@@ -46,6 +46,10 @@ export function resolveIncomeTarget(
   state: Readonly<AppState>,
   targetId: string,
   referenceDate: string | null = null,
+  initialTakeHome?: (
+    state: Readonly<AppState>,
+    date: string,
+  ) => Pick<TakeHomeResult, "averageMonthlyTakeHomeYen"> | null,
 ): LinkedValueResult {
   const target = state.incomeTargets.find(
     (candidate) => candidate.id === targetId,
@@ -62,7 +66,7 @@ export function resolveIncomeTarget(
     };
   if (policies[0]?.mode === "auto-take-home") {
     const match = referenceDate?.match(/^(\d{4})-\d{2}-\d{2}$/);
-    if (!match)
+    if (!referenceDate || !match)
       return {
         status: "broken-link",
         warning: `auto-take-home-reference-date-unavailable:${targetId}`,
@@ -98,6 +102,16 @@ export function resolveIncomeTarget(
           status: "selected",
           sourceId: context.payrollPlanId,
           valueYen: context.result.averageMonthlyTakeHomeYen,
+        };
+      }
+      const model = self?.active
+        ? initialTakeHome?.(state, referenceDate)
+        : null;
+      if (model?.averageMonthlyTakeHomeYen != null) {
+        return {
+          status: "selected",
+          sourceId: "initial-take-home",
+          valueYen: model.averageMonthlyTakeHomeYen,
         };
       }
     }

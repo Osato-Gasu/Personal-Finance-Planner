@@ -1,9 +1,10 @@
+import { resolveIncomeTarget } from "../domain/linked-value";
 import type { AppState, BudgetCategory, ExpenseItem } from "../domain/state";
 import { resolveCurrentTakeHomeContext } from "../domain/take-home-current-context";
 import { DEFAULT_TAKE_HOME_SUPPORTED_YEAR } from "../domain/take-home-support";
 import { samplePayrollPlan } from "./payroll/payroll-compact";
 
-// Display-only. Never hand the synthetic member or salary to a writer.
+// Read-only default shared by take-home and downstream displays.
 export function initialTakeHome(
   state: Readonly<AppState>,
   date: string | null,
@@ -56,6 +57,12 @@ export function initialTakeHome(
     ? preview.result
     : null;
 }
+
+export const resolveProjectedBudgetIncome: typeof resolveIncomeTarget = (
+  state,
+  targetId,
+  date,
+) => resolveIncomeTarget(state, targetId, date, initialTakeHome);
 
 const monthly = [
   ["住居", 60000],
