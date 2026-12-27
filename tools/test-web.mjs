@@ -1498,8 +1498,8 @@ async function check(kind, layouts = false) {
       const stale = await browser.newPage();
       try {
         await stale.goto(origin + "/#/budget");
-        await stale.getByLabel("本人の既定負担割合").first().fill("37");
-        await page.getByLabel("本人の既定負担割合").first().fill("43");
+        await stale.locator('input[name="global-share"]').first().fill("37");
+        await page.locator('input[name="global-share"]').first().fill("43");
         await page.getByRole("button", { name: "世帯設定を保存" }).click();
         await showVersion(8);
         await stale.getByRole("button", { name: "世帯設定を保存" }).click();
@@ -1510,14 +1510,17 @@ async function check(kind, layouts = false) {
         await stale.reload();
         await showVersion(8, stale);
         assert.equal(
-          await stale.getByLabel("本人の既定負担割合").first().inputValue(),
+          await stale
+            .locator('input[name="global-share"]')
+            .first()
+            .inputValue(),
           "43",
         );
       } finally {
         await stale.close();
       }
       assert.equal(
-        await page.getByLabel("本人の既定負担割合").first().inputValue(),
+        await page.locator('input[name="global-share"]').first().inputValue(),
         "43",
       );
       await page.getByRole("link", { name: "給与計算" }).click();
@@ -1817,9 +1820,8 @@ async function checkUpstreamConfirmation(
 ) {
   const page = await browser.newPage();
   const status = page.locator("#status");
-  const save = () =>
-    page.getByRole("button", { name: "世帯設定を保存", exact: true }).click();
-  const shareInput = page.getByLabel("本人の既定負担割合").first();
+  const save = () => shareInput.press("Tab");
+  const shareInput = page.locator('input[name="global-share"]').first();
   const draftForm = page.locator("#details [inert] .sync-editor");
   const reload = () =>
     page.getByRole("button", { name: "再読込", exact: true }).click();
@@ -1979,9 +1981,8 @@ async function checkSupersededUpstreamConflict(browser, origin, readState) {
   peer.setDefaultTimeout(8000);
   const saveUrl = origin + "/api/save";
   const stateUrl = origin + "/api/state";
-  const shareInput = (tab) => tab.getByLabel("本人の既定負担割合").first();
-  const save = (tab) =>
-    tab.getByRole("button", { name: "世帯設定を保存", exact: true }).click();
+  const shareInput = (tab) => tab.locator('input[name="global-share"]').first();
+  const save = (tab) => shareInput(tab).press("Tab");
   const status = page.locator("#status");
   const pending = status.filter({ hasText: "保存結果を確認できません" });
   const resume = page.getByRole("button", {
@@ -2020,7 +2021,7 @@ async function checkSupersededUpstreamConflict(browser, origin, readState) {
       assert.equal(
         await page
           .locator("[inert]")
-          .getByLabel("本人の既定負担割合")
+          .locator('input[name="global-share"]')
           .first()
           .inputValue(),
         "41",
@@ -3479,7 +3480,9 @@ async function checkPayrollDiffRecovery(browser, origin, readState, setState) {
 
       // (d) Tab 1 edits #/budget while Tab 2 commits #/payroll -> saving #/budget preserves BOTH budget and peer payroll!
       await page.getByRole("link", { name: "家計簿", exact: true }).click();
-      const budgetShareInput = page.getByLabel("本人の既定負担割合").first();
+      const budgetShareInput = page
+        .locator('input[name="global-share"]')
+        .first();
       await budgetShareInput.waitFor();
       await budgetShareInput.fill("47");
       const budgetGuardRev = readState().revision;
@@ -4187,7 +4190,7 @@ async function checkPayrollDiffRecovery(browser, origin, readState, setState) {
       await waitNavConfirmed(page);
       await peer403Tab.goto(origin + "/#/budget");
       const peerBudgetInput = peer403Tab
-        .getByLabel("本人の既定負担割合")
+        .locator('input[name="global-share"]')
         .first();
       await peerBudgetInput.waitFor();
       await waitNavConfirmed(peer403Tab);

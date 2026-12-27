@@ -140,3 +140,21 @@ CI は未実行。試験ハーネスを変更する候補では `tools/**` が C
 | `npm run lint` / `npm run format:check` / `git diff --check` | 0 / 0 / 0 | 差分検査 PASS。 |
 
 結論: TASK-171 の誤FAILは解消した。②の Web 全体試験は次の別の旧セレクタで停止したため未完了。今回の指定はスタブだけの修正なので、他の試験コードは変更していない。次の手は進行役が `checkUpstreamConfirmation` と同じ `getByLabel('本人の既定負担割合').first()` を使う後続箇所の入力欄指定を実DOMと照合し、試験期待を保ったまま更新して Web 全体試験を終端まで再実行すること。①・④と関連試験106件の出典特定は対象外。CI未実行。`tools/**` の変更があるためCI実行を推奨する。Main統合・本番配備なし。
+
+## ② 家計入力セレクタ修正と次の停止点（2026-12-27）
+
+- `work/TASK-212` の開始時 HEAD `60cc57c491a554e0642d85b409fb4f2f2bf9f49d` とクリーンな作業領域を確認。既存 TASK の適用経路と今回の試験修正・報告・作業枝 push 指示を照合した。`git fetch origin` は `.git/FETCH_HEAD` の書込拒否、GitHub API は接続拒否で、最新リモート文書・PR の再照合は未達。直前に記録された Project Main `5b6a5aa9cb84ae6222aca1a72db50c101aaef376`、共通 Main `971b7aa2bfbd0c268278f0a2c7d99c476e57b066` を参照した。
+- `src/modules/budget/budget-view.ts` で入力欄は `name="global-share"`、同名の `role="group"` は `.budget-presets` と確認した。`tools/test-web.mjs` 内の同じ曖昧な `getByLabel` を `input[name="global-share"]` に限定した。入力値や保存後の期待値は変更していない。
+- Web 全体試験は旧「世帯設定を保存」ボタンが存在せず次に停止した。現行レイアウトの編集確定操作に合わせ、該当上流試験の保存操作を入力欄での Tab に変えた。その後、TASK-171 まで再通過したが、`checkUpstreamConfirmation` は旧 `/api/save` の送信を待ち続けたため中断（終了コード1、出力88件 PASS、全体件数未出力）。現行家計編集は `/api/diff` を使う。旧 `/api/save` を前提とする要求・応答・競合検査の整合化が残る。製品コードは変更していない。
+
+| 実測コマンド | 終了コード | 合格/全体・結果 |
+| --- | ---: | --- |
+| `node tools/test-web.mjs` | 1（中断） | 88件 PASS 後、旧 `/api/save` 送信待ち。全体件数未出力。②は未完了。 |
+| `node tools/test-web.mjs --upstream-chain` | 0 | 終端まで PASS。総件数の出力なし。 |
+| `node tools/test-web.mjs --payroll-compact` | 0 | 52/52。 |
+| `node tools/test-web.mjs --pending-edits` | 0 | TASK-171 保留家計行まで PASS。総件数の出力なし。 |
+| `npm test -- --reporter=dot --testTimeout=15000` | 0 | 1,792/1,792。 |
+| `node tools/test-web.mjs --task-209` | 0 | 64/64。 |
+| `npm run lint` | 0 | PASS。 |
+
+次の手は `checkUpstreamConfirmation` と `checkSupersededUpstreamConflict` の旧 `/api/save` 前提を、現行 `/api/diff` の operation ID・revision・送信形式に合わせて更新すること。その後 Web 全体試験を終端まで再実行し、後続の旧保存ボタン参照も実際の到達結果に沿って修正する。期待値の緩和・スキップはしない。①・④と関連試験106件の出典特定は対象外。CI 未実行で `tools/**` 変更のため推奨。Main 統合・本番配備なし。
