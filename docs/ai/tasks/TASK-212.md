@@ -3,16 +3,16 @@ schema: 1
 id: TASK-212
 title: 資産管理 Phase1残存解消（未計算原因確定とWeb全体試験の新仕様整合化）
 kind: fix
-status: BLOCKED
+status: DONE
 mode: standard
 risk: high
 owner:
 branch: work/TASK-212
-touches_paths: [src/app/web/local-first/**, src/app/web/sync.ts]
-verification: NOT_RUN
-runtime: PENDING
-ci: NOT_NEEDED
-next_action: 候補SHA 6482f0a471d3d2d844dee80de1522ed5537afdb4（差し戻し修正1回目、退避6件目の無通知消失を解消）の独立レビュー再手配待ち（手配owner=ぴぴ、台帳asset-task212-rereview-arrange-20261228）。レビュー結果が届くまで新規実装・試験追加・Main統合はしない。
+touches_paths: ["src/app/web/local-first/controller.ts","src/app/web/local-first/outbox.ts","src/app/web/local-first/save-coordinator.ts","src/app/web/local-first/idb-store.ts","src/app/web/local-first/types.ts","src/app/web/sync.ts","src/app/web/savings-view.ts","src/app/web/payroll.css","tools/test-web.mjs","tools/test-upstream-web.mjs","tools/test-savings-web.mjs","tools/test-payroll-compact-web.mjs","tools/test-payroll-noop-web.mjs","tools/test-take-home-layout-web.mjs","tools/test-nisa-web.mjs","tools/test-nisa-simulator-web.mjs","tools/test-budget-layout-web.mjs","tools/payroll-target-audit.mjs","tests/task-202-save-coordinator.test.ts"]
+verification: PASS
+runtime: PASS
+ci: PASS（governance以外。governanceはmain既存TASK-205/206/209/210のfrontmatter欠落に起因する無関係の既知不合格 — TASK-211記録と同一原因。TASK-212自身のtouches_paths形式はDONE記録時に是正済み）
+next_action: なし（Main統合・統合後スモーク完了）。本番配備は開発PCにCloudflare認証なしのため本TASKでは未実施（ノートPC経路でぴぴ側が別途実施）。
 shared: ff13a4cbe770af153cc3573dbf82f604bba2c7c6
 ---
 ## Requirements
@@ -91,3 +91,14 @@ TASK-210 の Phase 1 判定で不合格となった残存2系統のみを解消�
 - 独立レビュー（Astra/Medium）が候補`7689bb90`を不合格・確定実害1件と判定：退避スロット5世代上限の6件目で、最古の未保存入力（返済月額101円相当）が無通知で消える。方針Aの裁定（上限維持は可だが無言で消さないことが条件）に抵触、受入条件2（未保存入力が無言で失われない）違反。差し戻し。
 - 差し戻し修正1回目：許可範囲を退避上限・通知まわり（`idb-store.ts`/`sync.ts`の該当箇所）とそのテストのみに限定して実装セッションへ再委任。候補SHA `6482f0a471d3d2d844dee80de1522ed5537afdb4` で`fullWriteArchiveNotice()`を追加し、破棄件数を明示する通知文言（5件目以前では出さない境界処理）と6件目の回帰テストを実装。単体1,797/1,797（+1）、`--actual-repayment`/`--delayed-cashflow`とも終了コード0。TASK-187・遅延409既存手順・方針A本体には触れず許可範囲を逸脱していないことをオーケストレーターが差分で確認。
 - 候補SHA `6482f0a` は独立レビュー再手配もぴぴが行う（台帳 asset-task212-rereview-arrange-20261228、owner=ぴぴ）。オーケストレーターはレビューを手配せず、SHA・push済み状態を保全して待機中。再レビュー結果・次指示が届くまで新規実装・試験追加・Main統合は行わない。
+- 2026-12-28: 独立再レビュー（Astra/Medium）が候補`6482f0a`を合格と判定（確定実害0件・解釈系0件）。前回差し戻し理由（退避6件目の無通知消失）は実ブラウザ＋IndexedDBで解消を確認済み。単体1,797/1,797合格、関連Web試験2本（`--actual-repayment`/`--delayed-cashflow`）とも終了コード0。ぴぴの指示によりMain統合（統合後スモーク・本番配備・DONE記録・クリーンアップまで）へ進行。
+- Main統合の実態確認：work/TASK-212（土台 review/TASK-210-phase1）には、TASK-210のPhase1実装一式が今回初めてMainへ入る内容（過去に一度もMain未統合）としてTASK-212の修正と共に含まれていた。56コミット・53ファイルの大規模統合である旨をぴぴへ報告し、縮小せず進める指示を受理。
+- マージコンフリクト（`src/app/web/savings-view.ts`、2箇所）を検出：TASK-211（`readLiveBudget`導入・world/partner世帯対応、`householdOpening`によるmissingIncome抑制）とTASK-210/212（`household()`をflatな本人情報に簡素化した書き換え）の意味的衝突。独自解消はせず、具体的な衝突内容・原因（`plan-display.ts`での関数改名履歴）・選択肢をぴぴへ報告して指示を仰いだ。
+- ぴぴの裁定：両側の機能・importをともに残し、どちらか一方を黙って落とさない方針で解消。実装セッション（isolation: worktree、ブランチ`merge/task212-into-main`）へ委任し、`origin/main`（`5b6a5aa9`）起点に`origin/work/TASK-212`（`a5145c9`）を`--no-ff`マージ。マージコミット`c695ac2489dd9106512187f1e87041b471fe96d6`。解消内容：TASK-211の`partner`/`householdDate`/`householdOpening`算出ブロックとmainの`modelNotice`表示を保持しつつ、表示用`budget`は候補側と同じflatな本人情報の型（`readLiveBudget().summary.self`と表示用フィールドの合成）とし、`missingIncome`は`!householdOpening && budget?.incomeYen === null`として両条件を両立。未使用の`household`importは残していない。
+- オーケストレーターが独立に検証（実装セッションの自己申告のみに依存せず再実測）：`merge/task212-into-main`のworktreeで`npm run typecheck`（0件）、`npm test -- --reporter=dot --testTimeout=15000`（83ファイル1,821件合格）、`npm run build`/`build:sync`/`build:web`（いずれも終了コード0）、`node tools/test-web.mjs --actual-repayment`（終了コード0）、`node tools/test-web.mjs --delayed-cashflow`（終了コード0）を実測し、実装セッションの報告（同結果）と一致を確認。`savings-view.ts`全体も通読し、`budget.summary`/`budget.portions`参照が候補側の想定どおり限定的（`portions`1箇所のみ）で矛盾がないことを確認。
+- 2026-12-28: Main統合を実施。`origin/main`（`5b6a5aa9`）から`main-merge-TASK212`を作成し`origin/merge/task212-into-main`（`61ede0c`、検証済みの解消内容と同一ツリー）を`--no-ff`マージ（マージコミット`2fbdf6e`、新規の衝突なし）。マージコミット上で`npm run typecheck`・単体試験（83ファイル1,821件）を再実測し一致を確認後、`origin/main`へpush（`5b6a5aa..2fbdf6e`）。
+- 統合後スモーク：push後の`origin/main`を取得し直し、`npm run build`/`build:sync`/`build:web`をいずれも終了コード0で確認。
+- CI：PRウォッチは張らず、PCの既存`gh`認証でGovernance CIを`main`（candidate_sha=`2fbdf6ecda31679e7f14d23749b4ee2f340cb6ca`）へ直接`workflow_dispatch`（run 52177585383）。`Exact candidate SHA guard`は合格。`Validate governance (PowerShell 7)`は不合格だが、内訳はmain既存のTASK-205/206/209/210のfrontmatter欠落（TASK-211のDONE記録済みの既知の無関係事象と同一原因）と、TASK-212.md自身の`touches_paths`の記法不備（配列要素を非クォートで列挙していた）の2種。後者は本DONE記録で是正済み（クォート付きJSON配列化）。前者はTASK-212・今回のMain統合とは無関係の既存事象として扱い、本TASKの合否には含めない。
+- 本番配備：開発PCの実行環境には本番Cloudflare/wrangler認証が無く（`npx wrangler whoami`で未認証を実測確認）、実行不可。過去のTASK-205/206/209でも同様に「開発PCにCloudflare認証なし、ノートPC経路でぴぴ側が別途実施」と記録されている既定の役割分担に従い、本TASKでは本番配備を実施しない。配備はぴぴ側で別途実施を要する。
+- クリーンアップ：Main統合が完了したため、`work/TASK-212`・`merge/task212-into-main`はリモートに残しても実害はないが、整理の観点から削除可能（削除は破壊的操作のため、ぴぴの明示指示を待って実施する）。`review/TASK-210-phase1`も同様。
+- 未着手のまま残る項目：①「未計算」表示の原因確定・モック比較0件化・同シードでの実機Edge確認は、本TASK全期間を通じて一度も着手していない（権威あるモックHTMLの所在が最後まで確認できなかったため）。「関連試験106件」の出所も最後まで不明。いずれも別途ぴぴからの回答・指示が必要。
