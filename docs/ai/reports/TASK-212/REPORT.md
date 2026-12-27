@@ -78,3 +78,20 @@ CI は未実行。試験ハーネスを変更する候補では `tools/**` が C
 | `npm run lint` / `npm run format:check` / `git diff --check` | 0 / 0 / 0 | 整形後に確認。 |
 
 結論: ②は未完了。旧試験期待による42 FAIL は現行 DOM・保存契約との照合で解消し、最終の給与単独試験は文字 200% の当たり判定3件を除き PASS。進行役は上記3件の製品挙動と監査スクロールのどちらが原因か判断し、製品変更が必要ならレビュー条件を確認して担当へ返す。修正後に `node tools/test-web.mjs` を全件再実行する。①④と関連試験106件の出典特定は今回の対象外。CI は未実行で、`tools/**` の変更があるため実行推奨。Main 統合・本番配備なし。
+
+## ② 文字200%の当たり領域切り分け（2026-12-27）
+
+- `work/TASK-212` 着手時 HEAD `3c67d6310b50fe2e356a67117d317347870feed8` と作業領域クリーンを確認。GitHub 連携で Project Main `5b6a5aa9cb84ae6222aca1a72db50c101aaef376` の `AGENTS.md`・`docs/ai/PROJECT.md`・`docs/ai/BACKLOG.md`、共通 Main `971b7aa2bfbd0c268278f0a2c7d99c476e57b066` の `AGENTS.md`・`RULES.md` を照合。既存 TASK の適用経路を維持。Git HTTPS は接続拒否のため、リモート枝先頭の Git 直接照合は未実施。
+- 今回変えることは監査の画面端座標だけ。44px の実当たり条件を維持し、製品コードには触れない。Playwright の同じ試験土台で `document.documentElement.style.fontSize = "200%"` と 390×844／844×390 の viewport を再現した。
+- **390×844、詳細欄開、通常値と最長値:** 燃料単価・往復距離・燃費の増減6ボタンは `getBoundingClientRect()` が実寸44×44px。中央と辺の内側はボタンに当たるが、右下の中心から `(21,21)`（右下から1px）は `elementFromPoint` が親 `.payroll-steppers` を返す。座標は viewport と `main` の内部にあり、`shown()` の切り抜き矩形と生矩形は一致した。固定結果帯やスクロール位置による遮蔽ではない。視覚証拠 [phone-text200.png](phone-text200.png) の緑が当たり、赤が欠け。Playwright の実ポインタークリックでも燃料単価の値は `170→170` で変化なし。原因は `src/app/web/payroll.css` の `.sync-editor .payroll-compact .numeric-control-row button` にある `border-radius: 2px` と端数位置で、製品側の当たり領域問題として残す。
+- **844×390、通常値:** 「計上元の手取り計画」select は生矩形 `top=308.34375, bottom=390.53125` で画面下端を0.53px超える。旧監査は `bottom-1=389.53125 < innerHeight=390` として検査したが、Chromium の `elementFromPoint` はその座標を画面外として `null` を返した。中央と左右・上辺は select に当たる。視覚証拠 [landscape-text200.png](landscape-text200.png) では中央が緑、画面外の下端が赤。`shown()` は途中の overflow 祖先だけを切り抜き、`main` と viewport を含めない。`scrollIntoView({behavior:"instant", block:"center"})` 後も viewport 下端の端数は残るため、監査の下辺プローブを `min(bottom-1, innerHeight-1)` に限定した。画面内の実ピクセルを検査する補正であり、対象サイズ・当たりの期待値は変更していない。補正後は同シナリオ PASS。
+- 390px の6ボタンは製品修正が必要。該当 CSS は `risk_paths` の列挙外で、今回の CSS 角形状だけなら `strict_when` にも該当しない見込み。ただし製品変更は今回の担当指示外のため実施しない。進行役に、44×44px 領域の右下1pxまで当たる形状への CSS 修正を後続の担当範囲に含めるか判断を依頼する。変更する場合は対象 CSS と周辺の当たり・間隔を同じ監査で再試験する。
+- ①（未計算原因・モック比較）・④（同一シードの Edge 実機）と関連試験106件の出典特定はこの継続指示の対象外。単体1,792/1,792、上流連携の終端到達、画面64/64は前回記録のままで、今回は変更していない。CI は未実行。`tools/**` の監査修正があるため CI 推奨。
+
+| 実測コマンド | 終了コード | 合格/全体・結果 |
+| --- | ---: | --- |
+| `node tools/test-web.mjs --payroll-compact` | 1 | 50/52。390px・文字200%の通常/最長2件のみ FAIL。844px・文字200%の通常は PASS。 |
+| `node tools/test-web.mjs` | 1 | 出力されたシナリオは86 PASS、2 FAIL（88件）。全体集計の表示はなく、FAILは給与単独と同じ390px・文字200%の通常/最長のみ。上流・TASK-185等は通過。 |
+| `npm run format:check` / `git diff --check` | 0 / 0 | 監査修正と報告の差分を確認 |
+
+結論: 844px の1件は監査座標を補正して解消。390px の通常・最長2シナリオは実際のボタン角欠けで未解消。次の手は進行役による製品 CSS 修正範囲の判断と、その後の全ゲート再実行。②を完了扱いにしない。
