@@ -122,14 +122,17 @@ export async function checkSavings(browser, origin, readState) {
         ["最低 100,000円（" + date + "）", "月初 100,000円 ／ 月末 100,000円"],
       );
     }
-    await button("計算条件").click();
+    const conditions = page.locator(".savings > details").filter({
+      has: page.locator("summary", { hasText: "計算条件" }),
+    });
+    await conditions.locator(":scope > summary").click();
     await field("開始残高の参照").selectOption("manual");
     await field("基準日（当日終了時）").fill("2023-12-01");
     const integerError = "金額・日付は整数で入力してください。";
     const openingBalance = field("開始残高（円）");
     const beforeOpening = readState().revision;
     await openingBalance.fill("1.5");
-    await button("保存内容を確認").click();
+    await openingBalance.press("Tab");
     await text(integerError);
     await field("開始残高の参照").selectOption("auto");
     assert.equal(await openingBalance.isDisabled(), true);
@@ -140,7 +143,7 @@ export async function checkSavings(browser, origin, readState) {
     );
     await field("開始残高の参照").selectOption("manual");
     assert.equal(await openingBalance.inputValue(), "1.5");
-    await button("保存内容を確認").click();
+    await openingBalance.press("Tab");
     await text(integerError);
     assert.equal(readState().revision, beforeOpening);
     await openingBalance.fill("100");
@@ -152,7 +155,7 @@ export async function checkSavings(browser, origin, readState) {
     const openingDate = field("基準日（当日終了時）");
     const openingError = "貯金シミュレーションの入力を確認してください。";
     await openingDate.fill("");
-    await button("保存内容を確認").click();
+    await openingDate.press("Tab");
     await text(openingError);
     await openingDate.fill("2023-12-01");
     assert.equal(
@@ -163,7 +166,7 @@ export async function checkSavings(browser, origin, readState) {
     assert.equal(readState().revision, beforeOpening);
     const warningLine = field("警告ライン（円）");
     await warningLine.fill("80.5");
-    await button("保存内容を確認").click();
+    await warningLine.press("Tab");
     await text(integerError);
     await warningLine.fill("80");
     assert.equal(
@@ -173,7 +176,14 @@ export async function checkSavings(browser, origin, readState) {
     );
     assert.equal(readState().revision, beforeOpening);
     await fits();
-    await submit("計算条件");
+    await warningLine.press("Tab");
+    await waitVersion(beforeOpening + 1);
+    assert.deepEqual(JSON.parse(readState().payload).savingsScenarios[0].opening, {
+      mode: "manual",
+      date: "2023-12-01",
+      yen: 100,
+    });
+    assert.equal(JSON.parse(readState().payload).savingsScenarios[0].warningYen, 80);
     await button("繰り返しを追加").click();
     await field("費目").fill("支払");
     await field("毎月の日（1〜31）").fill("10");

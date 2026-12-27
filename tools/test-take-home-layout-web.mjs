@@ -466,14 +466,20 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
     await context.close();
   }
   {
-    // A preview: one "家計に未反映", the resident line in the breakdown, and
-    // field names without the procedural notes.
+    // Without a residence prefecture this screen is uncalculated, so it has
+    // no saved-link banner. The help panel gives the concrete blocking reason.
     const { context, page } = await open(
       build((state, self) => {
         delete self.residencePrefecture;
       }),
     );
-    assert.equal(await page.getByText("家計に未反映").count(), 1);
+    assert.equal(await page.getByText("家計に未反映").count(), 0);
+    await page.locator('[data-help-topic="all"]:visible').first().click();
+    assert.match(
+      await page.getByRole("dialog").innerText(),
+      /あなたの手取りは未計算です：勤務先の都道府県が未選択です/,
+    );
+    await page.keyboard.press("Escape");
     await page.getByRole("combobox", { name: /事業所都道府県/ }).waitFor();
     assert.ok(
       !(await page.locator("main").innerText()).includes("（計算に必要）"),
