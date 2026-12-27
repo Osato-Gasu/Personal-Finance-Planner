@@ -47,6 +47,6 @@ CI は未実行。試験ハーネスを変更する候補では `tools/**` が C
 - `node tools/test-web.mjs --upstream-chain`: 終了 1。初期連携・貯金表・返済計画・前年賞与累計プレビューまで通過し、後段の `tools/test-upstream-web.mjs:670` の旧「月間世帯生活費」欄待ちで停止。従来の「（入力例）」期待に対し実表示は「年手取り未計算」だったため期待値を新表示に整合化した。全体件数は未出力。
 - `node tools/test-web.mjs`: 終了 1。TASK-186 の「185対照: 直接入力・モード変更・0への編集」は修正後 PASS。後段 TASK-185 は 10 件不合格（旧詳細欄クリック・モード操作待ち、および同じ値の打ち直しの状態比較）。期待値の緩和・スキップなし。`tools/test-payroll-noop-web.mjs` の折り畳み操作と状態比較を切り分けて更新する必要がある。
 - 関連試験 106 件の専用コマンドは `docs/ai/tasks/TASK-209.md`・`TASK-210.md`・`TASK-212.md`、`docs/ai/reports`、`package.json` の scripts、`tools/` 内の 106 の記載を探索した範囲では特定できなかった。該当コマンドの実行は未了。
-- Git のリモート参照は `git ls-remote` が github.com:443 に接続できず、`git fetch` は `.git/FETCH_HEAD` の書込み拒否で失敗。最新 GitHub 文書とリモート枝先頭の再照合は未実施。`git add` は昇格後に成功。push の成否は下記の作業結果に従う。
+- 通常権限での `git ls-remote` は github.com:443 に接続できず、`git fetch` は `.git/FETCH_HEAD` の書込み拒否で失敗。最新 GitHub 文書の再照合は未実施。昇格した Git 操作で候補 `7fcb056` を `work/TASK-212` へ push 成功。
 
 結論: ②は未完了。次は TASK-185 の詳細欄開閉と Space 時の保存契約を単独で切り分け、上流試験の最終結果を確認し、両全体試験を全件合格させる。106 件の出所は TASK-210 の元実行記録または進行役へ照会する。①④は正本モックとシード手配後に実施する。
