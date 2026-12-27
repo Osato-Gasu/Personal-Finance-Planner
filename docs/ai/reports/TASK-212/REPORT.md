@@ -95,3 +95,22 @@ CI は未実行。試験ハーネスを変更する候補では `tools/**` が C
 | `npm run format:check` / `git diff --check` | 0 / 0 | 監査修正と報告の差分を確認 |
 
 結論: 844px の1件は監査座標を補正して解消。390px の通常・最長2シナリオは実際のボタン角欠けで未解消。次の手は進行役による製品 CSS 修正範囲の判断と、その後の全ゲート再実行。②を完了扱いにしない。
+
+## ② 給与増減ボタンの角欠け修正（2026-12-27）
+
+- `work/TASK-212` の着手時 HEAD は `076be0c03630eaefa2542c2239f1d2f8d1e3aa41`、作業領域はクリーン。前回記録の Project Main `5b6a5aa9cb84ae6222aca1a72db50c101aaef376` と共通 Main `971b7aa2bfbd0c268278f0a2c7d99c476e57b066` を参照した。今回の `git ls-remote` は GitHub 接続不可のため、最新リモート文書の直接照合は未実施。TASK-212 の既存適用経路と、今回の CSS 修正・作業枝 push の明示許可を維持した。
+- `src/app/web/payroll.css` の `.sync-editor .payroll-compact .numeric-control-row button` に `box-sizing: border-box` を明示し、`border-radius: 2px` を `0` に変更した。44×44pxの外寸と色・境界線を保ち、端数位置でも右下1pxのポインターが角丸の外へ落ちないようにした。対象は給与画面の同クラスの増減ボタン共通ルール。他画面の `.numeric-control-row` は変更なし。
+- この製品修正は `docs/ai/PROJECT.md` の `risk_paths`（`src/domain/**`、`src/rules/**`、`src/data/**`、`docs/product/**`、`Personal-Finance-Planner.html`、`package.json`、`package-lock.json`、`.github/**`）外で、計算式・制度ルール、保存形式・移行、配布・公開の `strict_when` にも該当しない。初回採用・同期ロジックに関わらず、TASK-212 の独立レビュー条件に該当しないと判断した。
+- 試験前に `npm run build:web`、`npm run build:sync`、`node tools/build-web.mjs --synthetic` を各終了コード0で実行し、`dist/` に CSS を反映した。反映前の `node tools/test-web.mjs` は従来と同じ390px・文字200%の2件で失敗したため判定に使用しない。`tools/payroll-target-audit.mjs` と `tools/test-payroll-compact-web.mjs` は単独実行しても本体の検査を開始しないモジュールなので、両者を呼ぶ `node tools/test-web.mjs --payroll-compact` で検証した。
+
+| 実測コマンド | 終了コード | 合格/全体・結果 |
+| --- | ---: | --- |
+| `node tools/test-web.mjs --payroll-compact` | 0 | TASK-194 52/52。390px・文字200%の通常値・最長値、増減の実操作も PASS。 |
+| `node tools/test-web.mjs` | 1 | 出力89件 PASS、0件 FAIL の後、TASK-171 `checkPendingBudgetRows` の `restored.transmissions.length` が期待1に対して0で停止。全体件数は出力されず未確認。給与52件は全件 PASS。 |
+| `node tools/test-web.mjs --pending-edits` | 1 | 同じ TASK-171 `tools/test-web.mjs:2560` で再現。 |
+| `node tools/test-web.mjs --upstream-chain` | 0 | 最終 import・legacy parity・verified saves・approved cashflow・reload まで PASS。総件数の出力なし。 |
+| `npm test -- --reporter=dot --testTimeout=15000` | 0 | 1,792/1,792。 |
+| `node tools/test-web.mjs --task-209` | 0 | 64/64。 |
+| `npm run lint` / `npm run format:check` / `git diff --check` | 0 / 0 / 0 | 差分検査 PASS。 |
+
+結論: 給与ボタンの角欠けは監査と操作の52件で解消。Web全体ゲートは後続 TASK-171 の保留家計行で未達のため、②全体を完了扱いにしない。次の手は進行役が TASK-171 の保存・復元シナリオを別途切り分け、全体試験を再実行すること。①（未計算原因・モック比較）・④（Edge実機）と関連試験106件の出典特定は今回の対象外。CIは未実行で、`src/**` の変更があるため推奨する。Main統合・本番配備なし。
