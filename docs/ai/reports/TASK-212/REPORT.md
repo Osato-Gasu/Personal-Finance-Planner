@@ -61,3 +61,20 @@ CI は未実行。試験ハーネスを変更する候補では `tools/**` が C
 - 製品コードと `risk_paths` の変更なし。製品修正に由来する独立レビュー基準に該当しない。CI 未実行。`tools/**` の変更があるため CI 実行を推奨する。
 
 結論: ②は上流試験と TASK-185 の停止を解消したが、Web 全体試験の TASK-194 で未完了。次は TASK-194 の42件を新仕様の操作・表示・保存契約に照合し、同じコマンドを完走させる。全件合格までは②を完了扱いにしない。
+
+## ② 給与画面試験の継続（2026-12-27）
+
+- 着手時 `work/TASK-212` HEAD `9a647a9fb498fb1ccfa729ce2ef495d63b92b346`、作業領域クリーン、リモート枝も同一 SHA。Project Main `5b6a5aa9cb84ae6222aca1a72db50c101aaef376` の `AGENTS.md`・`docs/ai/PROJECT.md`・`docs/ai/BACKLOG.md`、共通 Main `971b7aa2bfbd0c268278f0a2c7d99c476e57b066` の `AGENTS.md`・`RULES.md` を再照合した。TASK-212 は既存の着手済み経路を維持。
+- `tools/test-payroll-compact-web.mjs` を現行 DOM と実測に合わせて更新。仮表示の 30 万円とラベル、手当追加後の 32 万円、詳細欄の再開、別タブの確定値の即時反映、携帯幅の1列、賞与ブロックの列位置、廃止された刻み幅パネル、残業の1時間刻みを、各操作・保存結果まで厳密に確認した。期待値の緩和・スキップなし。`tools/test-upstream-web.mjs` は既存差分の Prettier 整形だけを行った。製品コード・`risk_paths` の変更なし。
+- **製品仕様との不一致候補（試験は変更せず保持）:** 文字 200%・電話幅 390px で詳細欄を開くと、燃料単価・往復距離・燃費の増減6ボタンについて 44px 領域の右下側 `21,21` が `elementFromPoint` で当該ボタンに当たらない。通常値・最長値の両方で再現。横長 844px・文字 200%・通常値でも「計上元の手取り計画」選択欄の縁が当たらない実測が1回出た。`payroll-target-audit.mjs` の 44px 寸法・実当たり判定は維持。製品 CSS の当たり領域か監査側のスクロール位置かを切り分ける必要がある。製品側の修正が必要なら担当範囲外のため、進行役判断とレビュー要否確認が必要。
+
+| 実測コマンド | 終了コード | 結果 |
+| --- | ---: | --- |
+| `node tools/test-web.mjs --upstream-chain` | 0 | 最終 import・legacy parity・verified saves・approved cashflow・reload まで PASS。総件数の出力なし。 |
+| `npm test -- --reporter=dot --testTimeout=15000` | 0 | 1,792/1,792。 |
+| `node tools/test-web.mjs --task-209` | 0 | 64/64。 |
+| `node tools/test-web.mjs` | 1 | 後続 TASK-194 まで到達。最終修正前の実行では TASK-194 が 6 FAIL、全体総件数の出力なし。 |
+| `node tools/test-web.mjs --payroll-compact` | 1 | 最終の試験修正で TASK-194 は 49/52 PASS、上記の文字 200% 当たり判定3件のみ FAIL。 |
+| `npm run lint` / `npm run format:check` / `git diff --check` | 0 / 0 / 0 | 整形後に確認。 |
+
+結論: ②は未完了。旧試験期待による42 FAIL は現行 DOM・保存契約との照合で解消し、最終の給与単独試験は文字 200% の当たり判定3件を除き PASS。進行役は上記3件の製品挙動と監査スクロールのどちらが原因か判断し、製品変更が必要ならレビュー条件を確認して担当へ返す。修正後に `node tools/test-web.mjs` を全件再実行する。①④と関連試験106件の出典特定は今回の対象外。CI は未実行で、`tools/**` の変更があるため実行推奨。Main 統合・本番配備なし。

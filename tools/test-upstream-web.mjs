@@ -1204,8 +1204,11 @@ async function checkPriorHealthBonusPreview(browser, origin, saved) {
     const request = page.waitForRequest((item) => item.method() === "POST");
     await mode.selectOption("kyokai-auto");
     const submitted = (await request).postDataJSON();
-    const savedMode = submitted.takeHomePlans?.[0]?.socialInsurance.mode ??
-      submitted.diffs?.find((diff) => diff.domain === "take-home" && diff.op === "set")?.value?.socialInsurance.mode;
+    const savedMode =
+      submitted.takeHomePlans?.[0]?.socialInsurance.mode ??
+      submitted.diffs?.find(
+        (diff) => diff.domain === "take-home" && diff.op === "set",
+      )?.value?.socialInsurance.mode;
     assert.equal(savedMode, "kyokai-auto");
   } finally {
     await third.context.close();
