@@ -128,7 +128,13 @@ export async function checkSavings(browser, origin, readState) {
     const conditions = page.locator(".savings > details").filter({
       has: page.locator("summary", { hasText: "計算条件" }),
     });
-    await conditions.locator(":scope > summary").click();
+    const openConditions = async (name) => {
+      await conditions.waitFor();
+      if ((await conditions.getAttribute("open")) === null)
+        await conditions.locator(":scope > summary").click();
+      await field(name).waitFor({ state: "visible" });
+    };
+    await openConditions("開始残高の参照");
     await field("開始残高の参照").selectOption("manual");
     const beforeWarning = readState().revision;
     const initialWarning = page.getByLabel("警告ライン（円）", {
@@ -142,21 +148,18 @@ export async function checkSavings(browser, origin, readState) {
       80,
     );
     // Saving replaces the settings form; all following fields refer to the new form.
-    if ((await conditions.getAttribute("open")) === null)
-      await conditions.locator(":scope > summary").click();
-    await field("開始残高（円）").waitFor();
+    await openConditions("開始残高の参照");
     await field("開始残高の参照").selectOption("manual");
-    if ((await conditions.getAttribute("open")) === null)
-      await conditions.locator(":scope > summary").click();
+    await openConditions("基準日（当日終了時）");
     await field("基準日（当日終了時）").fill("2023-12-01");
-    if ((await conditions.getAttribute("open")) === null)
-      await conditions.locator(":scope > summary").click();
+    await openConditions("開始残高（円）");
     const integerError = "金額・日付は整数で入力してください。";
     const openingBalance = field("開始残高（円）");
     const beforeOpening = readState().revision;
     await openingBalance.fill("1.5");
     await openingBalance.press("Tab");
     await text(integerError);
+    await openConditions("開始残高の参照");
     await field("開始残高の参照").selectOption("auto");
     assert.equal(await openingBalance.isDisabled(), true);
     assert.equal(
@@ -164,11 +167,14 @@ export async function checkSavings(browser, origin, readState) {
       0,
       "TASK-126: automatic opening ignores the manual balance error",
     );
+    await openConditions("開始残高の参照");
     await field("開始残高の参照").selectOption("manual");
+    await openConditions("開始残高（円）");
     assert.equal(await openingBalance.inputValue(), "1.5");
     await openingBalance.press("Tab");
     await text(integerError);
     assert.equal(readState().revision, beforeOpening);
+    await openConditions("開始残高（円）");
     await openingBalance.fill("100");
     assert.equal(
       await page.getByText(integerError, { exact: true }).count(),
@@ -177,9 +183,11 @@ export async function checkSavings(browser, origin, readState) {
     );
     const openingDate = field("基準日（当日終了時）");
     const openingError = "貯金シミュレーションの入力を確認してください。";
+    await openConditions("基準日（当日終了時）");
     await openingDate.fill("");
     await openingDate.press("Tab");
     await text(openingError);
+    await openConditions("基準日（当日終了時）");
     await openingDate.fill("2023-12-01");
     assert.equal(
       await page.getByText(openingError, { exact: true }).count(),
@@ -188,9 +196,11 @@ export async function checkSavings(browser, origin, readState) {
     );
     assert.equal(readState().revision, beforeOpening);
     const warningLine = field("警告ライン（円）");
+    await openConditions("警告ライン（円）");
     await warningLine.fill("80.5");
     await warningLine.press("Tab");
     await text(integerError);
+    await openConditions("警告ライン（円）");
     await warningLine.fill("80");
     assert.equal(
       await page.getByText(integerError, { exact: true }).count(),
@@ -199,6 +209,7 @@ export async function checkSavings(browser, origin, readState) {
     );
     assert.equal(readState().revision, beforeOpening);
     await fits();
+    await openConditions("警告ライン（円）");
     await warningLine.press("Tab");
     await waitVersion(beforeOpening + 1);
     assert.deepEqual(
