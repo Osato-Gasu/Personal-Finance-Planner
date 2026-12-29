@@ -1,3 +1,4 @@
+import { needsActualBonusPayment } from "../../domain/take-home-bonus-insurance";
 import {
   exactStorageInteger,
   formatBasisPoints,
@@ -346,7 +347,12 @@ function bonusRows(
     const row = node(document, "dl");
     row.className = "payroll-legacy-bonus-row";
     for (const [label, value] of [
-      ["支給日", bonus.paymentDate],
+      [
+        "支給日",
+        bonus.grossYen > 0 && needsActualBonusPayment(bonus, bonuses)
+          ? "実支給日未確認"
+          : bonus.paymentDate,
+      ],
       ["金額", yen(bonus.grossYen)],
       ["社会保険", bonus.socialInsuranceEligible ? "対象" : "対象外"],
       ["雇用保険", bonus.employmentInsuranceEligible ? "対象" : "対象外"],
@@ -652,32 +658,20 @@ export function createPayrollRenderer(
     );
     const bonusDisclosure = node(document, "details");
     bonusDisclosure.className = "payroll-bonus-detail";
-    bonusDisclosure.append(node(document, "summary", "賞与明細・計算の前提"));
+    bonusDisclosure.append(node(document, "summary", "賞与明細"));
     if (compact) {
-      // The stored rows can be inspected without changing the annual input.
       const block = node(document, "div");
       block.className = "payroll-bonus-block";
-      const toggle = node(document, "button", "明細を表示");
-      toggle.type = "button";
-      toggle.className = "payroll-bonus-toggle";
-      toggle.setAttribute("aria-controls", "payroll-bonus-rows");
       const rows = node(document, "div");
       rows.id = "payroll-bonus-rows";
       rows.className = "payroll-legacy-bonus-list";
-      const setOpen = (open: boolean) => {
-        rows.hidden = !open;
-        toggle.setAttribute("aria-expanded", String(open));
-        toggle.textContent = open ? "明細を閉じる" : "明細を表示";
-      };
-      setOpen(false);
-      toggle.addEventListener("click", () => setOpen(rows.hidden !== false));
       showBonusRows = (bonuses) => {
-        toggle.hidden = bonuses.length === 0;
-        if (bonuses.length === 0) setOpen(false);
         rows.replaceChildren(...bonusRows(document, bonuses));
+        if (!bonuses.length)
+          rows.append(node(document, "p", "入力済みの賞与はありません。"));
       };
       showBonusRows(selected?.bonuses ?? []);
-      bonusDisclosure.append(toggle, rows, context);
+      bonusDisclosure.append(rows, context);
       block.append(annualBonusField);
       const primaryFields = node(document, "div");
       primaryFields.className = "payroll-input-grid";
@@ -697,7 +691,7 @@ export function createPayrollRenderer(
     const advanced = node(document, "details");
     advanced.className = "payroll-details";
     advanced.append(
-      node(document, "summary", compact ? "車通勤・計算の前提" : "詳細"),
+      node(document, "summary", compact ? "車通勤・交通費" : "詳細"),
     );
     const advancedGrid = node(document, "div");
     advancedGrid.className = "payroll-details-grid";
@@ -1226,8 +1220,16 @@ export function createPayrollRenderer(
       showBonusRows(plan.bonuses);
     };
     const disclosure = node(document, "details");
-    disclosure.className = "calculation-disclosure";
-    disclosure.append(node(document, "summary", "給与計算の前提"));
+    disclosure.className = compact
+      ? "payroll-calculation-detail"
+      : "calculation-disclosure";
+    disclosure.append(
+      node(
+        document,
+        "summary",
+        compact ? "計算の前提・計上日" : "給与計算の前提",
+      ),
+    );
     const list = node(document, "ul");
     [
       "平均残業時間を12か月すべてに繰り返す概算です。",
@@ -1237,19 +1239,25 @@ export function createPayrollRenderer(
       "通勤手当（日）は現行モデルで非課税通勤手当として扱い、法定の距離別非課税限度額や課税超過分は自動判定しません。",
       "実際の勤務先の給与計算規程と異なる場合があります。",
     ].forEach((text) => list.append(node(document, "li", text)));
-    disclosure.append(list);
     if (compact) {
-      bonusDisclosure.append(
-        node(
-          document,
-          "p",
-          "給与の金額は税・社会保険控除前です。実質月収はガソリン代を差し引いた生活試算です。",
-        ),
-        list,
-      );
-    } else output.append(disclosure);
-    layout.append(output, inputCard);
-    if (compact) layout.append(bonusDisclosure);
+      const assumptions = node(document, "div");
+      assumptions.className = "payroll-details-grid";
+      for (const control of [scheduled, rate]) {
+        const field = control.closest(".payroll-field");
+        if (field) assumptions.append(field);
+      }
+      disclosure.append(assumptions, list);
+      // All three disclosures sit in one grid and share the same summary.
+      const disclosures = node(document, "div");
+      disclosures.className = "payroll-disclosures";
+      disclosures.append(advanced, bonusDisclosure, disclosure);
+      form.append(disclosures);
+      layout.append(output, inputCard);
+    } else {
+      disclosure.append(list);
+      output.append(disclosure);
+      layout.append(output, inputCard);
+    }
     if (planManagement) layout.append(planManagement);
     container.append(layout);
   };

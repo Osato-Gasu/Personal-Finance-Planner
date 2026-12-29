@@ -2,6 +2,7 @@ import type { PayrollPlan } from "./payroll";
 import type { AppState, HouseholdMember } from "./state";
 import {
   assertIsoDate,
+  usesAutomaticInsurance,
   type BonusInsuranceTreatment,
   type BonusPayment,
   type CalculatedTakeHomePlan,
@@ -13,6 +14,8 @@ export interface BonusInsuranceInput {
   scope: string;
   bonuses: readonly BonusPayment[];
   payrollLinked: boolean;
+  /** Only on the read-only, validated current calculation. */
+  estimatedPayrollBonus?: { id: string; grossYen: number };
   /**
    * Year of the date the calculation is made for; null when unknown. A single
    * payroll bonus stays confirmed only within its target year.
@@ -134,6 +137,38 @@ export function confirmedBonusInsuranceTreatment(
     : null;
 }
 
+/** Recognize a valid annual figure without accepting its placeholder date as evidence. */
+export function estimateSinglePayrollBonus(
+  plan: Readonly<CalculatedTakeHomePlan>,
+  input: BonusInsuranceInput,
+  year: number,
+): { id: string; grossYen: number } | undefined {
+  if (!input.payrollLinked || year !== plan.targetYear) return;
+  const positive = input.bonuses.filter((bonus) => bonus.grossYen > 0);
+  const row = positive[0];
+  if (
+    positive.length !== 1 ||
+    !row ||
+    !Number.isSafeInteger(row.grossYen) ||
+    !row.socialInsuranceEligible ||
+    !row.employmentInsuranceEligible ||
+    row.paymentDetails === "entered" ||
+    !row.paymentDate.startsWith(String(year) + "-") ||
+    (plan.bonusInsuranceConfirmation &&
+      (confirmedBonusInsuranceTreatment(plan, input) !== "ordinary" ||
+        (plan.bonusInsuranceConfirmation.scope.includes("\n") &&
+          !savedSinglePayment(plan)))) ||
+    singleBonusState(plan, input)?.paymentConfirmed
+  )
+    return;
+  try {
+    assertIsoDate(row.paymentDate, "bonus paymentDate");
+  } catch {
+    return;
+  }
+  return { id: row.id, grossYen: row.grossYen };
+}
+
 export function withDefaultBonusInsuranceTreatment(
   plan: Readonly<CalculatedTakeHomePlan>,
   input: BonusInsuranceInput,
@@ -183,7 +218,7 @@ export function confirmableSingleBonus(
   const positive = input.bonuses.filter((row) => row.grossYen > 0);
   const only = positive[0];
   return input.payrollLinked &&
-    plan.socialInsurance.mode === "kyokai-auto" &&
+    usesAutomaticInsurance(plan) &&
     positive.length === 1 &&
     only?.socialInsuranceEligible &&
     only.paymentDate.startsWith(`${String(plan.targetYear)}-`) &&
@@ -312,11 +347,11 @@ export function bonusInsuranceBlockReason(
   } else if (
     input.payrollLinked &&
     positive.length === 1 &&
-    !single?.complete
+    !single?.complete &&
+    input.estimatedPayrollBonus?.id !== positive[0]?.id
   ) {
-    // The payroll annual input can synthesize this row, including its date.
-    // Legacy linked one-row data have no provenance distinguishing the two, so
-    // only the person's own confirmations (TASK-191) do.
+    // The exact linked calculation uses the person's TASK-191 confirmations.
+    // The separately validated annual estimate does not confirm the row.
     reason =
       single?.paymentConfirmed && single.yearConfirmed
         ? "1〜3月の賞与があるため、前年4〜12月の健康保険標準賞与累計の確認が必要です。"
@@ -344,8 +379,14 @@ export function bonusInsuranceBlockReason(
       months.add(month);
     }
     if (
-      !input.payrollLinked &&
-      positive.some((row) => needsActualBonusPayment(row, input.bonuses))
+      !single?.complete &&
+      positive.some(
+        (row) =>
+          row.id !== input.estimatedPayrollBonus?.id &&
+          (input.payrollLinked
+            ? row.paymentDetails === "unverified"
+            : needsActualBonusPayment(row, input.bonuses)),
+      )
     ) {
       reason =
         "賞与の実際の支給日・金額が未確認です。詳細計算設定で実支給の明細を入力し、区分を選び直してください。";

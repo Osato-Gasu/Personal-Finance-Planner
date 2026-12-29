@@ -280,7 +280,7 @@ main:has(.payroll-compact) summary {
   box-sizing: border-box;
   display: flex;
   flex: 1 1 auto;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: flex-end;
   min-height: 44px;
@@ -293,7 +293,7 @@ main:has(.payroll-compact) summary {
 .sync-editor .payroll-compact .payroll-value > input {
   flex: 1 1 auto;
   width: calc(var(--digits, 1) * 1ch + 0.75rem);
-  min-width: max(44px, calc(var(--digits, 1) * 1ch + 0.75rem));
+  min-width: 0;
   max-width: none;
   margin: 0;
   padding: 0 0.25rem;
@@ -549,17 +549,49 @@ main:has(.payroll-compact) summary {
   background: white;
   box-shadow: 0 1px 2px #17293c12;
 }
-.sync-shell
-  #details
-  .payroll-compact
-  :is(.payroll-details, .payroll-bonus-detail) {
+.sync-shell #details .payroll-compact .payroll-disclosures > details {
+  margin: 0;
+  padding: 0 0.75rem;
   border: 1px solid var(--planner-border);
-  border-radius: 0.5rem;
+  border-radius: 0.55rem;
   background: white;
-  padding-inline: 0.65rem;
+  box-shadow: 0 1px 2px #17293c12;
 }
-.sync-shell #details .payroll-compact > .payroll-bonus-detail {
-  order: 7;
+.sync-shell #details .payroll-compact .payroll-disclosures > details[open] {
+  padding-block-end: 0.75rem;
+}
+.payroll-disclosures {
+  display: grid;
+  gap: 0.55rem;
+}
+.sync-shell #details .payroll-disclosures > details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-height: 44px;
+  list-style: none;
+  color: var(--planner-accent);
+  font-size: 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.payroll-disclosures > details > summary::-webkit-details-marker {
+  display: none;
+}
+.payroll-disclosures > details > summary::after {
+  content: "";
+  width: 0.45rem;
+  height: 0.45rem;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.payroll-disclosures > details[open] > summary {
+  border-bottom: 1px solid var(--planner-border);
+}
+.payroll-disclosures > details[open] > summary::after {
+  transform: rotate(225deg);
 }
 .sync-shell #details .payroll-compact .payroll-result-label-trigger {
   min-height: 44px;
@@ -570,6 +602,6 @@ main:has(.payroll-compact) summary {
     grid-template-columns: minmax(0, 1fr);
   }
   .sync-shell #details .payroll-input-grid .payroll-field-heading {
-    margin-bottom: -0.45rem;
+    margin-bottom: 0.15rem;
   }
 }

@@ -8,7 +8,10 @@ import {
   type OverviewStatus,
 } from "../../domain/overview";
 
+import type { CurrentTakeHomeOptions } from "../../domain/take-home-current-context";
+
 interface Options {
+  takeHomeOptions?: CurrentTakeHomeOptions;
   document: Document;
   store: Store;
   getReferenceDate: () => string;
@@ -316,7 +319,11 @@ export function createOverviewRenderer(
     try {
       const state = options.store.getState();
       const referenceDate = options.getReferenceDate();
-      const result = selectOverview(state, referenceDate);
+      const result = selectOverview(
+        state,
+        referenceDate,
+        options.takeHomeOptions,
+      );
       const pipeline = node(options.document, "section");
       pipeline.className = "dashboard-card pipeline-overview";
       pipeline.append(node(options.document, "h3", "お金の流れ"));

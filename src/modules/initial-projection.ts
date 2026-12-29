@@ -1,6 +1,10 @@
 import { resolveIncomeTarget } from "../domain/linked-value";
 import type { AppState, BudgetCategory, ExpenseItem } from "../domain/state";
-import { resolveCurrentTakeHomeContext } from "../domain/take-home-current-context";
+import {
+  actualPayrollForTakeHome,
+  resolveCurrentTakeHomeContext,
+  type CurrentTakeHomeOptions,
+} from "../domain/take-home-current-context";
 import { DEFAULT_TAKE_HOME_SUPPORTED_YEAR } from "../domain/take-home-support";
 import { samplePayrollPlan } from "./payroll/payroll-compact";
 
@@ -54,6 +58,7 @@ export function initialTakeHome(
   const year = DEFAULT_TAKE_HOME_SUPPORTED_YEAR;
   if (!date.startsWith(String(year) + "-")) return null;
   const payroll = state.payrollPlans;
+  if (actualPayrollForTakeHome(state, self.id, year).length) return null;
   if (payroll.length === 0 && hasLedgerEntries(state)) return null;
   if (
     payroll.length &&
@@ -83,6 +88,8 @@ export function initialTakeHome(
         : [samplePayrollPlan(self.id, year)],
     },
     date,
+    {},
+    true,
   );
   return preview.status === "transient-preview" &&
     preview.result.status === "complete"
@@ -94,9 +101,10 @@ export function initialTakeHome(
 // for example income uses the actual ledger before those rows are added.
 export function resolveProjectedBudgetIncome(
   ledger: Readonly<AppState>,
+  options?: CurrentTakeHomeOptions,
 ): typeof resolveIncomeTarget {
   return (_projection, targetId, date) =>
-    resolveIncomeTarget(ledger, targetId, date, initialTakeHome);
+    resolveIncomeTarget(ledger, targetId, date, initialTakeHome, options);
 }
 
 const monthly = [

@@ -326,7 +326,35 @@ export interface SocialInsuranceBasis {
   bonuses: readonly AppliedBonusBasis[];
 }
 
+export const insurancePremiumFields = {
+  health: "annualHealthInsuranceYen",
+  care: "annualCareInsuranceYen",
+  additional: "annualAdditionalInsuranceYen",
+  pension: "annualPensionYen",
+  employment: "annualEmploymentInsuranceYen",
+} as const;
+export type InsurancePremium = keyof typeof insurancePremiumFields;
+
+export function usesAutomaticInsurance(
+  plan: Readonly<CalculatedTakeHomePlan>,
+): boolean {
+  const { mode, manual } = plan.socialInsurance;
+  return (
+    mode === "kyokai-auto" ||
+    (mode === "manual" &&
+      Object.values(insurancePremiumFields).some(
+        (field) => manual[field] === null,
+      ))
+  );
+}
+export type InsurancePremiumOrigin =
+  "manual" | "estimated" | "no-birth-date-care-excluded";
+
 export interface TakeHomeResult {
+  insurancePremiumOrigins?: Readonly<
+    Record<InsurancePremium, InsurancePremiumOrigin>
+  >;
+  estimatedPayrollBonus?: Readonly<{ grossYen: number; month: 6 }>;
   status: TakeHomePlanStatus;
   planId: string;
   memberId: string;

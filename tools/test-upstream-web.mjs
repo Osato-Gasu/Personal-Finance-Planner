@@ -28,6 +28,21 @@ const expected = {
   },
 };
 
+/** Confirm the current calculation in this browser visit, without saving. */
+export async function confirmScreenEligibility(page, close = true) {
+  const settings = page.getByTestId("take-home-settings-summary");
+  const inputs = [
+    page.getByLabel("単一勤務先・通年在籍を確認", { exact: true }),
+    page.getByLabel("給与所得のみを確認", { exact: true }),
+    page.getByLabel(/^対象年を通じて協会けんぽ/u),
+  ];
+  await settings.waitFor();
+  if ((await inputs[2].count()) === 0) return;
+  if (!(await inputs[2].isVisible())) await settings.click();
+  for (const input of inputs) await input.check();
+  if (close) await settings.click();
+}
+
 function initialArchive(state) {
   const href = "file:///C:/Synthetic/Personal-Finance-Planner.html";
   const entry = "personal-finance-planner:file-state:v1:" + href;
@@ -64,6 +79,7 @@ export async function checkInitialIncomeChain(
   readLocal,
   scenario,
   monthlyYen,
+  needsEligibility = false,
 ) {
   const before = structuredClone(readState());
   const context = await browser.newContext();
@@ -86,6 +102,12 @@ export async function checkInitialIncomeChain(
     const remaining = displayYen(monthlyYen - 130000);
     await page.goto(origin);
     await navigate("ホーム");
+    if (needsEligibility) {
+      await home("月手取り").getByText(monthly, { exact: true }).waitFor();
+      await navigate("手取り計算");
+      await confirmScreenEligibility(page);
+      await navigate("ホーム");
+    }
     await home("配分後の貯金額")
       .getByText(remaining, { exact: true })
       .waitFor();
@@ -470,7 +492,7 @@ export async function checkUpstreamChain(browser, origin, readState) {
     );
     const payrollId = getState().payrollPlans[0].id;
     await navigate("手取り計算");
-    await page.getByText("詳細計算設定", { exact: true }).click();
+    await confirmScreenEligibility(page, false);
     await confirmedWrite(() => confirm("この給与連携を保存"));
     assert.equal(
       getState().takeHomeCompensationBindings[0].payrollPlanId,
@@ -564,9 +586,7 @@ export async function checkUpstreamChain(browser, origin, readState) {
     await confirmedWrite(() => button("生活費の計上予定を保存").click());
 
     await navigate("給与計算");
-    await page
-      .getByText("収支表への手取りの計上日と内訳", { exact: true })
-      .click();
+    await page.locator(".payroll-calculation-detail > summary").click();
     await field("計上元の手取り計画").selectOption({ label: "2026年の手取り" });
     await button("支給日を追加").click();
     await field("実際の入金予定日").fill("2026-12-29");
@@ -699,9 +719,7 @@ export async function checkUpstreamChain(browser, origin, readState) {
       payrollId,
     );
     await navigate("給与計算");
-    await page
-      .getByText("収支表への手取りの計上日と内訳", { exact: true })
-      .click();
+    await page.locator(".payroll-calculation-detail > summary").click();
     await field("計上元の手取り計画").selectOption({ label: "2026年の手取り" });
     await field("この支給の手取り（円）").fill(String(expected.revised.annual));
     await confirmedWrite(() => button("手取りの計上予定を保存").click());
@@ -791,9 +809,7 @@ export async function checkUpstreamChain(browser, origin, readState) {
       sameScreenSalary,
       { reloadAfter: false, planId: payrollId },
     );
-    await page
-      .getByText("収支表への手取りの計上日と内訳", { exact: true })
-      .click();
+    await page.locator(".payroll-calculation-detail > summary").click();
     await field("計上元の手取り計画").selectOption({ label: "2026年の手取り" });
     await confirmedWrite(() => button("手取りの計上予定を保存").click());
     assert.equal(
@@ -1244,7 +1260,7 @@ async function checkPriorHealthBonusPreview(browser, origin, saved) {
   try {
     const { page, writes } = first;
     const annual = page.getByTestId("take-home-result-annual");
-    await page.getByText("詳細計算設定", { exact: true }).click();
+    await confirmScreenEligibility(page, false);
     const persist = page.getByRole("button", {
       name: "この給与連携を保存",
       exact: true,
@@ -1252,7 +1268,8 @@ async function checkPriorHealthBonusPreview(browser, origin, saved) {
     const treatment = page.locator(".take-home-bonus-insurance");
     const prior = page.getByLabel(/前年4〜12月の健康保険標準賞与累計（/);
     await treatment.selectOption("ordinary");
-    // TASK-176: the sentence is read in the help; the move stays on the screen.
+    await confirmScreenEligibility(page, false);
+    // The prior year's total is a separate confirmation from eligibility.
     await page.getByTestId("take-home-guide").waitFor();
     assert.ok(
       !(await page.locator("main").innerText()).includes("手取りは未計算です"),
@@ -1268,6 +1285,7 @@ async function checkPriorHealthBonusPreview(browser, origin, saved) {
     assert.equal(await persist.isDisabled(), true);
     const confirmed = async () => {
       await treatment.selectOption("ordinary");
+      await confirmScreenEligibility(page, false);
       await annual.getByText(/\d円/).waitFor();
       assert.doesNotMatch((await annual.textContent()) ?? "", /入力例/);
       assert.equal(await persist.isDisabled(), false);

@@ -13,7 +13,11 @@ import {
   nisaContributionForMonth,
 } from "./investment-contributions";
 import { calculateTakeHomeFromState } from "./take-home-linked-calculator";
-import { resolveCurrentTakeHomeContext } from "./take-home-current-context";
+import {
+  actualPayrollForTakeHome,
+  resolveCurrentTakeHomeContext,
+  type CurrentTakeHomeOptions,
+} from "./take-home-current-context";
 import type { AppliedRule, CalculatedTakeHomePlan } from "./take-home-plan";
 
 export type OverviewStatus =
@@ -258,6 +262,7 @@ function overviewForMember(
   referenceDate: string,
   warnings: OverviewWarning[],
   rules: OverviewRule[],
+  takeHomeOptions?: CurrentTakeHomeOptions,
 ): OverviewMemberResult {
   const referenceYear = Number(referenceDate.slice(0, 4));
   const referenceMonth = referenceDate.slice(0, 7);
@@ -272,17 +277,25 @@ function overviewForMember(
   let takeHomeStatus: OverviewStatus = "not-configured";
   let grossMonthlyYen: number | null = null;
   let takeHomeMonthlyYen: number | null = null;
-  if (takeHomePlans.length === 1) {
-    const plan = takeHomePlans[0] as CalculatedTakeHomePlan;
-    takeHomePlanId = plan.id;
-    const currentContext =
-      member.role === "self"
-        ? resolveCurrentTakeHomeContext(state, referenceDate)
-        : null;
-    const result =
-      currentContext?.plan?.id === plan.id && currentContext.result !== null
-        ? currentContext.result
-        : calculateTakeHomeFromState(state, plan, member, referenceDate);
+  const actualPayroll =
+    member.role === "self" && takeHomePlans.length === 0
+      ? actualPayrollForTakeHome(state, member.id, referenceYear)
+      : [];
+  const currentContext =
+    member.role === "self" &&
+    (takeHomePlans.length === 1 || actualPayroll.length)
+      ? resolveCurrentTakeHomeContext(state, referenceDate, takeHomeOptions)
+      : null;
+  const plan = takeHomePlans.length === 1 ? takeHomePlans[0] : undefined;
+  const source =
+    currentContext?.status === "transient-preview"
+      ? currentContext.payrollPlanId
+      : plan?.id;
+  const result = currentContext
+    ? currentContext.result
+    : plan && calculateTakeHomeFromState(state, plan, member, referenceDate);
+  if (result && source) {
+    takeHomePlanId = source;
     takeHomeStatus = result.status;
     grossMonthlyYen =
       result.status === "complete" && result.annualGrossYen !== null
@@ -296,7 +309,7 @@ function overviewForMember(
         warning(
           member.id,
           "take-home",
-          plan.id,
+          source,
           messageCode("warning", message),
           "statutory",
           message,
@@ -308,7 +321,7 @@ function overviewForMember(
         warning(
           member.id,
           "take-home",
-          plan.id,
+          source,
           messageCode("unsupported", message),
           "blocking",
           message,
@@ -320,11 +333,23 @@ function overviewForMember(
         warning(
           member.id,
           "take-home",
-          plan.id,
+          source,
           messageCode("assumption", message),
           "assumption",
           message,
         ),
+      ),
+    );
+  } else if (currentContext && "message" in currentContext) {
+    takeHomeStatus = "incomplete";
+    warnings.push(
+      warning(
+        member.id,
+        "take-home",
+        source ?? actualPayroll[0]?.id ?? "none",
+        currentContext.status,
+        "blocking",
+        currentContext.message,
       ),
     );
   } else if (takeHomePlans.length > 1) {
@@ -663,6 +688,7 @@ function overviewForMember(
 export function selectOverview(
   state: Readonly<AppState>,
   referenceDate: string,
+  takeHomeOptions?: CurrentTakeHomeOptions,
 ): OverviewResult {
   assertReferenceDate(referenceDate);
   const schemaVersion: unknown = (state as unknown as Record<string, unknown>)[
@@ -732,6 +758,7 @@ export function selectOverview(
       referenceDate,
       warnings,
       rules,
+      takeHomeOptions,
     );
   });
   const aggregate = (

@@ -2,6 +2,9 @@ import type { AppAction, AppState, HouseholdMember } from "./state";
 import {
   bonusInsuranceInput,
   bonusInsuranceInputFromState,
+  confirmedBonusInsuranceTreatment,
+  bonusInsuranceBlockReason,
+  estimateSinglePayrollBonus,
   withDefaultBonusInsuranceTreatment,
   type BonusInsuranceInput,
 } from "./take-home-bonus-insurance";
@@ -13,15 +16,20 @@ import type {
 } from "./take-home-plan";
 import {
   createCalculatedTakeHomePlan,
+  usesAutomaticInsurance,
+  readConfirmationScope,
   legacyEmploymentInsuranceWageField,
   needsSocialInsuranceRepair,
   SOCIAL_INSURANCE_PAIR_ERROR,
 } from "./take-home-plan";
 import type { PrefectureCode } from "../rules/jp/take-home/social-insurance/rules-2026";
 import { calculateTakeHomeFromState } from "./take-home-linked-calculator";
-import { createUnavailableTakeHomeResult } from "./take-home-calculator";
+import {
+  createUnavailableTakeHomeResult,
+  type TakeHomeCalculationOptions,
+} from "./take-home-calculator";
 import { calculateIdecoPlan, type IdecoPlan } from "./ideco";
-import { calculatePayroll } from "./payroll";
+import { calculatePayroll, type PayrollPlan } from "./payroll";
 import {
   DEFAULT_TAKE_HOME_SUPPORTED_YEAR,
   isTakeHomeSupportedYear,
@@ -35,7 +43,7 @@ import { getTakeHomeYearPreset } from "../rules/jp/take-home/year-presets";
  */
 export interface TakeHomeEstimateProvenance {
   salary: "payroll-statutory" | "persisted-direct" | "none";
-  employment: "persisted" | "assumed" | "none";
+  employment: "persisted" | "confirmed" | "assumed" | "none";
   employerPrefecture:
     | "persisted"
     | "transient-explicit"
@@ -51,12 +59,72 @@ export interface TakeHomeEstimateProvenance {
   warnings: readonly string[];
 }
 
-export type CurrentTakeHomeContextResolution =
+export interface TakeHomeEligibility {
+  scope: string;
+  oneEmployerFullYear: boolean;
+  salaryIncomeOnly: boolean;
+  coveredByModel: boolean;
+}
+
+export interface CurrentTakeHomeOptions {
+  eligibility?: TakeHomeEligibility | undefined;
+  transientPayrollScope?: string;
+  confirmedPriorHealthBonus?: { key: string; yen: number };
+  transientEmployerPrefecture?: PrefectureCode | null;
+  transientBonusInsuranceConfirmation?: BonusInsuranceConfirmation;
+  /** Confirmed Apr-Dec total of the prior year; null means unconfirmed. */
+  transientPriorHealthBonusYen?: number | null;
+}
+
+export function actualPayrollForTakeHome(
+  state: Readonly<AppState>,
+  memberId: string,
+  year: number,
+): Readonly<PayrollPlan>[] {
+  return state.payrollPlans.filter(
+    (plan) =>
+      plan.memberId === memberId &&
+      plan.targetYear === year &&
+      plan.active &&
+      !plan.archived &&
+      (!plan.origin || plan.origin.baseMonthlyYen === "actual"),
+  );
+}
+
+function calculationEligibility(
+  plan: Readonly<CalculatedTakeHomePlan>,
+  member: Readonly<HouseholdMember>,
+  bonusInput: BonusInsuranceInput | undefined,
+  options: CurrentTakeHomeOptions,
+  payrollBindingId?: string,
+): TakeHomeEligibility | null {
+  if (!usesAutomaticInsurance(plan)) return null;
+  const scope = JSON.stringify([
+    plan.id,
+    payrollBindingId,
+    bonusInput?.scope,
+    member.birthDate ?? plan.birthDate,
+    plan.employment.employmentType,
+    plan.compensation.monthlyEmploymentInsuranceWagesYen,
+    plan.bonusInsuranceConfirmation,
+  ]);
+  return options.eligibility?.scope === scope
+    ? options.eligibility
+    : {
+        scope,
+        oneEmployerFullYear: false,
+        salaryIncomeOnly: false,
+        coveredByModel: false,
+      };
+}
+
+export type CurrentTakeHomeContextResolution = (
   | {
       status: "transient-preview";
       currentYear: number;
       member: Readonly<HouseholdMember>;
       payrollPlanId: string;
+      payrollScope: string;
       bonusInput: BonusInsuranceInput;
       priorHealthBonusRequired: boolean;
       priorHealthBonusUnconfirmed: boolean;
@@ -81,7 +149,8 @@ export type CurrentTakeHomeContextResolution =
       result: TakeHomeResult | null;
       message: string;
       provenance: TakeHomeEstimateProvenance;
-    };
+    }
+) & { eligibility?: TakeHomeEligibility | null };
 
 const EMPTY_PROVENANCE: TakeHomeEstimateProvenance = {
   salary: "none",
@@ -210,7 +279,13 @@ export function calculatePlanWithResidentTaxEstimate(
   member: Readonly<HouseholdMember>,
   referenceDate: string | null,
   currentYear: number,
-  allowTransientAssumptions: boolean,
+  use: {
+    transient?: boolean;
+    eligibility?: TakeHomeEligibility | null;
+    example?: boolean;
+    datedReceipt?: boolean;
+    priorHealthBonusYen?: number;
+  },
   bonusInput = bonusInsuranceInputFromState(state, plan, member) ?? undefined,
 ): {
   result: TakeHomeResult;
@@ -230,31 +305,10 @@ export function calculatePlanWithResidentTaxEstimate(
   }
 
   const insurance = workingPlan.socialInsurance;
-  const manual = insurance.manual;
-  const allPremiumsBlank = [
-    manual.annualHealthInsuranceYen,
-    manual.annualCareInsuranceYen,
-    manual.annualAdditionalInsuranceYen,
-    manual.annualPensionYen,
-    manual.annualEmploymentInsuranceYen,
-  ].every((amount) => amount === null);
-  // For a linked Jan–Mar bonus, a default cumulative amount (including a
-  // nonzero one carried from older data) does not confirm the prior year.
-  const linkedPriorUnconfirmed =
-    bonusInput?.payrollLinked &&
-    !workingPlan.bonusInsuranceConfirmation &&
-    bonusInput.bonuses.some(
-      (bonus) =>
-        bonus.grossYen > 0 &&
-        bonus.socialInsuranceEligible &&
-        Number(bonus.paymentDate.slice(5, 7)) <= 3,
-    );
-  if (
-    insurance.mode === "manual" &&
-    allPremiumsBlank &&
-    !linkedPriorUnconfirmed &&
-    !needsSocialInsuranceRepair(workingPlan)
-  ) {
+  const automatic = usesAutomaticInsurance(workingPlan);
+  const fillBlankPremiums =
+    automatic && insurance.mode === "manual" && !use.datedReceipt;
+  if (fillBlankPremiums) {
     insurance.mode = "kyokai-auto";
     insurance.standardRemunerationMode =
       insurance.standardMonthlyRemunerationYen === null
@@ -262,31 +316,23 @@ export function calculatePlanWithResidentTaxEstimate(
         : "exact-standard-remuneration";
   }
   let employerPrefecture = prefectureCode(
-    workingPlan.socialInsurance.employerPrefecture ?? undefined,
+    insurance.employerPrefecture ?? undefined,
   );
-  if (insurance.mode === "kyokai-auto" && !insurance.employerPrefecture) {
+  if (automatic && !insurance.employerPrefecture) {
     employerPrefecture = prefectureCode(member.residencePrefecture);
     if (employerPrefecture) {
-      workingPlan.socialInsurance.employerPrefecture = employerPrefecture;
+      insurance.employerPrefecture = employerPrefecture;
       warnings.push(
         "事業所都道府県は居住地から仮設定しています（保存されません）。",
       );
     }
   }
-
   const useNationalHealthRate =
-    insurance.mode === "kyokai-auto" &&
-    allPremiumsBlank &&
-    !insurance.employerPrefecture &&
-    !member.residencePrefecture;
-  const calculationInput =
-    useNationalHealthRate && bonusInput
-      ? { ...bonusInput, useNationalHealthRate: true }
-      : bonusInput;
+    automatic && !insurance.employerPrefecture && !use.datedReceipt;
   const employerSource: TakeHomeEstimateProvenance["employerPrefecture"] =
     employerPrefecture
       ? plan.socialInsurance.employerPrefecture
-        ? allowTransientAssumptions
+        ? use.transient
           ? "transient-explicit"
           : "persisted"
         : "member-residence-estimate"
@@ -294,14 +340,115 @@ export function calculatePlanWithResidentTaxEstimate(
         ? "national-average"
         : "none";
 
-  if (allowTransientAssumptions) {
-    workingPlan.employment.oneEmployerFullYearConfirmed = true;
-    workingPlan.employment.salaryIncomeOnlyConfirmed = true;
-    workingPlan.employment.employmentInsuranceCategory = "general";
-    assumptions.push(
-      "概算前提: 1社勤務・通年在籍・給与所得のみとして計算しています。雇用保険事業区分は「一般」を仮定しています。",
-    );
+  // In the supported year the two saved employment flags default to true.
+  // A saved false retains the existing exclusion. Screen confirmation supplies
+  // provenance only and never changes the amount or the stored employment.
+  const useCurrentAssumptions = automatic && !use.example && !use.datedReceipt;
+  if (
+    useCurrentAssumptions &&
+    (!plan.employment.oneEmployerFullYearConfirmed ||
+      !plan.employment.salaryIncomeOnlyConfirmed)
+  )
+    return {
+      result: createUnavailableTakeHomeResult(
+        plan,
+        "単一勤務先・通年在籍・給与所得のみ以外は自動計算の対象外です。",
+        "unsupported",
+      ),
+      plan: workingPlan,
+      provenance: { ...EMPTY_PROVENANCE, employerPrefecture: employerSource },
+    };
+
+  const employmentOrigin = use.example
+    ? "assumed"
+    : useCurrentAssumptions
+      ? use.eligibility?.oneEmployerFullYear && use.eligibility.salaryIncomeOnly
+        ? "confirmed"
+        : "assumed"
+      : "persisted";
+
+  // An annual-entry placeholder can look like a real date. Keep the original
+  // rows and confirmation key for validation, project only the payment used
+  // by the calculator, and never create a schedule from the projected date.
+  const estimatedPayrollBonus =
+    automatic && !use.example && !use.datedReceipt && bonusInput
+      ? estimateSinglePayrollBonus(plan, bonusInput, currentYear)
+      : undefined;
+  const linkedPriorRequired =
+    automatic &&
+    !use.example &&
+    !use.datedReceipt &&
+    bonusInput?.payrollLinked &&
+    !estimatedPayrollBonus &&
+    hasEarlyBonus(bonusInput);
+  const multiplePositiveBonuses =
+    (bonusInput?.bonuses.filter(({ grossYen }) => grossYen > 0).length ?? 0) >
+    1;
+  if (
+    linkedPriorRequired &&
+    multiplePositiveBonuses &&
+    (!plan.bonusInsuranceConfirmation ||
+      confirmedBonusInsuranceTreatment(plan, bonusInput) === "ordinary")
+  ) {
+    // Check the dated rows before asking for the prior total. This provisional
+    // ordinary category is used only for validation when there is no declaration.
+    const validationPlan: CalculatedTakeHomePlan =
+      plan.bonusInsuranceConfirmation
+        ? workingPlan
+        : {
+            ...workingPlan,
+            bonusInsuranceConfirmation: {
+              treatment: "ordinary",
+              scope: bonusInput.scope,
+            },
+          };
+    const bonusBlock = bonusInsuranceBlockReason(validationPlan, bonusInput);
+    if (bonusBlock)
+      return {
+        result: createUnavailableTakeHomeResult(plan, bonusBlock),
+        plan: workingPlan,
+        provenance: { ...EMPTY_PROVENANCE, employerPrefecture: employerSource },
+      };
+    const savedPrior =
+      confirmedBonusInsuranceTreatment(plan, bonusInput) === "ordinary" &&
+      insurance.healthBonusPriorFiscalYearCumulativeYen > 0
+        ? insurance.healthBonusPriorFiscalYearCumulativeYen
+        : undefined;
+    const prior = use.priorHealthBonusYen ?? savedPrior;
+    if (prior === undefined) {
+      return {
+        result: createUnavailableTakeHomeResult(
+          plan,
+          "1〜3月の賞与があるため、前年4〜12月の健康保険標準賞与累計の確認が必要です。",
+        ),
+        plan: workingPlan,
+        provenance: { ...EMPTY_PROVENANCE, employerPrefecture: employerSource },
+      };
+    }
+    insurance.healthBonusPriorFiscalYearCumulativeYen = prior;
   }
+  if (estimatedPayrollBonus)
+    assumptions.push(
+      "連携賞与は明細未確認の年額を6月の通常賞与1回として概算しています。",
+    );
+  if (
+    automatic &&
+    !workingPlan.birthDate &&
+    useCurrentAssumptions &&
+    (!fillBlankPremiums || insurance.manual.annualCareInsuranceYen === null)
+  )
+    assumptions.push(
+      "生年月日未入力のため、空欄の介護保険料は非該当として概算しています。",
+    );
+  const calculationInput: TakeHomeCalculationOptions | undefined = bonusInput
+    ? {
+        ...bonusInput,
+        useNationalHealthRate,
+        fillBlankPremiums,
+        assumeNoCareWithoutBirthDate: useCurrentAssumptions,
+        ...(estimatedPayrollBonus ? { estimatedPayrollBonus } : {}),
+      }
+    : undefined;
 
   const hasMatchingManualResidentTax =
     workingPlan.residentTax.mode === "manual-annual" &&
@@ -310,10 +457,22 @@ export function calculatePlanWithResidentTaxEstimate(
     workingPlan.residentTax.assessmentYear === currentYear;
   let residentTaxMode: TakeHomeEstimateProvenance["residentTax"];
   let baseResult: TakeHomeResult;
-  const withBonusDefault = (candidate: CalculatedTakeHomePlan) =>
-    bonusInput
-      ? withDefaultBonusInsuranceTreatment(candidate, bonusInput)
-      : candidate;
+  const withBonusDefault = (candidate: CalculatedTakeHomePlan) => {
+    if (!bonusInput) return candidate;
+    if (
+      (estimatedPayrollBonus ||
+        (linkedPriorRequired && use.priorHealthBonusYen !== undefined)) &&
+      !candidate.bonusInsuranceConfirmation
+    )
+      return {
+        ...candidate,
+        bonusInsuranceConfirmation: {
+          treatment: "ordinary" as const,
+          scope: bonusInput.scope,
+        },
+      };
+    return withDefaultBonusInsuranceTreatment(candidate, bonusInput);
+  };
   if (hasMatchingManualResidentTax) {
     baseResult = calculateTakeHomeFromState(
       state,
@@ -366,7 +525,7 @@ export function calculatePlanWithResidentTaxEstimate(
       plan: workingPlan,
       provenance: {
         salary: "persisted-direct",
-        employment: allowTransientAssumptions ? "assumed" : "persisted",
+        employment: employmentOrigin,
         employerPrefecture: employerSource,
         residentTax: residentTaxMode,
         assumptions,
@@ -440,13 +599,22 @@ export function calculatePlanWithResidentTaxEstimate(
     plan: estimatedPlan,
     provenance: {
       salary: "persisted-direct",
-      employment: allowTransientAssumptions ? "assumed" : "persisted",
+      employment: employmentOrigin,
       employerPrefecture: employerSource,
       residentTax: residentTaxMode,
       assumptions,
       warnings,
     },
   };
+}
+
+function hasEarlyBonus(input: BonusInsuranceInput): boolean {
+  return input.bonuses.some(
+    ({ grossYen, socialInsuranceEligible, paymentDate }) =>
+      grossYen > 0 &&
+      socialInsuranceEligible &&
+      Number(paymentDate.slice(5, 7)) <= 3,
+  );
 }
 
 function transientPlanFromPayroll(
@@ -474,7 +642,11 @@ function transientPlanFromPayroll(
   plan.inputMode = previewDefaults.inputMode;
   const bonuses = structuredClone(payrollPlan.bonuses);
   const positive = bonuses.filter((bonus) => bonus.grossYen > 0);
-  if (positive.length === 1 && positive[0]) {
+  if (
+    positive.length === 1 &&
+    positive[0]?.paymentDetails === undefined &&
+    positive[0]
+  ) {
     positive[0].paymentDetails = "unverified";
   }
   plan.compensation = {
@@ -532,12 +704,8 @@ function blockedResolution(
 export function resolveCurrentTakeHomeContext(
   state: Readonly<AppState>,
   referenceDate: string | null,
-  options: {
-    transientEmployerPrefecture?: PrefectureCode | null;
-    transientBonusInsuranceConfirmation?: BonusInsuranceConfirmation;
-    /** Confirmed Apr-Dec total of the prior year; null means unconfirmed. */
-    transientPriorHealthBonusYen?: number | null;
-  } = {},
+  options: CurrentTakeHomeOptions = {},
+  exampleOnly = false,
 ): CurrentTakeHomeContextResolution {
   const currentYear = currentYearFromReferenceDate(referenceDate);
   if (currentYear === null)
@@ -635,13 +803,28 @@ export function resolveCurrentTakeHomeContext(
         );
       }
     }
+    const bonusInput =
+      bonusInsuranceInputFromState(state, plan, member) ?? undefined;
+    const eligibility = calculationEligibility(
+      plan,
+      member,
+      bonusInput,
+      options,
+      bindings[0]?.payrollPlanId,
+    );
+    const priorKey = JSON.stringify([plan.id, bonusInput?.scope]);
+    const prior = options.confirmedPriorHealthBonus;
     const resolved = calculatePlanWithResidentTaxEstimate(
       state,
       plan,
       member,
       referenceDate,
       currentYear,
-      false,
+      {
+        eligibility,
+        ...(prior?.key === priorKey ? { priorHealthBonusYen: prior.yen } : {}),
+      },
+      bonusInput,
     );
     const sourceProvenance = {
       ...resolved.provenance,
@@ -655,6 +838,7 @@ export function resolveCurrentTakeHomeContext(
       plan,
       result: resolved.result,
       source,
+      eligibility,
       provenance: sourceProvenance,
     };
   }
@@ -730,14 +914,25 @@ export function resolveCurrentTakeHomeContext(
     );
   const payrollPlan = payrollCandidates[0];
   if (!payrollPlan) throw new Error("payroll preview source resolution failed");
+  const payrollScope = JSON.stringify([
+    member.id,
+    member.birthDate,
+    member.residencePrefecture,
+    payrollPlan,
+  ]);
+  const previewOptions =
+    options.transientPayrollScope === undefined ||
+    options.transientPayrollScope === payrollScope
+      ? options
+      : {};
   let previewPlan: CalculatedTakeHomePlan;
   try {
     previewPlan = transientPlanFromPayroll(
       member,
       payrollPlan,
       currentYear,
-      options.transientEmployerPrefecture ?? null,
-      options.transientPriorHealthBonusYen ?? null,
+      previewOptions.transientEmployerPrefecture ?? null,
+      previewOptions.transientPriorHealthBonusYen ?? null,
     );
   } catch (error) {
     return blockedResolution(
@@ -748,43 +943,58 @@ export function resolveCurrentTakeHomeContext(
     );
   }
   const bonusInput = bonusInsuranceInput(previewPlan, member, payrollPlan);
-  const confirmation = options.transientBonusInsuranceConfirmation;
-  if (confirmation?.scope === bonusInput.scope)
+  const confirmation = previewOptions.transientBonusInsuranceConfirmation;
+  if (
+    confirmation &&
+    readConfirmationScope(confirmation.scope).scope === bonusInput.scope
+  )
     previewPlan.bonusInsuranceConfirmation = confirmation;
   else if (confirmation && confirmation.treatment !== "ordinary")
     previewPlan.bonusInsuranceConfirmation = {
       treatment: confirmation.treatment,
       scope: "invalidated",
     };
+  const eligibility = calculationEligibility(
+    previewPlan,
+    member,
+    bonusInput,
+    options,
+  );
   const resolved = calculatePlanWithResidentTaxEstimate(
     state,
     previewPlan,
     member,
     referenceDate,
     currentYear,
-    true,
+    {
+      eligibility,
+      transient: true,
+      example: exampleOnly,
+      ...(typeof previewOptions.transientPriorHealthBonusYen === "number"
+        ? { priorHealthBonusYen: previewOptions.transientPriorHealthBonusYen }
+        : {}),
+    },
     bonusInput,
   );
   // Jan-Mar bonuses share the health-insurance cap with the prior Apr-Dec
   // total, so an unconfirmed total must never look like a confirmed 0 yen.
-  const priorHealthBonusRequired = bonusInput.bonuses.some(
-    (bonus) =>
-      bonus.socialInsuranceEligible &&
-      bonus.grossYen > 0 &&
-      Number(bonus.paymentDate.slice(5, 7)) <= 3,
-  );
+  const priorHealthBonusRequired =
+    !estimateSinglePayrollBonus(previewPlan, bonusInput, currentYear) &&
+    hasEarlyBonus(bonusInput);
   const priorHealthBonusUnconfirmed =
     priorHealthBonusRequired &&
-    (options.transientPriorHealthBonusYen ?? null) === null;
+    (previewOptions.transientPriorHealthBonusYen ?? null) === null;
   return {
     status: "transient-preview",
     currentYear,
     member,
     payrollPlanId: payrollPlan.id,
+    payrollScope,
     bonusInput,
     priorHealthBonusRequired,
     priorHealthBonusUnconfirmed,
     plan: previewPlan,
+    eligibility,
     result:
       priorHealthBonusUnconfirmed && resolved.result.status === "complete"
         ? createUnavailableTakeHomeResult(
@@ -795,9 +1005,46 @@ export function resolveCurrentTakeHomeContext(
     provenance: {
       ...resolved.provenance,
       salary: "payroll-statutory",
-      employment: "assumed",
     },
   };
+}
+
+/** End confirmations on committed changes, including change-then-revert. */
+export function invalidateTakeHomeConfirmations(
+  state: Readonly<AppState>,
+  date: string,
+  options: CurrentTakeHomeOptions,
+): void {
+  if (
+    !options.eligibility &&
+    !options.transientPayrollScope &&
+    !options.confirmedPriorHealthBonus
+  )
+    return;
+  const context = resolveCurrentTakeHomeContext(state, date, options);
+  if (options.eligibility?.scope !== context.eligibility?.scope)
+    delete options.eligibility;
+  if (options.confirmedPriorHealthBonus) {
+    const input =
+      context.status === "persisted" && context.plan.mode === "calculated"
+        ? bonusInsuranceInputFromState(state, context.plan, context.member)
+        : null;
+    if (
+      !input ||
+      JSON.stringify([context.plan?.id, input.scope]) !==
+        options.confirmedPriorHealthBonus.key
+    )
+      delete options.confirmedPriorHealthBonus;
+  }
+  if (
+    context.status !== "transient-preview" ||
+    context.payrollScope !== options.transientPayrollScope
+  ) {
+    delete options.transientPayrollScope;
+    delete options.transientEmployerPrefecture;
+    delete options.transientPriorHealthBonusYen;
+    delete options.transientBonusInsuranceConfirmation;
+  }
 }
 
 /** Build the only action allowed to persist a brand-new Payroll preview. */

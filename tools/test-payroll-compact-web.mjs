@@ -275,7 +275,10 @@ export async function checkPayrollCompact(
       ])
         assert.equal(await at(id).inputValue(), value, id);
       assert.ok(await at("workdays").isHidden());
-      assert.ok(await page.locator(".payroll-bonus-toggle").isHidden());
+      assert.equal(
+        await page.locator(".payroll-bonus-detail").getAttribute("open"),
+        null,
+      );
       assert.ok(
         await page.getByTestId("payroll-take-home-linkability").isHidden(),
       );
@@ -545,14 +548,17 @@ export async function checkPayrollCompact(
       "賞与明細" + label + "・参照の開閉",
       [plan({ bonuses: rows })],
       async ({ page, at, unchanged }) => {
-        const toggle = page.locator(".payroll-bonus-toggle");
+        const detail = page.locator(".payroll-bonus-detail");
+        const toggle = detail.locator(":scope > summary");
         const list = page.locator("#payroll-bonus-rows");
-        assert.equal(await toggle.isVisible(), rows.length > 0);
         assert.ok(await list.isHidden());
-        if (rows.length === 0) return;
         await unchanged(async () => {
           await toggle.click();
-          assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+          assert.equal(await detail.getAttribute("open"), "");
+          if (!rows.length) {
+            await list.getByText("入力済みの賞与はありません。").waitFor();
+            return;
+          }
           assert.equal(await list.locator("dl").count(), rows.length);
           assert.match(await list.textContent(), /100,000円.*社会保険.*対象/u);
           assert.equal(await list.locator("input, button").count(), 0);
@@ -599,8 +605,6 @@ export async function checkPayrollCompact(
     page.evaluate(() => {
       for (const node of document.querySelectorAll("main details"))
         node.open = true;
-      const toggle = document.querySelector(".payroll-bonus-toggle");
-      if (toggle?.getAttribute("aria-expanded") === "false") toggle.click();
     });
   // The same audit has to fail on a screen that breaks each rule.
   const broken = {

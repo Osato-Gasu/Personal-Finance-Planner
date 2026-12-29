@@ -1,10 +1,13 @@
+import {
+  confirmedTakeHomeOptions,
+  resolveConfirmedIncomeTarget,
+  resolveConfirmedTakeHomeContext,
+} from "./fixtures/take-home-eligibility";
 import { describe, expect, it } from "vitest";
 import { createInitialState, type AppState } from "../src/domain/state";
 import { calculatePayroll, type PayrollPlan } from "../src/domain/payroll";
-import { resolveIncomeTarget } from "../src/domain/linked-value";
 import { selectOverview } from "../src/domain/overview";
 import { bonusInsuranceInput } from "../src/domain/take-home-bonus-insurance";
-import { resolveCurrentTakeHomeContext } from "../src/domain/take-home-current-context";
 import {
   resolveTakeHomeDisplay,
   takeHomeExample,
@@ -121,7 +124,7 @@ function linkedManual(
 function show(state: AppState, confirmations?: DisplayConfirmations) {
   return resolveTakeHomeDisplay(
     state,
-    resolveCurrentTakeHomeContext(state, DATE),
+    resolveConfirmedTakeHomeContext(state, DATE),
     DATE,
     confirmations,
   );
@@ -139,7 +142,7 @@ function automaticFormal(state: AppState) {
   const plan = planOf(copy);
   plan.socialInsurance.mode = "kyokai-auto";
   plan.socialInsurance.standardRemunerationMode = "estimate-from-remuneration";
-  const result = must(resolveCurrentTakeHomeContext(copy, DATE).result);
+  const result = must(resolveConfirmedTakeHomeContext(copy, DATE).result);
   expect(result.status).toBe("complete");
   return result;
 }
@@ -170,14 +173,28 @@ describe("TASK-188 受入1: 開いた時点の概算", () => {
     ["一部", { annualHealthInsuranceYen: 999_999 }],
     ["一部に明示0", { annualHealthInsuranceYen: 0, annualCareInsuranceYen: 0 }],
     ["1項目だけ空", { ...allEntered, annualPensionYen: null }],
-  ])("手入力が%sなら、社保一式を自動で概算する", (_label, manual) => {
+  ])("手入力が%sなら、空欄だけを正式な概算で補う", (_label, manual) => {
     const state = linkedManual(manual);
     const before = structuredClone(state);
-    const display = estimateOf(show(state));
-    expect(display.manualIgnored).toBe(true);
-    expect(amounts(display.figures)).toEqual(amounts(automaticFormal(state)));
-    expect(resolveCurrentTakeHomeContext(state, DATE).result?.status).toBe(
-      "incomplete",
+    const expected = automaticFormal(state);
+    const completeManual = linkedManual({
+      annualHealthInsuranceYen:
+        manual.annualHealthInsuranceYen ?? expected.healthInsuranceYen,
+      annualCareInsuranceYen:
+        manual.annualCareInsuranceYen ?? expected.careInsuranceYen,
+      annualAdditionalInsuranceYen:
+        manual.annualAdditionalInsuranceYen ?? expected.additionalInsuranceYen,
+      annualPensionYen: manual.annualPensionYen ?? expected.pensionYen,
+      annualEmploymentInsuranceYen:
+        manual.annualEmploymentInsuranceYen ?? expected.employmentInsuranceYen,
+    });
+    expect(show(state)).toEqual({ kind: "formal" });
+    expect(
+      amounts(must(resolveConfirmedTakeHomeContext(state, DATE).result)),
+    ).toEqual(
+      amounts(
+        must(resolveConfirmedTakeHomeContext(completeManual, DATE).result),
+      ),
     );
     expect(state).toStrictEqual(before);
   });
@@ -186,7 +203,7 @@ describe("TASK-188 受入1: 開いた時点の概算", () => {
     const state = linkedManual();
     const before = structuredClone(state);
     expect(show(state)).toEqual({ kind: "formal" });
-    const result = must(resolveCurrentTakeHomeContext(state, DATE).result);
+    const result = must(resolveConfirmedTakeHomeContext(state, DATE).result);
     expect(amounts(result)).toEqual(amounts(automaticFormal(state)));
     expect(state).toEqual(before);
   });
@@ -194,7 +211,7 @@ describe("TASK-188 受入1: 開いた時点の概算", () => {
   it("全入力（明示0を含む）は正式な手入力の結果。戻すと再び概算", () => {
     const state = linkedManual(allEntered);
     expect(show(state)).toEqual({ kind: "formal" });
-    expect(resolveCurrentTakeHomeContext(state, DATE).result).toMatchObject({
+    expect(resolveConfirmedTakeHomeContext(state, DATE).result).toMatchObject({
       status: "complete",
       healthInsuranceYen: 100_000,
       careInsuranceYen: 0,
@@ -202,12 +219,14 @@ describe("TASK-188 受入1: 開いた時点の概算", () => {
     });
     const plan = planOf(state);
     plan.socialInsurance.manual.annualPensionYen = null;
-    expect(estimateOf(show(state)).figures.pensionYen).not.toBe(200_000);
+    expect(
+      resolveConfirmedTakeHomeContext(state, DATE).result?.pensionYen,
+    ).not.toBe(200_000);
   });
 
   it("県は保存済みが居住地より優先。どちらもなければ全国平均", () => {
     const state = linkedManual();
-    const residence = resolveCurrentTakeHomeContext(state, DATE);
+    const residence = resolveConfirmedTakeHomeContext(state, DATE);
     expect(residence.result?.socialInsuranceBasis.employerPrefecture).toBe(
       "JP-27",
     );
@@ -217,14 +236,14 @@ describe("TASK-188 受入1: 開いた時点の概算", () => {
     const plan = planOf(state);
     expect(plan.socialInsurance.employerPrefecture).toBeNull();
     plan.socialInsurance.employerPrefecture = "JP-01";
-    const chosen = resolveCurrentTakeHomeContext(state, DATE);
+    const chosen = resolveConfirmedTakeHomeContext(state, DATE);
     expect(chosen.provenance.employerPrefecture).toBe("persisted");
     expect(chosen.result?.healthInsuranceYen).not.toBe(
       residence.result?.healthInsuranceYen,
     );
     plan.socialInsurance.employerPrefecture = null;
     delete me(state).residencePrefecture;
-    const national = resolveCurrentTakeHomeContext(state, DATE);
+    const national = resolveConfirmedTakeHomeContext(state, DATE);
     expect(national.provenance.employerPrefecture).toBe("national-average");
     expect(national.result?.socialInsuranceBasis.employerPrefecture).toBeNull();
     expect(national.result?.healthInsuranceYen).toBe(178_500);
@@ -253,13 +272,13 @@ describe("TASK-188 受入1: 開いた時点の概算", () => {
         };
       }
       const before = structuredClone(state);
-      const result = resolveCurrentTakeHomeContext(state, DATE);
+      const result = resolveConfirmedTakeHomeContext(state, DATE);
       expect(result.result).toMatchObject({
         status: "complete",
         healthInsuranceYen: expected,
       });
       expect(
-        resolveIncomeTarget(state, "budget-income-self", DATE),
+        resolveConfirmedIncomeTarget(state, "budget-income-self", DATE),
       ).toMatchObject({
         status: "selected",
         valueYen: result.result?.averageMonthlyTakeHomeYen,
@@ -275,13 +294,13 @@ describe("TASK-188 受入1: 開いた時点の概算", () => {
         bonuses: [bonus("a", "2026-06-30"), bonus("b", "2026-12-10")],
       }),
     );
-    const bySalary = must(resolveCurrentTakeHomeContext(state, DATE).result);
+    const bySalary = must(resolveConfirmedTakeHomeContext(state, DATE).result);
     expect(
       bySalary.socialInsuranceBasis.healthStandardMonthlyRemunerationYen,
     ).toBe(300_000);
     const plan = planOf(state);
     plan.socialInsurance.monthlyRemunerationYen = 410_000;
-    const byRecord = must(resolveCurrentTakeHomeContext(state, DATE).result);
+    const byRecord = must(resolveConfirmedTakeHomeContext(state, DATE).result);
     expect(
       byRecord.socialInsuranceBasis.healthStandardMonthlyRemunerationYen,
     ).toBe(410_000);
@@ -290,7 +309,7 @@ describe("TASK-188 受入1: 開いた時点の概算", () => {
   it("住民税は同じ年度の手入力・確認済み0円を使い、他年度の額は持ち込まない", () => {
     const state = linkedManual();
     const plan = planOf(state);
-    const estimated = resolveCurrentTakeHomeContext(state, DATE).result
+    const estimated = resolveConfirmedTakeHomeContext(state, DATE).result
       ?.residentTaxYen;
     plan.residentTax = {
       ...plan.residentTax,
@@ -299,18 +318,18 @@ describe("TASK-188 受入1: 開いた時点の概算", () => {
       annualResidentTaxYen: 123_000,
     };
     expect(
-      resolveCurrentTakeHomeContext(state, DATE).result?.residentTaxYen,
+      resolveConfirmedTakeHomeContext(state, DATE).result?.residentTaxYen,
     ).toBe(123_000);
     plan.residentTax.annualResidentTaxYen = null;
     plan.residentTax.zeroYenConfirmed = true;
     expect(
-      resolveCurrentTakeHomeContext(state, DATE).result?.residentTaxYen,
+      resolveConfirmedTakeHomeContext(state, DATE).result?.residentTaxYen,
     ).toBe(0);
     plan.residentTax.assessmentYear = 2025;
     plan.residentTax.annualResidentTaxYen = 999_000;
     plan.residentTax.zeroYenConfirmed = false;
     expect(
-      resolveCurrentTakeHomeContext(state, DATE).result?.residentTaxYen,
+      resolveConfirmedTakeHomeContext(state, DATE).result?.residentTaxYen,
     ).toBe(estimated);
   });
 
@@ -381,12 +400,12 @@ describe("TASK-188 受入2: 入力例と、対象外・不整合の区別", () =
     }
   });
 
-  it("生年月日・給与がそろうと本人の概算に切り替わる", () => {
+  it("給与と適格条件がそろうと生年月日なしでも本人の概算に切り替わる", () => {
     const state = createInitialState();
     state.payrollPlans.push(payroll({ baseMonthlyYen: 0 }));
-    expect(show(state).kind).toBe("example");
+    expect(show(state).kind).toBe("unavailable");
     payOf(state).baseMonthlyYen = 300_000;
-    expect(show(state).kind).toBe("example");
+    expect(show(state).kind).toBe("formal");
     me(state).birthDate = "1990-05-10";
     expect(show(state).kind).toBe("formal");
     me(state).residencePrefecture = "JP-13";
@@ -426,7 +445,7 @@ describe("TASK-188 受入2: 入力例と、対象外・不整合の区別", () =
     expect(
       resolveTakeHomeDisplay(
         state,
-        resolveCurrentTakeHomeContext(state, "2027-01-05"),
+        resolveConfirmedTakeHomeContext(state, "2027-01-05"),
         "2027-01-05",
       ),
     ).toEqual({ kind: "unavailable" });
@@ -434,19 +453,21 @@ describe("TASK-188 受入2: 入力例と、対象外・不整合の区別", () =
     expect(show(state)).toEqual({ kind: "unavailable" });
   });
 
-  it("給与連携の賞与1行は本人の概算にしない", () => {
+  it("給与連携の賞与1行は支給日を保存せず通常賞与1回として概算する", () => {
     const state = linkedManual(
       {},
-      payroll({ bonuses: [bonus("a", "2026-06-30")] }),
+      payroll({ bonuses: [bonus("a", "2026-05-20")] }),
     );
-    const first = show(state);
-    if (first.kind !== "example" || !first.question)
-      throw new Error("expected a bonus question");
+    const bytes = JSON.stringify(state);
+    expect(show(state)).toEqual({ kind: "formal" });
     expect(
-      show(state, {
-        treatment: { key: first.question.treatmentKey, value: "ordinary" },
-      }).kind,
-    ).toBe("example");
+      resolveConfirmedTakeHomeContext(state, DATE).result
+        ?.estimatedPayrollBonus,
+    ).toEqual({
+      grossYen: 400_000,
+      month: 6,
+    });
+    expect(JSON.stringify(state)).toEqual(bytes);
   });
 });
 
@@ -471,7 +492,7 @@ describe("TASK-188 受入2: 対象外では入力例の金額も出さない", (
   // Every premium entered used to reach the example before the scope check.
   it.each(outside)("年額5項目の全入力で%s", (_label, source, change) => {
     const state = linkedManual(allEntered, source, change);
-    expect(resolveCurrentTakeHomeContext(state, DATE).result?.status).toBe(
+    expect(resolveConfirmedTakeHomeContext(state, DATE).result?.status).toBe(
       "unsupported",
     );
     expect(show(state)).toEqual({ kind: "unavailable" });
@@ -490,7 +511,7 @@ describe("TASK-188 受入2: 対象外では入力例の金額も出さない", (
         change(p);
         missingIdeco(p);
       });
-      expect(resolveCurrentTakeHomeContext(state, DATE).result?.status).toBe(
+      expect(resolveConfirmedTakeHomeContext(state, DATE).result?.status).toBe(
         "incomplete",
       );
       expect(show(state)).toEqual({ kind: "unavailable" });
@@ -499,7 +520,7 @@ describe("TASK-188 受入2: 対象外では入力例の金額も出さない", (
 
   it("全入力でも、対象内の不足は入力例のまま", () => {
     const state = linkedManual(allEntered, payroll(), missingIdeco);
-    expect(resolveCurrentTakeHomeContext(state, DATE).result?.status).toBe(
+    expect(resolveConfirmedTakeHomeContext(state, DATE).result?.status).toBe(
       "incomplete",
     );
     expect(show(state).kind).toBe("example");
@@ -551,7 +572,7 @@ describe("TASK-188 受入3: 給与の任意欄と総支給・概算", () => {
     const state = linkedManual({}, payroll(change));
     expect(calculatePayroll(payOf(state)).monthlyGrossYen).toBe(gross);
     expect(
-      resolveCurrentTakeHomeContext(state, DATE).result?.annualGrossYen,
+      resolveConfirmedTakeHomeContext(state, DATE).result?.annualGrossYen,
     ).toBe(gross * 12);
   });
 
@@ -574,44 +595,38 @@ describe("TASK-188 受入5: 前年の標準賞与累計は明示の確認だけ�
       bonuses: [bonus("a", "2026-02-25"), bonus("b", "2026-07-10")],
     });
 
-  function asked(state: AppState, confirmations?: DisplayConfirmations) {
-    const display = show(state, confirmations);
-    if (display.kind === "formal" || display.kind === "unavailable")
-      throw new Error(display.kind);
-    return { display, question: must(display.question) };
-  }
+  const priorKey = (state: AppState) => {
+    const plan = planOf(state);
+    return JSON.stringify([
+      plan.id,
+      bonusInsuranceInput(plan, me(state), payOf(state)).scope,
+    ]);
+  };
 
   it("保存値0円や正額は根拠にならない", () => {
     for (const saved of [0, 1_000_000]) {
       const state = linkedManual({}, source(), (plan) => {
         plan.socialInsurance.healthBonusPriorFiscalYearCumulativeYen = saved;
       });
-      const { display, question } = asked(state);
-      expect(display.kind).toBe("example");
-      expect(question.priorUnconfirmed).toBe(true);
-      // Even with the treatment answered.
-      expect(
-        asked(state, {
-          treatment: { key: question.treatmentKey, value: "ordinary" },
-        }).display.kind,
-      ).toBe("example");
+      expect(show(state).kind).toBe("unavailable");
+      const result = resolveConfirmedTakeHomeContext(state, DATE).result;
+      expect(result?.status).toBe("incomplete");
+      expect(result?.warnings[0]).toContain("前年4〜12月");
     }
   });
 
-  function confirm(state: AppState, yen: number) {
-    const first = asked(state).question;
-    const prior = { key: first.priorKey, yen };
-    const second = asked(state, { prior }).question;
-    return {
-      prior,
-      treatment: { key: second.treatmentKey, value: "ordinary" as const },
-    };
-  }
-
   it("0円の確認と正額の確認は、それぞれ本人の概算になる", () => {
     const state = linkedManual({}, source());
-    const zero = estimateOf(show(state, confirm(state, 0))).figures;
-    const capped = estimateOf(show(state, confirm(state, 5_700_000))).figures;
+    const result = (yen: number) =>
+      must(
+        resolveConfirmedTakeHomeContext(state, DATE, {
+          confirmedPriorHealthBonus: { key: priorKey(state), yen },
+        }).result,
+      );
+    const zero = result(0);
+    const capped = result(5_700_000);
+    expect(zero.status).toBe("complete");
+    expect(capped.status).toBe("complete");
     expect(capped.healthInsuranceYen).toBeLessThan(
       must(zero.healthInsuranceYen),
     );
@@ -622,15 +637,17 @@ describe("TASK-188 受入5: 前年の標準賞与累計は明示の確認だけ�
 
   it("賞与の条件が変わった確認は流用しない", () => {
     const state = linkedManual({}, source());
-    const confirmations = confirm(state, 0);
+    const prior = { key: priorKey(state), yen: 0 };
     must(payOf(state).bonuses[0]).grossYen = 500_000;
-    const { display, question } = asked(state, confirmations);
-    expect(display.kind).toBe("example");
-    expect(question.priorUnconfirmed).toBe(true);
+    const result = resolveConfirmedTakeHomeContext(state, DATE, {
+      confirmedPriorHealthBonus: prior,
+    }).result;
+    expect(result?.status).toBe("incomplete");
+    expect(result?.warnings[0]).toContain("前年4〜12月");
   });
 });
 
-describe("TASK-188 受入6: 表示専用の結果は家計と収支に届かない", () => {
+describe("TASK-188 / TASK-215: 正式な計算コンテキストと家計", () => {
   function linkedToHousehold(explicit: boolean): AppState {
     const state = linkedManual({ annualHealthInsuranceYen: 0 });
     if (explicit) {
@@ -650,19 +667,29 @@ describe("TASK-188 受入6: 表示専用の結果は家計と収支に届かな�
   it.each([
     ["自動連携", false],
     ["明示リンク", true],
-  ] as const)("%sは概算があっても未計算のまま", (_label, explicit) => {
+  ] as const)("%sは条件を確認した同じ概算を参照する", (_label, explicit) => {
     const state = linkedToHousehold(explicit);
     const read = () => ({
-      income: resolveIncomeTarget(state, "budget-income-self", DATE),
-      overview: selectOverview(state, DATE),
-      result: resolveCurrentTakeHomeContext(state, DATE).result,
+      income: resolveConfirmedIncomeTarget(state, "budget-income-self", DATE),
+      overview: selectOverview(
+        state,
+        DATE,
+        confirmedTakeHomeOptions(state, DATE),
+      ),
+      result: resolveConfirmedTakeHomeContext(state, DATE).result,
     });
     const before = read();
     const bytes = JSON.stringify(state);
-    estimateOf(show(state));
+    expect(show(state)).toEqual({ kind: "formal" });
     expect(read()).toStrictEqual(before);
-    expect(before.result?.status).toBe("incomplete");
-    expect(before.income.status).toBe("broken-link");
+    expect(before.result?.status).toBe("complete");
+    expect(before.income).toMatchObject({
+      status: "selected",
+      valueYen: before.result?.averageMonthlyTakeHomeYen,
+    });
+    expect(before.overview.household.takeHomeMonthlyYen).toBe(
+      before.result?.averageMonthlyTakeHomeYen,
+    );
     expect(JSON.stringify(state)).toBe(bytes);
   });
 
@@ -670,21 +697,30 @@ describe("TASK-188 受入6: 表示専用の結果は家計と収支に届かな�
     const state = linkedManual({ annualHealthInsuranceYen: 0 });
     state.budgetIncomePolicies = [];
     const read = () => ({
-      income: resolveIncomeTarget(state, "budget-income-self", DATE),
-      overview: selectOverview(state, DATE),
+      income: resolveConfirmedIncomeTarget(state, "budget-income-self", DATE),
+      overview: selectOverview(
+        state,
+        DATE,
+        confirmedTakeHomeOptions(state, DATE),
+      ),
     });
     const before = read();
     const bytes = JSON.stringify(state);
-    estimateOf(show(state));
+    expect(show(state)).toEqual({ kind: "formal" });
     expect(read()).toStrictEqual(before);
+    expect(before.income.status).toBe("manual");
     expect(JSON.stringify(state)).toBe(bytes);
   });
 
-  it("全入力をそろえたときだけ、従来どおり家計に届く", () => {
+  it("全入力なら、従来の厳密手入力で家計に届く", () => {
     const state = linkedToHousehold(false);
     const plan = planOf(state);
     Object.assign(plan.socialInsurance.manual, allEntered);
-    const income = resolveIncomeTarget(state, "budget-income-self", DATE);
+    const income = resolveConfirmedIncomeTarget(
+      state,
+      "budget-income-self",
+      DATE,
+    );
     expect(income.status).not.toBe("broken-link");
   });
 });

@@ -1,3 +1,4 @@
+import { resolveConfirmedTakeHomeContext } from "./fixtures/take-home-eligibility";
 import {
   readConfirmationScope,
   scopeWithSinglePayment,
@@ -5,7 +6,6 @@ import {
 import { describe, expect, it } from "vitest";
 import { createInitialState, type AppState } from "../src/domain/state";
 import type { PayrollPlan } from "../src/domain/payroll";
-import { resolveCurrentTakeHomeContext } from "../src/domain/take-home-current-context";
 import { bonusInsuranceInputFromState } from "../src/domain/take-home-bonus-insurance";
 import { createIdecoPlan, type IdecoPlan } from "../src/domain/ideco";
 import {
@@ -95,7 +95,7 @@ function setup(
 function guide(state: AppState, date = today) {
   return takeHomeGuidance(
     state,
-    resolveCurrentTakeHomeContext(state, date),
+    resolveConfirmedTakeHomeContext(state, date),
     date,
   );
 }
@@ -289,7 +289,7 @@ describe("TASK-173 内訳の式", () => {
           plan.socialInsurance.manual.annualOtherStatutoryDeductionYen = other;
         },
       });
-      const result = resolveCurrentTakeHomeContext(state, today).result;
+      const result = resolveConfirmedTakeHomeContext(state, today).result;
       if (!result) throw new Error("result missing");
       const formula = takeHomeFormula(result);
       if (!formula) throw new Error("formula missing");
@@ -323,7 +323,7 @@ describe("TASK-173 内訳の式", () => {
       manualAverageMonthlyTakeHomeYen: 250_000,
       active: true,
     });
-    const context = resolveCurrentTakeHomeContext(state, today);
+    const context = resolveConfirmedTakeHomeContext(state, today);
     if (!context.result) throw new Error("result missing");
     expect(context.result.annualTakeHomeYen).toBe(3_000_000);
     expect(takeHomeFormula(context.result)).toBeNull();
@@ -347,7 +347,7 @@ describe("TASK-173 前提ボタンの表示", () => {
     });
     return takeHomeAssumptionLabel(
       state,
-      resolveCurrentTakeHomeContext(state, today),
+      resolveConfirmedTakeHomeContext(state, today),
       status,
     );
   };
@@ -393,14 +393,14 @@ describe("TASK-173 前提ボタンの表示", () => {
     expect(
       takeHomeAssumptionLabel(
         state,
-        resolveCurrentTakeHomeContext(state, ""),
+        resolveConfirmedTakeHomeContext(state, ""),
         null,
       ),
     ).toBe("計算の前提");
     expect(
       takeHomeAssumptionLabel(
         state,
-        resolveCurrentTakeHomeContext(state, "2027-01-02"),
+        resolveConfirmedTakeHomeContext(state, "2027-01-02"),
         null,
       ),
     ).toBe("2027年・ルール未対応");
@@ -410,7 +410,7 @@ describe("TASK-173 前提ボタンの表示", () => {
         plan.socialInsurance.standardRemunerationMode = "manual-total";
         plan.socialInsurance.manual.annualHealthInsuranceYen = 0;
       }),
-    ).toBe("2026年・未計算");
+    ).toBe("2026年・社会保険の空欄は概算");
   });
 });
 
@@ -424,7 +424,7 @@ describe("TASK-173 ヘルプ", () => {
     // 給与連携は月別の対象賃金を使わない（計算側は連携時に外す）。
     const { state, plan } = setup();
     const annual = () =>
-      resolveCurrentTakeHomeContext(state, today).result
+      resolveConfirmedTakeHomeContext(state, today).result
         ?.employmentInsuranceYen;
     const before = annual();
     plan.compensation.monthlyEmploymentInsuranceWagesYen = Array.from(
@@ -447,7 +447,7 @@ describe("TASK-173 ヘルプ", () => {
     plan.inputMode = "annual";
     plan.compensation.annualTaxableSalaryYen = 3_600_000;
     expect(keys(state)).toEqual(["remuneration"]);
-    const blank = about("socialInsurance", "空欄");
+    const blank = about("socialInsurance", "報酬月額が空欄");
     expect(blank).toHaveLength(1);
     expect(blank[0]).toMatch(
       /自動計算で「報酬月額から概算」.*給与連携中または月額の直接入力.*年額の直接入力では.*必要/,
@@ -607,7 +607,7 @@ describe("TASK-173 未計算の1行と移動先", () => {
     const source = state.payrollPlans[0];
     if (!source) throw new Error("payroll missing");
     source.bonuses = [bonus("a", "2026-01-20"), bonus("b", "2026-06-20")];
-    expect(keys(state)).toEqual(["birth", "prior-bonus", "bonus-treatment"]);
+    expect(keys(state)).toEqual(["prior-bonus", "bonus-treatment"]);
     source.bonuses = [];
     source.baseMonthlyYen = 0;
     source.monthlyNonTaxableCommutingYen = 0;
@@ -618,7 +618,7 @@ describe("TASK-173 未計算の1行と移動先", () => {
     ]);
   });
 
-  it("手入力社会保険は先頭の空欄へ進み、明示0円は飛ばす", () => {
+  it("手入力社会保険の空欄を補い、明示0円は保持する", () => {
     const { state, plan } = setup({
       plan: (item) => {
         item.socialInsurance.mode = "manual";
@@ -626,7 +626,10 @@ describe("TASK-173 未計算の1行と移動先", () => {
         item.socialInsurance.manual.annualHealthInsuranceYen = 0;
       },
     });
-    expect(keys(state)?.[0]).toBe("manual-annualCareInsuranceYen");
+    expect(guide(state)).toBeNull();
+    expect(
+      resolveConfirmedTakeHomeContext(state, today).result?.healthInsuranceYen,
+    ).toBe(0);
     plan.socialInsurance.mode = "unsupported-uncomputed";
     plan.socialInsurance.standardRemunerationMode = "unsupported-uncomputed";
     expect(keys(state)).toEqual(["insurance-mode"]);
@@ -769,7 +772,7 @@ describe("TASK-173 未計算の1行と移動先", () => {
   it("保存済みプランとプロフィールの生年月日が違えば、採用元を示す", () => {
     const { state, member, plan } = setup();
     const note = () =>
-      takeHomeBirthDateNote(resolveCurrentTakeHomeContext(state, today));
+      takeHomeBirthDateNote(resolveConfirmedTakeHomeContext(state, today));
     expect(note()).toBeNull();
     plan.birthDate = "1980-05-10";
     expect(note()).toBe(
@@ -950,10 +953,19 @@ describe("TASK-173 未計算の1行と移動先", () => {
         if (skipped === "bonus-treatment") continue;
         const partial = build(index);
         for (const key of path) if (key !== skipped) fill(partial, key);
-        expect(
-          guide(partial.state),
-          `${label} without ${skipped}`,
-        ).not.toBeNull();
+        const remainder = resolveConfirmedTakeHomeContext(partial.state, today);
+        if (
+          skipped === "bonus-actual" &&
+          remainder.result?.estimatedPayrollBonus
+        ) {
+          expect(remainder.result.status).toBe("complete");
+          expect(remainder.result.estimatedPayrollBonus.month).toBe(6);
+        } else {
+          expect(
+            guide(partial.state),
+            label + " without " + skipped,
+          ).not.toBeNull();
+        }
       }
     }
     expect(reached).toBeGreaterThan(100);

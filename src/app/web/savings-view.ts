@@ -372,6 +372,8 @@ function showProjectionComparison(
   }
 }
 
+import type { CurrentTakeHomeOptions } from "../../domain/take-home-current-context";
+
 export function showSavings(
   root: HTMLElement,
   state: AppState,
@@ -385,6 +387,7 @@ export function showSavings(
   onDraftClosed?: () => void,
   projectionInput?: MonthlyProjection,
   commitFuture?: (previous: SavingsScenario, next: SavingsScenario) => void,
+  takeHomeOptions?: CurrentTakeHomeOptions,
 ) {
   let [s] = savingsFor(state);
   if (projectionInput && !state.savingsScenarios && !projectionInput.scenario)
@@ -470,7 +473,11 @@ export function showSavings(
     const months = opening ? forecast : forecastCash(forecast, anchor, warning);
 
     if (useLiveBudget) {
-      const { summary, ...display } = readLiveBudget(state, referenceDate);
+      const { summary, ...display } = readLiveBudget(
+        state,
+        referenceDate,
+        takeHomeOptions,
+      );
       budget = { ...summary.self, ...display };
       const { self, partner, householdIncomeYen, householdExpenseYen } =
         summary;
@@ -2338,7 +2345,8 @@ export function showSavings(
       el(
         grid,
         "p",
-        "手取りを確認してください。残高の試算には未計算の手取りを含めていません。",
+        budget?.incomeReason ??
+          "手取りを確認してください。残高の試算には未計算の手取りを含めていません。",
         "alert",
       );
     if (householdOpening?.yen === null)

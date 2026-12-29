@@ -38,22 +38,26 @@ export function editCashflowSource(
   state: AppState,
   kind: "salary" | "budget",
   commit: (cashflow: CashflowState) => void,
+  existingDetail?: HTMLDetailsElement,
 ) {
   const data = state.cashflow ?? emptyCashflow;
   const memberId =
     state.savingsScenarios?.[0].memberId ?? state.members[0]?.id ?? "";
   if (!memberId) return;
-  const detail = element(root, "details");
-  detail.className = "savings";
-  element(
-    detail,
-    "summary",
-    kind === "salary"
-      ? "収支表への手取りの計上日と内訳"
-      : "収支表への生活費の計上日",
-  );
-  const form = element(detail, "div");
-  const display = element(detail, "p");
+  const detail = existingDetail ?? element(root, "details");
+  if (!existingDetail) {
+    detail.className = "savings";
+    element(
+      detail,
+      "summary",
+      kind === "salary" ? "計算の前提・計上日" : "収支表への生活費の計上日",
+    );
+  }
+  const section = element(detail, "section");
+  if (kind === "salary")
+    element(section, "h4", "収支表への手取りの計上日と内訳");
+  const form = element(section, "div");
+  const display = element(section, "p");
   display.setAttribute("role", "status");
   const current = latestSchedules(data, memberId).filter(
     (plan) => plan.kind === kind,

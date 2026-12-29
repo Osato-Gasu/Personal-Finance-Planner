@@ -1,4 +1,5 @@
 import { needsSocialInsuranceRepair } from "../domain/take-home-plan";
+import type { CurrentTakeHomeOptions } from "../domain/take-home-current-context";
 import {
   cloneState,
   deepFreeze,
@@ -45,6 +46,7 @@ export class Store {
     private readonly visibleState?: (
       state: Readonly<AppState>,
     ) => Readonly<AppState>,
+    private readonly takeHomeOptions?: CurrentTakeHomeOptions,
   ) {
     validateAppState(
       initialState,
@@ -137,6 +139,7 @@ export class Store {
     const next = reduceState(
       cloneState(this.#staging?.next ?? this.#state),
       action,
+      this.takeHomeOptions,
     );
     if (
       action.type === "navigate" &&

@@ -179,6 +179,7 @@ async function launchSystemChromium(directory, onlyChannel, reportExit) {
         "--no-default-browser-check",
         ...(channel === "msedge" ? ["--edge-skip-compat-layer-relaunch"] : []),
         "--disable-background-networking",
+        ...(process.env.PORTABLE_HEADLESS === "1" ? ["--headless=new"] : []),
         "--hide-scrollbars",
         "about:blank",
       ],

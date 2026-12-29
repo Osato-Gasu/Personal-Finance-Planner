@@ -1,3 +1,7 @@
+import {
+  resolveConfirmedIncomeTarget,
+  resolveConfirmedTakeHomeContext,
+} from "./fixtures/take-home-eligibility";
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import {
@@ -15,12 +19,10 @@ import { calculateTakeHome } from "../src/domain/take-home-calculator";
 import {
   createTakeHomePreviewPersistenceAction,
   estimateCurrentYearResidentTaxYen,
-  resolveCurrentTakeHomeContext,
 } from "../src/domain/take-home-current-context";
 import { createCalculatedTakeHomePlan } from "../src/domain/take-home-plan";
 import { createInitialState, reduceState } from "../src/domain/state";
 import type { PayrollPlan } from "../src/domain/payroll";
-import { resolveIncomeTarget } from "../src/domain/linked-value";
 
 describe("TASK-164: 適用年度プリセット（料率・初期値の一括供給と未登録年ガード）", () => {
   it("2026年プリセットが年度内の料率切替ルールをすべて保持している", () => {
@@ -95,7 +97,7 @@ describe("TASK-164: 適用年度プリセット（料率・初期値の一括供
     expect(result.status).toBe("missing-rule");
     expect(result.annualTakeHomeYen).toBeNull();
 
-    const context = resolveCurrentTakeHomeContext(state, "2027-06-01");
+    const context = resolveConfirmedTakeHomeContext(state, "2027-06-01");
     expect(context.status).toBe("unsupported-year");
     expect(context.result).toBeNull();
   });
@@ -153,7 +155,7 @@ describe("TASK-164: A2/A3 計算・住民税4区分・M1・M3境界の保全", (
     );
 
     state.takeHomePlans.push(withOverride);
-    const context = resolveCurrentTakeHomeContext(state, "2026-06-15");
+    const context = resolveConfirmedTakeHomeContext(state, "2026-06-15");
     expect(context.status).toBe("persisted");
     expect(context.result?.employmentInsuranceYen).toBe(
       overrideResult.employmentInsuranceYen,
@@ -184,7 +186,7 @@ describe("TASK-164: A2/A3 計算・住民税4区分・M1・M3境界の保全", (
     };
     const s1 = structuredClone(state);
     s1.takeHomePlans.push(blankUnconfirmed);
-    const c1 = resolveCurrentTakeHomeContext(s1, "2026-06-15");
+    const c1 = resolveConfirmedTakeHomeContext(s1, "2026-06-15");
     expect(c1.status).toBe("persisted");
     expect(c1.provenance.residentTax).toBe("current-year-estimate");
     expect(c1.result?.residentTaxYen ?? 0).toBeGreaterThan(0);
@@ -200,7 +202,7 @@ describe("TASK-164: A2/A3 計算・住民税4区分・M1・M3境界の保全", (
     };
     const s2 = structuredClone(state);
     s2.takeHomePlans.push(blankZeroConfirmed);
-    const c2 = resolveCurrentTakeHomeContext(s2, "2026-06-15");
+    const c2 = resolveConfirmedTakeHomeContext(s2, "2026-06-15");
     expect(c2.status).toBe("persisted");
     expect(c2.provenance.residentTax).toBe("current-year-manual");
     expect(c2.result?.residentTaxYen).toBe(0);
@@ -216,7 +218,7 @@ describe("TASK-164: A2/A3 計算・住民税4区分・M1・M3境界の保全", (
     };
     const s3 = structuredClone(state);
     s3.takeHomePlans.push(explicitZero);
-    const c3 = resolveCurrentTakeHomeContext(s3, "2026-06-15");
+    const c3 = resolveConfirmedTakeHomeContext(s3, "2026-06-15");
     expect(c3.status).toBe("persisted");
     expect(c3.provenance.residentTax).toBe("current-year-manual");
     expect(c3.result?.residentTaxYen).toBe(0);
@@ -232,7 +234,7 @@ describe("TASK-164: A2/A3 計算・住民税4区分・M1・M3境界の保全", (
     };
     const s4 = structuredClone(state);
     s4.takeHomePlans.push(staleYear);
-    const c4 = resolveCurrentTakeHomeContext(s4, "2026-06-15");
+    const c4 = resolveConfirmedTakeHomeContext(s4, "2026-06-15");
     expect(c4.status).toBe("persisted");
     expect(c4.provenance.residentTax).toBe("stale-manual-estimate");
     expect(c4.result?.residentTaxYen).toBe(c1.result?.residentTaxYen);
@@ -263,7 +265,7 @@ describe("TASK-164: A2/A3 計算・住民税4区分・M1・M3境界の保全", (
     };
     state.payrollPlans.push(payroll);
 
-    const context = resolveCurrentTakeHomeContext(state, "2026-06-15");
+    const context = resolveConfirmedTakeHomeContext(state, "2026-06-15");
     expect(context.status).toBe("transient-preview");
     expect(context.result?.status).toBe("complete");
 
@@ -274,7 +276,7 @@ describe("TASK-164: A2/A3 計算・住民税4区分・M1・M3境界の保全", (
     state.budgetIncomePolicies = [
       { targetId: incomeTarget.id, mode: "auto-take-home" },
     ];
-    const resolvedBudgetIncome = resolveIncomeTarget(
+    const resolvedBudgetIncome = resolveConfirmedIncomeTarget(
       state,
       incomeTarget.id,
       "2026-06-15",
@@ -325,9 +327,13 @@ describe("TASK-164: A2/A3 計算・住民税4区分・M1・M3境界の保全", (
         transientEmployerPrefecture: "JP-13" as const,
         ...(prior === undefined ? {} : { transientPriorHealthBonusYen: prior }),
       };
-      const asked = resolveCurrentTakeHomeContext(state, "2026-06-15", options);
+      const asked = resolveConfirmedTakeHomeContext(
+        state,
+        "2026-06-15",
+        options,
+      );
       if (asked.status !== "transient-preview") throw new Error(asked.status);
-      const confirmed = resolveCurrentTakeHomeContext(state, "2026-06-15", {
+      const confirmed = resolveConfirmedTakeHomeContext(state, "2026-06-15", {
         ...options,
         transientBonusInsuranceConfirmation: {
           treatment: "ordinary",
@@ -373,7 +379,7 @@ describe("TASK-164: A2/A3 計算・住民税4区分・M1・M3境界の保全", (
     expect(plan.bonusInsuranceConfirmation).toEqual(
       reached.plan.bonusInsuranceConfirmation,
     );
-    const persisted = resolveCurrentTakeHomeContext(saved, "2026-06-15");
+    const persisted = resolveConfirmedTakeHomeContext(saved, "2026-06-15");
     expect(persisted.status).toBe("persisted");
     expect(persisted.result?.annualTakeHomeYen).toBe(
       reached.result.annualTakeHomeYen,

@@ -171,8 +171,14 @@ export function takeHomeAssumptionNotes(
   }
   const social = plan.socialInsurance;
   const counts = takeHomeSettingCounts(state, plan);
-  if (social.mode === "manual") notes.push("社会保険手入力");
-  else {
+  if (social.mode === "manual") {
+    const origins = context.result.insurancePremiumOrigins;
+    notes.push(
+      origins && Object.values(origins).some((origin) => origin !== "manual")
+        ? "社会保険の空欄は概算"
+        : "社会保険手入力",
+    );
+  } else {
     if (context.provenance.employerPrefecture === "member-residence-estimate")
       notes.push("勤務先の県は仮設定");
     if (counts.socialInsurance > (social.employerPrefecture === null ? 0 : 1))

@@ -34,6 +34,10 @@ import { linkedPlan } from "../../domain/cashflow-projection";
 import { refreshApprovedBudget } from "../../domain/cashflow-sources";
 import type { PayrollPlan } from "../../domain/payroll";
 import { selectOverview } from "../../domain/overview";
+import {
+  invalidateTakeHomeConfirmations,
+  type CurrentTakeHomeOptions,
+} from "../../domain/take-home-current-context";
 import { resolveStart } from "../../domain/savings-import";
 import { savingsFor } from "../../domain/state";
 import { previewMigration } from "../../data/migration-preview";
@@ -322,7 +326,11 @@ function updateNavSummaries(state: ReturnType<typeof businessState>) {
     const today = new Intl.DateTimeFormat("sv-SE", {
       timeZone: "Asia/Tokyo",
     }).format(new Date());
-    const overview = selectOverview(visibleEditorState(state), today);
+    const overview = selectOverview(
+      visibleEditorState(state),
+      today,
+      takeHomeOptions,
+    );
     const gross = yenSummary(overview.household.grossMonthlyYen);
     if (gross) values.set("#/payroll", "総支給 " + gross);
     const takeHome = yenSummary(overview.household.takeHomeMonthlyYen);
@@ -717,6 +725,7 @@ interface TakeHomePayrollWatch {
 let takeHomePayroll: TakeHomePayrollWatch | null = null;
 /** Kept across the redraws of the take-home screen, until it is left. */
 let takeHomeDisplayMemory = createTakeHomeDisplayMemory();
+let takeHomeOptions: CurrentTakeHomeOptions = {};
 
 for (const event of ["input", "change"])
   details.addEventListener(event, () => {
@@ -857,7 +866,10 @@ function showPendingEditStatus(): boolean {
 localFirst.subscribe(() => {
   if (authRevoked) return;
   const current = localFirst.currentState();
-  if (current) updateNavSummaries(current);
+  if (current) {
+    invalidateTakeHomeConfirmations(current, today(), takeHomeOptions);
+    updateNavSummaries(current);
+  }
   redrawConflicts();
   const ownSyncedRev = localFirst.ownConfirmedRevision();
   if (showPendingEditStatus()) {
@@ -1296,6 +1308,8 @@ async function display(
         },
       },
       takeHomeDisplayMemory,
+      takeHomeOptions,
+      () => updateNavSummaries(currentSnapshot()),
     );
     const source =
       location.hash === "#/budget"
@@ -1306,34 +1320,44 @@ async function display(
     // Plan management ends the payroll screen, below the section added here.
     const planManagement = details.querySelector(".payroll-plan-management");
     if (source && online && pendingStatus === "none")
-      editCashflowSource(details, state, source, (cashflow) => {
-        if (id !== epoch) return;
-        if (localFirst.ownConfirmedRevision() > editorBaseRevision) {
-          const latest = currentSnapshot();
-          if (
-            JSON.stringify(cashflowBusiness(latest.cashflow)) ===
-            JSON.stringify(cashflowBusiness(editorBaseState.cashflow))
-          ) {
+      editCashflowSource(
+        details,
+        state,
+        source,
+        (cashflow) => {
+          if (id !== epoch) return;
+          if (localFirst.ownConfirmedRevision() > editorBaseRevision) {
+            const latest = currentSnapshot();
+            if (
+              JSON.stringify(cashflowBusiness(latest.cashflow)) ===
+              JSON.stringify(cashflowBusiness(editorBaseState.cashflow))
+            ) {
+              void save(
+                "save",
+                localFirst.ownConfirmedRevision(),
+                JSON.stringify({ ...latest, cashflow }),
+              );
+              return;
+            }
             void save(
               "save",
-              localFirst.ownConfirmedRevision(),
-              JSON.stringify({ ...latest, cashflow }),
+              editorBaseRevision,
+              JSON.stringify({ ...editorBaseState, cashflow }),
             );
             return;
           }
           void save(
             "save",
             editorBaseRevision,
-            JSON.stringify({ ...editorBaseState, cashflow }),
+            JSON.stringify({ ...currentSnapshot(), cashflow }),
           );
-          return;
-        }
-        void save(
-          "save",
-          editorBaseRevision,
-          JSON.stringify({ ...currentSnapshot(), cashflow }),
-        );
-      });
+        },
+        source === "salary"
+          ? (details.querySelector<HTMLDetailsElement>(
+              ".payroll-calculation-detail",
+            ) ?? undefined)
+          : undefined,
+      );
     if (planManagement) details.append(planManagement);
     return;
   }
@@ -1471,7 +1495,7 @@ async function display(
       ) {
         try {
           const date = today();
-          const { portions } = household(state, date);
+          const { portions } = household(state, date, takeHomeOptions);
           const expenses = state.budget.items.flatMap((item) => {
             const monthlyYen = portions?.get(item.id);
             return monthlyYen && item.origin !== "provisional"
@@ -1639,12 +1663,13 @@ async function display(
             updateNavSummaries(applied);
           }
         : undefined,
+      takeHomeOptions,
     );
     return;
   }
   const homeBaseRevision = current.revision;
 
-  const historyBox = showHome(details, state);
+  const historyBox = showHome(details, state, takeHomeOptions);
   if (!online || !localFirst.isOperationCheckHalted()) return;
   // Shown only while a result lookup is actually halted; pressing it resumes
   // that lookup rather than offering an always-visible plain reload.
@@ -1914,6 +1939,7 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener("pagehide", () => {
   // Leaving the page ends the confirmations, also when Back restores it.
+  takeHomeOptions = {};
   takeHomeDisplayMemory = createTakeHomeDisplayMemory();
   void localFirst.flushNow();
   window.clearTimeout(retry);

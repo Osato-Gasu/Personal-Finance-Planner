@@ -45,6 +45,7 @@ export interface MemberBudgetSummary {
   expenseYen: number;
   remainingYen: number | null;
   unresolvedIncome: boolean;
+  incomeReason?: string;
 }
 
 export interface BudgetSummary {
@@ -94,14 +95,18 @@ function incomeForMember(
   member: Readonly<HouseholdMember>,
   referenceDate: string | null,
   resolveIncome: typeof resolveIncomeTarget,
-): { value: number | null; unresolved: boolean } {
+): { value: number | null; unresolved: boolean; reason?: string } {
   const target = state.incomeTargets.find(
     (candidate) => candidate.memberId === member.id,
   );
   if (!target) return { value: null, unresolved: true };
   const resolved = resolveIncome(state, target.id, referenceDate);
   if (resolved.status === "broken-link") {
-    return { value: null, unresolved: true };
+    return {
+      value: null,
+      unresolved: true,
+      ...(resolved.reason ? { reason: resolved.reason } : {}),
+    };
   }
   return { value: resolved.valueYen, unresolved: false };
 }
@@ -322,6 +327,7 @@ export function calculateBudgetSummary(
       expenseYen: selfExpenseYen,
       remainingYen: selfRemaining,
       unresolvedIncome: selfIncome.unresolved,
+      ...(selfIncome.reason ? { incomeReason: selfIncome.reason } : {}),
     },
     partner: {
       memberId: partnerMember.id,
@@ -331,6 +337,9 @@ export function calculateBudgetSummary(
       expenseYen: partnerExpenseYen,
       remainingYen: partnerRemaining,
       unresolvedIncome: partnerIncome.unresolved,
+      ...("reason" in partnerIncome && partnerIncome.reason
+        ? { incomeReason: partnerIncome.reason }
+        : {}),
     },
     categories,
   };

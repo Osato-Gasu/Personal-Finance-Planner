@@ -1,6 +1,6 @@
+import { resolveConfirmedTakeHomeContext } from "./fixtures/take-home-eligibility";
 import { describe, expect, it } from "vitest";
 import { createInitialState } from "../src/domain/state";
-import { resolveCurrentTakeHomeContext } from "../src/domain/take-home-current-context";
 import {
   createCalculatedTakeHomePlan,
   type CalculatedTakeHomePlan,
@@ -47,7 +47,7 @@ describe("TASK-176 前提ボタン", () => {
     plan.socialInsurance.monthlyRemunerationYen = 300_000;
     change(plan);
     state.takeHomePlans.push(plan);
-    const context = resolveCurrentTakeHomeContext(state, date);
+    const context = resolveConfirmedTakeHomeContext(state, date);
     return [
       takeHomeAssumptionLabel(state, context, "synced"),
       takeHomeAssumptionButtonLabel(state, context, "synced"),

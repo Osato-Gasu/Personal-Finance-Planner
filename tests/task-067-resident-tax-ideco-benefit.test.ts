@@ -1,3 +1,4 @@
+import { resolveConfirmedTakeHomeContext } from "./fixtures/take-home-eligibility";
 import { bonusInsuranceInput } from "../src/domain/take-home-bonus-insurance";
 import { describe, expect, it } from "vitest";
 import { Store } from "../src/app/store";
@@ -7,7 +8,6 @@ import { createCalculatedTakeHomePlan } from "../src/domain/take-home-plan";
 import {
   calculateIdecoTaxBenefitComparison,
   estimateCurrentYearResidentTaxYen,
-  resolveCurrentTakeHomeContext,
 } from "../src/domain/take-home-current-context";
 import { calculateTakeHomeFromState } from "../src/domain/take-home-linked-calculator";
 import { createIdecoRenderer } from "../src/modules/investments/ideco-view";
@@ -161,12 +161,12 @@ describe("TASK-067 (#6): resident tax estimate includes other statutory deductio
       otherIncomeDeductionsYen: 500_000,
     });
 
-    const rBase = resolveCurrentTakeHomeContext(base.state, "2026-06-01");
-    const rStatutory = resolveCurrentTakeHomeContext(
+    const rBase = resolveConfirmedTakeHomeContext(base.state, "2026-06-01");
+    const rStatutory = resolveConfirmedTakeHomeContext(
       withOtherStatutory.state,
       "2026-06-01",
     );
-    const rIncome = resolveCurrentTakeHomeContext(
+    const rIncome = resolveConfirmedTakeHomeContext(
       withOtherIncome.state,
       "2026-06-01",
     );
@@ -195,7 +195,7 @@ describe("TASK-067 (#6): resident tax estimate includes other statutory deductio
       manualResidentTaxYen: 310_000,
       otherStatutoryDeductionYen: 120_000,
     });
-    const rManual = resolveCurrentTakeHomeContext(manual.state, "2026-06-01");
+    const rManual = resolveConfirmedTakeHomeContext(manual.state, "2026-06-01");
     expect(rManual.status).toBe("persisted");
     if (rManual.status === "persisted") {
       expect(rManual.result.residentTaxYen).toBe(310_000);
@@ -206,7 +206,7 @@ describe("TASK-067 (#6): resident tax estimate includes other statutory deductio
     const { state } = buildLinkedFixture({
       manualResidentTaxYen: 7_000_000,
     });
-    const resolved = resolveCurrentTakeHomeContext(state, "2026-06-01");
+    const resolved = resolveConfirmedTakeHomeContext(state, "2026-06-01");
     expect(resolved.status).toBe("persisted");
     if (resolved.status === "persisted") {
       expect(resolved.result.status).toBe("incomplete");

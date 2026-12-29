@@ -5,9 +5,12 @@ import {
   type CashflowState,
   type UpstreamSchedule,
 } from "./cashflow";
-import { resolveTakeHomeForIncomeLink } from "./linked-value";
+import { calculatePlanWithResidentTaxEstimate } from "./take-home-current-context";
 import type { AppState } from "./state";
-import { resolveEffectiveTakeHomePlan } from "./take-home-linked-calculator";
+import {
+  calculateTakeHomeFromState,
+  resolveEffectiveTakeHomePlan,
+} from "./take-home-linked-calculator";
 
 export function takeHomeDepositsBasis(
   state: AppState,
@@ -27,14 +30,34 @@ export function takeHomeDepositsBasis(
     source.mode === "legacy-manual"
   )
     throw Error("支給内訳を照合できる手取り計画を選んでください。");
+  if (
+    member.role === "self" &&
+    state.takeHomePlans.filter(
+      (plan) =>
+        plan.active &&
+        plan.mode === "calculated" &&
+        plan.memberId === memberId &&
+        plan.targetYear === source.targetYear,
+    ).length !== 1
+  ) {
+    throw Error("本人・対象年の手取り計画を一意に確認できません。");
+  }
   const year = String(source.targetYear);
-  const result = resolveTakeHomeForIncomeLink(
-    state,
-    source,
-    member,
-    year + "-12-31",
-  );
-  if (result?.status !== "complete" || result.annualTakeHomeYen === null)
+  const date = year + "-12-31";
+  // A date-specific schedule corroborates the saved inputs and the user's
+  // actual dates. Projected annual bonuses and premiums cannot substantiate it.
+  const result =
+    member.role === "self"
+      ? calculatePlanWithResidentTaxEstimate(
+          state,
+          source,
+          member,
+          date,
+          source.targetYear,
+          { datedReceipt: true },
+        ).result
+      : calculateTakeHomeFromState(state, source, member, date);
+  if (result.status !== "complete" || result.annualTakeHomeYen === null)
     throw Error("手取り額を確定できません。");
   const effective = resolveEffectiveTakeHomePlan(state, source);
   if (

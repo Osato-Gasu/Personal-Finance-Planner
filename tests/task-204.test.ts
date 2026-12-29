@@ -1,3 +1,4 @@
+import { confirmedTakeHomeOptions } from "./fixtures/take-home-eligibility";
 import {
   monthlyHomeAllocation,
   showDevice,
@@ -821,7 +822,7 @@ it("TASK-214: home does not show a provisional-expense badge", () => {
     .find((n) => n.tag === "small" && n.textContent === "仮");
   expect(badge).toBeUndefined();
 });
-it("TASK-210裁定1: a production-like state with only a payroll plan registered (no saved take-home plan) never shows household income as 未計算", () => {
+it("TASK-210裁定1: a production-like state with real payroll and confirmed eligibility provides income without a saved take-home plan", () => {
   const state = createInitialState();
   const self = required(state.members.find((m) => m.role === "self"));
   self.birthDate = "1990-01-01";
@@ -848,9 +849,12 @@ it("TASK-210裁定1: a production-like state with only a payroll plan registered
     bonuses: [],
   };
   state.payrollPlans.push(payroll);
-  const budget = household(state, "2026-06-15");
+  const date = "2026-06-15";
+  const options = confirmedTakeHomeOptions(state, date);
+  const budget = household(state, date, options);
+  expect(household(state, date).incomeYen).toBe(budget.incomeYen);
   expect(budget.incomeYen).not.toBeNull();
-  const allocation = monthlyHomeAllocation(state, "2026-06-15");
+  const allocation = monthlyHomeAllocation(state, date, options);
   expect(allocation.budget.incomeYen).not.toBeNull();
 });
 it("TASK-210: keeps the last confirmed snapshot on write failure", () => {

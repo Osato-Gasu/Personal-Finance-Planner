@@ -8,9 +8,14 @@ import {
 } from "../../domain/cashflow-projection";
 import { verifySourceBasis } from "../../domain/cashflow-sources";
 import { savingsFor, type AppState } from "../../domain/state";
+import type { CurrentTakeHomeOptions } from "../../domain/take-home-current-context";
 
-export function monthlyHomeAllocation(state: AppState, date = today()) {
-  const budget = household(state, date);
+export function monthlyHomeAllocation(
+  state: AppState,
+  date = today(),
+  options?: CurrentTakeHomeOptions,
+) {
+  const budget = household(state, date, options);
   const { visible } = activeCashflow(state);
   const month = date.slice(0, 7);
   const nisa = linkedNisaPlan(visible);
@@ -128,7 +133,11 @@ export function monthlyHomeAllocation(state: AppState, date = today()) {
   return { budget, allocatedNisa, allocatedDebt, remaining };
 }
 
-export function showHome(details: HTMLElement, state: AppState) {
+export function showHome(
+  details: HTMLElement,
+  state: AppState,
+  options?: CurrentTakeHomeOptions,
+) {
   function add<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
     const item = document.createElement(tag);
     item.textContent = text;
@@ -160,7 +169,7 @@ export function showHome(details: HTMLElement, state: AppState) {
 
   try {
     const { budget, allocatedNisa, allocatedDebt, remaining } =
-      monthlyHomeAllocation(state);
+      monthlyHomeAllocation(state, today(), options);
     const flowLabel = add("h2", "月の収支フロー");
     flowLabel.className = "home-flow-heading";
     const flow = add("div");
@@ -177,6 +186,8 @@ export function showHome(details: HTMLElement, state: AppState) {
       true,
       (budget.remainingYen ?? 0) < 0,
     );
+
+    if (budget.incomeReason) add("p", budget.incomeReason).className = "alert";
 
     const section = add("section");
     section.className = "home-allocation";

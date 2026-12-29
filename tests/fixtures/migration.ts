@@ -7,6 +7,7 @@ import {
   saveUpstreamSchedule,
   takeHomeDepositsBasis,
 } from "../../src/domain/cashflow-sources";
+import { createCalculatedTakeHomePlan } from "../../src/domain/take-home-plan";
 import { changeMonthEnd, emptyMonthEnd } from "../../src/domain/month-end";
 import {
   createInitialState,
@@ -67,6 +68,28 @@ export function upstreamHistory() {
   if (!self) throw Error();
   self.birthDate = "1990-07-01";
   self.residencePrefecture = "JP-13";
+  return state;
+}
+
+export function task215History() {
+  const state = upstreamHistory();
+  const member = state.members.find((item) => item.role === "self");
+  if (!member) throw new Error("synthetic member is missing");
+  const payroll = samplePayrollPlan(member.id, 2026);
+  const plan = createCalculatedTakeHomePlan({
+    id: "synthetic-plan",
+    memberId: member.id,
+    targetYear: 2026,
+  });
+  plan.socialInsurance.mode = "manual";
+  plan.socialInsurance.standardRemunerationMode = "manual-total";
+  state.payrollPlans.push(payroll);
+  state.takeHomePlans.push(plan);
+  state.takeHomeCompensationBindings.push({
+    active: true,
+    takeHomePlanId: plan.id,
+    payrollPlanId: payroll.id,
+  });
   return state;
 }
 
