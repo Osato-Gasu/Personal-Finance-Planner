@@ -1710,6 +1710,7 @@ main:has(.take-home-summary) {
   .sync-shell #details .payroll-primary-result > strong {
     grid-area: 2 / 1 / 3 / -1;
     margin-inline: 0.5rem;
+    margin-block-end: 0.25rem;
   }
 }
 .sync-shell
