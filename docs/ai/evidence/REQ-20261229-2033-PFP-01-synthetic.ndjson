@@ -1,0 +1,7 @@
+{"name":"empty-no-pref","formal":"complete","annualGross":3600000,"monthly":239845,"other":0,"provenance":"national-average","display":"formal","displayMonth":null,"mode":"manual","unchanged":true}
+{"name":"manual-one-zero","formal":"incomplete","annualGross":null,"monthly":null,"other":0,"provenance":"none","display":"example","displayMonth":193737,"mode":"manual","unchanged":true}
+{"name":"all-entered","formal":"complete","annualGross":3600000,"monthly":255300,"other":0,"provenance":"none","display":"formal","displayMonth":null,"mode":"manual","unchanged":true}
+{"name":"hidden-other-12345","formal":"complete","annualGross":3600000,"monthly":238966,"other":12345,"provenance":"national-average","display":"formal","displayMonth":null,"mode":"manual","unchanged":true}
+{"name":"annual-single-unverified-June","formal":"incomplete","annualGross":null,"monthly":null,"other":0,"provenance":"national-average","display":"example","displayMonth":193737,"mode":"manual","unchanged":true}
+{"name":"annual-single-unverified-Feb","formal":"incomplete","annualGross":null,"monthly":null,"other":0,"provenance":"none","display":"example","displayMonth":193737,"mode":"manual","unchanged":true}
+{"name":"two-bonuses","formal":"complete","annualGross":4400000,"monthly":290135,"other":0,"provenance":"national-average","display":"formal","displayMonth":null,"mode":"manual","unchanged":true}
