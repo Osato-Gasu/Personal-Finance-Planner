@@ -3,12 +3,12 @@ schema: 1
 id: TASK-217
 title: "計算・計画6画面の固定サマリーをコンパクトにする"
 kind: fix
-status: BLOCKED
+status: DONE
 mode: strict
 risk: high
 branch: work/TASK-217
 verification: PASS
-runtime: PENDING
+runtime: PASS
 ci: 未実施（workflow_dispatch のみ。必須検査は隔離チェックアウトで合格）
 shared: a95f6d44aceed52af127d53c4ecb3cdd4f691559
 ---
@@ -39,3 +39,11 @@ shared: a95f6d44aceed52af127d53c4ecb3cdd4f691559
 - 合成データで約2,400億円まで試したところ、配備済み版の390px表示では折り返した給与の金額がフォーカス枠に接した。後続候補はスマートフォン幅の金額行に下余白を確保。1440px・390pxでフォーカスと、金額欄へのホバーまたはタップを行い、3カードの全桁が枠を避けて表示されることを確認した。通常の合成データでも6画面・両幅に合格。
 - 補足の給与コンパクト試験は、金額文字がヒットテストの対象になる前提を含み、カード全体を内訳ボタンとして操作できる構造では終了コード1。候補の文字範囲・フォーカス枠・金額欄から内訳を開く動作は上記の測定と画像で別途確認。
 - 本番配備は依頼どおり1回まで。配備済みVersionには後続の下余白の修正が含まれない。追加配備の許可があるまで本番反映は保留。
+
+## 追加修正の本番反映
+
+- 追加の配備許可を受け、[PR #327](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/327) の統合SHA `a7d188165de2611f7e67b7e093291b8cbc993218` をこのPCで再検証して配備した。再開時の共通規定は `a95f6d44aceed52af127d53c4ecb3cdd4f691559` の `AGENTS.md`・`RULES.md`。
+- 統合後のnpm ci、typecheck、verify:launcher、build:sync、合成フィクスチャのビルド、6画面の1440px・390pxスモーク、長い給与金額の両幅での内訳操作はすべて終了コード0。
+- TASK-204の確立済みWrangler設定で本番D1をリモートエクスポート（64,326バイト、終了コード0）。今回許可された配備は1回、終了コード0。Version IDは `0f8f66dc-d77c-4c4e-a384-efc991688725` から `d70131b3-8c10-4ca1-b548-69c25e0d22bc` に更新し、100%を確認。本番D1への書き込みなし。
+- 本番スモークは終了コード0。トップ、index、manifest、サービスワーカー、health、state、配備JS・CSSの8経路はすべて302からCloudflare Accessログインの200に遷移。認証後の本番画面とiPhone Safari実機は未確認。
+- クリーンアップは終了コード0。今回の一時領域、依存、ビルド出力、配備用設定のコピーを削除。repos・run直下の増加なし。検証証跡とD1バックアップは非公開作業領域に保管。
