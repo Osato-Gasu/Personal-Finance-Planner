@@ -431,3 +431,236 @@
     text-align: center;
   }
 }
+
+.sync-shell #details :is(section.savings, .home-flow, .home-allocation) {
+  margin: 0 0 0.65rem;
+}
+.sync-shell #details > section.savings {
+  padding: 0;
+}
+.home-flow-heading {
+  margin: 0.2rem 0 0.45rem;
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+.home-flow:not(.home-allocation-tiles) {
+  align-items: stretch;
+}
+.home-flow > span {
+  align-self: center;
+}
+.sync-shell .home-flow > a {
+  display: block;
+  border-radius: 0.55rem;
+  box-shadow: 0 1px 2px #17293c12;
+}
+.home-allocation-bar {
+  background: #e2e8f0;
+}
+.home-allocation-bar.is-danger {
+  background: var(--danger-soft);
+  border: 1px solid #fca5a5;
+}
+.sync-shell #details .month-wrap {
+  overflow-x: auto;
+  background: white;
+  border: 1px solid var(--planner-border);
+  border-radius: 0.55rem;
+}
+.sync-shell #details .savings .month-grid {
+  min-width: 29rem;
+  max-width: none;
+  color: var(--planner-text);
+  font-size: 0.8rem;
+}
+.sync-shell #details .month-grid :is(th, td) {
+  width: auto;
+  padding: 0.24rem 0.5rem;
+  text-align: end;
+  vertical-align: middle;
+  background: transparent;
+}
+.sync-shell #details .month-grid :is(th, td):first-child {
+  text-align: start;
+  width: 22%;
+}
+.sync-shell #details .month-grid :is(th, td):last-child {
+  width: 8.5rem;
+}
+.sync-shell #details .month-grid thead {
+  background: #f1f5f9;
+}
+.savings .month-grid .forecast-balance {
+  font-weight: 700;
+}
+.savings .month-grid .actual-badge {
+  display: inline-block;
+  padding-inline: 0.3rem;
+  margin-inline-start: 0.2rem;
+  border-radius: 0.25rem;
+  color: var(--planner-accent);
+  background: white;
+  white-space: nowrap;
+}
+.savings .month-grid .is-danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.savings .savings-actual-field {
+  gap: 0.5rem;
+}
+.sync-shell #details .repayment-fields {
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.repayment-lenders {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.7rem;
+  background: white;
+  border: 1px solid var(--planner-border);
+  border-radius: 0.55rem;
+}
+.repayment-lenders > div {
+  grid-column: 1 / -1;
+}
+.repayment-lenders > .btn-primary {
+  grid-column: 2;
+  grid-row: 1;
+}
+.repayment-lenders > h2 {
+  font-size: 0.9rem;
+}
+.repayment-lenders .loan-row {
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(
+      0,
+      0.55fr
+    );
+  padding: 0.4rem;
+  margin: 0.4rem 0 0;
+  gap: 0.45rem;
+  background: #f8fafc;
+  border: 0;
+  border-radius: 0.45rem;
+}
+.repayment-lenders .loan-row label {
+  margin: 0;
+  font-size: 0.8rem;
+}
+.repayment-lenders .loan-row input {
+  padding: 0.3rem;
+  font-size: 0.85rem;
+}
+.repayment-loan-detail {
+  grid-column: 1 / -1;
+}
+.repayment-loan-detail[open] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.4rem;
+}
+.repayment-loan-detail :is(summary, div) {
+  grid-column: 1 / -1;
+}
+.sync-shell #details .repayment-plan details[hidden] {
+  display: none;
+}
+.sync-shell #details .repayment-plan > details,
+.sync-shell #details .repayment-fields > details,
+.sync-shell #details .savings > details,
+.sync-shell #details > details {
+  border: 1px solid var(--planner-border);
+  border-radius: 0.55rem;
+  background: white;
+  padding: 0.55rem 0.75rem;
+  margin-block: 0.55rem;
+}
+.sync-shell #details .nisa-simulator-chart {
+  padding: 0.75rem;
+  margin-top: 0.55rem;
+  background: white;
+  border: 1px solid var(--planner-border);
+  border-radius: 0.55rem 0.55rem 0 0;
+}
+.sync-shell #details .nisa-simulator p[role="alert"]:empty {
+  display: none;
+}
+.sync-shell #details .nisa-plan-fields {
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  background: white;
+  border: 1px solid var(--planner-border);
+  border-top: 0;
+  border-radius: 0 0 0.55rem 0.55rem;
+}
+.nisa-plan-fields input {
+  text-align: end;
+}
+.nisa-plan-fields input[type="number"] {
+  appearance: textfield;
+}
+.nisa-plan-fields input::-webkit-inner-spin-button,
+.nisa-plan-fields input::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+.sync-shell .nisa-simulator-value {
+  stroke: var(--planner-accent);
+}
+@media (max-width: 47.99rem) {
+  .sync-shell .home-flow > a {
+    min-height: 4rem;
+  }
+  .repayment-lenders .loan-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .repayment-lenders .loan-row > label:first-child {
+    grid-column: 1 / -1;
+  }
+}
+
+.sync-shell #details :is(.savings, .home-allocation) {
+  box-sizing: border-box;
+}
+.sync-shell #details .home-allocation {
+  display: block;
+}
+.sync-shell #details .nisa-adult-note {
+  margin-top: 0.3rem;
+  font-size: 0.75rem;
+}
+.sync-shell #details .nisa-plan-fields label {
+  margin: 0.4rem 0;
+}
+.sync-shell #details .nisa-plan-fields input {
+  padding: 0.35rem 0.55rem;
+}
+@media (max-width: 47.99rem) {
+  .sync-shell #details .nisa-simulator-plot {
+    grid-template-rows: 6rem auto;
+  }
+  .sync-shell #details .nisa-simulator-legend {
+    flex-wrap: wrap;
+    gap: 0.15rem 0.75rem;
+  }
+}
+
+.repayment-lenders .loan-row > label {
+  align-self: end;
+}
+.sync-shell #details .home-flow strong {
+  font-size: 1.02rem;
+}
+.sync-shell #details .home-allocation-tiles > a {
+  min-height: 0;
+}
+
+.home-allocation-share {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--planner-text);
+  text-align: end;
+}

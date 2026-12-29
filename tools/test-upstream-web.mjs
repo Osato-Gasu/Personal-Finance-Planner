@@ -1,4 +1,4 @@
-/* global document, localStorage, structuredClone, URL, window */
+/* global document, getComputedStyle, localStorage, structuredClone, URL, window */
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
@@ -57,7 +57,14 @@ function initialArchive(state) {
   };
 }
 
-export async function checkInitialIncomeChain(browser, origin, readState) {
+export async function checkInitialIncomeChain(
+  browser,
+  origin,
+  readState,
+  readLocal,
+  scenario,
+  monthlyYen,
+) {
   const before = structuredClone(readState());
   const context = await browser.newContext();
   const page = await context.newPage();
@@ -74,20 +81,53 @@ export async function checkInitialIncomeChain(browser, origin, readState) {
   const navigate = (name) =>
     page.getByRole("link", { name, exact: true }).click();
   try {
-    const monthly = displayYen(237866);
+    const monthly = displayYen(monthlyYen);
     const expense = displayYen(130000);
-    const remaining = displayYen(107866);
+    const remaining = displayYen(monthlyYen - 130000);
     await page.goto(origin);
     await navigate("ホーム");
     await home("配分後の貯金額")
       .getByText(remaining, { exact: true })
       .waitFor();
     await home("月手取り").getByText(monthly, { exact: true }).waitFor();
+    assert.deepEqual((await readLocal(page)).pending, []);
     await navigate("手取り計算");
     await page
       .getByTestId("take-home-result-average-monthly")
       .getByText(monthly, { exact: true })
       .waitFor();
+    assert.equal(await page.getByText("給与から", { exact: true }).count(), 0);
+    const board = page.locator("#details");
+    assert.equal(
+      await board.evaluate((item) => getComputedStyle(item).backgroundColor),
+      "rgba(0, 0, 0, 0)",
+    );
+    await navigate("給与計算");
+    const label = page.locator(".payroll-result-label-trigger").first();
+    assert.equal(
+      await label.evaluate((item) => getComputedStyle(item).backgroundColor),
+      "rgba(0, 0, 0, 0)",
+    );
+    await navigate("NISA計画");
+    await page.locator(".nisa-simulator-chart svg[role=img]").waitFor();
+    const assumption = page.getByText(
+      "成人を想定した表示（計画に反映しません）",
+    );
+    const profileHasBirthDate = Boolean(
+      JSON.parse(before.payload).members[0].birthDate,
+    );
+    assert.equal(await assumption.isVisible(), !profileHasBirthDate);
+    assert.equal(
+      (await page.locator(".nisa-simulator-chart svg").count()) > 0,
+      true,
+    );
+    assert.equal(
+      await page.getByText("NISAを試算する", { exact: true }).count(),
+      0,
+    );
+    await page.reload();
+    await page.locator(".nisa-simulator-chart svg[role=img]").waitFor();
+    assert.equal(await assumption.isVisible(), !profileHasBirthDate);
     await navigate("家計簿");
     for (const [key, value] of [
       ["household-income", monthly],
@@ -99,8 +139,70 @@ export async function checkInitialIncomeChain(browser, origin, readState) {
     await navigate("貯金表");
     await total("当月の純増額").getByText(remaining, { exact: true }).waitFor();
     assert.deepEqual(writes, []);
+    assert.deepEqual((await readLocal(page)).pending, []);
     assert.deepEqual(readState(), before);
-    console.log("TASK-213 initial income chain: PASS (1/1)");
+    console.log("TASK-213 initial income chain: PASS (" + scenario + ")");
+  } finally {
+    await context.close();
+  }
+}
+
+export async function checkMissingPayrollChain(
+  browser,
+  origin,
+  readState,
+  readLocal,
+) {
+  const before = structuredClone(readState());
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    await page.clock.setFixedTime(fixed);
+    const writes = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST") writes.push(request.url());
+    });
+    const navigate = (name) =>
+      page.getByRole("link", { name, exact: true }).click();
+    await page.goto(origin);
+    await navigate("手取り計算");
+    await page
+      .getByTestId("take-home-result-average-monthly")
+      .getByText("未計算", { exact: true })
+      .waitFor();
+    assert.equal(
+      await page.getByTestId("take-home-payroll-link-summary").count(),
+      0,
+    );
+    await navigate("家計簿");
+    await page
+      .getByTestId("household-expense")
+      .getByText("185,000円", { exact: true })
+      .waitFor();
+    await page
+      .getByTestId("household-income")
+      .getByText("未計算", { exact: true })
+      .waitFor();
+    await navigate("貯金表");
+    await page
+      .getByText(/残高の試算には未計算の手取りを含めていません/)
+      .waitFor();
+    const homeAmount = page
+      .locator(".home-flow a")
+      .filter({ hasText: "配分後の貯金額" })
+      .getByText("未計算", { exact: true });
+    await navigate("ホーム");
+    await homeAmount.waitFor();
+    await page.reload();
+    await navigate("ホーム");
+    await homeAmount.waitFor();
+    assert.deepEqual(writes, []);
+    assert.deepEqual((await readLocal(page)).pending, []);
+    assert.deepEqual(readState(), before);
+    console.log(
+      "TASK-214 existing ledger without payroll: PASS (no income, no writes)",
+    );
   } finally {
     await context.close();
   }
@@ -129,7 +231,7 @@ export async function checkUpstreamChain(browser, origin, readState) {
         window.getComputedStyle(stateEl).visibility !== "hidden",
       );
       return (
-        stateEl?.textContent === "確定済み" &&
+        stateEl?.textContent === "自動同期" &&
         visible &&
         Boolean(statusEl && statusEl.hidden && statusEl.textContent === "")
       );
@@ -368,6 +470,7 @@ export async function checkUpstreamChain(browser, origin, readState) {
     );
     const payrollId = getState().payrollPlans[0].id;
     await navigate("手取り計算");
+    await page.getByText("詳細計算設定", { exact: true }).click();
     await confirmedWrite(() => confirm("この給与連携を保存"));
     assert.equal(
       getState().takeHomeCompensationBindings[0].payrollPlanId,
@@ -603,6 +706,7 @@ export async function checkUpstreamChain(browser, origin, readState) {
     await field("この支給の手取り（円）").fill(String(expected.revised.annual));
     await confirmedWrite(() => button("手取りの計上予定を保存").click());
     await navigate("返済計画");
+    await button("＋ 借入先を追加").click();
     await page.getByText("計算条件", { exact: true }).click();
     await field("計画名").fill("合成返済");
     await field("開始基準日（月末・JST）").fill("2026-11-30");
@@ -869,7 +973,7 @@ async function checkTakeHomePayrollSync({
       element.dataset.kept = "yes";
     });
     // Focus in the editor keeps the screen from being redrawn under the user.
-    await page.locator("details.take-home-fold > summary").first().focus();
+    await advanced.locator(":scope > summary").focus();
     const peer = await page.context().newPage();
     const base = readState().revision;
     await peer.goto(origin + "/#/payroll");
@@ -878,7 +982,10 @@ async function checkTakeHomePayrollSync({
     await region.getByText("以前の給与").waitFor({ timeout: 20000 });
     await region.getByText("再読込が必要").waitFor();
     assert.equal(await region.getAttribute("data-kept"), "yes");
-    assert.equal(await page.locator("details.take-home-fold[open]").count(), 0);
+    assert.equal(
+      await page.locator("details.take-home-details[open]").count(),
+      0,
+    );
     assert.equal(readState().revision, base + 1);
     await peer.close();
     await page.reload();
@@ -1137,6 +1244,7 @@ async function checkPriorHealthBonusPreview(browser, origin, saved) {
   try {
     const { page, writes } = first;
     const annual = page.getByTestId("take-home-result-annual");
+    await page.getByText("詳細計算設定", { exact: true }).click();
     const persist = page.getByRole("button", {
       name: "この給与連携を保存",
       exact: true,

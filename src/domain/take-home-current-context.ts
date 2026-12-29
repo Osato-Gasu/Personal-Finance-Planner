@@ -37,7 +37,11 @@ export interface TakeHomeEstimateProvenance {
   salary: "payroll-statutory" | "persisted-direct" | "none";
   employment: "persisted" | "assumed" | "none";
   employerPrefecture:
-    "persisted" | "transient-explicit" | "member-residence-estimate" | "none";
+    | "persisted"
+    | "transient-explicit"
+    | "member-residence-estimate"
+    | "national-average"
+    | "none";
   residentTax:
     | "current-year-manual"
     | "current-year-estimate"
@@ -225,10 +229,42 @@ export function calculatePlanWithResidentTaxEstimate(
     warnings.push("生年月日は保存済み計算プランから参照しています。");
   }
 
+  const insurance = workingPlan.socialInsurance;
+  const manual = insurance.manual;
+  const allPremiumsBlank = [
+    manual.annualHealthInsuranceYen,
+    manual.annualCareInsuranceYen,
+    manual.annualAdditionalInsuranceYen,
+    manual.annualPensionYen,
+    manual.annualEmploymentInsuranceYen,
+  ].every((amount) => amount === null);
+  // For a linked Jan–Mar bonus, a default cumulative amount (including a
+  // nonzero one carried from older data) does not confirm the prior year.
+  const linkedPriorUnconfirmed =
+    bonusInput?.payrollLinked &&
+    !workingPlan.bonusInsuranceConfirmation &&
+    bonusInput.bonuses.some(
+      (bonus) =>
+        bonus.grossYen > 0 &&
+        bonus.socialInsuranceEligible &&
+        Number(bonus.paymentDate.slice(5, 7)) <= 3,
+    );
+  if (
+    insurance.mode === "manual" &&
+    allPremiumsBlank &&
+    !linkedPriorUnconfirmed &&
+    !needsSocialInsuranceRepair(workingPlan)
+  ) {
+    insurance.mode = "kyokai-auto";
+    insurance.standardRemunerationMode =
+      insurance.standardMonthlyRemunerationYen === null
+        ? "estimate-from-remuneration"
+        : "exact-standard-remuneration";
+  }
   let employerPrefecture = prefectureCode(
     workingPlan.socialInsurance.employerPrefecture ?? undefined,
   );
-  if (!employerPrefecture) {
+  if (insurance.mode === "kyokai-auto" && !insurance.employerPrefecture) {
     employerPrefecture = prefectureCode(member.residencePrefecture);
     if (employerPrefecture) {
       workingPlan.socialInsurance.employerPrefecture = employerPrefecture;
@@ -237,6 +273,26 @@ export function calculatePlanWithResidentTaxEstimate(
       );
     }
   }
+
+  const useNationalHealthRate =
+    insurance.mode === "kyokai-auto" &&
+    allPremiumsBlank &&
+    !insurance.employerPrefecture &&
+    !member.residencePrefecture;
+  const calculationInput =
+    useNationalHealthRate && bonusInput
+      ? { ...bonusInput, useNationalHealthRate: true }
+      : bonusInput;
+  const employerSource: TakeHomeEstimateProvenance["employerPrefecture"] =
+    employerPrefecture
+      ? plan.socialInsurance.employerPrefecture
+        ? allowTransientAssumptions
+          ? "transient-explicit"
+          : "persisted"
+        : "member-residence-estimate"
+      : useNationalHealthRate
+        ? "national-average"
+        : "none";
 
   if (allowTransientAssumptions) {
     workingPlan.employment.oneEmployerFullYearConfirmed = true;
@@ -264,7 +320,7 @@ export function calculatePlanWithResidentTaxEstimate(
       withBonusDefault(workingPlan),
       member,
       referenceDate,
-      bonusInput,
+      calculationInput,
     );
     residentTaxMode = "current-year-manual";
     assumptions.push(`住民税:手入力（${String(currentYear)}年度）`);
@@ -290,7 +346,7 @@ export function calculatePlanWithResidentTaxEstimate(
       withBonusDefault(zeroResidentPlan),
       member,
       referenceDate,
-      bonusInput,
+      calculationInput,
     );
     residentTaxMode = staleManualYear
       ? "stale-manual-estimate"
@@ -311,13 +367,7 @@ export function calculatePlanWithResidentTaxEstimate(
       provenance: {
         salary: "persisted-direct",
         employment: allowTransientAssumptions ? "assumed" : "persisted",
-        employerPrefecture: employerPrefecture
-          ? plan.socialInsurance.employerPrefecture
-            ? allowTransientAssumptions
-              ? "transient-explicit"
-              : "persisted"
-            : "member-residence-estimate"
-          : "none",
+        employerPrefecture: employerSource,
         residentTax: residentTaxMode,
         assumptions,
         warnings,
@@ -361,7 +411,7 @@ export function calculatePlanWithResidentTaxEstimate(
     withBonusDefault(estimatedPlan),
     member,
     referenceDate,
-    bonusInput,
+    calculationInput,
   );
   const fallbackWarning = residentTaxFallbackWarning(
     currentYear,
@@ -391,13 +441,7 @@ export function calculatePlanWithResidentTaxEstimate(
     provenance: {
       salary: "persisted-direct",
       employment: allowTransientAssumptions ? "assumed" : "persisted",
-      employerPrefecture: employerPrefecture
-        ? plan.socialInsurance.employerPrefecture
-          ? allowTransientAssumptions
-            ? "transient-explicit"
-            : "persisted"
-          : "member-residence-estimate"
-        : "none",
+      employerPrefecture: employerSource,
       residentTax: residentTaxMode,
       assumptions,
       warnings,

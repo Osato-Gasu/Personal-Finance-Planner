@@ -19,7 +19,6 @@ import { shiftMonth } from "./savings-edit";
 import { visibleEditorState } from "./editor";
 
 export const savingsModel = { opening: 200000, warning: 100000 };
-export const modelNotice = "未入力の項目は仮の目安値で計算中";
 export const today = () => jstDate(new Date().toISOString());
 export function owner(state: AppState) {
   const member = state.members.find((m) => m.role === "self" && m.active);
@@ -88,7 +87,7 @@ export function readLiveBudget(state: AppState, date = today()) {
     projected,
     date,
     (item, amount) => portions.set(item.id, amount),
-    resolveProjectedBudgetIncome,
+    resolveProjectedBudgetIncome(state),
   );
   const provisionalExpense =
     simple ||

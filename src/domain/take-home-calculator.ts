@@ -356,6 +356,7 @@ interface SocialResult {
 function automaticSocial(
   plan: CalculatedTakeHomePlan,
   preset: TakeHomeYearPreset,
+  useNationalHealthRate: boolean,
 ): SocialResult | SocialInsuranceReason {
   const targetYear = preset.targetYear;
   const {
@@ -372,7 +373,12 @@ function automaticSocial(
     standardBonusRule,
   } = preset.socialInsurance;
   const prefecture = plan.socialInsurance.employerPrefecture;
-  if (!prefecture) return SOCIAL_INSURANCE_REASON.prefectureMissing;
+  if (!prefecture && !useNationalHealthRate)
+    return SOCIAL_INSURANCE_REASON.prefectureMissing;
+  const healthNumerator = (rate: (typeof healthRules)[number]["value"]) =>
+    prefecture
+      ? rate.fullRateNumeratorByPrefecture[prefecture]
+      : rate.nationalAverageRateNumerator;
   if (!plan.birthDate) return SOCIAL_INSURANCE_REASON.birthDateMissing;
   const eligibility = socialInsuranceEligibilityMonthsForPreset(
     plan.birthDate,
@@ -448,7 +454,7 @@ function automaticSocial(
     if (healthMonths.has(month)) {
       health += employeeRounded(
         healthStandard,
-        healthRule.value.fullRateNumeratorByPrefecture[prefecture],
+        healthNumerator(healthRule.value),
         healthRule.value.fullRateDenominator,
       );
     }
@@ -507,7 +513,7 @@ function automaticSocial(
     if (healthMonths.has(month)) {
       health += employeeRounded(
         healthBase,
-        healthRule.value.fullRateNumeratorByPrefecture[prefecture],
+        healthNumerator(healthRule.value),
         healthRule.value.fullRateDenominator,
       );
     }
@@ -737,7 +743,7 @@ export function calculateTakeHome(
     annualContributionYen: number | null;
     message: string;
   }>,
-  bonusInput?: BonusInsuranceInput,
+  bonusInput?: BonusInsuranceInput & { useNationalHealthRate?: boolean },
 ): TakeHomeResult {
   try {
     if (plan.memberId !== member.id) {
@@ -854,7 +860,11 @@ export function calculateTakeHome(
         },
       };
     } else {
-      const automatic = automaticSocial(plan, preset);
+      const automatic = automaticSocial(
+        plan,
+        preset,
+        bonusInput?.useNationalHealthRate === true,
+      );
       if ("status" in automatic)
         return emptyResult(plan, automatic.status, automatic.message);
       social = automatic;

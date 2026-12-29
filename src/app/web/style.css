@@ -350,6 +350,11 @@ section {
   border-radius: 1rem;
   padding: 1.5rem;
 }
+.sync-shell #details,
+.sync-shell #details > :is(.savings, .sync-editor) {
+  background: transparent;
+  box-shadow: none;
+}
 section:empty {
   display: none;
 }
@@ -365,9 +370,13 @@ button {
   border: 0;
   border-radius: 0.5rem;
   padding: 0.8rem;
-  background: #154f49;
-  color: white;
+  background: #edf1f3;
+  color: inherit;
   font: inherit;
+}
+.btn-primary {
+  background: var(--planner-accent, #154f49);
+  color: #fff;
 }
 button:disabled {
   opacity: 0.55;
@@ -835,6 +844,8 @@ main:has(.take-home-summary) {
   white-space: nowrap;
 }
 .sync-editor .take-home-payroll-link-summary {
+  box-sizing: border-box;
+  width: 100%;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1442,18 +1453,6 @@ main:has(.take-home-summary) {
   border-color: var(--planner-outline);
   color: var(--planner-accent);
 }
-/* A plain solid button is this app's one primary-action style; every screen's
-   保存/追加/確定/オン等 buttons use it, so it is the one that must follow the
-   4 device themes. Buttons with their own distinct look keep it. */
-.sync-shell[data-theme]
-  button:not(
-    .quiet,
-    .app-signout-btn,
-    [aria-pressed],
-    .device-theme-options button
-  ) {
-  background: var(--planner-accent);
-}
 .sync-shell[data-theme] input:focus-visible,
 .sync-shell[data-theme] select:focus-visible,
 .sync-shell[data-theme] button:focus-visible {
@@ -1522,4 +1521,323 @@ main:has(.take-home-summary) {
   color: var(--planner-text);
   background: white;
   border-color: var(--planner-border);
+}
+
+/* Shared surface and result cards for the synced planner. */
+.sync-shell[data-theme] {
+  --bg-app: var(--planner-bg);
+  --danger: #991b1b;
+  --danger-soft: #fef2f2;
+  background: var(--bg-app);
+}
+.sync-shell main {
+  width: 100%;
+  padding: 0.5rem 0.75rem 2rem;
+  margin: 0;
+}
+.sync-shell main > :is(#status, #details) {
+  width: min(100%, 940px);
+  margin-inline: auto;
+  box-sizing: border-box;
+}
+.sync-shell main > #details {
+  display: block;
+  padding: 0;
+  line-height: 1.45;
+}
+.sync-shell main > #details > * {
+  min-width: 0;
+}
+@media (min-width: 48rem) {
+  .sync-shell .workspace {
+    grid-template-columns: 12.5rem minmax(0, 1fr);
+  }
+}
+.sync-shell .nav-sync-meta {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.sync-shell .nav-sync-status:not(.is-alert) .nav-sync-state::before {
+  content: "";
+  display: inline-block;
+  width: 0.45rem;
+  height: 0.45rem;
+  margin-right: 0.35rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+.sync-shell #details summary:focus-visible {
+  outline: 2px solid var(--planner-accent);
+  outline-offset: -2px;
+  border-radius: 0.4rem;
+}
+.sync-shell
+  #details
+  :is(
+    .take-home-summary,
+    .payroll-primary-results,
+    .budget-figures,
+    .plan-band
+  ) {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-flow: row;
+  column-gap: 0.5rem;
+  row-gap: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.sync-shell
+  #details
+  :is(.take-home-summary, .payroll-primary-results, .budget-bar, .plan-band) {
+  background: var(--bg-app);
+  padding: 0.2rem 0 0.55rem;
+  margin: 0;
+}
+.sync-shell
+  #details
+  :is(
+    .take-home-figure,
+    .payroll-primary-result,
+    .budget-figure,
+    .plan-band > span
+  ) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  justify-content: stretch;
+  align-content: start;
+  min-width: 0;
+  min-height: 3.15rem;
+  padding: 0.35rem 0.55rem;
+  gap: 0.15rem;
+  border: 1px solid var(--planner-border);
+  border-radius: 0.55rem;
+  background: white;
+  box-shadow: 0 1px 2px #17293c12;
+  font-size: 0.76rem;
+}
+.sync-shell
+  #details
+  :is(
+    .take-home-figure,
+    .payroll-primary-result,
+    .budget-figure,
+    .plan-band > span
+  )
+  > strong {
+  align-self: end;
+  text-align: end;
+  font-size: clamp(0.8rem, 3.45vw, 1rem);
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.sync-shell
+  #details
+  :is(
+    .take-home-figure:first-child,
+    .payroll-primary-result:last-child,
+    .budget-figures > :last-child,
+    .plan-band > :last-child,
+    .savings:has(.month-grid) .plan-band > :nth-child(2)
+  ) {
+  background: var(--planner-tint);
+  border-color: var(--planner-outline);
+  color: var(--planner-accent);
+}
+.sync-shell
+  #details
+  .savings:has(.month-grid)
+  .plan-band
+  > :last-child:not(.is-danger) {
+  color: var(--planner-text);
+  background: white;
+  border-color: var(--planner-border);
+}
+.sync-shell #details :is(.plan-band > .is-danger, .home-flow > .is-danger) {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: #fca5a5;
+}
+.sync-shell #details .take-home-summary {
+  position: sticky;
+  top: 0;
+  z-index: 15;
+}
+.sync-shell #details .take-home-meta {
+  grid-column: 1 / -1;
+}
+.sync-shell #details .take-home-meta:has(.take-home-tags:empty) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.sync-shell
+  #details
+  :is(
+    .take-home-layer,
+    .take-home-composition,
+    .take-home-payroll-link-summary
+  ) {
+  margin-inline: 0;
+  padding: 0.65rem 0.8rem;
+  background: white;
+  border: 1px solid var(--planner-border);
+  border-radius: 0.55rem;
+  box-shadow: 0 1px 2px #17293c12;
+}
+.sync-shell .take-home-composition {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0.4rem;
+}
+.take-home-composition-total {
+  font-size: 0.75rem;
+}
+.take-home-composition :is(h3, ul) {
+  margin: 0;
+}
+.take-home-composition :is(.take-home-composition-bar, ul) {
+  grid-column: 1 / -1;
+}
+.take-home-composition-bar span,
+.home-allocation-bar span {
+  flex-shrink: 0;
+}
+.take-home-composition-bar .income-tax {
+  background: #d97706;
+}
+.take-home-composition-bar .resident-tax {
+  background: #dc2626;
+}
+.take-home-composition .take-home-composition-labels {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+.take-home-composition-labels li {
+  padding: 0.4rem;
+  border-radius: 0.35rem;
+  background: #f1f5f9;
+  color: var(--planner-text);
+  font-size: 0.8rem;
+}
+.take-home-composition-labels .net {
+  color: var(--planner-accent);
+  background: var(--planner-tint);
+}
+.sync-shell
+  #details
+  :is(.take-home-details, .take-home-initial-settings, .payroll-bonus-detail) {
+  padding: 0.4rem 0.7rem;
+  border: 1px solid var(--planner-border);
+  border-radius: 0.5rem;
+  background: white;
+}
+.sync-shell #details .device-offline-card {
+  position: relative;
+  display: block;
+  padding: 0.7rem 4.75rem 0.7rem 0.85rem;
+  border: 1px solid var(--planner-border);
+  border-radius: 0.55rem;
+  background: white;
+}
+.device-offline-card h2 {
+  display: inline;
+  font-size: 0.92rem;
+}
+.device-offline-card > p {
+  margin: 0;
+  font-size: 0.78rem;
+}
+.device-offline-help {
+  display: inline;
+  margin-left: 0.35rem;
+}
+.device-offline-help summary {
+  display: inline-grid;
+  place-items: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  border: 1px solid var(--planner-border);
+  border-radius: 50%;
+  color: var(--planner-accent);
+  cursor: pointer;
+}
+.device-offline-help summary::-webkit-details-marker {
+  display: none;
+}
+.device-offline-card .device-offline-toggle {
+  position: absolute;
+  top: 0.45rem;
+  right: 0.65rem;
+  width: 3.2rem;
+  height: 2.75rem;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+}
+.device-offline-toggle::before,
+.device-offline-toggle::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  translate: 0 -50%;
+}
+.device-offline-toggle::before {
+  inset-inline: 0.2rem;
+  height: 1.5rem;
+  border-radius: 1rem;
+  background: #cbd5e1;
+}
+.device-offline-toggle::after {
+  left: 0.36rem;
+  width: 1.15rem;
+  height: 1.15rem;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px #17293c44;
+}
+.device-offline-toggle[aria-checked="true"]::before {
+  background: var(--planner-accent);
+}
+.device-offline-toggle[aria-checked="true"]::after {
+  left: auto;
+  right: 0.36rem;
+}
+@media (max-width: 47.99rem) {
+  .take-home-composition .take-home-composition-labels {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.sync-shell
+  #details
+  :is(
+    .take-home-figure,
+    .payroll-primary-result,
+    .budget-figure,
+    .plan-band > span
+  ) {
+  box-sizing: border-box;
+}
+.sync-shell #details .take-home-card > .take-home-fold {
+  margin: 0;
+  padding: 0.35rem 0.7rem;
+  border: 1px solid var(--planner-border);
+  border-radius: 0.5rem;
+  background: white;
+}
+.sync-shell #details .take-home-card > .take-home-fold > summary {
+  min-height: 1.8rem;
+  align-content: center;
 }

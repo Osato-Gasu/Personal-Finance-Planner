@@ -1,14 +1,18 @@
-import { band, fold, onPlanChange, owner, single, today } from "./plan-display";
-import { drawChart, showNisaSimulator } from "./nisa-simulator-view";
+import { band, onPlanChange, owner, single, today } from "./plan-display";
+import { drawChart } from "./nisa-simulator-view";
 import { shiftMonth } from "./savings-edit";
-import type { NisaScenarioInput } from "../../domain/nisa-scenario";
 import {
   emptyCashflow,
   latestNisaPlans,
   linkedNisaPlan,
   storeNisaPlan,
 } from "../../domain/cashflow";
-import { nisaMonthEnd, projectNisaCash } from "../../domain/nisa-cashflow";
+import {
+  nisaBuckets,
+  nisaMonthEnd,
+  projectNisaCash,
+  type NisaCashPlan,
+} from "../../domain/nisa-cashflow";
 import {
   buildNisaCashPlanFromSimpleInput,
   defaultSimpleNisaInput,
@@ -54,7 +58,6 @@ export function showNisaPlans(
   root: HTMLElement,
   state: AppState,
   commit: ((next: AppState) => void) | null,
-  draft: Partial<NisaScenarioInput> = {},
 ) {
   const data = state.cashflow ?? emptyCashflow;
   const box = element(root, "section");
@@ -76,8 +79,6 @@ export function showNisaPlans(
   const form = element(box, "div");
   form.className = "nisa-simulator";
   edit(old, old ? undefined : legacy);
-  if (!old && !legacy)
-    showNisaSimulator(fold(box, "NISAを試算する"), null, draft);
 
   function edit(current?: typeof old, legacyPlan?: NisaPlan) {
     form.replaceChildren();
@@ -91,6 +92,9 @@ export function showNisaPlans(
     if (!current) showUnused();
     const chart = element(form, "div");
     chart.className = "nisa-simulator-chart";
+    const assumption = document.createElement("small");
+    assumption.className = "nisa-adult-note";
+    assumption.hidden = true;
     const message = element(form, "p");
     message.setAttribute("role", "alert");
     const panel = element(form, "fieldset");
@@ -101,7 +105,14 @@ export function showNisaPlans(
       ? simpleInputFromNisaCashPlan(current)
       : legacyPlan
         ? simpleInputFromLegacyNisaPlan(legacyPlan, legacyScenario)
-        : defaultSimpleNisaInput;
+        : member.birthDate
+          ? defaultSimpleNisaInput
+          : {
+              ...defaultSimpleNisaInput,
+              monthlyContributionYen: 20_000,
+              assumedAnnualReturnBasisPoints: 400,
+              periodYears: 20,
+            };
 
     const monthly = input(
       panel,
@@ -157,8 +168,17 @@ export function showNisaPlans(
       };
     }
 
-    function render(plan: ReturnType<typeof buildNisaCashPlanFromSimpleInput>) {
-      const projected = projectNisaCash(plan);
+    const birthDate = current?.birthDate || member.birthDate || "";
+    const startYear =
+      Number(cutoff.slice(0, 4)) + (cutoff.slice(5, 7) === "12" ? 1 : 0);
+    const assumedAdult = !birthDate;
+
+    function render(plan: NisaCashPlan) {
+      const projected = projectNisaCash(
+        assumedAdult
+          ? { ...plan, birthDate: String(startYear - 40) + "-01-01" }
+          : plan,
+      );
       const points = projected.points.map((p, month) => ({
         month,
         valueYen: p.marketYen,
@@ -180,34 +200,71 @@ export function showNisaPlans(
         ["将来の評価額", yen(end.valueYen)],
       );
       drawChart(chart, { ...end, gainYen, points }, "積立元本", end.month / 12);
+      chart.append(assumption);
+      assumption.hidden = !assumedAdult;
+      assumption.textContent = assumedAdult
+        ? "成人を想定した表示（計画に反映しません）"
+        : "";
+    }
+
+    function simplePlan(simple: SimpleNisaInput) {
+      const rule = resolveAdultNisaRule(String(startYear) + "-01-01");
+      if (!rule) throw Error("対象年のNISA制度の版を確認してください。");
+      const plan = buildNisaCashPlanFromSimpleInput(simple, {
+        id: planId,
+        version,
+        memberId: member.id,
+        birthDate,
+        resident:
+          current?.resident ?? legacyPlan?.japanResidentConfirmed ?? false,
+        cutoff,
+        ruleId: current?.ruleId ?? rule.metadata.id,
+        name: current?.name,
+      });
+      // An existing order ID can be referenced by the adopted plan's offsets.
+      const order = plan.orders[0];
+      if (order && current?.orders.length === 1 && current.orders[0])
+        order.id = current.orders[0].id;
+      return plan;
+    }
+
+    function matchesSimple(plan: NisaCashPlan) {
+      const rebuilt = simplePlan(initial);
+      return (
+        initial.periodYears <= 100 &&
+        rebuilt.targetMonth === plan.targetMonth &&
+        rebuilt.rates.annualReturnBasisPoints ===
+          plan.rates.annualReturnBasisPoints &&
+        plan.rates.annualFeeBasisPoints === 0 &&
+        plan.rates.annualInflationBasisPoints === 0 &&
+        nisaBuckets.every((bucket) =>
+          (["marketYen", "bookYen", "boughtYen", "waitingYen"] as const).every(
+            (field) =>
+              plan.opening[bucket][field] === rebuilt.opening[bucket][field],
+          ),
+        ) &&
+        plan.orders.length === rebuilt.orders.length &&
+        plan.orders.every((order, index) => {
+          const other = rebuilt.orders[index];
+          return (
+            other?.kind === "buy" &&
+            order.kind === "buy" &&
+            order.bucket === other.bucket &&
+            order.cadence === other.cadence &&
+            order.timing === other.timing &&
+            order.date === other.date &&
+            order.yen === other.yen
+          );
+        })
+      );
     }
 
     function update(publish: boolean) {
       message.textContent = "";
       try {
-        if (!current && !member.birthDate)
-          throw Error("手取り計算で本人の生年月日を登録してください。");
-        const simple = readInput();
-        const startYear =
-          Number(cutoff.slice(0, 4)) + (cutoff.slice(5, 7) === "12" ? 1 : 0);
-        const rule = resolveAdultNisaRule(String(startYear) + "-01-01");
-        if (!rule) throw Error("対象年のNISA制度の版を確認してください。");
-        const plan = buildNisaCashPlanFromSimpleInput(simple, {
-          id: planId,
-          version,
-          memberId: member.id,
-          birthDate: current?.birthDate ?? member.birthDate ?? "",
-          resident:
-            current?.resident ?? legacyPlan?.japanResidentConfirmed ?? false,
-          cutoff,
-          ruleId:
-            current && current.cutoff === cutoff
-              ? current.ruleId
-              : rule.metadata.id,
-          name: current?.name,
-        });
+        const plan = simplePlan(readInput());
         render(plan);
-        if (publish && commit) {
+        if (publish && commit && !assumedAdult) {
           if (
             current &&
             JSON.stringify({ ...plan, version: current.version }) ===
@@ -230,6 +287,7 @@ export function showNisaPlans(
         }
       } catch (error) {
         chart.replaceChildren();
+        assumption.hidden = true;
         if (current) summary();
         else showUnused();
         message.textContent =
@@ -237,34 +295,28 @@ export function showNisaPlans(
       }
     }
 
-    panel.addEventListener("input", () => update(false));
-    onPlanChange(panel, () => update(true));
-
     if (current) {
       try {
-        render(
-          buildNisaCashPlanFromSimpleInput(initial, {
-            id: planId,
-            version,
-            memberId: member.id,
-            birthDate: current.birthDate,
-            resident: current.resident,
-            cutoff,
-            ruleId: current.ruleId,
-            name: current.name,
-          }),
-        );
+        render(current.birthDate ? current : { ...current, birthDate });
+        if (linked === current && !matchesSimple(current)) {
+          panel.disabled = true;
+          panel.hidden = true;
+          message.textContent =
+            "採用中の計画は、現在の4項目では編集できません。";
+          return;
+        }
       } catch (error) {
         message.textContent =
           error instanceof Error ? error.message : "計画を確認してください。";
+        if (linked === current) {
+          panel.disabled = true;
+          return;
+        }
       }
     } else {
-      // Render-only preview; never autosaves until a real edit happens.
-      try {
-        update(false);
-      } catch {
-        /* handled inside update() */
-      }
+      update(false);
     }
+    panel.addEventListener("input", () => update(false));
+    onPlanChange(panel, () => update(true));
   }
 }

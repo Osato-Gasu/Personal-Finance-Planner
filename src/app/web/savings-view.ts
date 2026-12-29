@@ -3,7 +3,6 @@ import {
   band,
   fold,
   readLiveBudget,
-  modelNotice,
   savingsModel,
   owner,
   single,
@@ -2334,8 +2333,6 @@ export function showSavings(
     }
     action(actions, "表示中の表をCSV保存", () => exportFile(months), "quiet");
 
-    if (preview || !state.savingsScenarios || budget?.provisionalExpense)
-      el(grid, "p", modelNotice, "model-note");
     const missingIncome = !householdOpening && budget?.incomeYen === null;
     if (missingIncome)
       el(
@@ -2357,7 +2354,8 @@ export function showSavings(
       months.find(({ month }) => month === shiftMonth(current, 11)) ?? last;
     const currentRow = months.find(({ month }) => month === current);
     const totals = currentRow ? monthTotals(currentRow) : null;
-    if (forecast)
+    if (forecast) {
+      const currentBalance = anchor?.yen ?? months[0]?.opening ?? 0;
       summary(
         householdOpening
           ? [
@@ -2366,7 +2364,7 @@ export function showSavings(
                 ? "未入力"
                 : money(householdOpening.yen),
             ]
-          : ["現在残高", money(anchor?.yen ?? months[0]?.opening ?? 0)],
+          : ["現在残高", money(currentBalance)],
         [
           forecast.month + (householdOpening ? " 世帯予測残高" : " 予測残高"),
           forecast.unknownBalance ? "未計算" : money(forecast.closing),
@@ -2378,6 +2376,23 @@ export function showSavings(
             : "未計算",
         ],
       );
+      const balances = [
+        householdOpening ? householdOpening.yen : currentBalance,
+        forecast.unknownBalance ? null : forecast.closing,
+        totals && !missingIncome && !currentRow?.unknownIncome
+          ? totals.income - totals.expense
+          : null,
+      ];
+      const summaryCards = front.firstElementChild?.children;
+      for (const [index, balance] of balances.entries()) {
+        if (
+          balance !== null &&
+          (balance < 0 || (index < 2 && balance < warning))
+        ) {
+          summaryCards?.[index]?.classList.add("is-danger");
+        }
+      }
+    }
     const wrap = el(grid, "div", "", "month-wrap");
     const monthly = el(wrap, "table", "", "month-grid");
     monthly.setAttribute("aria-label", "貯金表");
@@ -2393,9 +2408,16 @@ export function showSavings(
     ].sort()) {
       const m = rows.get(key);
       const row = el(body, "tr");
-      const recorded = actual?.months[key] !== undefined;
+      const actualBalance = actual?.months[key];
+      const recorded = actualBalance !== undefined;
       if (recorded) row.className = "recorded";
-      const monthCell = el(row, "th", key + (recorded ? " 実績" : ""));
+      const balance =
+        actualBalance ?? (m && !m.unknownBalance ? m.closing : null);
+      if (typeof balance === "number" && (balance < 0 || balance < warning)) {
+        row.className = recorded ? "recorded is-danger" : "is-danger";
+      }
+      const monthCell = el(row, "th", key);
+      if (recorded) el(monthCell, "small", "✓ 実績", "actual-badge");
       if (!anchor || key > anchor.month) {
         for (const event of m?.rows ?? []) {
           const rule =
@@ -2438,7 +2460,7 @@ export function showSavings(
         row,
         "td",
         m && !m.unknownBalance ? m.closing.toLocaleString("ja-JP") : "—",
-        m && !m.unknownBalance && m.closing < warning ? "alert" : "",
+        "forecast-balance",
       );
       actualCell(el(row, "td"), key);
     }

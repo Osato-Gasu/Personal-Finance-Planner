@@ -21,6 +21,7 @@ import { readLiveBudget } from "../src/app/web/plan-display";
 import { Store } from "../src/app/store";
 import { businessState } from "../src/sync/state";
 import worker, { type Env } from "../src/sync/worker";
+import { syntheticHistory } from "./fixtures/migration";
 
 const date = "2026-12-26";
 it("keeps the fixed example on the take-home screen without writing", () => {
@@ -48,23 +49,89 @@ it.each(["detailed", "simple"] as const)(
     state.budget.mode = mode;
     const before = structuredClone(state);
     const monthly = initialTakeHome(state, date)?.averageMonthlyTakeHomeYen;
-    expect(monthly).toBe(237866);
+    expect(monthly).toBe(237789);
     expect(readLiveBudget(state, date).summary.self).toMatchObject({
       incomeYen: monthly,
       expenseYen: 130000,
-      remainingYen: 107866,
+      remainingYen: 107789,
       unresolvedIncome: false,
     });
-    expect(monthlyHomeAllocation(state, date).remaining).toBe(107866n);
+    expect(monthlyHomeAllocation(state, date).remaining).toBe(107789n);
     expect(state).toEqual(before);
   },
 );
+it("TASK-214: a birth date alone keeps the initial income chain available", () => {
+  const state = createInitialState();
+  const [self] = state.members;
+  if (!self) throw Error("missing self");
+  self.birthDate = "1990-07-01";
+  const before = structuredClone(state);
+  const estimated = initialTakeHome(state, date)?.averageMonthlyTakeHomeYen;
+  expect(estimated).toBeGreaterThan(0);
+  expect(readLiveBudget(state, date).summary.self).toMatchObject({
+    unresolvedIncome: false,
+    incomeYen: estimated,
+  });
+  const home = monthlyHomeAllocation(state, date);
+  expect(home.budget.incomeYen).toBe(estimated);
+  expect(home.remaining).toBe(BigInt((estimated ?? 0) - 130000));
+  expect(state).toEqual(before);
+});
+
+it("TASK-214: missing payroll stays unresolved after saving living expenses", () => {
+  const state = createInitialState();
+  const [self] = state.members;
+  if (!self) throw Error("missing self");
+  self.birthDate = "1990-07-01";
+  state.budget.mode = "simple";
+  state.budget.simpleMonthlyExpenseYen = 185_000;
+  state.budget.simpleMonthlyExpenseEdited = true;
+  const before = structuredClone(state);
+  expect(initialTakeHome(state, date)).toBeNull();
+  expect(readLiveBudget(state, date).summary.self).toMatchObject({
+    expenseYen: 185_000,
+    incomeYen: null,
+    remainingYen: null,
+    unresolvedIncome: true,
+  });
+  expect(monthlyHomeAllocation(state, date).remaining).toBeNull();
+  expect(state).toEqual(before);
+});
+
+it.each([
+  "legacy history",
+  "recorded zero balance",
+  "archived payroll",
+] as const)(
+  "TASK-214: %s keeps a ledger with missing payroll out of the initial model",
+  (saved) => {
+    const state =
+      saved === "legacy history" ? syntheticHistory() : createInitialState();
+    if (saved === "recorded zero balance") {
+      state.savingsActuals = [
+        { memberId: "member-self", months: { "2026-11": 0 }, cleared: {} },
+      ];
+    } else if (saved === "archived payroll") {
+      state.payrollPlans = [
+        { ...samplePayrollPlan("member-self", 2026), archived: true },
+      ];
+    }
+    expect(initialTakeHome(state, date)).toBeNull();
+    expect(readLiveBudget(state, date).summary.self.unresolvedIncome).toBe(
+      true,
+    );
+    expect(monthlyHomeAllocation(state, date).remaining).toBeNull();
+  },
+);
+
 it("preserves a manual amount and leaves an unavailable link unresolved", () => {
   const state = createInitialState();
   const [self] = state.members;
   const [target] = state.incomeTargets;
   if (!self || !target) throw Error("missing self income");
   self.birthDate = "1990-07-01";
+  const payroll = samplePayrollPlan(self.id, 2026);
+  state.payrollPlans = [{ ...payroll, baseMonthlyYen: -1 }];
   expect(readLiveBudget(state, date).summary.self.unresolvedIncome).toBe(true);
   expect(monthlyHomeAllocation(state, date).remaining).toBeNull();
 

@@ -445,7 +445,11 @@ export function createBudgetRenderer(options: {
       const summaryResult = tryCalculateBudgetSummary(
         layout ? initialBudget(displayed()) : options.store.getState(),
         referenceDate,
-        layout ? resolveProjectedBudgetIncome : resolveIncomeTarget,
+        layout
+          ? resolveProjectedBudgetIncome(
+              options.store.select((ledger) => ledger),
+            )
+          : resolveIncomeTarget,
       );
       const { budget, members } = options.store.getState();
       if (layout)
@@ -525,7 +529,21 @@ export function createBudgetRenderer(options: {
                 options.requestRender();
               });
           });
-          return field.wrapper;
+          const row = node(options.document, "div");
+          row.className = "budget-row budget-expense";
+          row.setAttribute("role", "row");
+          const name = node(options.document, "span", category.name);
+          name.className = "budget-expense-name";
+          field.wrapper.classList.add("budget-expense-amount");
+          field.wrapper.firstElementChild?.classList.add("budget-cell-label");
+          const cycle = node(options.document, "span", "毎月");
+          cycle.className = "budget-month-cycle";
+          const total = node(options.document, "span", yen(item.amountYen));
+          total.className = "budget-row-amount";
+          for (const cell of [name, field.wrapper, cycle, total])
+            cell.setAttribute("role", "cell");
+          row.append(name, field.wrapper, cycle, total);
+          return row;
         },
       ),
       ...createMode(performAction),
@@ -719,7 +737,7 @@ export function createBudgetRenderer(options: {
       "partner income target is missing",
     );
     const resolveIncome = options.layout
-      ? resolveProjectedBudgetIncome
+      ? resolveProjectedBudgetIncome(options.store.select((ledger) => ledger))
       : resolveIncomeTarget;
     const selfResolved = resolveIncome(state, selfTarget.id, initialDate);
     const partnerResolved = resolveIncomeTarget(
@@ -862,11 +880,15 @@ export function createBudgetRenderer(options: {
     );
     globalShare.input.addEventListener("input", markRatioEdited);
     globalShare.setActive(true);
+    let share = globalShare.wrapper;
     if (options.layout) {
       const presets = node(options.document, "div");
       presets.className = "budget-presets";
       presets.setAttribute("role", "group");
       presets.setAttribute("aria-label", "本人の既定負担割合");
+      const savedRatio = state.budget.burdenRatioBps;
+      globalShare.wrapper.hidden =
+        savedRatio === 5_000 || savedRatio === 10_000;
       for (const [label, value] of [
         ["ひとり100%", 100],
         ["折半50%", 50],
@@ -874,7 +896,6 @@ export function createBudgetRenderer(options: {
       ] as const) {
         const button = node(options.document, "button", label);
         button.type = "button";
-        const savedRatio = state.budget.burdenRatioBps;
         button.setAttribute(
           "aria-pressed",
           String(
@@ -884,6 +905,9 @@ export function createBudgetRenderer(options: {
           ),
         );
         button.addEventListener("click", () => {
+          globalShare.wrapper.hidden = value !== null;
+          for (const preset of presets.children)
+            preset.setAttribute("aria-pressed", String(preset === button));
           if (value === null) {
             globalShare.input.focus();
             globalShare.input.select();
@@ -895,8 +919,10 @@ export function createBudgetRenderer(options: {
         });
         presets.append(button);
       }
-      globalShare.wrapper.prepend(presets);
+      share = node(options.document, "div");
+      share.append(presets, globalShare.wrapper);
       globalShare.wrapper.querySelector(".step-panel")?.remove();
+      selfIncome.wrapper.querySelector(".step-panel")?.remove();
       commitEditedInput(globalShare.input, () => {
         markRatioEdited();
         form.requestSubmit();
@@ -918,8 +944,8 @@ export function createBudgetRenderer(options: {
             options.document,
             "p",
             currentSelf.status === "selected"
-              ? "本人手取りは連携値のためread-onlyです。"
-              : "本人手取りの連携を解決できません。",
+              ? "本人手取りは給与・手取り計算から連携しています。"
+              : "手取り計算で連携元を確認してください。",
           ),
         );
       if (currentSelf.status === "selected" && selfPolicy === "legacy") {
@@ -1056,7 +1082,7 @@ export function createBudgetRenderer(options: {
             },
             partnerActive: partnerMode,
             partnerCheckbox,
-            share: globalShare.wrapper,
+            share,
             submit,
           })
         : section,

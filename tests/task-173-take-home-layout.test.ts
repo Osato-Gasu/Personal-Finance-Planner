@@ -408,6 +408,7 @@ describe("TASK-173 前提ボタンの表示", () => {
       label((plan) => {
         plan.socialInsurance.mode = "manual";
         plan.socialInsurance.standardRemunerationMode = "manual-total";
+        plan.socialInsurance.manual.annualHealthInsuranceYen = 0;
       }),
     ).toBe("2026年・未計算");
   });
@@ -606,12 +607,7 @@ describe("TASK-173 未計算の1行と移動先", () => {
     const source = state.payrollPlans[0];
     if (!source) throw new Error("payroll missing");
     source.bonuses = [bonus("a", "2026-01-20"), bonus("b", "2026-06-20")];
-    expect(keys(state)).toEqual([
-      "birth",
-      "prefecture-correction",
-      "prior-bonus",
-      "bonus-treatment",
-    ]);
+    expect(keys(state)).toEqual(["birth", "prior-bonus", "bonus-treatment"]);
     source.bonuses = [];
     source.baseMonthlyYen = 0;
     source.monthlyNonTaxableCommutingYen = 0;
