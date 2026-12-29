@@ -34,5 +34,5 @@ shared: a95f6d44aceed52af127d53c4ecb3cdd4f691559
 
 ## 未確認・後続分離
 
-- **本番配備・配備前D1バックアップ**: 未実施（実行端末 `DESKTOP-R3V088N` で `npx wrangler whoami` が `You are not authenticated`、かつ `wrangler-production.toml` 不在のため。Cloudflare認証済み端末から `863c60fa` の配備を実施要）。
+- **本番配備**: 実施済み。対象 Main `b161795a`（`origin/main` 先頭、統合SHA `863c60fa`）。配備前の現行 100% は `e8440b3d-d954-49cb-b354-670e4cfb2370`。新 Version ID `ec19d6bb-b49c-49df-a619-a9f9e38ca324`（100%、`e8440b3d` と異なる）。`wrangler deploy --config wrangler-production.toml` 終了コード0。配備前D1バックアップ（`wrangler d1 export pfp-owner-20261215 --remote` 終了コード0、64,326バイト、利用者 Documents 配下 `pfp-backups/TASK-214-predeploy-b161795-20261229/backup.sql`）。主要ルート（`/`・`/index.html`・`/sw.js`・`/manifest.webmanifest`・`/api/health`・`/api/state`）は直接 302 → Cloudflare Access サインイン画面 200。アプリ本体の認証後スモークは Access 保護のためこの環境から未確認。
 - **iPhone Safari 実機確認**: 未確認（本人試用の後確認として分離。Edge 390px エミュレーションは実機確認と混同しない）。
