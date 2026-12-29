@@ -163,7 +163,9 @@ export function band(parent: HTMLElement) {
       const item = document.createElement("span");
       const number = document.createElement("strong");
       number.textContent = value;
-      item.append(title, number);
+      const label = document.createElement("span");
+      label.textContent = title;
+      item.append(label, number);
       box.append(item);
     }
   };

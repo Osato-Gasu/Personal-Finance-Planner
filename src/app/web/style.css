@@ -662,7 +662,7 @@ main:has(.sync-editor) {
 @media (min-width: 48rem) {
   .sync-editor .take-home-payroll-summary {
     grid-template-columns: none;
-    grid-template-rows: auto auto;
+    grid-template-rows: minmax(min-content, 1fr) minmax(min-content, 1fr);
     grid-auto-flow: column;
     grid-auto-columns: minmax(0, 1fr);
     gap: 0.1rem 1rem;
@@ -1605,8 +1605,10 @@ main:has(.take-home-summary) {
   #details
   :is(.take-home-summary, .payroll-primary-results, .budget-bar, .plan-band) {
   background: var(--bg-app);
-  padding: 0.2rem 0 0.55rem;
+  padding: 0.2rem 0 0.45rem;
   margin: 0;
+  border-bottom: 1px solid var(--planner-border);
+  box-shadow: 0 2px 3px #17293c14;
 }
 .sync-shell
   #details
@@ -1617,14 +1619,12 @@ main:has(.take-home-summary) {
     .plan-band > span
   ) {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto 1fr;
-  justify-content: stretch;
-  align-content: start;
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+  align-items: center;
   min-width: 0;
-  min-height: 3.15rem;
-  padding: 0.35rem 0.55rem;
-  gap: 0.15rem;
+  min-height: 44px;
+  padding: 0.2rem 0.5rem;
+  gap: 0 0.35rem;
   border: 1px solid var(--planner-border);
   border-radius: 0.55rem;
   background: white;
@@ -1640,13 +1640,77 @@ main:has(.take-home-summary) {
     .plan-band > span
   )
   > strong {
-  align-self: end;
   text-align: end;
+  font-weight: 700;
   font-size: clamp(0.8rem, 3.45vw, 1rem);
   line-height: 1.25;
   white-space: normal;
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
+}
+.sync-shell
+  #details
+  :is(.take-home-figure, .budget-figure, .plan-band > span)
+  > span {
+  color: color-mix(in srgb, var(--planner-text) 72%, white);
+  line-height: 1.25;
+}
+/* Stretch the transparent payroll trigger across the card. The label, icon
+   and amount use separate grid cells, with an inset focus ring at the edge. */
+.sync-shell #details .payroll-primary-results .payroll-primary-result {
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content) 0.9rem;
+  grid-template-rows: minmax(min-content, 1fr);
+  min-height: 46px;
+  padding: 0;
+}
+.sync-shell #details .payroll-result-label-trigger {
+  position: static;
+  display: grid;
+  grid-area: 1 / 1 / 2 / -1;
+  grid-template: subgrid / subgrid;
+  align-items: center;
+  justify-content: stretch;
+  align-self: stretch;
+  min-height: 44px;
+  padding: 0.2rem 0.5rem;
+  background: transparent;
+  color: color-mix(in srgb, var(--planner-text) 72%, white);
+  font-weight: 600;
+  text-align: start;
+  outline-offset: -2px;
+  border-radius: 0.5rem;
+}
+.sync-shell #details .payroll-result-label-trigger::after {
+  content: "ⓘ";
+  grid-column: -2;
+  color: var(--planner-accent);
+  font-size: 0.85rem;
+}
+.sync-shell #details .payroll-primary-result > strong {
+  grid-area: 1 / 2;
+  pointer-events: none;
+}
+.sync-shell #details .payroll-primary-result:has(button:hover) {
+  border-color: var(--planner-accent);
+}
+@media (max-width: 47.99rem) {
+  .sync-shell
+    #details
+    :is(.take-home-figure, .budget-figure, .plan-band > span) {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+  }
+  .sync-shell #details .payroll-primary-results .payroll-primary-result {
+    grid-template-columns: minmax(0, 1fr) 0.9rem;
+    grid-template-rows: minmax(min-content, 1fr) minmax(min-content, 1fr);
+  }
+  .sync-shell #details .payroll-result-label-trigger {
+    grid-row: 1 / 3;
+  }
+  .sync-shell #details .payroll-primary-result > strong {
+    grid-area: 2 / 1 / 3 / -1;
+    margin-inline: 0.5rem;
+  }
 }
 .sync-shell
   #details
