@@ -340,39 +340,32 @@ export function calculatePlanWithResidentTaxEstimate(
         ? "national-average"
         : "none";
 
-  if (automatic && !use.example && !use.datedReceipt) {
-    const missing: string[] = [];
-    const employmentUnsupported =
-      !plan.employment.oneEmployerFullYearConfirmed ||
-      !plan.employment.salaryIncomeOnlyConfirmed;
-    if (employmentUnsupported) {
-      missing.push(
+  // In the supported year the two saved employment flags default to true.
+  // A saved false retains the existing exclusion. Screen confirmation supplies
+  // provenance only and never changes the amount or the stored employment.
+  const useCurrentAssumptions = automatic && !use.example && !use.datedReceipt;
+  if (
+    useCurrentAssumptions &&
+    (!plan.employment.oneEmployerFullYearConfirmed ||
+      !plan.employment.salaryIncomeOnlyConfirmed)
+  )
+    return {
+      result: createUnavailableTakeHomeResult(
+        plan,
         "単一勤務先・通年在籍・給与所得のみ以外は自動計算の対象外です。",
-      );
-    } else if (
-      !use.eligibility?.oneEmployerFullYear ||
-      !use.eligibility.salaryIncomeOnly
-    ) {
-      missing.push(
-        "雇用条件が未確認です。単一勤務先・通年在籍・給与所得のみを詳細計算設定で確認してください。",
-      );
-    }
-    if (!use.eligibility?.coveredByModel) {
-      missing.push(
-        "社会保険の加入条件が未確認です。対象年に協会けんぽ・厚生年金・雇用保険の自動計算条件を満たすことを詳細計算設定で確認してください。",
-      );
-    }
-    if (missing.length)
-      return {
-        result: createUnavailableTakeHomeResult(
-          plan,
-          missing.join(" "),
-          employmentUnsupported ? "unsupported" : "incomplete",
-        ),
-        plan: workingPlan,
-        provenance: { ...EMPTY_PROVENANCE, employerPrefecture: employerSource },
-      };
-  }
+        "unsupported",
+      ),
+      plan: workingPlan,
+      provenance: { ...EMPTY_PROVENANCE, employerPrefecture: employerSource },
+    };
+
+  const employmentOrigin = use.example
+    ? "assumed"
+    : useCurrentAssumptions
+      ? use.eligibility?.oneEmployerFullYear && use.eligibility.salaryIncomeOnly
+        ? "confirmed"
+        : "assumed"
+      : "persisted";
 
   // An annual-entry placeholder can look like a real date. Keep the original
   // rows and confirmation key for validation, project only the payment used
@@ -395,9 +388,27 @@ export function calculatePlanWithResidentTaxEstimate(
     linkedPriorRequired &&
     multiplePositiveBonuses &&
     (!plan.bonusInsuranceConfirmation ||
-      (confirmedBonusInsuranceTreatment(plan, bonusInput) === "ordinary" &&
-        !bonusInsuranceBlockReason(workingPlan, bonusInput)))
+      confirmedBonusInsuranceTreatment(plan, bonusInput) === "ordinary")
   ) {
+    // Check the dated rows before asking for the prior total. This provisional
+    // ordinary category is used only for validation when there is no declaration.
+    const validationPlan: CalculatedTakeHomePlan =
+      plan.bonusInsuranceConfirmation
+        ? workingPlan
+        : {
+            ...workingPlan,
+            bonusInsuranceConfirmation: {
+              treatment: "ordinary",
+              scope: bonusInput.scope,
+            },
+          };
+    const bonusBlock = bonusInsuranceBlockReason(validationPlan, bonusInput);
+    if (bonusBlock)
+      return {
+        result: createUnavailableTakeHomeResult(plan, bonusBlock),
+        plan: workingPlan,
+        provenance: { ...EMPTY_PROVENANCE, employerPrefecture: employerSource },
+      };
     const savedPrior =
       confirmedBonusInsuranceTreatment(plan, bonusInput) === "ordinary" &&
       insurance.healthBonusPriorFiscalYearCumulativeYen > 0
@@ -423,7 +434,7 @@ export function calculatePlanWithResidentTaxEstimate(
   if (
     automatic &&
     !workingPlan.birthDate &&
-    use.eligibility?.coveredByModel &&
+    useCurrentAssumptions &&
     (!fillBlankPremiums || insurance.manual.annualCareInsuranceYen === null)
   )
     assumptions.push(
@@ -434,8 +445,7 @@ export function calculatePlanWithResidentTaxEstimate(
         ...bonusInput,
         useNationalHealthRate,
         fillBlankPremiums,
-        confirmedCoverageWithoutBirthDate:
-          use.eligibility?.coveredByModel === true,
+        assumeNoCareWithoutBirthDate: useCurrentAssumptions,
         ...(estimatedPayrollBonus ? { estimatedPayrollBonus } : {}),
       }
     : undefined;
@@ -515,11 +525,7 @@ export function calculatePlanWithResidentTaxEstimate(
       plan: workingPlan,
       provenance: {
         salary: "persisted-direct",
-        employment: use.example
-          ? "assumed"
-          : automatic
-            ? "confirmed"
-            : "persisted",
+        employment: employmentOrigin,
         employerPrefecture: employerSource,
         residentTax: residentTaxMode,
         assumptions,
@@ -593,11 +599,7 @@ export function calculatePlanWithResidentTaxEstimate(
     plan: estimatedPlan,
     provenance: {
       salary: "persisted-direct",
-      employment: use.example
-        ? "assumed"
-        : automatic
-          ? "confirmed"
-          : "persisted",
+      employment: employmentOrigin,
       employerPrefecture: employerSource,
       residentTax: residentTaxMode,
       assumptions,

@@ -45,9 +45,7 @@ describe("TASK-019 compact Take-home UI contract", () => {
     expect(persistence).toBeGreaterThan(confirmation);
     expect(viewSource).toContain("単一勤務先・通年在籍を確認");
     expect(viewSource).toContain("給与所得のみを確認");
-    expect(viewSource).toContain(
-      "雇用・加入条件は保存先のプランでも確認が必要です",
-    );
+    expect(viewSource).toContain("給与連携と計算設定を保存しますか？");
   });
 
   it("keeps technical controls collapsed and checkbox/layout CSS scoped", () => {

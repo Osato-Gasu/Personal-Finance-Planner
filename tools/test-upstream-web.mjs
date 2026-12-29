@@ -36,6 +36,7 @@ export async function confirmScreenEligibility(page, close = true) {
     page.getByLabel("給与所得のみを確認", { exact: true }),
     page.getByLabel(/^対象年を通じて協会けんぽ/u),
   ];
+  await settings.waitFor();
   if ((await inputs[2].count()) === 0) return;
   if (!(await inputs[2].isVisible())) await settings.click();
   for (const input of inputs) await input.check();
@@ -102,7 +103,7 @@ export async function checkInitialIncomeChain(
     await page.goto(origin);
     await navigate("ホーム");
     if (needsEligibility) {
-      await home("月手取り").getByText("未計算", { exact: true }).waitFor();
+      await home("月手取り").getByText(monthly, { exact: true }).waitFor();
       await navigate("手取り計算");
       await confirmScreenEligibility(page);
       await navigate("ホーム");
@@ -149,10 +150,6 @@ export async function checkInitialIncomeChain(
     await page.reload();
     await page.locator(".nisa-simulator-chart svg[role=img]").waitFor();
     assert.equal(await assumption.isVisible(), !profileHasBirthDate);
-    if (needsEligibility) {
-      await navigate("手取り計算");
-      await confirmScreenEligibility(page);
-    }
     await navigate("家計簿");
     for (const [key, value] of [
       ["household-income", monthly],

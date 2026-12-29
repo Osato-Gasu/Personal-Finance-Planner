@@ -61,6 +61,7 @@ export function editor(
   payrollSync?: PayrollSyncSource,
   takeHomeDisplayMemory?: TakeHomeDisplayMemory,
   takeHomeOptions?: CurrentTakeHomeOptions,
+  onTakeHomeCalculationChange?: () => void,
 ) {
   const now = () => new Date().toISOString();
   const getReferenceDate = () =>
@@ -108,6 +109,7 @@ export function editor(
     const open = openTakeHomeDetails(host);
     host.replaceChildren();
     render(host, open);
+    if (route === "#/take-home") onTakeHomeCalculationChange?.();
   }
   const common = {
     document,

@@ -103,28 +103,13 @@ export function takeHomeGuidance(
         reasonFirst: true,
       };
     }
-    const { oneEmployerFullYear, salaryIncomeOnly, coveredByModel } =
-      context.eligibility;
-    if (!oneEmployerFullYear || !salaryIncomeOnly || !coveredByModel) {
-      const target =
-        !oneEmployerFullYear || !salaryIncomeOnly
-          ? { key: "eligibility-employment", action: "雇用条件を確認" }
-          : { key: "eligibility-insurance", action: "加入条件を確認" };
-      return {
-        ...only(
-          context.result?.warnings[0] ?? "計算条件を確認してください。",
-          target,
-        ),
-        reasonFirst: true,
-      };
-    }
   }
   if (context.status === "transient-preview")
     return planGuidance(context.plan, context.plan, context.bonusInput, {
       warnings: context.result.warnings,
       hasPrefecture: context.provenance.employerPrefecture !== "none",
       priorUnconfirmed: context.priorHealthBonusUnconfirmed,
-      coverageConfirmed: context.eligibility?.coveredByModel === true,
+      usesCurrentAssumptions: context.eligibility != null,
       persisted: false,
       payrollLinked: true,
       state,
@@ -213,7 +198,7 @@ export function takeHomeGuidance(
         ("provenance" in context &&
           context.provenance.employerPrefecture !== "none"),
       priorUnconfirmed: false,
-      coverageConfirmed: context.eligibility?.coveredByModel === true,
+      usesCurrentAssumptions: context.eligibility != null,
       persisted: true,
       payrollLinked: linked,
       state,
@@ -230,7 +215,7 @@ function planGuidance(
     warnings: readonly string[];
     hasPrefecture: boolean;
     priorUnconfirmed: boolean;
-    coverageConfirmed: boolean;
+    usesCurrentAssumptions: boolean;
     persisted: boolean;
     payrollLinked: boolean;
     state: Readonly<AppState>;
@@ -328,7 +313,11 @@ function planGuidance(
       if (direct) add("salary", "月額の給与が0円です", "給与欄へ移動");
       else add("payroll-edit", "給与が0円です", "給与計算へ", "#/payroll");
     }
-    if (!about.coverageConfirmed && !member?.birthDate && !effective.birthDate)
+    if (
+      !about.usesCurrentAssumptions &&
+      !member?.birthDate &&
+      !effective.birthDate
+    )
       add("birth", "生年月日が未登録です", "生年月日へ移動");
     if (!about.hasPrefecture)
       add(

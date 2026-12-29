@@ -557,6 +557,9 @@ main:has(.payroll-compact) summary {
   background: white;
   box-shadow: 0 1px 2px #17293c12;
 }
+.sync-shell #details .payroll-compact .payroll-disclosures > details[open] {
+  padding-block-end: 0.75rem;
+}
 .payroll-disclosures {
   display: grid;
   gap: 0.55rem;

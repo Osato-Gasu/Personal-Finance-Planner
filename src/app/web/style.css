@@ -1888,14 +1888,38 @@ main:has(.take-home-summary) {
   border: 0;
   box-shadow: none;
 }
+.take-home-employment-checks > small {
+  grid-column: 1 / -1;
+}
 .take-home-employment-checks > label {
   display: flex;
   align-items: start;
   gap: 0.4rem;
 }
-.take-home-employment-checks input[type="checkbox"] {
+.take-home-employment-checks input[type="checkbox"],
+.take-home-settings-panel
+  [data-take-home-control="eligibility-insurance"]
+  input[type="checkbox"] {
   flex: 0 0 auto;
   margin: 0.2rem 0 0;
+}
+@media (max-width: 480px) {
+  .take-home-settings-panel
+    .take-home-manual-premiums
+    .take-home-quantity
+    > label {
+    display: block;
+    min-height: 2lh;
+  }
+  .sync-shell
+    #details
+    .take-home-manual-premiums
+    .numeric-control-row
+    > input:has(+ span) {
+    font-size: 0.875rem;
+    padding-inline-start: 0.35rem;
+    padding-inline-end: 2.55rem;
+  }
 }
 .take-home-premium-origins {
   display: grid;

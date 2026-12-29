@@ -851,8 +851,8 @@ it("TASK-210裁定1: a production-like state with real payroll and confirmed eli
   state.payrollPlans.push(payroll);
   const date = "2026-06-15";
   const options = confirmedTakeHomeOptions(state, date);
-  expect(household(state, date).incomeYen).toBeNull();
   const budget = household(state, date, options);
+  expect(household(state, date).incomeYen).toBe(budget.incomeYen);
   expect(budget.incomeYen).not.toBeNull();
   const allocation = monthlyHomeAllocation(state, date, options);
   expect(allocation.budget.incomeYen).not.toBeNull();

@@ -59,7 +59,7 @@ const browser = await chromium.launch({
   headless: true,
 });
 let completed = 0;
-async function candidate(width, bonus, saved, screenshots) {
+async function candidate(width, bonus, saved, screenshots, priorScenario) {
   const context = await browser.newContext({
     viewport: { width, height: 900 },
     serviceWorkers: "block",
@@ -71,6 +71,20 @@ async function candidate(width, bonus, saved, screenshots) {
     const pageErrors = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
     let state = fixture(bonus, saved);
+    if (priorScenario) {
+      const [payroll] = state.payrollPlans;
+      payroll.bonuses = [
+        { ...payroll.bonuses[0] },
+        { ...payroll.bonuses[0], id: "june", paymentDate: "2026-06-15" },
+      ];
+      if (saved)
+        Object.assign(state.takeHomePlans[0].socialInsurance.manual, {
+          annualCareInsuranceYen: 0,
+          annualAdditionalInsuranceYen: 2345,
+          annualPensionYen: 300000,
+          annualEmploymentInsuranceYen: 20000,
+        });
+    }
     let revision = 1;
     let writes = 0;
     const operations = new Map();
@@ -151,38 +165,151 @@ async function candidate(width, bonus, saved, screenshots) {
         fullPage: true,
       });
     };
+    businessState(JSON.stringify(state));
     const original = structuredClone(state);
     await page.goto(origin + "/#/take-home");
-    await take.getByText("未計算", { exact: true }).waitFor();
-    await route("budget", ".budget-figures");
-    await page
-      .getByTestId("household-income")
-      .getByText("未計算", { exact: true })
-      .waitFor();
-    await page
-      .getByText(/雇用条件が未確認/u)
-      .first()
-      .waitFor();
-    await route("savings", ".month-grid");
-    await page
-      .getByText(/雇用条件が未確認/u)
-      .first()
-      .waitFor();
-    await route("", ".home-flow");
-    await page
-      .getByText(/雇用条件が未確認/u)
-      .first()
-      .waitFor();
-    await route("take-home", ".take-home-summary");
+    await take.waitFor().catch(async (cause) => {
+      throw new Error(
+        JSON.stringify({
+          failure: await page.locator("main").innerText(),
+          pageErrors,
+        }),
+        { cause },
+      );
+    });
+    const navAmount = (hash) =>
+      page.locator('nav a[href="' + hash + '"] .nav-value').first();
+    const monthlyValue = take.locator("strong");
+    if (priorScenario) {
+      await settings.click();
+      if (saved) {
+        const mode = page.getByRole("combobox", { name: "社会保険計算方法" });
+        const total = page.getByLabel("前年4〜12月の健康保険標準賞与累計", {
+          exact: true,
+        });
+        await total.waitFor();
+        let asked = "";
+        page.once("dialog", async (dialog) => {
+          asked = dialog.message();
+          await dialog.dismiss();
+        });
+        await mode.selectOption("kyokai-auto");
+        assert.match(asked, /累計は 0円 として/u);
+        assert.equal(await mode.inputValue(), "manual");
+        assert.equal(writes, 0);
+        await total.fill("5730000");
+        const priorWrite = page.waitForResponse(
+          (response) =>
+            response.url().includes("/api/") &&
+            response.request().method() === "POST" &&
+            response.ok(),
+        );
+        await total.press("Tab");
+        await priorWrite;
+        await total.waitFor();
+        page.once("dialog", async (dialog) => {
+          asked = dialog.message();
+          await dialog.accept();
+        });
+        const modeWrite = page.waitForResponse(
+          (response) =>
+            response.url().includes("/api/") &&
+            response.request().method() === "POST" &&
+            response.request().postData()?.includes('"kyokai-auto"') &&
+            response.ok(),
+        );
+        await mode.selectOption("kyokai-auto");
+        assert.match(asked, /累計は 5,730,000円 として/u);
+        await modeWrite;
+        await page.waitForFunction(
+          () =>
+            document.querySelector('select[aria-label="社会保険計算方法"]')
+              ?.value === "kyokai-auto",
+        );
+        await monthlyValue.filter({ hasText: /^[0-9,]+円$/u }).waitFor();
+        assert.equal(
+          state.takeHomePlans[0].socialInsurance
+            .healthBonusPriorFiscalYearCumulativeYen,
+          5_730_000,
+        );
+        assert.equal(
+          state.takeHomePlans[0].socialInsurance.mode,
+          "kyokai-auto",
+        );
+        console.log(
+          "TASK-215 prior manual: cancel, edit, and automatic confirmation passed",
+        );
+      } else {
+        const total = page.getByLabel(/前年4〜12月の健康保険標準賞与累計（/u);
+        const zero = page.getByLabel(
+          "前年4〜12月の標準賞与累計なし（0円）を確認済み",
+        );
+        await monthlyValue.filter({ hasText: "未計算" }).waitFor();
+        assert.equal(await navAmount("#/take-home").innerText(), "");
+        assert.equal(await navAmount("#/budget").innerText(), "");
+        await zero.check();
+        await monthlyValue.filter({ hasText: /^[0-9,]+円$/u }).waitFor();
+        const base = await monthlyValue.innerText();
+        await navAmount("#/take-home").filter({ hasText: base }).waitFor();
+        const remaining = await navAmount("#/budget").innerText();
+        assert.match(remaining, /[0-9,]+円/u);
+        await zero.uncheck();
+        await monthlyValue.filter({ hasText: "未計算" }).waitFor();
+        assert.equal(await navAmount("#/take-home").innerText(), "");
+        assert.equal(await navAmount("#/budget").innerText(), "");
+        await total.fill("5730000");
+        await total.press("Tab");
+        await monthlyValue.filter({ hasText: /^[0-9,]+円$/u }).waitFor();
+        const recalculated = await monthlyValue.innerText();
+        assert.notEqual(recalculated, base);
+        assert.equal(
+          await navAmount("#/take-home").innerText(),
+          "手取り " + recalculated,
+        );
+        assert.notEqual(await navAmount("#/budget").innerText(), remaining);
+        assert.equal(writes, 0);
+        console.log(
+          JSON.stringify({
+            priorSidebar: {
+              base,
+              recalculated,
+              remaining,
+              newRemaining: await navAmount("#/budget").innerText(),
+            },
+          }),
+        );
+      }
+      completed += 1;
+      return;
+    }
+    const start = await monthlyValue.innerText();
+    assert.match(start, /^[0-9,]+円$/u);
     await settings.click();
+    const employmentNote = page.getByText(
+      "単一勤務先・通年在籍・給与所得のみを仮定しています。",
+      { exact: true },
+    );
+    const insurerNote = page.getByText("加入条件を満たすと仮定しています。", {
+      exact: true,
+    });
+    await employmentNote.waitFor();
+    await insurerNote.waitFor();
     for (const check of checks) await page.getByLabel(check).check();
+    await employmentNote.waitFor({ state: "detached" });
+    await insurerNote.waitFor({ state: "detached" });
+    assert.equal(await monthlyValue.innerText(), start);
+    await page.getByLabel(checks[2]).uncheck();
+    await insurerNote.waitFor();
+    assert.equal(await monthlyValue.innerText(), start);
+    if (width === 1440)
+      await navAmount("#/take-home").filter({ hasText: start }).waitFor();
     const annual = number(
       await page
         .getByTestId("take-home-result-annual")
         .locator("strong")
         .innerText(),
     );
-    const monthly = number(await take.locator("strong").innerText());
+    const monthly = number(start);
     assert.ok(annual > 0 && monthly === Math.floor(annual / 12));
     assert.equal(
       await page.locator(".take-home-layout .step-panel").count(),
@@ -222,6 +349,76 @@ async function candidate(width, bonus, saved, screenshots) {
         .first()
         .scrollIntoViewIfNeeded();
       await photo("takehome-fields", false);
+      const sizes = await page.getByLabel(checks[2]).evaluate((checkbox) => {
+        const other = document.querySelector(
+          ".take-home-employment-checks input",
+        );
+        return [
+          checkbox.getBoundingClientRect().width,
+          other.getBoundingClientRect().width,
+        ];
+      });
+      assert.ok(
+        sizes[0] >= 13 && Math.abs(sizes[0] - sizes[1]) < 1,
+        JSON.stringify(sizes),
+      );
+      const premiums = page.locator(".take-home-manual-premiums input");
+      const [additional, pension] = await premiums.evaluateAll((inputs) =>
+        inputs.slice(2, 4).map((input) => input.getBoundingClientRect().y),
+      );
+      assert.ok(
+        Math.abs(additional - pension) < 1,
+        JSON.stringify({ additional, pension }),
+      );
+      const health = premiums.first();
+      const long = await health.evaluate((input) => {
+        const before = input.value;
+        input.value = "999999999999";
+        input.dataset.beforeLongValue = before;
+        const style = getComputedStyle(input);
+        const canvas = document.createElement("canvas");
+        const context = canvas.getContext("2d");
+        context.font =
+          style.fontWeight + " " + style.fontSize + " " + style.fontFamily;
+        const unit = input.nextElementSibling.getBoundingClientRect();
+        const frame = input.getBoundingClientRect();
+        return {
+          value: input.value,
+          amountWidth: context.measureText(input.value).width,
+          available:
+            frame.width -
+            parseFloat(style.borderLeftWidth) -
+            parseFloat(style.borderRightWidth) -
+            parseFloat(style.paddingLeft) -
+            parseFloat(style.paddingRight),
+          unitFits: unit.left > frame.left && unit.right < frame.right,
+          frameWidth: frame.width,
+          rowWidth: input.parentElement.getBoundingClientRect().width,
+          startPadding: style.paddingLeft,
+          endPadding: style.paddingRight,
+          font: context.font,
+          unitText: input.nextElementSibling.textContent,
+        };
+      });
+      assert.ok(
+        long.unitFits && long.available >= long.amountWidth,
+        JSON.stringify(long),
+      );
+      await health.scrollIntoViewIfNeeded();
+      await photo("takehome-long", false);
+      await health.evaluate((input) => {
+        input.value = input.dataset.beforeLongValue;
+        delete input.dataset.beforeLongValue;
+      });
+      console.log(
+        JSON.stringify({
+          width,
+          checkboxWidths: sizes,
+          additional,
+          pension,
+          long,
+        }),
+      );
       await settings.click();
       await photo("takehome-closed");
     }
@@ -250,6 +447,22 @@ async function candidate(width, bonus, saved, screenshots) {
       await photo("payroll-closed");
       for (const summary of await folds.locator(":scope > summary").all())
         await summary.click();
+      const padding = await folds.evaluateAll((panels) =>
+        panels.map((panel) => {
+          const style = getComputedStyle(panel);
+          return [
+            parseFloat(style.paddingBottom),
+            parseFloat(style.paddingLeft),
+          ];
+        }),
+      );
+      assert.ok(
+        padding.every(
+          ([bottom, left]) => bottom >= 10 && Math.abs(bottom - left) < 2,
+        ),
+        JSON.stringify(padding),
+      );
+      console.log(JSON.stringify({ width, openPayrollPadding: padding }));
       const style = await folds
         .locator(":scope > summary")
         .evaluateAll((nodes) =>
@@ -274,6 +487,10 @@ async function candidate(width, bonus, saved, screenshots) {
         .locator(".payroll-calculation-detail > summary")
         .scrollIntoViewIfNeeded();
       await photo("payroll-posting-open", false);
+      await page.locator("main").evaluate((item) => {
+        item.scrollTop = item.scrollHeight;
+      });
+      await photo("payroll-bottom", false);
       if (width === 390)
         await page
           .getByRole("button", { name: "画面一覧を開く" })
@@ -301,7 +518,7 @@ async function candidate(width, bonus, saved, screenshots) {
       else await nav.blur();
       await photo("common-closed");
     }
-    if (screenshots && width === 390 && saved) {
+    if (screenshots && saved) {
       await route("device", ".device-theme-options");
       for (const theme of ["slate", "navy", "mono", "forest"]) {
         await page
@@ -500,6 +717,15 @@ async function prototype(width) {
           ),
           fullPage: true,
         });
+        await page.evaluate(() => {
+          const main = document.querySelector("main");
+          main.scrollTop = main.scrollHeight;
+          window.scrollTo(0, document.documentElement.scrollHeight);
+        });
+        await page.screenshot({
+          path: resolve(evidence, "mock-" + width + "-payroll-bottom.png"),
+          fullPage: true,
+        });
       }
     }
     await page.evaluate(() => window.navigate("salary"));
@@ -519,7 +745,11 @@ async function prototype(width) {
 
 try {
   if (evidence && mock) await mkdir(evidence, { recursive: true });
-  for (const saved of [true, false]) {
+  const onlyMobile = process.env.TASK_215_MOBILE_ONLY === "1";
+  if (onlyMobile) await candidate(390, 499_999, true, true);
+  for (const saved of process.env.TASK_215_PRIOR_ONLY || onlyMobile
+    ? []
+    : [true, false]) {
     const withBonus = await candidate(
       1440,
       499_999,
@@ -533,7 +763,11 @@ try {
       assert.equal(withBonus[key] - without[key], delta);
     console.log(JSON.stringify({ saved, withBonus, without, delta }));
   }
-  if (evidence && mock) {
+  if (!onlyMobile) {
+    await candidate(1440, 499_999, false, false, "prior-preview");
+    await candidate(1440, 499_999, true, false, "prior-manual");
+  }
+  if (evidence && mock && !process.env.TASK_215_PRIOR_ONLY && !onlyMobile) {
     await candidate(390, 499_999, true, true);
     await portableRoundTrip();
     for (const width of [1440, 390]) await prototype(width);

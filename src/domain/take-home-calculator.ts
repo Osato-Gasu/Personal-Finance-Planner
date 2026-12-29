@@ -358,7 +358,7 @@ interface SocialResult {
 
 export interface TakeHomeCalculationOptions extends BonusInsuranceInput {
   useNationalHealthRate?: boolean;
-  confirmedCoverageWithoutBirthDate?: boolean;
+  assumeNoCareWithoutBirthDate?: boolean;
   fillBlankPremiums?: boolean;
 }
 
@@ -366,7 +366,7 @@ function automaticSocial(
   plan: CalculatedTakeHomePlan,
   preset: TakeHomeYearPreset,
   useNationalHealthRate: boolean,
-  confirmedCoverageWithoutBirthDate: boolean,
+  assumeNoCareWithoutBirthDate: boolean,
   manual: CalculatedTakeHomePlan["socialInsurance"]["manual"] | undefined,
 ): SocialResult | SocialInsuranceReason {
   const targetYear = preset.targetYear;
@@ -396,7 +396,7 @@ function automaticSocial(
       ? rate.fullRateNumeratorByPrefecture[prefecture]
       : rate.nationalAverageRateNumerator;
   const birthDate = plan.birthDate;
-  if (!birthDate && !confirmedCoverageWithoutBirthDate)
+  if (!birthDate && !assumeNoCareWithoutBirthDate)
     return SOCIAL_INSURANCE_REASON.birthDateMissing;
   const eligibleYearMonths = Array.from(
     { length: 12 },
@@ -912,7 +912,7 @@ export function calculateTakeHome(
         plan,
         preset,
         bonusInput?.useNationalHealthRate === true,
-        bonusInput?.confirmedCoverageWithoutBirthDate === true,
+        bonusInput?.assumeNoCareWithoutBirthDate === true,
         bonusInput?.fillBlankPremiums ? plan.socialInsurance.manual : undefined,
       );
       if ("status" in automatic)
@@ -1019,7 +1019,7 @@ export function calculateTakeHome(
           ? "manual"
           : premium === "care" &&
               !plan.birthDate &&
-              bonusInput?.confirmedCoverageWithoutBirthDate
+              bonusInput?.assumeNoCareWithoutBirthDate
             ? "no-birth-date-care-excluded"
             : "estimated";
     }

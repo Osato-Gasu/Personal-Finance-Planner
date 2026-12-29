@@ -545,6 +545,7 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
             heading("h5", "雇用・社会保険の確認", "employment"),
             ...take("eligibility-employment"),
             ...take("eligibility-insurance"),
+            ...take("eligibility-insurance-note"),
           );
       }
       primary.append(...take("prior-bonus"));
@@ -646,6 +647,7 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
           "社会保険",
           "socialInsurance",
           ...take("eligibility-insurance"),
+          ...take("eligibility-insurance-note"),
           ...take("insurance-mode"),
           ...take("standard-mode"),
           ...unused(auto || estimate !== null, [
@@ -832,10 +834,19 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
     let goToMissing: ((key?: string) => void) | null = null;
     const located = locate();
     const first = initial ? undefined : located[0];
+    const stopReason =
+      context.status === "transient-preview" &&
+      context.priorHealthBonusUnconfirmed
+        ? "前年4〜12月の標準賞与累計が未確認です"
+        : context.result?.status !== "complete"
+          ? context.result?.warnings[0]
+          : undefined;
     if (first) {
       const line = node("p", "take-home-guide");
       line.dataset.testid = "take-home-guide";
-      if (guidance?.reasonFirst)
+      if (stopReason)
+        line.append(node("span", "take-home-guide-reason", stopReason));
+      else if (guidance?.reasonFirst)
         line.append(node("span", "take-home-guide-reason", guidance.reason));
       else if (first.target.sayReason)
         line.append(
@@ -861,13 +872,9 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
         line.append(go);
       }
       layout.append(line);
-    } else if (!initial && guidance) {
+    } else if (!initial && (guidance || stopReason)) {
       layout.append(
-        node(
-          "p",
-          "take-home-guide",
-          context.result?.warnings[0] ?? guidance.reason,
-        ),
+        node("p", "take-home-guide", stopReason ?? guidance?.reason ?? ""),
       );
     }
     layout.append(card, dialog);

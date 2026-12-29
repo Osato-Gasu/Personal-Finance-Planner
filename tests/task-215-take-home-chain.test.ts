@@ -147,7 +147,7 @@ describe("TASK-215 給与と手取りの正式連携", () => {
     },
   );
 
-  it("勤務先と年の根拠が失効したら初期例示を渡さない", () => {
+  it("勤務先の変更で確認が失効しても同額を概算し、対象外の年に初期例示を渡さない", () => {
     const { state, payroll } = make({ saved: false });
     const options = confirmedTakeHomeOptions(state, date);
     expect(
@@ -165,18 +165,13 @@ describe("TASK-215 給与と手取りの正式連携", () => {
       initialTakeHome,
       options,
     );
-    expect(linked).toMatchObject({
-      status: "broken-link",
-      sourceId: payroll.id,
-    });
-    if (linked.status !== "broken-link") throw new Error(linked.status);
-    expect(linked.reason).toContain("雇用条件が未確認");
-    const budget = household(state, date, options);
-    expect(budget.incomeYen).toBeNull();
-    expect(budget.incomeReason).toContain("加入条件が未確認");
-    expect(
-      monthlyHomeAllocation(state, date, options).budget.incomeYen,
-    ).toBeNull();
+    expect(linked).toMatchObject({ status: "selected", sourceId: payroll.id });
+    if (linked.status !== "selected") throw new Error(linked.status);
+    expect(household(state, date, options).incomeYen).toBe(linked.valueYen);
+    expect(monthlyHomeAllocation(state, date, options).budget.incomeYen).toBe(
+      linked.valueYen,
+    );
+    expect(household(state, "2027-01-01", options).incomeYen).toBeNull();
     expect(initialTakeHome(state, date)).toBeNull();
     expect(initialTakeHome(createInitialState(), date)?.status).toBe(
       "complete",
@@ -190,12 +185,28 @@ describe("TASK-215 給与と手取りの正式連携", () => {
       ...options,
       eligibility: { ...required(options.eligibility), coveredByModel: false },
     };
-    expect(household(state, date, missingCoverage).incomeReason).toContain(
-      "加入条件が未確認",
+    const confirmed = household(state, date, options);
+    expect(confirmed.incomeYen).not.toBeNull();
+    expect(household(state, date, missingCoverage)).toEqual(confirmed);
+    expect(household(state, date)).toEqual(confirmed);
+    const snapshot = structuredClone(state);
+    const context = resolveCurrentTakeHomeContext(state, date);
+    expect(context.eligibility).toMatchObject({
+      oneEmployerFullYear: false,
+      salaryIncomeOnly: false,
+      coveredByModel: false,
+    });
+    if (context.status !== "persisted") throw new Error(context.status);
+    expect(context.provenance.employment).toBe("assumed");
+    const confirmedContext = resolveCurrentTakeHomeContext(
+      state,
+      date,
+      options,
     );
-    expect(household(state, date, missingCoverage).incomeReason).not.toContain(
-      "雇用条件が未確認",
-    );
+    if (confirmedContext.status !== "persisted")
+      throw new Error(confirmedContext.status);
+    expect(confirmedContext.provenance.employment).toBe("confirmed");
+    expect(state).toEqual(snapshot);
     const multipleEmployers = structuredClone(state);
     const otherPlan = required(multipleEmployers.takeHomePlans[0]);
     if (otherPlan.mode !== "calculated") throw new Error("fixture");

@@ -1011,6 +1011,18 @@ export function createTakeHomeRenderer(
         confirmation("oneEmployerFullYear", "単一勤務先・通年在籍を確認"),
         confirmation("salaryIncomeOnly", "給与所得のみを確認"),
       );
+      if (!eligibility.oneEmployerFullYear || !eligibility.salaryIncomeOnly) {
+        const assumptions = node(document, "small");
+        assumptions.className = "take-home-field-note";
+        assumptions.textContent =
+          [
+            !eligibility.oneEmployerFullYear ? "単一勤務先・通年在籍" : "",
+            !eligibility.salaryIncomeOnly ? "給与所得のみ" : "",
+          ]
+            .filter(Boolean)
+            .join("・") + "を仮定しています。";
+        employment.append(assumptions);
+      }
       const coverage = mark(
         "eligibility-insurance",
         confirmation(
@@ -1018,6 +1030,16 @@ export function createTakeHomeRenderer(
           "対象年を通じて協会けんぽの健康保険・厚生年金・雇用保険の加入資格があり、この計算条件に当てはまることを確認",
         ),
       );
+      if (!eligibility.coveredByModel) {
+        const note = node(
+          document,
+          "small",
+          "加入条件を満たすと仮定しています。",
+        );
+        note.className = "take-home-field-note";
+        mark("eligibility-insurance-note", note);
+        if (!replacement) primaryLayer.append(note);
+      }
       if (!replacement) {
         if (controls.has("eligibility-employment"))
           primaryLayer.append(employment);
@@ -1329,9 +1351,8 @@ export function createTakeHomeRenderer(
         }
         persist.addEventListener("click", () => {
           if (!saveForManualInsurance && needsPriorBonusConfirmation) return;
-          const confirmed = options.browserWindow.confirm(
-            "給与連携と計算設定を保存しますか？雇用・加入条件は保存先のプランでも確認が必要です。",
-          );
+          const confirmed =
+            options.browserWindow.confirm("給与連携と計算設定を保存しますか？");
           if (!confirmed) return;
           const plan = structuredClone(context.plan);
           plan.id = options.createId();
@@ -1823,6 +1844,18 @@ export function createTakeHomeRenderer(
               : insuranceModeSelect.value === "kyokai-auto"
                 ? "estimate-from-remuneration"
                 : "unsupported-uncomputed";
+          if (
+            draft.socialInsurance.mode === "kyokai-auto" &&
+            hasJanToMarBonus
+          ) {
+            const input = bonusInsuranceInputFromState(state, draft, member);
+            if (input?.payrollLinked)
+              calculation.confirmedPriorHealthBonus = {
+                key: JSON.stringify([draft.id, input.scope]),
+                yen: draft.socialInsurance
+                  .healthBonusPriorFiscalYearCumulativeYen,
+              };
+          }
         });
       });
       insuranceMode.append(insuranceModeSelect);
@@ -1845,7 +1878,7 @@ export function createTakeHomeRenderer(
         standardMode.append(standardModeSelect);
         form.append(mark("standard-mode", standardMode));
       }
-      if (hasJanToMarBonus && usesAutomaticInsurance(plan) && !singleBonus) {
+      if (hasJanToMarBonus && (!singleBonus || !usesAutomaticInsurance(plan))) {
         const priorBonusNote = node(
           document,
           "p",

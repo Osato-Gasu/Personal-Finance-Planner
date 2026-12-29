@@ -1309,6 +1309,7 @@ async function display(
       },
       takeHomeDisplayMemory,
       takeHomeOptions,
+      () => updateNavSummaries(currentSnapshot()),
     );
     const source =
       location.hash === "#/budget"
