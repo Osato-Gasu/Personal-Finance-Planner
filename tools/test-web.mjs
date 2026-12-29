@@ -76,7 +76,7 @@ function waitNavConfirmed(tab, timeout = 10000) {
         window.getComputedStyle(stateEl).visibility !== "hidden",
       );
       return (
-        stateEl?.textContent === "確定済み" &&
+        stateEl?.textContent === "自動同期" &&
         visible &&
         Boolean(statusEl && statusEl.hidden && statusEl.textContent === "")
       );
@@ -798,7 +798,12 @@ async function check(kind, layouts = false) {
       const initial = current;
       const chain = async () => {
         current = initial;
-        await checkInitialIncomeChain(browser, origin, () => current);
+        await checkInitialIncomeChain(
+          browser,
+          origin,
+          () => current,
+          openLocalSnapshot,
+        );
         current = undefined;
         await checkUpstreamChain(browser, origin, () => current);
       };
@@ -807,7 +812,117 @@ async function check(kind, layouts = false) {
         return;
       }
       if (task209Only) {
+        if (process.env.TASK_214_SCREENSHOTS) {
+          const state = JSON.parse(initial.payload);
+          state.monthEnds = [];
+          state.savingsActuals = [
+            {
+              memberId: "member-self",
+              months: { "2026-10": 0, "2026-11": 620_000 },
+              cleared: {},
+            },
+          ];
+          state.cashflow = {
+            contractVersion: 1,
+            repaymentPlans: [
+              {
+                id: "synthetic-loan-plan",
+                version: "synthetic-version",
+                memberId: "member-self",
+                name: "返済計画",
+                cutoff: "2026-11-30",
+                loans: [
+                  {
+                    id: "synthetic-loan",
+                    name: "合成ローン",
+                    principal: 830_000,
+                    monthly: 16_000,
+                    rateBasisPoints: 150,
+                    day: 20,
+                    firstDate: "2026-12-20",
+                    confirmedInterest: 0,
+                    accruedInterest: 0,
+                    overrides: {},
+                  },
+                ],
+                extras: [],
+              },
+            ],
+          };
+          current = { ...initial, payload: JSON.stringify(state) };
+        }
         await checkTask209Themes(context, origin, () => current);
+        const state = JSON.parse(initial.payload);
+        state.monthEnds = [];
+        state.budgetIncomePolicies = [
+          { targetId: "budget-income-self", mode: "legacy" },
+          { targetId: "budget-income-partner", mode: "legacy" },
+        ];
+        state.incomeTargets[0].manualYen = 0;
+        state.savingsActuals = [
+          { memberId: "member-self", months: { "2026-11": 0 }, cleared: {} },
+        ];
+        const deficit = {
+          ...initial,
+          revision: 2,
+          payload: JSON.stringify(state),
+        };
+        current = deficit;
+        const deficitContext = await browser.newContext();
+        const page = await deficitContext.newPage();
+        try {
+          await page.clock.setFixedTime(new Date("2026-12-29T03:00:00Z"));
+          for (const width of [1280, 390]) {
+            await page.setViewportSize({ width, height: 844 });
+            await page.goto(origin + "/#/payroll");
+            await page.locator("#payroll-base").waitFor();
+            if (width < 768)
+              await page
+                .getByRole("button", { name: "画面一覧を開く" })
+                .click();
+            await page
+              .locator("nav[aria-label=画面一覧]")
+              .getByRole("link", { name: "ホーム", exact: true })
+              .click();
+            await page.locator(".home-allocation").waitFor();
+            const home = await page.locator("#details").innerText();
+            assert.match(home, /-130,000円/, home);
+            await page
+              .locator(".home-allocation-bar.is-danger")
+              .waitFor({ timeout: 4000 });
+            assert.equal(
+              await page.locator(".home-allocation-bar span").count(),
+              0,
+            );
+            await page
+              .locator(".home-highlight.is-danger")
+              .first()
+              .getByText("-130,000円")
+              .waitFor();
+            await page.goto(origin + "/#/savings");
+            await page
+              .locator(".plan-band > span.is-danger")
+              .first()
+              .getByText("0円", { exact: true })
+              .waitFor();
+            assert.equal(
+              await page
+                .locator(".month-grid .recorded.is-danger .actual-badge")
+                .count(),
+              1,
+            );
+            assert.equal(
+              (await page.locator(".month-grid tr.is-danger").count()) > 1,
+              true,
+            );
+          }
+          assert.deepEqual(current, deficit);
+          console.log(
+            "TASK-214 zero income, deficit cards and warning rows PASS (2 widths)",
+          );
+        } finally {
+          await deficitContext.close();
+        }
         return;
       }
       if (layouts) {
@@ -1078,12 +1193,14 @@ async function check(kind, layouts = false) {
       waitNavVersion(tab, revision, 10000);
     const showConfirmed = async (tab = page) => waitNavConfirmed(tab, 10000);
     const click = async (name) =>
-      ["ホーム", "端末設定"].includes(name)
-        ? page
-            .locator("nav")
-            .getByRole("link", { name, exact: true })
-            .click({ timeout: 10000 })
-        : page.getByText(name, { exact: true }).click({ timeout: 10000 });
+      ["この端末で有効化", "無効化して副本を消去"].includes(name)
+        ? page.getByTitle(name, { exact: true }).click()
+        : ["ホーム", "端末設定"].includes(name)
+          ? page
+              .locator("nav")
+              .getByRole("link", { name, exact: true })
+              .click({ timeout: 10000 })
+          : page.getByText(name, { exact: true }).click({ timeout: 10000 });
     const sharedBudget = async (tab) => {
       await tab.getByRole("link", { name: "家計簿", exact: true }).click();
       return tab.locator('input[name="global-share"]').first();
@@ -1096,10 +1213,10 @@ async function check(kind, layouts = false) {
     const copy = () =>
       page.evaluate(() => localStorage.getItem("pfp:synthetic:confirmed:v1"));
     await page.goto(origin + "/#/device");
-    await show("オフライン閲覧 オフ");
+    await show("現在：オフ");
     await page.waitForFunction(() => !!navigator.serviceWorker.controller);
     await page.reload();
-    await show("オフライン閲覧 オフ");
+    await show("現在：オフ");
     const client = await context.newCDPSession(page);
     await client.send("Page.enable");
     const manifest = await client.send("Page.getAppManifest");
@@ -1141,7 +1258,7 @@ async function check(kind, layouts = false) {
       assert.equal(await savedCopy(), null);
       for (const code of [401, 403]) {
         await click("この端末で有効化");
-        await show("オフライン閲覧 オン");
+        await show("現在：オン");
         assert.ok(await savedCopy());
         navigationStatus = code;
         const refusal = await page.reload();
@@ -1155,7 +1272,7 @@ async function check(kind, layouts = false) {
         assert.equal(await page.getByText("最終同期").count(), 0);
         await offline(false);
         await page.reload();
-        await show("オフライン閲覧 オフ");
+        await show("現在：オフ");
       }
       // A navigation refused after another tab has replaced the session must
       // not erase the new session through the worker's message, its stored
@@ -1169,9 +1286,9 @@ async function check(kind, layouts = false) {
         const tab = await context.newPage();
         try {
           await click("この端末で有効化");
-          await show("オフライン閲覧 オン");
+          await show("現在：オン");
           await tab.goto(origin + "/#/device");
-          await tab.getByText("オフライン閲覧 オン").waitFor();
+          await tab.getByText("現在：オン").waitFor();
           const session = () =>
             tab.evaluate(async () => {
               const db = await new Promise((resolve, reject) => {
@@ -1221,7 +1338,7 @@ async function check(kind, layouts = false) {
           // Fail the first read of the new generation to request in between.
           const read = Promise.withResolvers();
           if (requestedAfterRevocation) heldState = read;
-          await tab.getByText("無効化して副本を消去", { exact: true }).click();
+          await tab.getByTitle("無効化して副本を消去", { exact: true }).click();
           if (requestedAfterRevocation) {
             (await read.promise).writeHead(503).end("null");
             const retry = tab.getByRole("button", { name: "再読込" });
@@ -1229,9 +1346,9 @@ async function check(kind, layouts = false) {
             navigation = await navigate();
             await retry.click();
           }
-          await tab.getByText("オフライン閲覧 オフ").waitFor();
-          await tab.getByText("この端末で有効化", { exact: true }).click();
-          await tab.getByText("オフライン閲覧 オン").waitFor();
+          await tab.getByText("現在：オフ").waitFor();
+          await tab.getByTitle("この端末で有効化", { exact: true }).click();
+          await tab.getByText("現在：オン").waitFor();
           const renewed = await session();
           const token = "pfp:local-first:session-token:v1";
           assert.ok(renewed.storage[token]);
@@ -1256,12 +1373,12 @@ async function check(kind, layouts = false) {
             );
             if (step === "通知後") {
               await page.goto(origin + "/#/device");
-              await show("オフライン閲覧 オン");
+              await show("現在：オン");
               await delay(300);
             }
           }
           await click("無効化して副本を消去");
-          await show("オフライン閲覧 オフ");
+          await show("現在：オフ");
         } finally {
           await tab.close();
         }
@@ -1272,7 +1389,7 @@ async function check(kind, layouts = false) {
       // the tab cannot read the cache either.
       for (const report of ["marker", "message", "unreadable"]) {
         await click("この端末で有効化");
-        await show("オフライン閲覧 オン");
+        await show("現在：オン");
         assert.ok(await savedCopy());
         if (report === "marker") {
           await page.evaluate(() => caches.open("pfp-private-revoked-v1"));
@@ -1293,7 +1410,7 @@ async function check(kind, layouts = false) {
         await show("認証を確認できない");
         assert.equal(await savedCopy(), null, report);
         await page.reload();
-        await show("オフライン閲覧 オフ");
+        await show("現在：オフ");
       }
       const sibling = await context.newPage();
       await sibling.goto(origin + "/#/device");
@@ -1304,7 +1421,7 @@ async function check(kind, layouts = false) {
       await sibling.close();
       await page.reload();
       await click("この端末で有効化");
-      await show("オフライン閲覧 オン");
+      await show("現在：オン");
       await click("ホーム");
       await showVersion(1);
       for (const label of ["家計簿", "給与計算"]) {
@@ -1413,7 +1530,7 @@ async function check(kind, layouts = false) {
         if (code !== 503) {
           await page.goto(origin + "/#/device");
           await click("この端末で有効化");
-          await show("オフライン閲覧 オン");
+          await show("現在：オン");
           await click("ホーム");
           await show("履歴・復元");
           confirmed = await savedCopy();
@@ -1504,7 +1621,7 @@ async function check(kind, layouts = false) {
       denied = false;
       await page.goto(origin + "/#/device");
       await click("この端末で有効化");
-      await show("オフライン閲覧 オン");
+      await show("現在：オン");
       await click("ホーム");
       await show("履歴・復元");
       assert.ok(await savedCopy());
@@ -1539,7 +1656,7 @@ async function check(kind, layouts = false) {
       await show("履歴・復元");
       await click("端末設定");
       await click("この端末で有効化");
-      await show("オフライン閲覧 オン");
+      await show("現在：オン");
       await click("ホーム");
       await show("履歴・復元");
       const peer = await context.newPage();
@@ -1820,7 +1937,7 @@ async function check(kind, layouts = false) {
     assert.ok(saved);
     await page.evaluate(() => localStorage.setItem("fixture-session", "next"));
     await page.reload();
-    await show("オフライン閲覧 オン");
+    await show("現在：オン");
     const latest = await copy();
     assert.notEqual(latest, saved);
     await click("ホーム");
@@ -1835,7 +1952,7 @@ async function check(kind, layouts = false) {
     );
     assert.equal(await copy(), latest);
     await offline(false);
-    await show("確定済み");
+    await show("自動同期");
     assert.ok(requests.every(([method]) => method === "GET"));
     const version = files
       .get("/sw.js")
@@ -2743,8 +2860,8 @@ async function checkPendingEdits(browser, origin, readState, setState) {
       await salary().waitFor();
       if (offlineRestart) {
         await page.getByRole("link", { name: "端末設定" }).click();
-        await page.getByRole("button", { name: "この端末で有効化" }).click();
-        await page.getByText("オフライン閲覧 オン").waitFor();
+        await page.getByTitle("この端末で有効化", { exact: true }).click();
+        await page.getByText("現在：オン").waitFor();
         await page.waitForFunction(() =>
           Boolean(navigator.serviceWorker.controller),
         );
@@ -4715,7 +4832,7 @@ async function checkBudgetMonthCycle(page, read, expense) {
     memo: "周期には触れない",
   });
   assert.match(await summary.innerText(), /3か月あたり2回/);
-  await row.getByText("月換算 4,000円", { exact: true }).waitFor();
+  await row.getByText("4,000円", { exact: true }).waitFor();
   for (const [index, input, monthly] of [
     [5, "4500", "3,000円"],
     [6, "6000", "4,000円"],
@@ -4723,7 +4840,7 @@ async function checkBudgetMonthCycle(page, read, expense) {
     await open();
     await amount.fill(input);
     await amount.blur();
-    await row.getByText(`月換算 ${monthly}`, { exact: true }).waitFor();
+    await row.getByText(monthly, { exact: true }).waitFor();
     await waitNavVersion(page, revision + index);
     assert.equal(saved().cycleValue, 3);
     assert.equal(saved().occurrencesPerCycle, 2);
@@ -4843,7 +4960,7 @@ async function checkSavingsActuals(browser, origin, read) {
       .waitFor();
     await second
       .locator(".month-grid tr.recorded")
-      .getByText(march + " 実績", { exact: true })
+      .getByText("✓ 実績", { exact: true })
       .waitFor();
     await commit(await open(second, march), "", 6, second);
     assert.deepEqual(months(), {});
@@ -4891,7 +5008,7 @@ async function checkSavingsActuals(browser, origin, read) {
       .waitFor();
     await second
       .locator(".month-grid tr.recorded")
-      .getByText(march + " 実績", { exact: true })
+      .getByText("✓ 実績", { exact: true })
       .waitFor();
     assert.deepEqual(months(), { [march]: 0 });
     const sent = Promise.withResolvers(),
@@ -4950,7 +5067,9 @@ async function checkSavingsActuals(browser, origin, read) {
 
 async function checkTask209Themes(context, origin, read) {
   const before = read();
-  const output = process.env.TASK_209_SCREENSHOTS;
+  const output =
+    process.env.TASK_214_SCREENSHOTS ?? process.env.TASK_209_SCREENSHOTS;
+  const prefix = process.env.TASK_214_SCREENSHOTS ? "cand-" : "impl-";
   if (output) await mkdir(output, { recursive: true });
   const themes = [
     ["slate", "スレート × エメラルド", "rgb(15, 23, 42)"],
@@ -4970,6 +5089,7 @@ async function checkTask209Themes(context, origin, read) {
   ];
   let checked = 0;
   const page = await context.newPage();
+  await page.clock.setFixedTime(new Date("2026-12-29T03:00:00Z"));
   try {
     for (const [width, height, suffix] of [
       [1280, 800, "pc"],
@@ -5010,7 +5130,77 @@ async function checkTask209Themes(context, origin, read) {
                 document.documentElement.clientWidth,
             ),
           );
+          const cards = {
+            salary: ".payroll-primary-result",
+            takehome: ".take-home-figure",
+            budget: ".budget-figure",
+            nisa: ".plan-band > span",
+            repayment: ".plan-band > span",
+            savings: ".plan-band > span",
+            home: ".home-flow:not(.home-allocation-tiles) > a",
+          }[file];
+          if (cards) {
+            const results = await page
+              .locator(cards)
+              .evaluateAll((items) =>
+                items.map((item) => item.getBoundingClientRect().height),
+              );
+            assert.equal(results.length, 3, file);
+            assert.ok(
+              results.every((height) => height === results[0]),
+              file,
+            );
+          } else assert.equal(await page.locator(".plan-band").count(), 0);
+          assert.ok(
+            await page
+              .locator("#details")
+              .evaluate((item) => item.getBoundingClientRect().width <= 940),
+          );
+          if (file === "takehome") {
+            const detail = page.getByText("詳細計算設定", { exact: true });
+            await detail.click();
+            await page
+              .getByText("健康保険料は協会けんぽの全国平均で推定しています。")
+              .waitFor();
+            await detail.click();
+            assert.equal(
+              await page.locator(".take-home-composition-bar span").count(),
+              4,
+            );
+          }
+          if (file === "nisa") {
+            const stroke = await page
+              .locator(".nisa-simulator-plot .nisa-simulator-value")
+              .evaluate((curve) => window.getComputedStyle(curve).stroke);
+            const accent = {
+              slate: "rgb(4, 120, 87)",
+              navy: "rgb(29, 78, 216)",
+              mono: "rgb(146, 64, 14)",
+              forest: "rgb(15, 81, 72)",
+            }[theme];
+            assert.equal(stroke, accent);
+            assert.equal(
+              await page.locator(".nisa-plan-fields input").count(),
+              4,
+            );
+          }
+          if (file === "repayment") {
+            const loanRows = page.locator(".loan-row");
+            assert.equal(await loanRows.count(), prefix === "cand-" ? 1 : 0);
+            if (prefix === "cand-") {
+              const detail = loanRows.locator("summary");
+              await detail.click();
+              assert.ok(
+                await page.getByLabel("基準日の確定利息（円）").isVisible(),
+              );
+              await detail.click();
+            }
+          }
           if (file === "budget") {
+            const ratio = page
+              .locator(".budget-fold > summary")
+              .filter({ hasText: /^負担割合$/ });
+            await ratio.click();
             const segments = await page
               .locator(".budget-presets button")
               .evaluateAll((buttons) =>
@@ -5040,6 +5230,15 @@ async function checkTask209Themes(context, origin, read) {
                 .filter(({ pressed }) => pressed === "false")
                 .every(({ color }) => color !== active[0].color),
             );
+            const custom = page.getByRole("button", {
+              name: "任意%",
+              exact: true,
+            });
+            const value = page.locator('input[name="global-share"]');
+            assert.equal(await value.isVisible(), false);
+            await custom.click();
+            assert.equal(await value.isVisible(), true);
+            await ratio.click();
           }
           if (width === 390 && ["nisa", "repayment"].includes(file)) {
             assert.ok(
@@ -5079,6 +5278,13 @@ async function checkTask209Themes(context, origin, read) {
             }
           }
           if (file === "settings") {
+            const toggle = page.getByRole("switch", { name: "オフライン閲覧" });
+            assert.equal(await toggle.getAttribute("aria-checked"), "false");
+            const help = page.locator(".device-offline-help");
+            assert.equal(await help.getAttribute("open"), null);
+            await help.locator("summary").click();
+            assert.match(await help.innerText(), /副本を消去/);
+            await help.locator("summary").click();
             assert.ok(
               await page.locator(".device-settings").evaluate((settings) => {
                 const offline = settings
@@ -5091,10 +5297,14 @@ async function checkTask209Themes(context, origin, read) {
               }),
             );
           }
-          if (output && theme === "slate")
-            await page.screenshot({
-              path: join(output, "impl-" + file + "-" + suffix + ".png"),
+          if (output && theme === "slate") {
+            await page.locator("main").evaluate((main) => {
+              main.scrollTop = 0;
             });
+            await page.screenshot({
+              path: join(output, prefix + file + "-" + suffix + ".png"),
+            });
+          }
           if (process.env.TASK_210_WIDTHS && theme === "slate")
             console.log(
               "WIDTH",
@@ -5109,6 +5319,13 @@ async function checkTask209Themes(context, origin, read) {
         }
       }
     }
+    const offline = page.getByRole("switch", { name: "オフライン閲覧" });
+    await offline.click();
+    await page.getByText("現在：オン", { exact: true }).waitFor();
+    assert.equal(await offline.getAttribute("aria-checked"), "true");
+    await offline.click();
+    await page.getByText("現在：オフ", { exact: true }).waitFor();
+    assert.equal(await offline.getAttribute("aria-checked"), "false");
     assert.deepEqual(read(), before);
     console.log(
       "TASK-209 theme, reload, layout and zero writes PASS (" +

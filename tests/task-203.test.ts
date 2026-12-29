@@ -48,14 +48,14 @@ it.each(["detailed", "simple"] as const)(
     state.budget.mode = mode;
     const before = structuredClone(state);
     const monthly = initialTakeHome(state, date)?.averageMonthlyTakeHomeYen;
-    expect(monthly).toBe(237866);
+    expect(monthly).toBe(237789);
     expect(readLiveBudget(state, date).summary.self).toMatchObject({
       incomeYen: monthly,
       expenseYen: 130000,
-      remainingYen: 107866,
+      remainingYen: 107789,
       unresolvedIncome: false,
     });
-    expect(monthlyHomeAllocation(state, date).remaining).toBe(107866n);
+    expect(monthlyHomeAllocation(state, date).remaining).toBe(107789n);
     expect(state).toEqual(before);
   },
 );
@@ -65,6 +65,20 @@ it("preserves a manual amount and leaves an unavailable link unresolved", () => 
   const [target] = state.incomeTargets;
   if (!self || !target) throw Error("missing self income");
   self.birthDate = "1990-07-01";
+  const before = structuredClone(state);
+  const estimated = initialTakeHome(state, date)?.averageMonthlyTakeHomeYen;
+  expect(estimated).toBeGreaterThan(0);
+  expect(readLiveBudget(state, date).summary.self).toMatchObject({
+    unresolvedIncome: false,
+    incomeYen: estimated,
+  });
+  expect(monthlyHomeAllocation(state, date).remaining).toBe(
+    BigInt((estimated ?? 0) - 130000),
+  );
+  expect(state).toEqual(before);
+
+  const payroll = samplePayrollPlan(self.id, 2026);
+  state.payrollPlans = [{ ...payroll, baseMonthlyYen: -1 }];
   expect(readLiveBudget(state, date).summary.self.unresolvedIncome).toBe(true);
   expect(monthlyHomeAllocation(state, date).remaining).toBeNull();
 

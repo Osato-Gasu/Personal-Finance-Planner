@@ -521,3 +521,55 @@ main:has(.payroll-compact) summary {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.sync-shell #details .payroll-compact {
+  gap: 0.55rem;
+}
+.sync-shell #details .payroll-compact > .input-card {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.sync-shell #details .payroll-compact .payroll-form {
+  max-width: none;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr);
+}
+.sync-shell #details .payroll-input-grid > .payroll-bonus-block {
+  grid-column: auto;
+}
+.sync-shell #details .payroll-input-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 0.35rem 0.7rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--planner-border);
+  border-radius: 0.55rem;
+  background: white;
+  box-shadow: 0 1px 2px #17293c12;
+}
+.sync-shell
+  #details
+  .payroll-compact
+  :is(.payroll-details, .payroll-bonus-detail) {
+  border: 1px solid var(--planner-border);
+  border-radius: 0.5rem;
+  background: white;
+  padding-inline: 0.65rem;
+}
+.sync-shell #details .payroll-compact > .payroll-bonus-detail {
+  order: 7;
+}
+.sync-shell #details .payroll-compact .payroll-result-label-trigger {
+  min-height: 44px;
+  margin-block: -0.35rem -1rem;
+}
+@media (max-width: 47.99rem) {
+  .sync-shell #details .payroll-input-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sync-shell #details .payroll-input-grid .payroll-field-heading {
+    margin-bottom: -0.45rem;
+  }
+}

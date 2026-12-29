@@ -83,6 +83,11 @@ class NodeStub {
   onblur?: () => void;
   listeners = new Map<string, ((e: { target: NodeStub }) => void)[]>();
   constructor(public tag: string) {}
+  prepend(...nodes: (NodeStub | string)[]) {
+    const existing = this.children.slice();
+    this.replaceChildren();
+    this.append(...nodes, ...existing);
+  }
   append(...nodes: (NodeStub | string)[]) {
     for (const value of nodes) {
       const child =
@@ -137,6 +142,9 @@ class NodeStub {
   bubble(key: string, target: NodeStub) {
     for (const fn of this.listeners.get(key) ?? []) fn({ target });
     this.parentElement?.bubble(key, target);
+  }
+  querySelector() {
+    return null;
   }
   scrollIntoView() {}
   focus() {}
@@ -615,50 +623,48 @@ function nisaState() {
   };
   return state;
 }
-it("TASK-210: edits only the unique opening value from an ambiguous legacy plan and saves the simplified 4-field model", () => {
-  // `plan` has 2 buy orders in different buckets and a sell order, so TASK-210
-  // 判断A only carries the opening value (its one unique field) forward; the
-  // rest start from the new-plan defaults until a further edit changes them.
+function simpleNisaState() {
   const state = nisaState();
+  required(state.cashflow).nisaPlans = [
+    {
+      ...plan,
+      targetMonth: "2027-12",
+      opening: {
+        tsumitate: { ...zero, marketYen: 500, bookYen: 500 },
+        growth: zero,
+      },
+      orders: [],
+    },
+  ];
+  return state;
+}
+
+it("TASK-214 retains the adopted original when the four fields cannot reproduce it", () => {
+  const state = nisaState();
+  const current = structuredClone(required(state.cashflow?.nisaPlans?.[0]));
+  current.rates.annualFeeBasisPoints = 25;
+  required(state.cashflow).nisaPlans = [current];
   const before = structuredClone(state);
   const root = new NodeStub("root");
-  const commit = vi.fn<(next: AppState) => void>();
+  const commit = vi.fn();
   showNisaPlans(root.root, state, commit);
-  for (const removed of ["編集する積立", "開始評価額の枠", "基準日時価（円）"])
-    expect(root.all().some((n) => n.textContent === removed)).toBe(false);
-  expect(root.text()).not.toContain("未利用");
-  expect(commit).not.toHaveBeenCalled();
-  const opening = required(root.find("開始時評価額（円）").children[0]);
-  expect(opening.value).toBe("500");
-  const monthly = required(root.find("毎月積立額（円）").children[0]);
-  expect(monthly.value).toBe("0");
+  expect(root.text()).toContain(
+    "採用中の計画は、現在の4項目では編集できません。",
+  );
+  expect(root.text()).toContain(
+    required(projectNisaCash(current).points.at(-1)).marketYen.toLocaleString(
+      "ja-JP",
+    ) + "円",
+  );
+  const opening = control(root, "開始時評価額（円）");
   opening.value = "650";
   opening.emit("input");
-  expect(commit).not.toHaveBeenCalled();
   opening.finish();
-  expect(commit).toHaveBeenCalledOnce();
-  const next = required(commit.mock.calls[0])[0];
+  expect(commit).not.toHaveBeenCalled();
   expect(state).toEqual(before);
-  const data = required(next.cashflow);
-  const changed = required(required(data.nisaPlans).at(-1));
-  expect(changed.version).not.toBe(plan.version);
-  expect(changed.id).toBe(plan.id);
-  expect(changed.orders).toEqual([]);
-  expect(changed.opening).toEqual({
-    tsumitate: { marketYen: 650, bookYen: 650, boughtYen: 0, waitingYen: 0 },
-    growth: zero,
-  });
-  expect(data.nisaPlans?.[0]).toEqual(plan);
-  // TASK-210 実害1修正: the save re-links to the new version (not the stale
-  // one), while the confirmed opening/no-debt state carries over untouched.
-  expect(data.nisaLink).toEqual({
-    ...state.cashflow?.nisaLink,
-    version: changed.version,
-  });
-  expect(projectNisaCash(changed).points.at(-1)?.marketYen).toBe(650);
 });
 it("TASK-210: 積立期間年 must be a whole 1-100 year integer and never auto-saves on mount", () => {
-  const state = nisaState();
+  const state = simpleNisaState();
   const root = new NodeStub("root"),
     save = vi.fn();
   showNisaPlans(root.root, state, save);
@@ -667,7 +673,9 @@ it("TASK-210: 積立期間年 must be a whole 1-100 year integer and never auto-
   period.finish();
   expect(save).not.toHaveBeenCalled();
   expect(root.text()).toContain("積立期間年は1〜100の整数");
-  expect(state.cashflow?.nisaPlans).toEqual([plan]);
+  expect(state.cashflow?.nisaPlans).toEqual(
+    simpleNisaState().cashflow?.nisaPlans,
+  );
 });
 it("ranks formal, real timestamps and canonical IDs after version resolution", () => {
   const a = { id: "A", updatedAt: "bad" },
@@ -703,12 +711,13 @@ it("TASK-210: shows NISA and debt at their OFF default without the 未利用/オ
   expect(root.text()).not.toContain("オンにする");
   const debt = new NodeStub("root");
   showRepaymentPlans(debt.root, state, write);
+  expect(debt.text()).toContain("借入先は登録されていません（返済月額 0円）");
+  expect(debt.all().some((node) => node.className === "loan-row")).toBe(false);
+  debt.find("＋ 借入先を追加").onclick?.();
   expect(control(debt, "開始元本（円）").value).toBe("0");
-  expect(control(debt, "年利（%）").value).toBe("0");
-  expect(control(debt, "毎月の返済設定額（円）").value).toBe("0");
   expect(debt.text()).not.toContain("未利用");
   expect(debt.text()).not.toContain("オンにする");
-  expect(debt.text()).toContain("完済済み");
+  expect(debt.text()).toContain("借入先なし");
   expect(debt.find("臨時返済").parentElement?.open).toBe(false);
   expect(debt.find("返済スケジュール表").parentElement?.open).toBe(false);
   control(debt, "年利（%）").emit("focusout");
@@ -798,7 +807,7 @@ it("keeps the household forecast intact with a rejected monthly source and after
   const actual = changeActual(state, memberId, jan, 0);
   expect(table(actual)(feb).closing).toBe(budget.remainingYen);
 });
-it("TASK-210: home's provisional-expense badge is a bare 仮, never literal （仮）", () => {
+it("TASK-214: home does not show a provisional-expense badge", () => {
   const state = createInitialState();
   const self = required(state.members.find((m) => m.role === "self"));
   self.birthDate = "1990-01-01";
@@ -810,7 +819,7 @@ it("TASK-210: home's provisional-expense badge is a bare 仮, never literal （�
   const badge = root
     .all()
     .find((n) => n.tag === "small" && n.textContent === "仮");
-  expect(badge).toBeTruthy();
+  expect(badge).toBeUndefined();
 });
 it("TASK-210裁定1: a production-like state with only a payroll plan registered (no saved take-home plan) never shows household income as 未計算", () => {
   const state = createInitialState();
@@ -845,7 +854,7 @@ it("TASK-210裁定1: a production-like state with only a payroll plan registered
   expect(allocation.budget.incomeYen).not.toBeNull();
 });
 it("TASK-210: keeps the last confirmed snapshot on write failure", () => {
-  const state = nisaState();
+  const state = simpleNisaState();
   const original = structuredClone(state);
   const root = new NodeStub("root");
   const commit = vi.fn<(next: AppState) => void>(() => {
@@ -869,6 +878,7 @@ it("adopts debt on a valid percentage edit and preserves 1495bp exactly", () => 
   const save = vi.fn<(cashflow: CashflowState) => void>();
   const root = new NodeStub("root");
   showRepaymentPlans(root.root, createInitialState(), save);
+  root.find("＋ 借入先を追加").onclick?.();
   const rate = control(root, "年利（%）");
   for (const value of ["", "14.951"]) {
     rate.value = value;
@@ -919,18 +929,20 @@ it.each([
 ] as const)(
   "uses offline device state without changing it on read %#",
   async (enabled, online) => {
-    const text = vi.fn(),
-      button = vi.fn<(title: string, run: () => Promise<void>) => void>(),
-      enable = vi.fn(async () => {}),
-      disable = vi.fn(async () => {});
-    showDevice(enabled, online, text, button, enable, disable);
-    expect(text).toHaveBeenCalledWith(
-      "オフライン閲覧 " + (enabled ? "オン" : "オフ"),
-    );
+    const root = new NodeStub("root");
+    const toggle = new NodeStub("button");
+    const button = vi.fn<
+      (title: string, run: () => Promise<void>) => HTMLButtonElement
+    >(() => toggle as unknown as HTMLButtonElement);
+    const enable = vi.fn(async () => {});
+    const disable = vi.fn(async () => {});
+    showDevice(root.root, enabled, online, button, enable, disable);
+    expect(root.text()).toContain(enabled ? "現在：オン" : "現在：オフ");
+    expect(toggle.attrs.role).toBe("switch");
+    expect(toggle.attrs["aria-checked"]).toBe(String(enabled));
     expect(enable).not.toHaveBeenCalled();
     expect(disable).not.toHaveBeenCalled();
-    expect(button).toHaveBeenCalledTimes(enabled || online ? 1 : 0);
-    await button.mock.calls[0]?.[1]();
+    if (enabled || online) await button.mock.calls[0]?.[1]();
     expect(enable).toHaveBeenCalledTimes(!enabled && online ? 1 : 0);
     expect(disable).toHaveBeenCalledTimes(enabled ? 1 : 0);
   },
@@ -1173,7 +1185,7 @@ it("C-2 keeps monthly actuals editable after formal NISA creation with missing t
   expect(saveActual).toHaveBeenCalledWith(jan, 120);
 });
 it("C-3 saves repeated rate edits and preserves the graph", () => {
-  let state = nisaState();
+  let state = simpleNisaState();
   for (const rate of ["3", "4"]) {
     const root = new NodeStub("root");
     const save = vi.fn<(next: AppState) => void>();
@@ -1191,9 +1203,14 @@ it("C-3 saves repeated rate edits and preserves the graph", () => {
   }
 });
 it("TASK-210 判断B: a linked plan version is the initial source of truth over a diverging unlinked draft, and old versions are kept", () => {
-  const state = nisaState();
-  const draft = { ...plan, id: plan.id, version: "draft-v2", orders: [] };
-  required(state.cashflow).nisaPlans = [plan, draft];
+  const state = simpleNisaState();
+  const original = required(state.cashflow?.nisaPlans?.[0]);
+  const draft = {
+    ...original,
+    version: "draft-v2",
+    opening: { tsumitate: zero, growth: zero },
+  };
+  required(state.cashflow).nisaPlans = [original, draft];
   // nisaLink still points at the original `plan` version, not the newer
   // unlinked draft (判断B): the screen must read the linked version first.
   const root = new NodeStub("root");
@@ -1208,13 +1225,13 @@ it("TASK-210 判断B: a linked plan version is the initial source of truth over 
   const next = required(save.mock.calls[0])[0];
   // the previously-linked and the draft versions are both still there
   expect(next.cashflow?.nisaPlans).toEqual(
-    expect.arrayContaining([plan, draft]),
+    expect.arrayContaining([original, draft]),
   );
   const saved = required(next.cashflow?.nisaPlans?.at(-1));
   expect(saved.orders).toMatchObject([{ yen: 1000, cadence: "monthly" }]);
 });
 it("TASK-210 実害1修正: an edit to an already-linked NISA plan re-links to the new version, so home/savings read the new amount", () => {
-  const state = nisaState();
+  const state = simpleNisaState();
   const root = new NodeStub("root");
   const save = vi.fn<(next: AppState) => void>();
   showNisaPlans(root.root, state, save);
@@ -1260,9 +1277,9 @@ function editMonthly(state: AppState, yen: number) {
 it.each(["expense", "income"] as const)(
   "TASK-210 keeps a mapped %s forecast through monthly edits, zero and reload",
   (direction) => {
-    const state = nisaState();
+    const state = simpleNisaState();
     const original: NisaCashPlan = {
-      ...plan,
+      ...required(state.cashflow?.nisaPlans?.[0]),
       resident: direction === "expense",
       orders: [
         {
@@ -1270,7 +1287,7 @@ it.each(["expense", "income"] as const)(
           kind: "buy",
           cadence: "monthly",
           timing: "end",
-          date: jan + "-05",
+          date: plan.cutoff,
           bucket: "tsumitate",
           yen: 100,
         },
@@ -1352,33 +1369,25 @@ it("TASK-210 replaces multiple embedded buys and a withdrawal exactly once, pres
     },
   );
   const withActual = changeActual(state, memberId, jan, 720);
-  const saved = editMonthly(withActual, 400);
-  expect(saved.savingsActuals).toEqual(withActual.savingsActuals);
-  expect(table(saved)(feb)).toMatchObject({
-    income: 30,
-    expense: 400,
-    closing: 350,
-  });
-  const home = monthlyHomeAllocation(saved);
-  expect(home.allocatedNisa).toBe(400n);
-  expect(home.budget.expenseYen).toBe(household(saved).expenseYen - 300);
-  const next = required(saved.cashflow);
-  validateNisaLink(saved, scenario, basis, next, true);
+  const before = structuredClone(withActual);
+  const root = new NodeStub("root");
+  const commit = vi.fn();
+  showNisaPlans(root.root, withActual, commit);
+  expect(root.text()).toContain("現在の4項目では編集できません");
+  expect(withActual.savingsActuals).toEqual(before.savingsActuals);
+  const next = required(withActual.cashflow);
+  validateNisaLink(withActual, scenario, basis, next, true);
   const changed = structuredClone(scenario);
   required(changed.singles[0]).yen++;
   expect(() => calculateNisaSavings(changed, feb, basis, next)).toThrow("対応");
-  expect(() =>
-    parseAppState({
-      ...saved,
-      cashflow: { ...next, nisaPlans: next.nisaPlans?.slice(-1) },
-    }),
-  ).toThrow();
+  expect(commit).not.toHaveBeenCalled();
+  expect(withActual).toEqual(before);
 });
 
 it("TASK-210 retains offsets beyond a shortened plan without extending its new contribution period", () => {
-  const state = nisaState();
+  const state = simpleNisaState();
   const original: NisaCashPlan = {
-    ...plan,
+    ...required(state.cashflow?.nisaPlans?.[0]),
     targetMonth: "2028-12",
     orders: [
       {
@@ -1386,7 +1395,7 @@ it("TASK-210 retains offsets beyond a shortened plan without extending its new c
         kind: "buy",
         cadence: "monthly",
         timing: "end",
-        date: jan + "-05",
+        date: plan.cutoff,
         bucket: "tsumitate",
         yen: 100,
       },
@@ -1469,7 +1478,7 @@ it("TASK-210 keeps explicit confirmation and never infers it from a prefecture a
   const saved = required(save.mock.calls[0])[0];
   expect(saved.cashflow?.nisaPlans?.at(-1)?.resident).toBe(false);
   expect(
-    editMonthly(nisaState(), 3000).cashflow?.nisaPlans?.at(-1)?.resident,
+    editMonthly(simpleNisaState(), 3000).cashflow?.nisaPlans?.at(-1)?.resident,
   ).toBe(true);
 });
 function repaymentFixture(id: string, version: string) {
@@ -1548,7 +1557,7 @@ it.each([
         save(label === "初回定例返済日" ? loan?.firstDate : loan?.monthly);
       });
     } else {
-      showNisaPlans(root.root, nisaState(), (next) => {
+      showNisaPlans(root.root, simpleNisaState(), (next) => {
         const n = next.cashflow?.nisaPlans?.at(-1);
         save(
           label === "毎月積立額（円）"
@@ -1662,7 +1671,7 @@ it("TASK-210 判断A: a legacy single-bucket plan migrates its unique monthly am
   expect(saved.nisaPlans).toEqual(state.nisaPlans);
 });
 
-it("keeps NISA unused when birth is missing", () => {
+it("previews NISA without saving when birth is missing", () => {
   const state = createInitialState();
   const root = new NodeStub("root");
   const save = vi.fn();
@@ -1670,9 +1679,7 @@ it("keeps NISA unused when birth is missing", () => {
   const amount = control(root, "毎月積立額（円）");
   amount.value = "3000";
   amount.finish();
-  expect(root.text()).toContain(
-    "手取り計算で本人の生年月日を登録してください。",
-  );
+  expect(root.text()).toContain("成人を想定した表示（計画に反映しません）");
   expect(save).not.toHaveBeenCalled();
   expect(state.cashflow?.nisaPlans ?? []).toEqual([]);
 });

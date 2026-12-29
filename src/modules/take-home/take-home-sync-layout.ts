@@ -1,4 +1,6 @@
 import { initialTakeHome } from "../initial-projection";
+import { samplePayrollPlan } from "../payroll/payroll-compact";
+import { calculatePayroll } from "../../domain/payroll";
 import { JAPAN_PREFECTURES } from "../../rules/jp/take-home/year-presets";
 import {
   MANUAL_INSURANCE_FIELDS,
@@ -380,7 +382,7 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
     tags.setAttribute("role", "status");
     const showResult = button("take-home-show-result", "結果を見る");
     const meta = node("div", "take-home-meta");
-    meta.append(assumption, tags);
+    meta.append(tags);
     summary.append(
       figure(monthlyLabel, monthlyYen, "average-monthly"),
       figure(annualLabel, annualYen, "annual"),
@@ -390,7 +392,6 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
         "deductions",
       ),
       meta,
-      showResult,
     );
     refreshStatus = () => {
       const label = example
@@ -500,36 +501,28 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
     card.append(...take("repair"));
     // The whole bonus list moves up while one of its rows is unconfirmed.
     const unconfirmedBonus = take("bonus-details").length > 0;
+    const primary = node("section", "take-home-layer");
+    primary.dataset.takeHomeLayer = "primary";
+    const nationalRate =
+      prefectureSource === "national-average" ||
+      initial?.socialInsuranceBasis.employerPrefecture === null;
+    const rateNote = nationalRate
+      ? [node("p", "", "健康保険料は協会けんぽの全国平均で推定しています。")]
+      : [];
     if (member) {
       const inherited = node("section", "take-home-layer");
       inherited.dataset.takeHomeLayer = "inherited";
-      // A working payroll link is only reference. A broken link and the direct
-      // inputs stay where they were.
-      const linkedSource = parts.payrollLinked ? take("source-summary") : [];
-      inherited.append(
-        heading("h4", "給与から", "payroll"),
-        fold(
-          "take-home-inherited",
-          "内容を見る",
-          node("p", "take-home-person", `${member.displayName} / ${yearLabel}`),
-
-          ...take("payroll-status"),
-          ...take("payroll-summary"),
-          ...take("payroll-edit"),
-        ),
-        ...(parts.payrollLinked
-          ? linkedSource
-          : [
-              ...take("source-summary"),
-              ...take("direct-summary"),
-              ...take("direct-salary"),
-            ]),
-      );
+      if (!parts.payrollLinked && !initial) {
+        inherited.append(
+          heading("h4", "給与・通勤手当", "payroll"),
+          ...take("source-summary"),
+          ...take("direct-summary"),
+          ...take("direct-salary"),
+        );
+      }
       for (const key of ["salary", "commute"]) take(key);
 
-      const primary = node("section", "take-home-layer");
-      primary.dataset.takeHomeLayer = "primary";
-      primary.append(heading("h4", "主要項目", "primary"), ...take("birth"));
+      primary.append(...take("birth"));
       // Only an origin that could be misread is named, the rest is in help.
       if (birthNote)
         primary.append(
@@ -583,7 +576,7 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
         }
       }
       primary.append(...take("persist"));
-      card.append(inherited, primary);
+      if (!parts.payrollLinked && !initial) card.append(inherited);
     }
 
     // The resident tax line lives with its settings. A preview has none, so it
@@ -637,6 +630,11 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
       );
       advanced.replaceChildren(
         top,
+        ...rateNote,
+        assumption,
+        primary,
+        showResult,
+        breakdown,
         group(
           "雇用",
           "employment",
@@ -700,6 +698,9 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
           "source",
           undefined,
           ...take("payroll-binding"),
+          ...(linked ? take("source-summary") : []),
+          ...take("payroll-status"),
+          ...take("payroll-edit"),
           ...take("plan-birth"),
           ...take("plan-residence"),
           ...take("plan-year"),
@@ -717,31 +718,60 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
       );
       take("toggle-plan");
       card.append(advanced);
+    } else {
+      card.append(
+        fold(
+          "take-home-initial-settings",
+          "詳細計算設定",
+          ...rateNote,
+          assumption,
+          primary,
+          showResult,
+          breakdown,
+          ...(parts.payrollLinked
+            ? [...take("source-summary"), ...take("payroll-status")]
+            : []),
+        ),
+      );
     }
     card.append(...take("legacy-data"));
     // Only the way to what is missing, placed right below the summary. Why it
     // is missing is read in the help panel, unless that way cannot lift it.
     layout.append(summary);
-    // A linked payroll's headline figures, always visible right below the
-    // summary (mock's "給与計算から自動連携" line): the "給与から" fold below
-    // still holds the full breakdown and the edit controls.
-    if (parts.payrollLinked && calculated) {
-      const bonusYen = calculated.compensation.bonuses.reduce(
-        (sum, bonus) => sum + bonus.grossYen,
-        0,
+    const payrollSummary = controls.get("payroll-summary");
+    const linkedAmounts = Array.from(
+      payrollSummary?.querySelectorAll("dd") ?? [],
+    ).map((entry) => entry.textContent);
+    if (initial && member && year !== null && !linkedAmounts.length) {
+      const source =
+        state.payrollPlans.find(
+          (plan) =>
+            plan.memberId === member.id &&
+            plan.targetYear === year &&
+            plan.active &&
+            !plan.archived,
+        ) ?? samplePayrollPlan(member.id, year);
+      const pay = calculatePayroll(source);
+      linkedAmounts.push(
+        yen(pay.monthlyTaxableSalaryYen),
+        yen(pay.monthlyNonTaxableCommutingYen),
+        yen(source.bonuses.reduce((sum, bonus) => sum + bonus.grossYen, 0)),
       );
-      const banner = node("p", "take-home-payroll-link-summary");
+    }
+    const [salaryLabel, commuteLabel, bonusLabel] = linkedAmounts;
+    if (salaryLabel && commuteLabel && bonusLabel) {
+      const banner = node("div", "take-home-payroll-link-summary");
       banner.dataset.testid = "take-home-payroll-link-summary";
       banner.append(
         node(
           "span",
           "",
-          "給与計算から自動連携： 課税月額 " +
-            yen(calculated.compensation.monthlyTaxableSalaryYen) +
-            " / 通勤手当 " +
-            yen(calculated.compensation.monthlyNonTaxableCommutingYen) +
-            " / 賞与 " +
-            yen(bonusYen),
+          [
+            "給与計算から自動連携",
+            "課税月額 " + salaryLabel,
+            "通勤手当 " + commuteLabel,
+            "賞与 " + bonusLabel,
+          ].join(" / "),
         ),
       );
       const change = node(
@@ -755,7 +785,7 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
     }
     let goToMissing: ((key?: string) => void) | null = null;
     const located = locate();
-    const first = located[0];
+    const first = initial ? undefined : located[0];
     if (first) {
       const line = node("p", "take-home-guide");
       line.dataset.testid = "take-home-guide";
@@ -790,12 +820,14 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
       const parts = [
         ["手取り", formula.takeHomeYen, "net"],
         ["社会保険等", formula.socialYen, "social"],
-        ["税金", formula.incomeTaxYen + formula.residentTaxYen, "tax"],
+        ["所得税", formula.incomeTaxYen, "income-tax"],
+        ["住民税", formula.residentTaxYen, "resident-tax"],
       ] as const;
       if (
         formula.incomeTaxYen >= 0 &&
         formula.residentTaxYen >= 0 &&
-        parts.every(([, amount]) => amount >= 0)
+        parts.every(([, amount]) => amount >= 0) &&
+        parts.reduce((sum, [, amount]) => sum + amount, 0) === formula.grossYen
       ) {
         const composition = node("section", "take-home-composition");
         const heading = node("h3", "", "年間総支給の内訳構成比");
@@ -809,11 +841,16 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
           bar.append(segment);
           labels.append(node("li", type, label + " " + yen(amount)));
         }
-        composition.append(heading, bar, labels);
+        const total = node(
+          "span",
+          "take-home-composition-total",
+          "総支給 " + yen(formula.grossYen),
+        );
+        composition.append(heading, total, bar, labels);
         layout.append(composition);
       }
     }
-    layout.append(breakdown, card, dialog);
+    layout.append(card, dialog);
     parts.main.append(layout);
 
     if (!layout.isConnected || !intent) return;

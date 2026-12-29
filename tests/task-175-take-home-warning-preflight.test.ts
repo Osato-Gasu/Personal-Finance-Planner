@@ -242,8 +242,7 @@ describe("TASK-175 iDeCoの上限の案内", () => {
     const state = manual(120_000);
     (
       state.takeHomePlans[0] as CalculatedTakeHomePlan
-    ).socialInsurance.employerPrefecture = null;
-    state.members.forEach((member) => delete member.residencePrefecture);
+    ).employment.salaryIncomeOnlyConfirmed = false;
     const uncomputed = show(state);
     expect(uncomputed.result.status).not.toBe("complete");
     expect(ofIdecoLimit(uncomputed.help)).toEqual([]);

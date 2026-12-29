@@ -2566,29 +2566,26 @@ export function createTakeHomeRenderer(
       card.append(mark("existing-data", existing));
     }
     if (replacement) {
-      const display = resolveDisplay(state, context, referenceDate);
-      const stand =
-        display.kind === "estimate" || display.kind === "example"
-          ? display
-          : null;
+      const resolvedDisplay = resolveDisplay(state, context, referenceDate);
+      // In the synced chain an incomplete calculation stays unresolved.
+      // Keep the existing controls that can resolve a saved bonus question.
+      const display: TakeHomeDisplayResolution =
+        resolvedDisplay.kind === "estimate"
+          ? { kind: "unavailable" }
+          : resolvedDisplay;
       // The preview has its own controls for the same conditions.
-      if (context.status === "persisted" && stand?.question)
+      if (
+        context.status === "persisted" &&
+        "question" in resolvedDisplay &&
+        resolvedDisplay.question
+      )
         displayControls(
-          stand.question,
+          resolvedDisplay.question,
           calculatedContextPlan?.socialInsurance.mode === "manual",
           mark,
           (priorTotalYen) => confirmSingleBonus({ priorTotalYen }),
         );
-      const residentStatus = controls.get("resident-status");
-      if (display.kind === "estimate" && residentStatus)
-        residentStatus.textContent = residentTaxStatusLabel(
-          calculatedContextPlan,
-          year,
-          display.provenance.residentTax,
-          display.figures,
-          null,
-        );
-      const shown = stand ? stand.figures : shownResult;
+      const shown = shownResult;
       const details = shown
         ? resultTable(document, shown).querySelector<HTMLElement>(
             ".take-home-result-details",

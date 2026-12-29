@@ -56,6 +56,7 @@ export type EmploymentInsuranceCategory =
 
 export interface KyokaiHealthRateValue {
   fullRateDenominator: 10_000;
+  nationalAverageRateNumerator: number;
   fullRateNumeratorByPrefecture: Readonly<Record<PrefectureCode, number>>;
   employeeShare: "one-half-with-payroll-rounding";
 }
@@ -116,6 +117,7 @@ export const healthInsuranceRules2026: readonly RuleRecord<KyokaiHealthRateValue
       }),
       value: {
         fullRateDenominator: 10_000,
+        nationalAverageRateNumerator: 1_000,
         fullRateNumeratorByPrefecture: prefectureRates([
           1031, 985, 962, 1011, 1001, 975, 962, 967, 982, 977, 976, 979, 991,
           992, 955, 965, 988, 994, 989, 969, 993, 980, 1003, 999, 997, 1003,
@@ -143,6 +145,7 @@ export const healthInsuranceRules2026: readonly RuleRecord<KyokaiHealthRateValue
       }),
       value: {
         fullRateDenominator: 10_000,
+        nationalAverageRateNumerator: 990,
         fullRateNumeratorByPrefecture: prefectureRates([
           1028, 985, 951, 1010, 1001, 975, 950, 952, 982, 968, 967, 973, 985,
           992, 921, 959, 970, 971, 955, 963, 980, 961, 993, 977, 988, 989, 1013,

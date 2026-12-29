@@ -9,17 +9,16 @@ export function initialTakeHome(
   state: Readonly<AppState>,
   date: string | null,
 ) {
-  const self = state.members.find((m) => m.role === "self");
+  const self = state.members.find((m) => m.role === "self" && m.active);
   if (
     !self ||
     !date ||
     state.takeHomePlans.length ||
-    state.takeHomeCompensationBindings.length ||
-    self.birthDate ||
-    self.residencePrefecture
+    state.takeHomeCompensationBindings.length
   )
     return null;
   const year = DEFAULT_TAKE_HOME_SUPPORTED_YEAR;
+  if (!date.startsWith(String(year) + "-")) return null;
   const payroll = state.payrollPlans;
   if (
     payroll.length &&
@@ -40,8 +39,7 @@ export function initialTakeHome(
         m === self
           ? {
               ...self,
-              birthDate: String(year - 40) + "-01-15",
-              residencePrefecture: "JP-13",
+              birthDate: self.birthDate ?? String(year - 40) + "-01-15",
             }
           : m,
       ),
@@ -49,8 +47,7 @@ export function initialTakeHome(
         ? payroll
         : [samplePayrollPlan(self.id, year)],
     },
-    String(year) + "-01-01",
-    { transientEmployerPrefecture: "JP-13" },
+    date,
   );
   return preview.status === "transient-preview" &&
     preview.result.status === "complete"

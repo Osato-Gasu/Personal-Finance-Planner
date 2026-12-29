@@ -443,7 +443,8 @@ export function createPayrollRenderer(
     const inputCard = node(document, "section");
     inputCard.className = "dashboard-card input-card";
     inputCard.dataset.area = "input";
-    inputCard.append(node(document, "h3", "給与条件を入力"));
+    const compact = Boolean(options.onPayrollDraft);
+    if (!compact) inputCard.append(node(document, "h3", "給与条件を入力"));
     const context = node(
       document,
       "p",
@@ -451,10 +452,9 @@ export function createPayrollRenderer(
     );
     context.className = "payroll-context";
     context.dataset.testid = "payroll-context";
-    inputCard.append(context);
+    if (!compact) inputCard.append(context);
 
     // The single-HTML screen keeps its own order and controls.
-    const compact = Boolean(options.onPayrollDraft);
     if (compact) {
       layout.classList.add("payroll-compact");
       ignoreNearbyTaps(layout);
@@ -492,7 +492,7 @@ export function createPayrollRenderer(
         label,
         instance: JSON.stringify([self.id, currentYear, selected?.id ?? null]),
         initialStored: minutes,
-        showHourlyStep: id === "payroll-overtime",
+        showHourlyStep: !compact && id === "payroll-overtime",
         displayPrecision:
           minutes === undefined
             ? undefined
@@ -650,8 +650,11 @@ export function createPayrollRenderer(
       workdays,
       decorate,
     );
+    const bonusDisclosure = node(document, "details");
+    bonusDisclosure.className = "payroll-bonus-detail";
+    bonusDisclosure.append(node(document, "summary", "賞与明細・計算の前提"));
     if (compact) {
-      // Read-only reference of the stored rows, opened from the bonus block.
+      // The stored rows can be inspected without changing the annual input.
       const block = node(document, "div");
       block.className = "payroll-bonus-block";
       const toggle = node(document, "button", "明細を表示");
@@ -674,9 +677,12 @@ export function createPayrollRenderer(
         rows.replaceChildren(...bonusRows(document, bonuses));
       };
       showBonusRows(selected?.bonuses ?? []);
-      annualBonusField.firstElementChild?.append(toggle);
-      block.append(annualBonusField, rows);
-      form.append(baseField, allowanceField, overtimeField, block);
+      bonusDisclosure.append(toggle, rows, context);
+      block.append(annualBonusField);
+      const primaryFields = node(document, "div");
+      primaryFields.className = "payroll-input-grid";
+      primaryFields.append(baseField, allowanceField, overtimeField, block);
+      form.append(primaryFields);
     } else {
       form.append(
         baseField,
@@ -887,16 +893,12 @@ export function createPayrollRenderer(
     const origin: NonNullable<PayrollPlan["origin"]> = { ...selected?.origin };
     if (compact && !selected)
       origin.monthlyNonTaxableCommutingYen = "provisional";
-    const badges = new Map<HTMLInputElement, HTMLElement>();
     if (compact) {
       for (const [control, key] of fields) {
         if (!selected) origin[key] = "provisional";
         if (origin[key] !== "provisional") continue;
-        const badge = node(document, "small", "仮");
-        badge.title = "未編集（初期値）";
+        control.title = "未編集（初期値）";
         control.classList.add("is-provisional");
-        control.parentElement?.after(badge);
-        badges.set(control, badge);
       }
     }
     const draftPlanId = selected?.id ?? options.createId();
@@ -976,8 +978,7 @@ export function createPayrollRenderer(
           Object.assign(origin, updated);
           for (const [control, key] of fields)
             if (origin[key] === "actual") {
-              badges.get(control)?.remove();
-              badges.delete(control);
+              control.removeAttribute("title");
               control.classList.remove("is-provisional");
             }
           showHeldPlan(held);
@@ -1120,7 +1121,7 @@ export function createPayrollRenderer(
     const output = node(document, "section");
     output.className = "dashboard-card result-card";
     output.dataset.area = "result";
-    output.append(node(document, "h3", "給与計算結果"));
+    if (!compact) output.append(node(document, "h3", "給与計算結果"));
     const fuelMissingNote = (
       fields: ReturnType<typeof resultContents>["fuelMissing"],
     ) => {
@@ -1143,12 +1144,12 @@ export function createPayrollRenderer(
       linkability.dataset.testid = "payroll-take-home-linkability";
       linkability.dataset.linkability = supported ? "supported" : "gross-only";
       // A sample is not a plan, so it says nothing about linking.
-      if (!sample) drawn.push(linkability);
+      if (!sample && (!compact || !supported)) drawn.push(linkability);
       try {
         const contents = resultContents(plan);
         const grid = node(document, "div");
         grid.className = "kpi-grid payroll-primary-results";
-        if (sample) {
+        if (sample && !compact) {
           const label = node(document, "p", "仮・税引前");
           label.className = "payroll-sample-label";
           label.dataset.testid = "payroll-sample-label";
@@ -1167,7 +1168,7 @@ export function createPayrollRenderer(
         );
         note.className = "payroll-practical-note";
         note.dataset.testid = "payroll-practical-note";
-        drawn.push(note);
+        if (!compact) drawn.push(note);
         if (compact) {
           followResultLength(grid);
           fixResultsWhileRoomy(document, layout, grid);
@@ -1237,9 +1238,18 @@ export function createPayrollRenderer(
       "実際の勤務先の給与計算規程と異なる場合があります。",
     ].forEach((text) => list.append(node(document, "li", text)));
     disclosure.append(list);
-    if (compact) advanced.append(list);
-    else output.append(disclosure);
+    if (compact) {
+      bonusDisclosure.append(
+        node(
+          document,
+          "p",
+          "給与の金額は税・社会保険控除前です。実質月収はガソリン代を差し引いた生活試算です。",
+        ),
+        list,
+      );
+    } else output.append(disclosure);
     layout.append(output, inputCard);
+    if (compact) layout.append(bonusDisclosure);
     if (planManagement) layout.append(planManagement);
     container.append(layout);
   };

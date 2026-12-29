@@ -150,10 +150,19 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
   ): HTMLElement {
     const monthly = monthlyExpenseRoundedYenOrNull(item);
     const row = node("div", "budget-row budget-expense");
-    row.append(node("h5", "", item.purpose));
+    row.setAttribute("role", "row");
+    const name = node("h5", "budget-expense-name", item.purpose);
+    name.setAttribute("role", "cell");
+    row.append(name);
     if (!item.active) row.append(tag("無効"));
     if (form) {
       const advanced = advancedExpenseFields(form);
+      const amount = form.querySelector(
+        '[data-numeric-key="budget-expense-amount"]',
+      );
+      amount?.classList.add("budget-expense-amount");
+      amount?.setAttribute("role", "cell");
+      form.querySelector(".budget-month-cycle")?.setAttribute("role", "cell");
       row.append(form);
       const detail = fold(
         `expense-manage:${item.id}`,
@@ -166,7 +175,9 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
         ?.setAttribute("aria-label", `${item.purpose}の詳細を編集`);
       form.append(detail);
     } else {
-      row.append(actions);
+      const amount = node("span", "budget-expense-amount", yen(item.amountYen));
+      amount.setAttribute("role", "cell");
+      row.append(amount, actions);
     }
     remove.classList.add("budget-row-remove");
     remove.setAttribute("aria-label", remove.textContent);
@@ -176,11 +187,11 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
       node(
         "span",
         "budget-row-amount",
-        monthly === null ? outOfRange : `月換算 ${yen(monthly)}`,
+        monthly === null ? outOfRange : yen(monthly),
       ),
       node(
         "span",
-        "budget-row-note",
+        "budget-row-note budget-expense-description",
         [
           ...(showCategory ? [category.name] : []),
           item.cycleUnit === "month" && item.cycleValue === 1
@@ -321,8 +332,8 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
       revealInvalid(section);
       self.links.classList.add("budget-links");
       form.append(
-        share,
-        fold("income", "budget-fold", "手取り連携", [
+        fold("share", "budget-fold", "負担割合", [share]),
+        fold("income", "budget-fold", "手取り連携・計上日の設定", [
           self.policy,
           self.income,
           self.links,
@@ -338,7 +349,7 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
       revealInvalid(section);
       const heading = node("div", "budget-heading");
       parts.mode.classList.add("budget-mode");
-      heading.append(node("h3", "", "生活費"), parts.mode);
+      heading.append(parts.mode);
       section.append(heading);
 
       // Saved category amounts, also while the simple total is in use.
@@ -379,8 +390,17 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
           parts.filters,
         ]),
       );
-      const list = node("div", "budget-rows");
-      if (parts.initialRows.length) list.append(...parts.initialRows);
+      const list = node("div", "budget-rows budget-expense-table");
+      list.setAttribute("role", "table");
+      list.setAttribute("aria-label", "費目リスト");
+      const columns = node("div", "budget-expense budget-expense-header");
+      columns.setAttribute("role", "row");
+      for (const label of ["費目名", "金額", "周期", "月負担", "削除"]) {
+        const cell = node("span", "", label);
+        cell.setAttribute("role", "columnheader");
+        columns.append(cell);
+      }
+      list.append(columns, ...parts.initialRows);
       for (const entry of parts.categories) {
         const { id, active } = entry.category;
         list.append(
@@ -423,7 +443,11 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
         help
           .querySelector("summary")
           ?.setAttribute("aria-label", "月割りの使い方");
-        section.append(help, ...details, tools);
+        heading.append(help);
+        parts.categoryForm
+          .querySelectorAll(".step-panel")
+          .forEach((panel) => panel.remove());
+        section.append(...details, tools);
       }
       return section;
     },

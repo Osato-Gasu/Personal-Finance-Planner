@@ -27,7 +27,6 @@ import { showRepaymentPlans } from "./repayment-plans-view";
 import { showNisaPlans } from "./nisa-plans-view";
 import { activeCashflow, household, owner, today } from "./plan-display";
 import type { MonthlyProjection } from "./monthly-forecast";
-import type { NisaScenarioInput } from "../../domain/nisa-scenario";
 import { showDevice, showHome } from "./home-view";
 import { applyDeviceTheme, showDeviceThemes } from "./theme";
 import { editCashflowSource } from "./cashflow-sources-view";
@@ -37,10 +36,7 @@ import type { PayrollPlan } from "../../domain/payroll";
 import { selectOverview } from "../../domain/overview";
 import { resolveStart } from "../../domain/savings-import";
 import { savingsFor } from "../../domain/state";
-import {
-  previewMigration,
-  migrationInventory,
-} from "../../data/migration-preview";
+import { previewMigration } from "../../data/migration-preview";
 import {
   restoreArchive,
   maxPortableArchiveBytes,
@@ -116,7 +112,8 @@ function setStatus(message: string, alert = false) {
   const showBanner = alert || !calm;
   status.textContent = showBanner ? message : "";
   status.hidden = !showBanner;
-  if (message) syncStateNode.textContent = message;
+  if (message)
+    syncStateNode.textContent = message === "確定済み" ? "自動同期" : message;
   syncStatusBox.classList.toggle("is-alert", alert);
 }
 
@@ -720,10 +717,6 @@ interface TakeHomePayrollWatch {
 let takeHomePayroll: TakeHomePayrollWatch | null = null;
 /** Kept across the redraws of the take-home screen, until it is left. */
 let takeHomeDisplayMemory = createTakeHomeDisplayMemory();
-let nisaDraft: Partial<NisaScenarioInput> = {};
-function discardPreviews() {
-  nisaDraft = {};
-}
 
 for (const event of ["input", "change"])
   details.addEventListener(event, () => {
@@ -814,7 +807,7 @@ async function refreshCanonicalInBackground() {
       return;
     activeSyncedAt = new Date().toISOString();
     renderSyncMeta(activeSyncedAt, localFirst.ownConfirmedRevision());
-    syncStateNode.textContent = "確定済み";
+    syncStateNode.textContent = "自動同期";
     syncStatusBox.classList.remove("is-alert");
     updateNavSummaries(committed);
     if (location.hash === "#/payroll") {
@@ -892,7 +885,7 @@ localFirst.subscribe(() => {
   if (ownSyncedRev && syncStateNode.textContent === "同期中...") {
     activeSyncedAt = new Date().toISOString();
     renderSyncMeta(activeSyncedAt, localFirst.ownConfirmedRevision());
-    syncStateNode.textContent = "確定済み";
+    syncStateNode.textContent = "自動同期";
     syncStatusBox.classList.remove("is-alert");
   } else if (
     syncStateNode.textContent === "同期中..." ||
@@ -1089,10 +1082,10 @@ async function display(
     offline.className = "device-offline-card";
     settings.append(offline);
     showDevice(
+      offline,
       enabled,
       online,
-      (text) => offline.append(add("p", text)),
-      (label, action) => offline.append(button(label, action)),
+      button,
       () => load({ selected }),
       async () => {
         await forget(localStorage);
@@ -1454,7 +1447,6 @@ async function display(
             void save("save", nisaBaseRevision, JSON.stringify(next));
           }
         : null,
-      nisaDraft,
     );
     return;
   }
@@ -1653,16 +1645,6 @@ async function display(
   const homeBaseRevision = current.revision;
 
   const historyBox = showHome(details, state);
-  const inventory = migrationInventory(state);
-  historyBox.append(
-    add(
-      "p",
-      "確定月 " +
-        String(inventory.確定月) +
-        " ・ 訂正 " +
-        String(inventory.訂正),
-    ),
-  );
   if (!online || !localFirst.isOperationCheckHalted()) return;
   // Shown only while a result lookup is actually halted; pressing it resumes
   // that lookup rather than offering an always-visible plain reload.
@@ -1699,7 +1681,6 @@ async function display(
               restoreImpact,
           )
         ) {
-          discardPreviews();
           return save("restore", homeBaseRevision, list.value);
         }
         return load();
@@ -1713,7 +1694,6 @@ let cachedStart = document.documentElement.hasAttribute("data-offline-shell");
 let retry: number | undefined;
 let pendingProbe: Promise<boolean> | undefined;
 onRevoke(() => {
-  discardPreviews();
   const alreadyRevoked = isAuthRevoked();
   clearSyncMeta();
   if (!alreadyRevoked) {
@@ -1880,7 +1860,6 @@ async function load(
     signOutBtn.hidden = false;
     signOutBtn.disabled = false;
     signOutBtn.onclick = () => {
-      discardPreviews();
       signOutBtn.disabled = true;
       clearSyncMeta();
       clear("サインアウト中");
@@ -1934,7 +1913,6 @@ document.addEventListener("visibilitychange", () => {
   else void localFirst.flushNow();
 });
 window.addEventListener("pagehide", () => {
-  discardPreviews();
   // Leaving the page ends the confirmations, also when Back restores it.
   takeHomeDisplayMemory = createTakeHomeDisplayMemory();
   void localFirst.flushNow();
@@ -1948,7 +1926,6 @@ window.addEventListener("storage", (e) => {
     (e.key === key && !e.newValue)
   ) {
     if (isAuthRevoked()) return;
-    discardPreviews();
     clearSyncMeta();
     const revokeEpoch = clear(
       "端末設定が変更されました。再読込してください。",

@@ -46,6 +46,7 @@ function button(root: HTMLElement, label: string, run: () => void) {
   const control = el(root, "button", label);
   control.type = "button";
   control.onclick = run;
+  return control;
 }
 
 function integer(input: HTMLInputElement) {
@@ -76,14 +77,25 @@ export function showRepaymentPlans(
   const memberId = owner(state).id;
   const { repayment } = activeCashflow(state);
   const form = el(box, "div");
-  edit(repayment ?? modelDebt(memberId));
+  edit(repayment ?? { ...modelDebt(memberId), loans: [] });
   function edit(old: RepaymentTerms) {
     const editable = !!commit;
     const summary = band(form);
+    form.className = "repayment-plan";
     const notice = el(form, "p");
+    notice.hidden = true;
     const panel = el(form, "fieldset");
     panel.disabled = !editable;
-    const loans = el(panel, "div");
+    panel.className = "repayment-fields";
+    const lenderCard = el(panel, "div");
+    lenderCard.className = "repayment-lenders";
+    const lenderTitle = el(lenderCard, "h2", "借入先リスト");
+    const empty = el(
+      lenderCard,
+      "p",
+      "借入先は登録されていません（返済月額 0円）",
+    );
+    const loans = el(lenderCard, "div");
     const conditions = fold(panel, "計算条件");
     const name = field(conditions, "計画名", old.name);
     const cutoff = field(
@@ -100,15 +112,15 @@ export function showRepaymentPlans(
     function loanEditor(loan?: PlannedLoan) {
       const id = loan?.id ?? crypto.randomUUID();
       const item = el(loans, "fieldset");
-      el(item, "legend", "借入先");
-      const lender = field(item, "借入先の名前", loan?.name ?? "");
+      const lender = field(item, "借入先の名前", loan?.name ?? "借入先");
       const principal = field(
         item,
         "開始元本（円）",
         loan?.principal ?? 0,
         "number",
       );
-      const detail = fold(item, "利息・返済日・月別設定");
+      const detail = fold(item, "詳細設定（利息・返済日・月別設定）");
+      detail.className = "repayment-loan-detail";
       const interest = field(
         detail,
         "基準日の確定利息（円）",
@@ -142,7 +154,7 @@ export function showRepaymentPlans(
       const first = field(
         detail,
         "初回定例返済日",
-        loan?.firstDate ?? "",
+        loan?.firstDate ?? modelDebt(memberId).loans[0]?.firstDate ?? "",
         "date",
       );
       const day = field(
@@ -159,7 +171,11 @@ export function showRepaymentPlans(
       );
 
       item.className = "loan-row";
-      item.append(detail);
+      item.append(
+        monthly.parentElement as HTMLElement,
+        rate.parentElement as HTMLElement,
+        detail,
+      );
       const months = el(detail, "div");
 
       const overrides: ReturnType<typeof overrideEditor>[] = [];
@@ -261,12 +277,26 @@ export function showRepaymentPlans(
       });
       return fields;
     }
-    button(panel, "借入先を追加", () => loanFields.push(loanEditor()));
+    const addLoan = button(lenderCard, "＋ 借入先を追加", () => {
+      loanFields.push(loanEditor());
+      setLoanVisibility(true);
+      loans.querySelector<HTMLElement>(".loan-row:last-child input")?.focus();
+    });
+    addLoan.className = "btn-primary";
+    function setLoanVisibility(hasLoans: boolean) {
+      empty.hidden = hasLoans;
+      lenderTitle.hidden = !hasLoans;
+      conditions.hidden = !hasLoans;
+      extraRows.hidden = !hasLoans;
+      scheduleDetails.hidden = !hasLoans;
+    }
     button(extraRows, "臨時返済を追加", () => extraFields.push(extraEditor()));
     const message = el(panel, "p");
     message.setAttribute("role", "status");
 
-    const schedule = el(fold(form, "返済スケジュール表"), "div");
+    const scheduleDetails = fold(form, "返済スケジュール表");
+    const schedule = el(scheduleDetails, "div");
+    setLoanVisibility(old.loans.length > 0);
     const version = crypto.randomUUID();
     const planId = repayment?.id ?? crypto.randomUUID();
     function update(publish: boolean) {
@@ -291,7 +321,7 @@ export function showRepaymentPlans(
 
         validateRepaymentTerms(proposed);
         const result = projectRepayment(proposed);
-        notice.textContent = "";
+        setLoanVisibility(proposed.loans.length > 0);
         const payoffLabel =
           proposed.loans.length === 0
             ? "借入先なし"
@@ -309,7 +339,7 @@ export function showRepaymentPlans(
             ),
           ],
           [
-            "総元本",
+            "総残高",
             yen(proposed.loans.reduce((a, l) => a + BigInt(l.principal), 0n)),
           ],
           ["完済予定", payoffLabel],

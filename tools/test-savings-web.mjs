@@ -40,7 +40,7 @@ function waitNavConfirmed(tab, revision, timeout = 8000) {
         window.getComputedStyle(meta).visibility !== "hidden",
       );
       return (
-        stateEl?.textContent === "確定済み" &&
+        stateEl?.textContent === "自動同期" &&
         visible &&
         Boolean(statusEl && statusEl.hidden && statusEl.textContent === "") &&
         (expected === undefined ||
@@ -116,8 +116,8 @@ export async function checkSavings(browser, origin, readState) {
     const entry = await page.goto(origin + "/#/device");
     assert.equal(entry?.status(), 200);
     assert.equal(entry.request().redirectedFrom(), null);
-    await button("この端末で有効化").click();
-    await text("オフライン閲覧 オン");
+    await page.getByRole("switch", { name: "オフライン閲覧" }).click();
+    await text("現在：オン");
     await page.getByRole("link", { name: "貯金表" }).click();
     await page
       .locator("details > summary")

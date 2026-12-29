@@ -141,7 +141,7 @@ export function showHome(details: HTMLElement, state: AppState) {
     title: string,
     amount: string,
     highlight = false,
-    provisional = false,
+    deficit = false,
   ) {
     const link = document.createElement("a");
     link.href = "#/" + route;
@@ -149,12 +149,7 @@ export function showHome(details: HTMLElement, state: AppState) {
     const number = document.createElement("strong");
     number.textContent = amount;
     link.append(title, number);
-    if (provisional) {
-      const badge = document.createElement("small");
-      badge.textContent = "仮";
-      badge.title = "未入力の項目は仮の目安値で計算中";
-      link.append(badge);
-    }
+    if (deficit) link.classList.add("is-danger");
     parent.append(link);
   }
   function operator(parent: HTMLElement, text: string) {
@@ -166,20 +161,22 @@ export function showHome(details: HTMLElement, state: AppState) {
   try {
     const { budget, allocatedNisa, allocatedDebt, remaining } =
       monthlyHomeAllocation(state);
+    const flowLabel = add("h2", "月の収支フロー");
+    flowLabel.className = "home-flow-heading";
     const flow = add("div");
     flow.className = "home-flow";
     tile(flow, "take-home", "月手取り", yen(budget.incomeYen));
     operator(flow, "−");
+    tile(flow, "budget", "生活費", yen(budget.expenseYen));
+    operator(flow, "＝");
     tile(
       flow,
       "budget",
-      "生活費",
-      yen(budget.expenseYen),
-      false,
-      budget.provisionalExpense,
+      "月の余り",
+      yen(budget.remainingYen),
+      true,
+      (budget.remainingYen ?? 0) < 0,
     );
-    operator(flow, "＝");
-    tile(flow, "budget", "月の余り", yen(budget.remainingYen), true);
 
     const section = add("section");
     section.className = "home-allocation";
@@ -191,26 +188,45 @@ export function showHome(details: HTMLElement, state: AppState) {
       ["repayment-plans", "定例返済月額", allocatedDebt],
       ["savings", "配分後の貯金額", remaining],
     ] as const;
-    if (
-      remaining !== null &&
-      remaining >= 0n &&
-      (budget.remainingYen ?? 0) > 0
-    ) {
+    if (remaining !== null) {
       const bar = document.createElement("div");
       bar.className = "home-allocation-bar";
       bar.setAttribute("aria-hidden", "true");
-      for (const [, , amount] of parts) {
-        const segment = document.createElement("span");
-        segment.style.flexBasis =
-          String((100 * Number(amount)) / Number(budget.remainingYen)) + "%";
-        bar.append(segment);
+      const total = budget.remainingYen ?? 0;
+      if (remaining < 0n) bar.classList.add("is-danger");
+      else if (total > 0) {
+        const share = document.createElement("p");
+        share.className = "home-allocation-share";
+        share.textContent = ["NISA", "返済", "貯金"]
+          .map(
+            (label, index) =>
+              label +
+              " " +
+              String(Math.round((100 * Number(parts[index]?.[2])) / total)) +
+              "%",
+          )
+          .join(" / ");
+        section.append(share);
+        for (const [, , amount] of parts) {
+          const segment = document.createElement("span");
+          segment.style.flexBasis =
+            String((100 * Number(amount)) / total) + "%";
+          bar.append(segment);
+        }
       }
       section.append(bar);
     }
     const tiles = document.createElement("div");
     tiles.className = "home-flow home-allocation-tiles";
     for (const [route, label, amount] of parts)
-      tile(tiles, route, label, yen(amount), route === "savings");
+      tile(
+        tiles,
+        route,
+        label,
+        yen(amount),
+        route === "savings",
+        amount !== null && amount < 0n,
+      );
     section.append(tiles);
   } catch {
     add("p", "当月の収支と連携を確認してください。");
@@ -219,17 +235,35 @@ export function showHome(details: HTMLElement, state: AppState) {
 }
 
 export function showDevice(
+  card: HTMLElement,
   enabled: boolean,
   online: boolean,
-  paragraph: (text: string) => void,
-  button: (label: string, action: () => Promise<void>) => void,
+  control: (label: string, action: () => Promise<void>) => HTMLButtonElement,
   enable: () => Promise<void>,
   disable: () => Promise<void>,
 ) {
-  paragraph("オフライン閲覧 " + (enabled ? "オン" : "オフ"));
-  if (enabled) button("無効化して副本を消去", disable);
-  else if (online) {
-    paragraph("本人専用端末のみ。切断中は遠隔消去できません。");
-    button("この端末で有効化", enable);
-  }
+  const label = document.createElement("h2");
+  label.textContent = "オフライン閲覧";
+  const status = document.createElement("p");
+  status.textContent = enabled ? "現在：オン" : "現在：オフ";
+  const help = fold(card, "?");
+  help.className = "device-offline-help";
+  help.firstElementChild?.setAttribute("aria-label", "オフライン閲覧の注意");
+  const advice = document.createElement("p");
+  advice.textContent =
+    "本人専用端末でのみ有効にしてください。切断中は遠隔消去できません。オフにするとこの端末の副本を消去します。";
+  help.append(advice);
+  const toggle = control(
+    enabled ? "無効化して副本を消去" : "この端末で有効化",
+    enabled ? disable : enable,
+  );
+  toggle.className = "device-offline-toggle";
+  toggle.setAttribute("role", "switch");
+  toggle.setAttribute("aria-label", "オフライン閲覧");
+  toggle.setAttribute("aria-checked", String(enabled));
+  toggle.title = toggle.textContent;
+  toggle.textContent = "";
+  toggle.disabled = !enabled && !online;
+  card.prepend(label);
+  card.append(status, toggle);
 }
