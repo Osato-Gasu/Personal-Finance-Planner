@@ -3,7 +3,7 @@ schema: 1
 id: TASK-215
 title: "給与からの手取り自動概算の貫通と手取り・給与UIの細部最適化"
 kind: fix
-status: IN_PROGRESS
+status: DONE
 mode: strict
 risk: high
 branch: work/TASK-215
@@ -90,3 +90,22 @@ shared: a95f6d44aceed52af127d53c4ecb3cdd4f691559
 - 環境変数の GITHUB_TOKEN にPR作成権限がなく、`gh pr create` とT3のPR作成ツールの両方が `Resource not accessible by personal access token` で失敗。PRは未作成。
 - 同じアカウントの保存済み gh ログインへの切り替えは、TASKごとの許可が必要なため行っていない。
 - 次の手番: ぴぴ（認証の許可）。再開地点: PR作成 → Main統合 → 統合後スモーク → 本番配備 → DONE記録 → 片付け。
+
+## 完了記録（2026-12-30）
+
+- **PR作成の停止を解消**: ぴぴの許可により、TASK-215のPR作成とマージのコマンド実行時だけ保存済みのghログインを使用。設定と GITHUB_TOKEN は変更していない。
+- **Main統合**: PR #322 をhead `f703878484659b3e57d05b1d118519c30fdd7336` に固定してマージ。統合SHA `1d1785f89b10aaa46b54a450dad451e7ff9f5cd5`（headとの内容差分なし）。
+- **統合後スモーク**（統合SHAの新規展開）: npm ci・typecheck・verify:launcher・単体84ファイル1,843件・build:sync は終了コード0。起動試験は8/8条件（初回・再読込・再起動）と対象外7条件、画面試験は6シナリオが合格。
+- **配備前D1バックアップ**: `wrangler d1 export --remote` 終了コード0、64,326バイト（利用者 Documents 配下 `pfp-backups/TASK-215-predeploy-1d1785f-20261230/backup.sql`）。D1への書き込みはなし。
+- **本番配備**: `wrangler deploy --config wrangler-production.toml` を1回、終了コード0。旧 `ec19d6bb-b49c-49df-a619-a9f9e38ca324` → 新 Version ID `0702690c-93f2-4773-ba02-e1abae9df971`（100%）。主要ルートは 302 → Cloudflare Access のサインイン画面 200。
+
+### 未確認（本人試用で確認）
+
+- iPhone Safari 実機での表示（390pxはEdgeで確認）。
+- 本番のサインイン後の画面と、本人の実データでの金額（Access 保護のため、この環境からは確認できない）。
+- `test:portable`・`test:web` の停止箇所より後ろの一括通過（統合前のMainからの既存失敗）。
+
+### 後続候補
+
+- 横向き844×390・文字200%で給与の入力枠が右端から4px出る。
+- 既存失敗・旧期待のブラウザー試験（`test:portable`、`test:web`、`--take-home-layout`、`--payroll-compact`、不安定な `--upstream-chain`）の整備。
