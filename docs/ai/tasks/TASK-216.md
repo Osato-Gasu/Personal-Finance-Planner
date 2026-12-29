@@ -3,13 +3,13 @@ schema: 1
 id: TASK-216
 title: "給与サマリーの内訳表示で金額が隠れる不具合"
 kind: fix
-status: REVIEW
+status: DONE
 mode: strict
 risk: high
 branch: work/TASK-216
 verification: PASS
-runtime: 未確認
-ci: 未実施
+runtime: PASS
+ci: 未実施（workflow_dispatch のみ。必須コマンドは隔離チェックアウトで合格）
 shared: a95f6d44aceed52af127d53c4ecb3cdd4f691559
 ---
 
@@ -27,3 +27,12 @@ shared: a95f6d44aceed52af127d53c4ecb3cdd4f691559
 - Debian VMのChromiumで、1440×900と390×844の給与3カードをキーボードフォーカス・マウスホバーで測定。基準版は12/12でボタンと金額が重なり、候補では0/12。内訳の表示と44px以上のボタン、金額がカード内に収まることを確認した。
 - 同じ2幅の手取り3カードは金額がすべて枠内で、カード上に内訳トリガーはない。両幅・両状態の給与画像と手取り画像、測定ログを非公開作業領域の証拠として保管。
 - 終了コード0: npm ci、build:sync、typecheck、lint、format:check、npm test、verify:launcher、git diff --check。専用の画面測定は修正前1、修正後0。
+
+## 統合と本番確認
+
+- 独立実装レビュー（Codex GPT-6.3 Astra／Medium、読み取り専用）は、候補 `f7f92d113cb853c556d8bdc031482fe767931052` に対してPASS、必須指摘0件。手取りは計算済み金額で再測定し、両幅とも月平均・年額・年控除の3金額が枠内。
+- [PR #323](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/323) を候補SHAに固定してマージ。統合 Main は `5615ec45b5f737fd948b75899a7654d8de84f102`、候補とツリー差分なし。
+- 統合後スモークは `typecheck`、`verify:launcher`、`build:sync` と、VMの給与・手取り2幅で終了コード0。
+- TASK-204の本番用Wrangler設定を用いた。配備前の本番D1エクスポートは終了コード0、64,326バイト。バックアップ本体とハッシュは非公開の作業領域に保管。D1への書き込みなし。
+- Mainの成果物を1回配備し、終了コード0。Version IDは `0702690c-93f2-4773-ba02-e1abae9df971` から `966bd910-de6a-45e0-b216-b5e4c9bc1492` へ更新（100%）。
+- 本番の `/`、`/index.html`、`/sw.js`、`/manifest.webmanifest`、`/api/health`、`/api/state`、配備したJSとCSSはすべて302からCloudflare Accessの200へ遷移。認証後の本番画面は未確認。画面上の受入は合成データを使ったVMで確認した。
