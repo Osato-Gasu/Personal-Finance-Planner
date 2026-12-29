@@ -41,6 +41,7 @@ export interface DisplayConfirmations {
 
 /** What can be confirmed for the estimate of a saved plan. */
 export interface DisplayBonusQuestion {
+  planId: string;
   bonusInput: BonusInsuranceInput;
   priorRequired: boolean;
   priorKey: string;
@@ -60,7 +61,7 @@ export type TakeHomeDisplayResolution =
   /** The result of the current context is shown as it is. */
   | { kind: "formal" }
   /** Nothing can stand in: unsupported or inconsistent. */
-  | { kind: "unavailable" }
+  | { kind: "unavailable"; question?: DisplayBonusQuestion | null }
   | {
       kind: "estimate";
       figures: TakeHomeResult;
@@ -111,7 +112,7 @@ export function takeHomeExample(targetYear: number): TakeHomeResult | null {
     member,
     `${String(targetYear)}-01-01`,
     targetYear,
-    false,
+    { example: true },
   );
   return result.status === "complete" ? result : null;
 }
@@ -284,12 +285,19 @@ export function resolveTakeHomeDisplay(
     status === "out-of-range"
   )
     return unavailable;
+  if (
+    context.eligibility &&
+    (!context.eligibility.oneEmployerFullYear ||
+      !context.eligibility.salaryIncomeOnly ||
+      !context.eligibility.coveredByModel)
+  )
+    return unavailable;
   if (context.status === "transient-preview") {
     if (
       outOfScope({ ...state, takeHomeCompensationBindings: [] }, context.plan)
     )
       return unavailable;
-    return example(year);
+    return unavailable;
   }
   // No plan and no usable salary yet. Anything else without a plan is
   // inconsistent data that conditions of our own must not paper over.
@@ -367,7 +375,8 @@ export function resolveTakeHomeDisplay(
     bonusInput.bonuses.some((bonus) => bonus.grossYen > 0);
   const question: DisplayBonusQuestion | null = asked
     ? {
-        bonusInput,
+        planId: saved.id,
+        bonusInput: original ?? bonusInput,
         priorRequired,
         priorKey,
         priorUnconfirmed: priorRequired && priorYen === null,
@@ -382,6 +391,8 @@ export function resolveTakeHomeDisplay(
       ? pay.annualTaxableSalaryYen > 0
       : pay.monthlyTaxableSalaryYen + pay.monthlyNonTaxableCommutingYen > 0;
   // Unconfirmed prior bonus total: the copy is not calculated at all.
+  if (context.source === "payroll-linked")
+    return { kind: "unavailable", question };
   if (question?.priorUnconfirmed || !salaryKnown)
     return example(year, { plan, result: context.result }, question);
   const calculated = calculatePlanWithResidentTaxEstimate(
@@ -390,7 +401,7 @@ export function resolveTakeHomeDisplay(
     member,
     referenceDate,
     year,
-    false,
+    { eligibility: context.eligibility ?? null },
     bonusInput,
   );
   const { result } = calculated;

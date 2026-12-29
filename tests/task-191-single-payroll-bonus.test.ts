@@ -1,3 +1,7 @@
+import {
+  confirmedTakeHomeOptions,
+  resolveConfirmedTakeHomeContext,
+} from "./fixtures/take-home-eligibility";
 import { describe, expect, it } from "vitest";
 import { applyPayrollPlanToState } from "../src/app/web/local-first/controller";
 import { StorageRepository } from "../src/data/storage-repository";
@@ -20,7 +24,6 @@ import {
   savedSinglePayment,
   singleBonusState,
 } from "../src/domain/take-home-bonus-insurance";
-import { resolveCurrentTakeHomeContext } from "../src/domain/take-home-current-context";
 import { resolveTakeHomeDisplay } from "../src/domain/take-home-display-estimate";
 import { calculateTakeHomeFromState } from "../src/domain/take-home-linked-calculator";
 import {
@@ -148,7 +151,7 @@ const result = (state: AppState, today = date) =>
 const savedSingle = (state: AppState) =>
   savedSinglePayment(planOf(state)) ?? undefined;
 const guidance = (state: AppState) =>
-  takeHomeGuidance(state, resolveCurrentTakeHomeContext(state, date), date);
+  takeHomeGuidance(state, resolveConfirmedTakeHomeContext(state, date), date);
 const editPayroll = (
   state: AppState,
   change: (plan: PayrollPlan) => void,
@@ -197,7 +200,7 @@ describe("TASK-191 件数と区分の対照", () => {
     same(result(confirm(year, { paymentConfirmed: true })), direct([row()]));
   });
 
-  it("①だけ・②だけ・区分だけ・取消は、対応する理由で止まる", () => {
+  it("厳密経路の①だけ・②だけ・区分だけ・取消と、年額概算の適用を区別する", () => {
     const answered = treat(build([row()]));
     const cases: [AppState, string, string][] = [
       [answered, "年額1行", "賞与1件の実支給・年内分の確認が必要"],
@@ -223,20 +226,42 @@ describe("TASK-191 件数と区分の対照", () => {
     for (const [state, warning, reason] of cases) {
       expect(result(state).status).toBe("incomplete");
       expect(result(state).warnings.join(" ")).toContain(warning);
-      expect(guidance(state)?.reason).toBe(reason);
-      expect(guidance(state)?.targets[0]?.key).toBe("bonus-actual");
+      const options = confirmedTakeHomeOptions(state, date);
+      const strictDateKnown = savedSingle(state)?.paymentConfirmed === true;
+      const calculated = resolveConfirmedTakeHomeContext(state, date).result;
+      if (strictDateKnown) {
+        expect(guidance(state)?.reason).toBe(reason);
+        expect(guidance(state)?.targets[0]?.key).toBe("bonus-actual");
+        expect(calculated?.status).toBe("incomplete");
+      } else {
+        expect(guidance(state)).toBeNull();
+        expect(calculated?.estimatedPayrollBonus?.month).toBe(6);
+      }
       expect(
-        resolveIncomeTarget(state, "budget-income-self", date).status,
-      ).toBe("broken-link");
+        resolveIncomeTarget(
+          state,
+          "budget-income-self",
+          date,
+          undefined,
+          options,
+        ).status,
+      ).toBe(strictDateKnown ? "broken-link" : "selected");
       expect(
-        selectOverview(state, date).members.find(({ role }) => role === "self")
-          ?.takeHomeMonthlyYen,
-      ).toBeNull();
+        selectOverview(state, date, options).members.find(
+          ({ role }) => role === "self",
+        )?.takeHomeMonthlyYen,
+      ).toBe(calculated?.averageMonthlyTakeHomeYen);
     }
     const confirmed = confirm(answered, both);
     expect(guidance(confirmed)).toBeNull();
     expect(
-      resolveIncomeTarget(confirmed, "budget-income-self", date).status,
+      resolveIncomeTarget(
+        confirmed,
+        "budget-income-self",
+        date,
+        undefined,
+        confirmedTakeHomeOptions(confirmed, date),
+      ).status,
     ).toBe("selected");
   });
 
@@ -388,10 +413,19 @@ describe("TASK-191 確認の保存と失効", () => {
       const parsed = businessState(JSON.stringify(raw));
       expect(parsed).toEqual(raw);
       expect(savedSingle(parsed)).toBeUndefined();
-      expect(result(parsed).status).toBe("incomplete");
-      expect(guidance(parsed)?.reason).toBe(
-        "賞与1件の実支給・年内分の確認が必要",
-      );
+      if (broken === "") {
+        expect(result(parsed).status).toBe("incomplete");
+        expect(
+          resolveConfirmedTakeHomeContext(parsed, date).result
+            ?.estimatedPayrollBonus?.month,
+        ).toBe(6);
+        expect(guidance(parsed)).toBeNull();
+      } else {
+        expect(result(parsed).status).toBe("incomplete");
+        expect(guidance(parsed)?.reason).toBe(
+          "賞与1件の実支給・年内分の確認が必要",
+        );
+      }
       expect(result(confirm(parsed, both)).status).toBe("complete");
     }
   });
@@ -523,7 +557,7 @@ describe("TASK-191 確認の保存と失効", () => {
       result(state);
       resolveTakeHomeDisplay(
         state,
-        resolveCurrentTakeHomeContext(state, date),
+        resolveConfirmedTakeHomeContext(state, date),
         date,
       );
       expect(JSON.stringify(state)).toBe(bytes);

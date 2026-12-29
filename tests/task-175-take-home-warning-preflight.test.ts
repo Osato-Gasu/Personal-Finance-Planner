@@ -1,7 +1,7 @@
+import { resolveConfirmedTakeHomeContext } from "./fixtures/take-home-eligibility";
 import { describe, expect, it } from "vitest";
 import { createInitialState, type AppState } from "../src/domain/state";
 import type { PayrollPlan } from "../src/domain/payroll";
-import { resolveCurrentTakeHomeContext } from "../src/domain/take-home-current-context";
 import { createIdecoPlan } from "../src/domain/ideco";
 import { TAKE_HOME_WARNING } from "../src/domain/take-home-warnings";
 import {
@@ -132,7 +132,7 @@ function linkIdeco(state: AppState, monthlyContributionYen: number) {
 
 /** The same entry as the screen: resolve once, then project the result. */
 function show(state: AppState, topic: HelpTopic = "all") {
-  const context = resolveCurrentTakeHomeContext(state, today);
+  const context = resolveConfirmedTakeHomeContext(state, today);
   const result = context.result;
   if (!result) throw new Error("result missing");
   const legacy = context.plan?.mode === "legacy-manual";

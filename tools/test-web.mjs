@@ -810,10 +810,15 @@ async function check(kind, layouts = false) {
           simpleMonthlyExpenseYen: 185_000,
           simpleMonthlyExpenseEdited: true,
         });
-        for (const [scenario, state, monthlyYen] of [
+        for (const [scenario, state, monthlyYen, needsEligibility] of [
           ["empty ledger", empty, 237_789],
           ["birth date only", profileOnly, 239_845],
-          ["history with saved payroll", syntheticIncomeHistory(), 237_789],
+          [
+            "history with saved payroll",
+            syntheticIncomeHistory(),
+            239_845,
+            true,
+          ],
         ]) {
           current = { ...initial, payload: JSON.stringify(state) };
           await checkInitialIncomeChain(
@@ -823,6 +828,7 @@ async function check(kind, layouts = false) {
             openLocalSnapshot,
             scenario,
             monthlyYen,
+            needsEligibility,
           );
         }
         current = { ...initial, payload: JSON.stringify(edited) };

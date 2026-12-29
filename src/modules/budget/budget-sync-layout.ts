@@ -304,6 +304,13 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
           : summary.self.unresolvedIncome;
         if (missingIncome) {
           tags.append(tag("手取り未計算", true));
+          const reasons = new Set(
+            [
+              summary.self.incomeReason,
+              household ? summary.partner.incomeReason : undefined,
+            ].filter((reason) => reason !== undefined),
+          );
+          for (const reason of reasons) tags.append(tag(reason, true));
           if (household && summary.self.incomeYen !== null)
             tags.append(
               tag(

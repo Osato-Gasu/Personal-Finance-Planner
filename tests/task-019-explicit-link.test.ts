@@ -1,11 +1,12 @@
+import {
+  confirmedTakeHomeOptions,
+  resolveConfirmedIncomeTarget,
+  resolveConfirmedTakeHomeContext,
+} from "./fixtures/take-home-eligibility";
 import { describe, expect, it } from "vitest";
 import { Store } from "../src/app/store";
 import { createInitialState, type AppState } from "../src/domain/state";
-import { resolveIncomeTarget } from "../src/domain/linked-value";
-import {
-  createTakeHomePreviewPersistenceAction,
-  resolveCurrentTakeHomeContext,
-} from "../src/domain/take-home-current-context";
+import { createTakeHomePreviewPersistenceAction } from "../src/domain/take-home-current-context";
 import { createCalculatedTakeHomePlan } from "../src/domain/take-home-plan";
 
 const REFERENCE_DATE = "2026-08-25";
@@ -68,11 +69,26 @@ function addExplicitSelfLink(store: Store, sourceId: string): void {
 describe("TASK-019 explicit Budget income links", () => {
   it("links an estimate-dependent unsupported resident-tax plan via the current context", () => {
     const state = stateWithSelfPayroll();
-    const preview = resolveCurrentTakeHomeContext(state, REFERENCE_DATE);
+    const preview = resolveConfirmedTakeHomeContext(state, REFERENCE_DATE);
     expect(preview.status).toBe("transient-preview");
     if (preview.status !== "transient-preview") return;
-    const store = new Store(state);
+    const takeHomeOptions = {};
+    const store = new Store(
+      state,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      false,
+      undefined,
+      undefined,
+      takeHomeOptions,
+    );
     store.dispatch(createTakeHomePreviewPersistenceAction(preview));
+    Object.assign(
+      takeHomeOptions,
+      confirmedTakeHomeOptions(store.getState(), REFERENCE_DATE),
+    );
 
     // The persisted preview intentionally retains unsupported-uncomputed
     // resident tax; the current-context resolver supplies the estimate.
@@ -80,7 +96,7 @@ describe("TASK-019 explicit Budget income links", () => {
     if (!saved || saved.mode !== "calculated")
       throw new Error("saved calculated plan is missing");
     expect(saved.residentTax.mode).toBe("unsupported-uncomputed");
-    const context = resolveCurrentTakeHomeContext(
+    const context = resolveConfirmedTakeHomeContext(
       store.getState(),
       REFERENCE_DATE,
     );
@@ -90,7 +106,7 @@ describe("TASK-019 explicit Budget income links", () => {
 
     addExplicitSelfLink(store, saved.id);
     expect(
-      resolveIncomeTarget(
+      resolveConfirmedIncomeTarget(
         store.getState(),
         "budget-income-self",
         REFERENCE_DATE,
@@ -104,11 +120,26 @@ describe("TASK-019 explicit Budget income links", () => {
 
   it("applies the same current-context validation through link-budget-income-to-take-home-plan", () => {
     const state = stateWithSelfPayroll();
-    const preview = resolveCurrentTakeHomeContext(state, REFERENCE_DATE);
+    const preview = resolveConfirmedTakeHomeContext(state, REFERENCE_DATE);
     if (preview.status !== "transient-preview")
       throw new Error("preview is unavailable");
-    const store = new Store(state);
+    const takeHomeOptions = {};
+    const store = new Store(
+      state,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      false,
+      undefined,
+      undefined,
+      takeHomeOptions,
+    );
     store.dispatch(createTakeHomePreviewPersistenceAction(preview));
+    Object.assign(
+      takeHomeOptions,
+      confirmedTakeHomeOptions(store.getState(), REFERENCE_DATE),
+    );
     store.dispatch({
       type: "set-budget-income-policy",
       targetId: "budget-income-self",
@@ -127,7 +158,7 @@ describe("TASK-019 explicit Budget income links", () => {
       },
     });
     expect(
-      resolveIncomeTarget(
+      resolveConfirmedIncomeTarget(
         store.getState(),
         "budget-income-self",
         REFERENCE_DATE,
@@ -137,7 +168,7 @@ describe("TASK-019 explicit Budget income links", () => {
 
   it("uses the estimate after resident-tax manual mode is turned off, then permits unlink/deactivate/delete", () => {
     const state = stateWithSelfPayroll();
-    const preview = resolveCurrentTakeHomeContext(state, REFERENCE_DATE);
+    const preview = resolveConfirmedTakeHomeContext(state, REFERENCE_DATE);
     if (preview.status !== "transient-preview")
       throw new Error("preview is unavailable");
     const plan = structuredClone(preview.plan);
@@ -148,15 +179,30 @@ describe("TASK-019 explicit Budget income links", () => {
       annualResidentTaxYen: 1,
       zeroYenConfirmed: false,
     };
-    const store = new Store(state);
+    const takeHomeOptions = {};
+    const store = new Store(
+      state,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      false,
+      undefined,
+      undefined,
+      takeHomeOptions,
+    );
     store.dispatch({
       type: "add-take-home-plan-with-payroll-binding",
       plan,
       payrollPlanId: preview.payrollPlanId,
     });
+    Object.assign(
+      takeHomeOptions,
+      confirmedTakeHomeOptions(store.getState(), REFERENCE_DATE),
+    );
     addExplicitSelfLink(store, plan.id);
 
-    const manual = resolveCurrentTakeHomeContext(
+    const manual = resolveConfirmedTakeHomeContext(
       store.getState(),
       REFERENCE_DATE,
     );
@@ -177,7 +223,7 @@ describe("TASK-019 explicit Budget income links", () => {
         },
       },
     });
-    const estimated = resolveCurrentTakeHomeContext(
+    const estimated = resolveConfirmedTakeHomeContext(
       store.getState(),
       REFERENCE_DATE,
     );
@@ -195,7 +241,7 @@ describe("TASK-019 explicit Budget income links", () => {
       referenceDate: REFERENCE_DATE,
     });
     expect(
-      resolveIncomeTarget(
+      resolveConfirmedIncomeTarget(
         store.getState(),
         "budget-income-self",
         REFERENCE_DATE,
@@ -223,7 +269,7 @@ describe("TASK-019 explicit Budget income links", () => {
 
   it("keeps stale-year manual resident tax out of Budget and uses the same context average", () => {
     const state = stateWithSelfPayroll();
-    const preview = resolveCurrentTakeHomeContext(state, REFERENCE_DATE);
+    const preview = resolveConfirmedTakeHomeContext(state, REFERENCE_DATE);
     if (preview.status !== "transient-preview")
       throw new Error("preview is unavailable");
     const plan = structuredClone(preview.plan);
@@ -234,21 +280,36 @@ describe("TASK-019 explicit Budget income links", () => {
       annualResidentTaxYen: 999_999,
       zeroYenConfirmed: false,
     };
-    const store = new Store(state);
+    const takeHomeOptions = {};
+    const store = new Store(
+      state,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      false,
+      undefined,
+      undefined,
+      takeHomeOptions,
+    );
     store.dispatch({
       type: "add-take-home-plan-with-payroll-binding",
       plan,
       payrollPlanId: preview.payrollPlanId,
     });
+    Object.assign(
+      takeHomeOptions,
+      confirmedTakeHomeOptions(store.getState(), REFERENCE_DATE),
+    );
     addExplicitSelfLink(store, plan.id);
-    const context = resolveCurrentTakeHomeContext(
+    const context = resolveConfirmedTakeHomeContext(
       store.getState(),
       REFERENCE_DATE,
     );
     expect(context.status).toBe("persisted");
     if (context.status !== "persisted") return;
     expect(context.result.residentTaxYen).not.toBe(999_999);
-    const linked = resolveIncomeTarget(
+    const linked = resolveConfirmedIncomeTarget(
       store.getState(),
       "budget-income-self",
       REFERENCE_DATE,
@@ -306,7 +367,7 @@ describe("TASK-019 explicit Budget income links", () => {
       },
     });
     expect(
-      resolveIncomeTarget(
+      resolveConfirmedIncomeTarget(
         store.getState(),
         "budget-income-partner",
         REFERENCE_DATE,
@@ -329,7 +390,7 @@ describe("TASK-019 explicit Budget income links", () => {
     const store = new Store(state);
     addExplicitSelfLink(store, "legacy-self-plan");
     expect(
-      resolveIncomeTarget(
+      resolveConfirmedIncomeTarget(
         store.getState(),
         "budget-income-self",
         REFERENCE_DATE,

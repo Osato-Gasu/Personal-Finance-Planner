@@ -15,6 +15,7 @@ import {
 } from "../../modules/initial-projection";
 import { jstDate, monthEndDate } from "../../domain/month-end";
 import type { AppState } from "../../domain/state";
+import type { CurrentTakeHomeOptions } from "../../domain/take-home-current-context";
 import { shiftMonth } from "./savings-edit";
 import { visibleEditorState } from "./editor";
 
@@ -68,7 +69,11 @@ export function activeCashflow(state: AppState) {
   return { visible, nisa, repayment, hidden: hiddenNisa || hiddenDebt };
 }
 
-export function readLiveBudget(state: AppState, date = today()) {
+export function readLiveBudget(
+  state: AppState,
+  date = today(),
+  options?: CurrentTakeHomeOptions,
+) {
   const current = visibleEditorState(state);
   const simple = current.budget.mode === "simple" && canPreviewSimple(current);
   const projected = initialBudget(
@@ -87,7 +92,7 @@ export function readLiveBudget(state: AppState, date = today()) {
     projected,
     date,
     (item, amount) => portions.set(item.id, amount),
-    resolveProjectedBudgetIncome(state),
+    resolveProjectedBudgetIncome(state, options),
   );
   const provisionalExpense =
     simple ||
@@ -101,8 +106,12 @@ export function readLiveBudget(state: AppState, date = today()) {
     provisionalExpense,
   };
 }
-export function household(state: AppState, date = today()) {
-  const { summary, ...display } = readLiveBudget(state, date);
+export function household(
+  state: AppState,
+  date = today(),
+  options?: CurrentTakeHomeOptions,
+) {
+  const { summary, ...display } = readLiveBudget(state, date, options);
   return { ...summary.self, ...display };
 }
 export function modelDebt(

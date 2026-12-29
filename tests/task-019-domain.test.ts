@@ -1,13 +1,16 @@
+import {
+  confirmedTakeHomeOptions,
+  resolveConfirmedIncomeTarget,
+  resolveConfirmedTakeHomeContext,
+} from "./fixtures/take-home-eligibility";
 import { describe, expect, it } from "vitest";
 import { Store } from "../src/app/store";
 import { createInitialState, type AppState } from "../src/domain/state";
-import { resolveIncomeTarget } from "../src/domain/linked-value";
 import { selectOverview } from "../src/domain/overview";
 import { createCalculatedTakeHomePlan } from "../src/domain/take-home-plan";
 import {
   createTakeHomePreviewPersistenceAction,
   estimateCurrentYearResidentTaxYen,
-  resolveCurrentTakeHomeContext,
 } from "../src/domain/take-home-current-context";
 
 function payroll(overrides: Partial<AppState["payrollPlans"][number]> = {}) {
@@ -64,10 +67,10 @@ function confirmedPreview(state: AppState, employerPrefecture?: "JP-13") {
   const options = employerPrefecture
     ? { transientEmployerPrefecture: employerPrefecture }
     : {};
-  const preview = resolveCurrentTakeHomeContext(state, "2026-08-25", options);
+  const preview = resolveConfirmedTakeHomeContext(state, "2026-08-25", options);
   if (preview.status !== "transient-preview")
     throw new Error("fixture preview is unavailable");
-  return resolveCurrentTakeHomeContext(state, "2026-08-25", {
+  return resolveConfirmedTakeHomeContext(state, "2026-08-25", {
     ...options,
     transientBonusInsuranceConfirmation: {
       treatment: "ordinary",
@@ -85,7 +88,7 @@ describe("TASK-019 current Take-home domain", () => {
     expect(resolution.status).toBe("transient-preview");
     if (resolution.status !== "transient-preview") return;
     expect(resolution.provenance.salary).toBe("payroll-statutory");
-    expect(resolution.provenance.employment).toBe("assumed");
+    expect(resolution.provenance.employment).toBe("confirmed");
     expect(resolution.plan.compensation.annualTaxableSalaryYen).toBe(3_700_000);
     expect(resolution.plan.compensation.annualNonTaxableCommutingYen).toBe(
       120_000,
@@ -99,7 +102,7 @@ describe("TASK-019 current Take-home domain", () => {
 
   it("fails closed for unsupported reference years before preview creation", () => {
     const state = stateWithPayroll();
-    const resolution = resolveCurrentTakeHomeContext(state, "2027-01-01");
+    const resolution = resolveConfirmedTakeHomeContext(state, "2027-01-01");
     expect(resolution.status).toBe("unsupported-year");
     expect(resolution.plan).toBeNull();
     expect(state.takeHomePlans).toHaveLength(0);
@@ -110,7 +113,7 @@ describe("TASK-019 current Take-home domain", () => {
     const missing = stateWithPayroll();
     missing.payrollPlans = [];
     const missingBefore = JSON.stringify(missing);
-    expect(resolveCurrentTakeHomeContext(missing, "2026-08-25").status).toBe(
+    expect(resolveConfirmedTakeHomeContext(missing, "2026-08-25").status).toBe(
       "blocked",
     );
     expect(JSON.stringify(missing)).toBe(missingBefore);
@@ -118,7 +121,7 @@ describe("TASK-019 current Take-home domain", () => {
     const multiple = stateWithPayroll();
     multiple.payrollPlans.push(payroll({ id: "payroll-self-2026-b" }));
     const multipleBefore = JSON.stringify(multiple);
-    expect(resolveCurrentTakeHomeContext(multiple, "2026-08-25").status).toBe(
+    expect(resolveConfirmedTakeHomeContext(multiple, "2026-08-25").status).toBe(
       "integrity-error",
     );
     expect(JSON.stringify(multiple)).toBe(multipleBefore);
@@ -149,13 +152,13 @@ describe("TASK-019 current Take-home domain", () => {
 
   it("keeps a current-year explicit unbound plan direct across repeated resolution", () => {
     const state = stateWithPayroll();
-    const preview = resolveCurrentTakeHomeContext(state, "2026-08-25");
+    const preview = resolveConfirmedTakeHomeContext(state, "2026-08-25");
     if (preview.status !== "transient-preview")
       throw new Error("fixture preview is unavailable");
     state.takeHomePlans = [structuredClone(preview.plan)];
     const before = JSON.stringify(state);
     for (let count = 0; count < 2; count += 1) {
-      const resolution = resolveCurrentTakeHomeContext(state, "2026-08-25");
+      const resolution = resolveConfirmedTakeHomeContext(state, "2026-08-25");
       expect(resolution.status).toBe("persisted");
       if (resolution.status === "persisted")
         expect(resolution.source).toBe("direct");
@@ -166,7 +169,7 @@ describe("TASK-019 current Take-home domain", () => {
 
   it("does not repair stale bindings or replace disabled current-year plans", () => {
     const stale = stateWithPayroll();
-    const preview = resolveCurrentTakeHomeContext(stale, "2026-08-25");
+    const preview = resolveConfirmedTakeHomeContext(stale, "2026-08-25");
     if (preview.status !== "transient-preview")
       throw new Error("fixture preview is unavailable");
     stale.takeHomePlans = [structuredClone(preview.plan)];
@@ -178,7 +181,7 @@ describe("TASK-019 current Take-home domain", () => {
       },
     ];
     const staleBefore = JSON.stringify(stale);
-    expect(resolveCurrentTakeHomeContext(stale, "2026-08-25").status).toBe(
+    expect(resolveConfirmedTakeHomeContext(stale, "2026-08-25").status).toBe(
       "blocked",
     );
     expect(JSON.stringify(stale)).toBe(staleBefore);
@@ -188,7 +191,7 @@ describe("TASK-019 current Take-home domain", () => {
     disabledPlan.active = false;
     disabled.takeHomePlans = [disabledPlan];
     const disabledBefore = JSON.stringify(disabled);
-    expect(resolveCurrentTakeHomeContext(disabled, "2026-08-25").status).toBe(
+    expect(resolveConfirmedTakeHomeContext(disabled, "2026-08-25").status).toBe(
       "disabled",
     );
     expect(JSON.stringify(disabled)).toBe(disabledBefore);
@@ -199,7 +202,7 @@ describe("TASK-019 current Take-home domain", () => {
     (reverse) => {
       const state = stateWithPayroll();
       const referenceDate = "2026-08-25";
-      const preview = resolveCurrentTakeHomeContext(state, referenceDate);
+      const preview = resolveConfirmedTakeHomeContext(state, referenceDate);
       if (preview.status !== "transient-preview")
         throw new Error("fixture preview is unavailable");
       const a = { ...preview.plan, id: "disabled-a", active: false };
@@ -209,16 +212,16 @@ describe("TASK-019 current Take-home domain", () => {
         { ...a, id: "partner", memberId: "member-partner", active: true },
       ];
       state.takeHomePlans = [a, ...others];
-      expect(resolveCurrentTakeHomeContext(state, referenceDate)).toMatchObject(
-        {
-          status: "disabled",
-          plan: { id: a.id },
-        },
-      );
+      expect(
+        resolveConfirmedTakeHomeContext(state, referenceDate),
+      ).toMatchObject({
+        status: "disabled",
+        plan: { id: a.id },
+      });
 
       state.takeHomePlans = [...(reverse ? [b, a] : [a, b]), ...others];
       const before = JSON.stringify(state);
-      const disabled = resolveCurrentTakeHomeContext(state, referenceDate);
+      const disabled = resolveConfirmedTakeHomeContext(state, referenceDate);
       expect(disabled).toMatchObject({
         status: "disabled",
         plan: null,
@@ -230,20 +233,20 @@ describe("TASK-019 current Take-home domain", () => {
       expect(JSON.stringify(state)).toBe(before);
 
       a.active = true;
-      expect(resolveCurrentTakeHomeContext(state, referenceDate)).toMatchObject(
-        {
-          status: "persisted",
-          plan: { id: a.id },
-        },
-      );
+      expect(
+        resolveConfirmedTakeHomeContext(state, referenceDate),
+      ).toMatchObject({
+        status: "persisted",
+        plan: { id: a.id },
+      });
       b.active = true;
-      expect(resolveCurrentTakeHomeContext(state, referenceDate)).toMatchObject(
-        {
-          status: "integrity-error",
-          plan: null,
-          result: null,
-        },
-      );
+      expect(
+        resolveConfirmedTakeHomeContext(state, referenceDate),
+      ).toMatchObject({
+        status: "integrity-error",
+        plan: null,
+        result: null,
+      });
     },
   );
 
@@ -264,8 +267,12 @@ describe("TASK-019 current Take-home domain", () => {
     expect(resolution.provenance.employerPrefecture).toBe(
       "member-residence-estimate",
     );
-    expect(resolution.provenance.assumptions.join(" ")).toContain(
-      "雇用保険事業区分は「一般」を仮定",
+    expect(resolution.provenance.employment).toBe("confirmed");
+    expect(resolution.provenance.assumptions.join(" ")).not.toContain(
+      "雇用保険事業区分",
+    );
+    expect(resolution.plan.employment.employmentInsuranceCategory).toBe(
+      "general",
     );
     expect(resolution.result.warnings.join(" ")).toContain("保存されません");
     expect(state.takeHomePlans).toHaveLength(0);
@@ -305,16 +312,22 @@ describe("TASK-019 current Take-home domain", () => {
       },
     ]);
     expect(
-      resolveIncomeTarget(store.getState(), "budget-income-self", "2026-08-25"),
+      resolveConfirmedIncomeTarget(
+        store.getState(),
+        "budget-income-self",
+        "2026-08-25",
+      ),
     ).toMatchObject({
       status: "selected",
       sourceId: preview.plan.id,
       valueYen: preview.result.averageMonthlyTakeHomeYen,
     });
     expect(
-      selectOverview(store.getState(), "2026-08-25").members.find(
-        (member) => member.role === "self",
-      )?.takeHomeMonthlyYen,
+      selectOverview(
+        store.getState(),
+        "2026-08-25",
+        confirmedTakeHomeOptions(store.getState(), "2026-08-25"),
+      ).members.find((member) => member.role === "self")?.takeHomeMonthlyYen,
     ).toBe(preview.result.averageMonthlyTakeHomeYen);
   });
 
@@ -339,7 +352,7 @@ describe("TASK-019 current Take-home domain", () => {
         active: true,
       },
     ];
-    const manual = resolveCurrentTakeHomeContext(state, "2026-08-25");
+    const manual = resolveConfirmedTakeHomeContext(state, "2026-08-25");
     expect(manual.status).toBe("persisted");
     if (manual.status !== "persisted") return;
     expect(manual.result.residentTaxYen).toBe(123_456);
@@ -347,7 +360,7 @@ describe("TASK-019 current Take-home domain", () => {
 
     plan.residentTax.assessmentYear = 2025;
     const staleManualBytes = JSON.stringify(plan.residentTax);
-    const stale = resolveCurrentTakeHomeContext(state, "2026-08-25");
+    const stale = resolveConfirmedTakeHomeContext(state, "2026-08-25");
     expect(stale.status).toBe("persisted");
     if (stale.status !== "persisted") return;
     expect(stale.result.residentTaxYen).not.toBe(123_456);
@@ -372,7 +385,7 @@ describe("TASK-019 current Take-home domain", () => {
     plan.employment.oneEmployerFullYearConfirmed = false;
     plan.employment.salaryIncomeOnlyConfirmed = false;
     state.takeHomePlans = [plan];
-    const resolution = resolveCurrentTakeHomeContext(state, "2026-08-25");
+    const resolution = resolveConfirmedTakeHomeContext(state, "2026-08-25");
     expect(resolution.status).toBe("persisted");
     expect(resolution.result?.status).toBe("unsupported");
     expect(plan.employment.oneEmployerFullYearConfirmed).toBe(false);
@@ -392,7 +405,7 @@ describe("TASK-019 current Take-home domain", () => {
       },
     ];
     const before = JSON.stringify(state);
-    const resolution = resolveCurrentTakeHomeContext(state, "2026-08-25");
+    const resolution = resolveConfirmedTakeHomeContext(state, "2026-08-25");
     expect(resolution.status).toBe("persisted");
     if (resolution.status === "persisted") {
       expect(resolution.source).toBe("direct");
@@ -422,7 +435,7 @@ describe("TASK-019 current Take-home domain", () => {
 
   it("does not publish either side when atomic preview persistence fails", () => {
     const state = stateWithPayroll();
-    const preview = resolveCurrentTakeHomeContext(state, "2026-08-25");
+    const preview = resolveConfirmedTakeHomeContext(state, "2026-08-25");
     expect(preview.status).toBe("transient-preview");
     if (preview.status !== "transient-preview") return;
     const store = new Store(state, {

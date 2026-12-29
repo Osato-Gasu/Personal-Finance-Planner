@@ -350,7 +350,10 @@ function shareFields(
   return { fragment, mode: select.select, percentage: percentage.input };
 }
 
+import type { CurrentTakeHomeOptions } from "../../domain/take-home-current-context";
+
 export function createBudgetRenderer(options: {
+  takeHomeOptions?: CurrentTakeHomeOptions;
   saveHint?: string;
   layout?: BudgetLayout;
   browserWindow: Window;
@@ -368,6 +371,18 @@ export function createBudgetRenderer(options: {
     activeFilter: "all",
     sort: "purpose",
   };
+  const resolveFormalIncome: typeof resolveIncomeTarget = (
+    state,
+    targetId,
+    date,
+  ) =>
+    resolveIncomeTarget(
+      state,
+      targetId,
+      date,
+      undefined,
+      options.takeHomeOptions,
+    );
   const isLocked = () => options.store.isWritePending();
   // A mode switch alone cannot turn the model amount into an actual expense.
   let previewSimple = false;
@@ -448,8 +463,9 @@ export function createBudgetRenderer(options: {
         layout
           ? resolveProjectedBudgetIncome(
               options.store.select((ledger) => ledger),
+              options.takeHomeOptions,
             )
-          : resolveIncomeTarget,
+          : resolveFormalIncome,
       );
       const { budget, members } = options.store.getState();
       if (layout)
@@ -737,8 +753,11 @@ export function createBudgetRenderer(options: {
       "partner income target is missing",
     );
     const resolveIncome = options.layout
-      ? resolveProjectedBudgetIncome(options.store.select((ledger) => ledger))
-      : resolveIncomeTarget;
+      ? resolveProjectedBudgetIncome(
+          options.store.select((ledger) => ledger),
+          options.takeHomeOptions,
+        )
+      : resolveFormalIncome;
     const selfResolved = resolveIncome(state, selfTarget.id, initialDate);
     const partnerResolved = resolveIncomeTarget(
       state,

@@ -1,3 +1,8 @@
+import {
+  confirmedTakeHomeOptions,
+  resolveConfirmedIncomeTarget,
+  resolveConfirmedTakeHomeContext,
+} from "./fixtures/take-home-eligibility";
 import { describe, expect, it } from "vitest";
 import { StorageRepository } from "../src/data/storage-repository";
 import {
@@ -15,17 +20,13 @@ import {
   bonusInsuranceInput,
   bonusInsuranceInputFromState,
 } from "../src/domain/take-home-bonus-insurance";
-import {
-  createTakeHomePreviewPersistenceAction,
-  resolveCurrentTakeHomeContext,
-} from "../src/domain/take-home-current-context";
+import { createTakeHomePreviewPersistenceAction } from "../src/domain/take-home-current-context";
 import { calculateTakeHomeFromState } from "../src/domain/take-home-linked-calculator";
 import {
   adaptAnnualBonuses,
   EMPTY_COMMUTING_FUEL_ESTIMATE,
   type PayrollPlan,
 } from "../src/domain/payroll";
-import { resolveIncomeTarget } from "../src/domain/linked-value";
 import { selectOverview } from "../src/domain/overview";
 
 const date = "2026-06-01";
@@ -130,7 +131,7 @@ describe("TASK-071 bonus social insurance", () => {
     });
     expect(JSON.stringify(updated.takeHomePlans[0])).toBe(prior);
     expect(
-      resolveCurrentTakeHomeContext(updated, date).result?.annualTakeHomeYen,
+      resolveConfirmedTakeHomeContext(updated, date).result?.annualTakeHomeYen,
     ).toBeNull();
     const repaired = reduceState(updated, {
       type: "repair-take-home-social-insurance",
@@ -145,7 +146,7 @@ describe("TASK-071 bonus social insurance", () => {
     expect(repaired.takeHomePlans[0]).not.toHaveProperty(
       "bonusInsuranceConfirmation",
     );
-    const result = resolveCurrentTakeHomeContext(repaired, date).result;
+    const result = resolveConfirmedTakeHomeContext(repaired, date).result;
     expect(result?.status).toBe("complete");
   });
 
@@ -206,7 +207,7 @@ describe("TASK-071 bonus social insurance", () => {
         bonusInsuranceInputFromState(handoff, repaired),
       ).scope;
       expect(repairedScope).toBe(scope);
-      const result = resolveCurrentTakeHomeContext(handoff, date).result;
+      const result = resolveConfirmedTakeHomeContext(handoff, date).result;
       if (treatment === "ordinary") {
         expect(repaired).not.toHaveProperty("bonusInsuranceConfirmation");
         expect(result?.status).toBe("complete");
@@ -237,7 +238,7 @@ describe("TASK-071 bonus social insurance", () => {
         confirmation: { treatment: "ordinary", scope: repairedScope },
       });
       expect(
-        resolveCurrentTakeHomeContext(confirmed, date).result,
+        resolveConfirmedTakeHomeContext(confirmed, date).result,
       ).toMatchObject({
         status: "complete",
         annualGrossYen: treatment === "ordinary" ? 4_060_600 : 3_960_000,
@@ -347,15 +348,20 @@ describe("TASK-071 bonus social insurance", () => {
     expect(calculateTakeHomeFromState(old, legacy, member, date).status).toBe(
       "incomplete",
     );
-    const result = resolveCurrentTakeHomeContext(old, date).result;
+    const result = resolveConfirmedTakeHomeContext(old, date).result;
     expect(result?.status).toBe("complete");
-    expect(resolveIncomeTarget(old, "budget-income-self", date)).toMatchObject({
+    expect(
+      resolveConfirmedIncomeTarget(old, "budget-income-self", date),
+    ).toMatchObject({
       status: "selected",
       valueYen: result?.averageMonthlyTakeHomeYen,
     });
     expect(
-      selectOverview(old, date).members.find((item) => item.role === "self")
-        ?.takeHomeMonthlyYen,
+      selectOverview(
+        old,
+        date,
+        confirmedTakeHomeOptions(old, date),
+      ).members.find((item) => item.role === "self")?.takeHomeMonthlyYen,
     ).toBe(result?.averageMonthlyTakeHomeYen);
     expect(JSON.stringify(old)).toBe(before);
     ordinary(plan, member);
@@ -365,7 +371,7 @@ describe("TASK-071 bonus social insurance", () => {
       plan.bonusInsuranceConfirmation,
     );
     expect(
-      resolveIncomeTarget(restored, "budget-income-self", date).status,
+      resolveConfirmedIncomeTarget(restored, "budget-income-self", date).status,
     ).toBe("selected");
   });
 
@@ -419,7 +425,7 @@ describe("TASK-071 bonus social insurance", () => {
       expect(final.takeHomePlans[0]).not.toHaveProperty(
         "bonusInsuranceConfirmation",
       );
-      expect(resolveCurrentTakeHomeContext(final, date).result?.status).toBe(
+      expect(resolveConfirmedTakeHomeContext(final, date).result?.status).toBe(
         "complete",
       );
     }
@@ -444,9 +450,9 @@ describe("TASK-071 bonus social insurance", () => {
       "bonusInsuranceConfirmation",
       plan.bonusInsuranceConfirmation,
     );
-    expect(resolveCurrentTakeHomeContext(navigated, date).result?.status).toBe(
-      "incomplete",
-    );
+    expect(
+      resolveConfirmedTakeHomeContext(navigated, date).result?.status,
+    ).toBe("incomplete");
     const edited = reduceState(navigated, {
       type: "update-take-home-plan",
       planId: plan.id,
@@ -455,7 +461,7 @@ describe("TASK-071 bonus social insurance", () => {
     expect(edited.takeHomePlans[0]).not.toHaveProperty(
       "bonusInsuranceConfirmation",
     );
-    expect(resolveCurrentTakeHomeContext(edited, date).result?.status).toBe(
+    expect(resolveConfirmedTakeHomeContext(edited, date).result?.status).toBe(
       "incomplete",
     );
   });
@@ -480,11 +486,11 @@ describe("TASK-071 bonus social insurance", () => {
       state.payrollPlans = [payroll([])];
       delete member.residencePrefecture;
       const before = JSON.stringify(state);
-      const first = resolveCurrentTakeHomeContext(state, date);
+      const first = resolveConfirmedTakeHomeContext(state, date);
       if (first.status !== "transient-preview")
         throw new Error("preview required");
       const confirmation = { treatment, scope: first.bonusInput.scope };
-      const changed = resolveCurrentTakeHomeContext(state, date, {
+      const changed = resolveConfirmedTakeHomeContext(state, date, {
         transientEmployerPrefecture: "JP-13",
         transientBonusInsuranceConfirmation: confirmation,
       });
@@ -500,12 +506,12 @@ describe("TASK-071 bonus social insurance", () => {
         warnings: [expect.stringContaining("再確認")],
       });
       expect(
-        resolveCurrentTakeHomeContext(state, date, {
+        resolveConfirmedTakeHomeContext(state, date, {
           transientEmployerPrefecture: "JP-13",
         }).result?.status,
       ).toBe("complete");
       expect(
-        resolveCurrentTakeHomeContext(state, date, {
+        resolveConfirmedTakeHomeContext(state, date, {
           transientEmployerPrefecture: "JP-13",
           transientBonusInsuranceConfirmation: {
             treatment: "ordinary",
@@ -517,25 +523,32 @@ describe("TASK-071 bonus social insurance", () => {
     },
   );
 
-  it("does not infer payment detail from a linked annual row, even after confirmation", () => {
+  it("uses a linked annual row for a June estimate without treating it as actual payment", () => {
     const { state, member } = fixture();
     state.takeHomePlans = [];
     state.payrollPlans = [payroll([row("06")])];
     const before = JSON.stringify(state);
-    const first = resolveCurrentTakeHomeContext(state, date);
+    const first = resolveConfirmedTakeHomeContext(state, date);
     if (first.status !== "transient-preview")
       throw new Error("preview required");
-    const checked = resolveCurrentTakeHomeContext(state, date, {
+    const checked = resolveConfirmedTakeHomeContext(state, date, {
       transientBonusInsuranceConfirmation: {
         treatment: "ordinary",
         scope: first.bonusInput.scope,
       },
     });
     expect(checked.result).toMatchObject({
-      status: "incomplete",
-      averageMonthlyTakeHomeYen: null,
+      status: "complete",
+      estimatedPayrollBonus: {
+        month: 6,
+        grossYen: first.bonusInput.bonuses[0]?.grossYen,
+      },
     });
-    expect(checked.result?.warnings.join(" ")).toContain("年額1行");
+    expect(checked.result?.assumptions.join(" ")).toContain("明細未確認");
+    if (checked.status !== "transient-preview") throw new Error(checked.status);
+    expect(checked.plan.compensation.bonuses).toEqual(
+      first.plan.compensation.bonuses,
+    );
     expect(JSON.stringify(state)).toBe(before);
     const manual = structuredClone(first.plan);
     manual.socialInsurance.mode = "manual";
@@ -568,7 +581,7 @@ describe("TASK-071 bonus social insurance", () => {
       });
       const source = payroll(annualRows);
       state.payrollPlans = [source];
-      const preview = resolveCurrentTakeHomeContext(state, date, {
+      const preview = resolveConfirmedTakeHomeContext(state, date, {
         transientEmployerPrefecture: "JP-13",
       });
       if (preview.status !== "transient-preview")
@@ -613,12 +626,14 @@ describe("TASK-071 bonus social insurance", () => {
         saved.payrollPlans = [];
       }
       reload();
-      expect(resolveCurrentTakeHomeContext(saved, date).result).toMatchObject({
-        status: "complete",
-        annualGrossYen: 330_000 * 12 + 250_600,
-        healthInsuranceYen: 200_000,
-        pensionYen: 340_000,
-      });
+      expect(resolveConfirmedTakeHomeContext(saved, date).result).toMatchObject(
+        {
+          status: "complete",
+          annualGrossYen: 330_000 * 12 + 250_600,
+          healthInsuranceYen: 200_000,
+          pensionYen: 340_000,
+        },
+      );
       const auto = structuredClone(getPlan());
       auto.socialInsurance.mode = "kyokai-auto";
       auto.socialInsurance.standardRemunerationMode =
@@ -640,11 +655,13 @@ describe("TASK-071 bonus social insurance", () => {
       };
       confirmOrdinary();
       reload();
-      expect(resolveCurrentTakeHomeContext(saved, date).result).toMatchObject({
-        status: "incomplete",
-        annualTakeHomeYen: null,
-        warnings: [expect.stringContaining("実際の支給日・金額が未確認")],
-      });
+      expect(resolveConfirmedTakeHomeContext(saved, date).result).toMatchObject(
+        {
+          status: "incomplete",
+          annualTakeHomeYen: null,
+          warnings: [expect.stringContaining("実際の支給日・金額が未確認")],
+        },
+      );
       const retained = required(getPlan().compensation.bonuses[0]);
       expect(retained).toMatchObject(required(annualRows[0]));
       expect(getPlan().socialInsurance.manual).toEqual(
@@ -666,15 +683,17 @@ describe("TASK-071 bonus social insurance", () => {
       });
       expect(getPlan().bonusInsuranceConfirmation).toBeUndefined();
       reload();
-      expect(resolveCurrentTakeHomeContext(saved, date).result).toMatchObject({
-        status: "complete",
-        annualGrossYen: 330_000 * 12 + 250_600,
-        socialInsuranceBasis: {
-          bonuses: [
-            expect.objectContaining({ pensionStandardBonusYen: 250_000 }),
-          ],
+      expect(resolveConfirmedTakeHomeContext(saved, date).result).toMatchObject(
+        {
+          status: "complete",
+          annualGrossYen: 330_000 * 12 + 250_600,
+          socialInsuranceBasis: {
+            bonuses: [
+              expect.objectContaining({ pensionStandardBonusYen: 250_000 }),
+            ],
+          },
         },
-      });
+      );
       expect(getPlan().socialInsurance.manual).toEqual(
         manual.socialInsurance.manual,
       );
@@ -692,7 +711,7 @@ describe("TASK-071 bonus social insurance", () => {
       allowMultipleReplacement: false,
     });
     state.payrollPlans = [payroll(annualRows)];
-    const preview = resolveCurrentTakeHomeContext(state, date, {
+    const preview = resolveConfirmedTakeHomeContext(state, date, {
       transientEmployerPrefecture: "JP-13",
     });
     if (preview.status !== "transient-preview")
@@ -736,7 +755,7 @@ describe("TASK-071 bonus social insurance", () => {
     });
     reload();
     const oldBytes = JSON.stringify(saved);
-    expect(resolveCurrentTakeHomeContext(saved, date).result?.status).toBe(
+    expect(resolveConfirmedTakeHomeContext(saved, date).result?.status).toBe(
       "complete",
     );
     expect(JSON.stringify(saved)).toBe(oldBytes);
@@ -779,11 +798,13 @@ describe("TASK-071 bonus social insurance", () => {
     const blocked = () => {
       confirmOrdinary();
       reload();
-      expect(resolveCurrentTakeHomeContext(saved, date).result).toMatchObject({
-        status: "incomplete",
-        annualTakeHomeYen: null,
-        warnings: [expect.stringContaining("実際の支給日・金額が未確認")],
-      });
+      expect(resolveConfirmedTakeHomeContext(saved, date).result).toMatchObject(
+        {
+          status: "incomplete",
+          annualTakeHomeYen: null,
+          warnings: [expect.stringContaining("実際の支給日・金額が未確認")],
+        },
+      );
     };
     // R2 order: move the zero row to another month, then save a positive
     // amount through the ordinary inputs.
@@ -823,7 +844,7 @@ describe("TASK-071 bonus social insurance", () => {
     });
     confirmOrdinary();
     reload();
-    expect(resolveCurrentTakeHomeContext(saved, date).result).toMatchObject({
+    expect(resolveConfirmedTakeHomeContext(saved, date).result).toMatchObject({
       status: "complete",
       annualGrossYen: 330_000 * 12 + 250_600 + 300_000,
       socialInsuranceBasis: {
@@ -858,14 +879,14 @@ describe("TASK-071 bonus social insurance", () => {
       planId: plan.id,
       confirmation,
     });
-    expect(resolveCurrentTakeHomeContext(confirmed, date).result?.status).toBe(
-      "complete",
-    );
+    expect(
+      resolveConfirmedTakeHomeContext(confirmed, date).result?.status,
+    ).toBe("complete");
     const unlinked = reduceState(confirmed, { ...action, payrollPlanId: null });
     expect(unlinked.takeHomePlans[0]).not.toHaveProperty(
       "bonusInsuranceConfirmation",
     );
-    expect(resolveCurrentTakeHomeContext(unlinked, date).result?.status).toBe(
+    expect(resolveConfirmedTakeHomeContext(unlinked, date).result?.status).toBe(
       "complete",
     );
     const replaced = reduceState(confirmed, {
@@ -885,7 +906,7 @@ describe("TASK-071 bonus social insurance", () => {
     expect(rebound.takeHomePlans[0]).not.toHaveProperty(
       "bonusInsuranceConfirmation",
     );
-    expect(resolveCurrentTakeHomeContext(rebound, date).result?.status).toBe(
+    expect(resolveConfirmedTakeHomeContext(rebound, date).result?.status).toBe(
       "complete",
     );
     expect(() =>

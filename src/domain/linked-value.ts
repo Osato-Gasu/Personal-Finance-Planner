@@ -1,12 +1,21 @@
 import type { AppState, HouseholdMember } from "./state";
-import { resolveCurrentTakeHomeContext } from "./take-home-current-context";
+import {
+  actualPayrollForTakeHome,
+  resolveCurrentTakeHomeContext,
+  type CurrentTakeHomeOptions,
+} from "./take-home-current-context";
 import { calculateTakeHomeFromState } from "./take-home-linked-calculator";
 import type { TakeHomePlan, TakeHomeResult } from "./take-home-plan";
 
 export type LinkedValueResult =
   | { status: "selected"; valueYen: number; sourceId: string }
   | { status: "manual"; valueYen: number }
-  | { status: "broken-link"; warning: string; sourceId: string };
+  | {
+      status: "broken-link";
+      warning: string;
+      sourceId: string;
+      reason?: string | undefined;
+    };
 
 function referenceYear(referenceDate: string | null): number | null {
   const match = referenceDate?.match(/^(\d{4})-\d{2}-\d{2}$/);
@@ -26,6 +35,7 @@ export function resolveTakeHomeForIncomeLink(
   source: Readonly<TakeHomePlan>,
   member: Readonly<HouseholdMember>,
   referenceDate: string | null,
+  options?: CurrentTakeHomeOptions,
 ): TakeHomeResult | null {
   const year = referenceYear(referenceDate);
   if (
@@ -34,10 +44,12 @@ export function resolveTakeHomeForIncomeLink(
     year !== null &&
     source.targetYear === year
   ) {
-    const context = resolveCurrentTakeHomeContext(state, referenceDate);
-    if (context.status !== "persisted" || context.plan.id !== source.id)
-      return null;
-    return context.result;
+    const context = resolveCurrentTakeHomeContext(
+      state,
+      referenceDate,
+      options,
+    );
+    return context.plan?.id === source.id ? context.result : null;
   }
   return calculateTakeHomeFromState(state, source, member, referenceDate);
 }
@@ -50,6 +62,7 @@ export function resolveIncomeTarget(
     state: Readonly<AppState>,
     date: string,
   ) => Pick<TakeHomeResult, "averageMonthlyTakeHomeYen"> | null,
+  options?: CurrentTakeHomeOptions,
 ): LinkedValueResult {
   const target = state.incomeTargets.find(
     (candidate) => candidate.id === targetId,
@@ -85,23 +98,33 @@ export function resolveIncomeTarget(
         (candidate) =>
           candidate.id === target.memberId && candidate.role === "self",
       );
-      const context = self?.birthDate
-        ? resolveCurrentTakeHomeContext(state, referenceDate)
-        : null;
-      if (
-        context?.status === "transient-preview" &&
-        context.result.status === "complete" &&
-        context.result.averageMonthlyTakeHomeYen !== null &&
-        state.payrollPlans.some(
-          (plan) =>
-            plan.id === context.payrollPlanId &&
-            (!plan.origin || plan.origin.baseMonthlyYen === "actual"),
+      const actual = self?.active
+        ? actualPayrollForTakeHome(state, self.id, year)
+        : [];
+      if (self?.active && actual.length) {
+        const context = resolveCurrentTakeHomeContext(
+          state,
+          referenceDate,
+          options,
+        );
+        if (
+          context.status === "transient-preview" &&
+          context.result.status === "complete" &&
+          context.result.averageMonthlyTakeHomeYen !== null &&
+          actual.some(({ id }) => id === context.payrollPlanId)
         )
-      ) {
+          return {
+            status: "selected",
+            sourceId: context.payrollPlanId,
+            valueYen: context.result.averageMonthlyTakeHomeYen,
+          };
         return {
-          status: "selected",
-          sourceId: context.payrollPlanId,
-          valueYen: context.result.averageMonthlyTakeHomeYen,
+          status: "broken-link",
+          sourceId: actual[0]?.id ?? "auto-take-home:" + targetId,
+          reason:
+            "message" in context ? context.message : context.result.warnings[0],
+          warning:
+            "auto-take-home-current-context:" + context.status + ":" + targetId,
         };
       }
       const model = self?.active
@@ -133,28 +156,25 @@ export function resolveIncomeTarget(
       };
     const currentContext =
       member.role === "self"
-        ? resolveCurrentTakeHomeContext(state, referenceDate)
+        ? resolveCurrentTakeHomeContext(state, referenceDate, options)
         : null;
-    if (
-      currentContext !== null &&
-      (currentContext.status !== "persisted" ||
-        currentContext.plan.id !== source.id)
-    )
-      return {
-        status: "broken-link",
-        warning: `auto-take-home-current-context:${currentContext.status}:${source.id}`,
-        sourceId: source.id,
-      };
-    const result = resolveTakeHomeForIncomeLink(
-      state,
-      source,
-      member,
-      referenceDate,
-    );
+    const result = currentContext
+      ? currentContext.plan?.id === source.id
+        ? currentContext.result
+        : null
+      : calculateTakeHomeFromState(state, source, member, referenceDate);
     if (!result)
       return {
         status: "broken-link",
-        warning: `auto-take-home-current-context:${currentContext?.status ?? "unavailable"}:${source.id}`,
+        warning:
+          "auto-take-home-current-context:" +
+          (currentContext?.status ?? "unavailable") +
+          ":" +
+          source.id,
+        reason:
+          currentContext && "message" in currentContext
+            ? currentContext.message
+            : undefined,
         sourceId: source.id,
       };
     if (
@@ -163,7 +183,8 @@ export function resolveIncomeTarget(
     )
       return {
         status: "broken-link",
-        warning: `auto-take-home-uncomputed:${result.status}:${source.id}`,
+        reason: result.warnings[0],
+        warning: "auto-take-home-uncomputed:" + result.status + ":" + source.id,
         sourceId: source.id,
       };
     return {
@@ -194,6 +215,7 @@ export function resolveIncomeTarget(
     source,
     member,
     referenceDate,
+    options,
   );
   if (
     !result ||
@@ -204,6 +226,11 @@ export function resolveIncomeTarget(
       status: "broken-link",
       warning: `uncomputed-link:${result?.status ?? "unavailable"}:${source.id}`,
       sourceId: source.id,
+      ...(referenceDate &&
+      member.role === "self" &&
+      source.mode === "calculated"
+        ? { reason: result?.warnings[0] }
+        : {}),
     };
   }
   return {

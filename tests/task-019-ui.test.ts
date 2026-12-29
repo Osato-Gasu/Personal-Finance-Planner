@@ -43,8 +43,11 @@ describe("TASK-019 compact Take-home UI contract", () => {
     );
     expect(confirmation).toBeGreaterThan(0);
     expect(persistence).toBeGreaterThan(confirmation);
-    expect(viewSource).toContain("1社勤務・通年在籍・給与所得のみ");
-    expect(viewSource).toContain("雇用保険事業区分は「一般」");
+    expect(viewSource).toContain("単一勤務先・通年在籍を確認");
+    expect(viewSource).toContain("給与所得のみを確認");
+    expect(viewSource).toContain(
+      "雇用・加入条件は保存先のプランでも確認が必要です",
+    );
   });
 
   it("keeps technical controls collapsed and checkbox/layout CSS scoped", () => {

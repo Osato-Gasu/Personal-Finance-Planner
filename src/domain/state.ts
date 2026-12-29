@@ -15,6 +15,7 @@ import {
   invalidateBonusInsuranceConfirmation,
   scopeWithSinglePayment,
   needsSocialInsuranceRepair,
+  usesAutomaticInsurance,
   repairSocialInsurancePairs,
   SOCIAL_INSURANCE_PAIR_ERROR,
   parseTakeHomePlan,
@@ -28,6 +29,7 @@ import {
 } from "./take-home-plan";
 import { calculateTakeHome } from "./take-home-calculator";
 import { resolveTakeHomeForIncomeLink } from "./linked-value";
+import type { CurrentTakeHomeOptions } from "./take-home-current-context";
 import {
   calculateNisaPlan,
   parseInvestmentScenario,
@@ -2012,7 +2014,11 @@ function cleanExpense(item: ExpenseItem): ExpenseItem {
   return cleaned;
 }
 
-export function reduceState(state: AppState, action: AppAction): AppState {
+export function reduceState(
+  state: AppState,
+  action: AppAction,
+  takeHomeOptions?: CurrentTakeHomeOptions,
+): AppState {
   if (action.type === "add-bonus")
     return reduceState(state, { ...action, type: "add-take-home-bonus" });
   if (action.type === "update-bonus")
@@ -2020,8 +2026,8 @@ export function reduceState(state: AppState, action: AppAction): AppState {
   if (action.type === "delete-bonus")
     return reduceState(state, { ...action, type: "delete-take-home-bonus" });
   if (action.type === "link-budget-income-to-take-home-plan")
-    return reduceState(state, { ...action, type: "add-link" });
-  assertActionApplicable(state, action);
+    return reduceState(state, { ...action, type: "add-link" }, takeHomeOptions);
+  assertActionApplicable(state, action, takeHomeOptions);
   const next = cloneState(state);
   switch (action.type) {
     case "change-month-end":
@@ -2636,7 +2642,11 @@ function validateStateWithSavedPairs(state: AppState): void {
   validateAppState(state, "preserve-saved-pair");
 }
 
-function assertActionApplicable(state: AppState, action: AppAction): void {
+function assertActionApplicable(
+  state: AppState,
+  action: AppAction,
+  takeHomeOptions?: CurrentTakeHomeOptions,
+): void {
   switch (action.type) {
     case "navigate":
       return;
@@ -2812,7 +2822,7 @@ function assertActionApplicable(state: AppState, action: AppAction): void {
       );
       if (
         plan?.mode !== "calculated" ||
-        plan.socialInsurance.mode !== "kyokai-auto" ||
+        !usesAutomaticInsurance(plan) ||
         bonusInsuranceInputFromState(state, plan)?.scope !==
           action.confirmation.scope
       )
@@ -2984,6 +2994,7 @@ function assertActionApplicable(state: AppState, action: AppAction): void {
           source,
           member,
           action.referenceDate ?? null,
+          takeHomeOptions,
         )?.status !== "complete"
       )
         throw new Error("only a complete take-home result can be linked");
@@ -3015,6 +3026,7 @@ function assertActionApplicable(state: AppState, action: AppAction): void {
           source,
           member,
           action.referenceDate ?? null,
+          takeHomeOptions,
         );
         if (
           result === null ||

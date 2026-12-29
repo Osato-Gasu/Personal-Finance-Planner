@@ -1,4 +1,5 @@
 import { initialTakeHome } from "../initial-projection";
+import { insurancePremiumFields } from "../../domain/take-home-plan";
 import { samplePayrollPlan } from "../payroll/payroll-compact";
 import { calculatePayroll } from "../../domain/payroll";
 import { JAPAN_PREFECTURES } from "../../rules/jp/take-home/year-presets";
@@ -15,15 +16,12 @@ import {
   takeHomeAssumptionNotes,
   takeHomeBirthDateNote,
   takeHomeFormula,
-  takeHomeSettingCounts,
 } from "./take-home-summary";
 import type {
   PayrollSyncStatus,
   TakeHomeLayout,
   TakeHomeLayoutParts,
 } from "./take-home-view";
-
-const breakdownId = "take-home-breakdown";
 
 const remunerationNotes: Record<RemunerationSource, string> = {
   record: "報酬月額：保存済みの値を使用",
@@ -154,13 +152,22 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
     const helpBody = node("div");
     const closeHelp = button("take-home-help-close", "閉じる");
     dialog.append(helpTitle, helpBody, closeHelp);
-    let topicShown: HelpTopic = "all";
     dialog.addEventListener("keydown", (event) => {
       if (event.key !== "Tab") return;
-      // The only control is the close button: keep Tab inside the panel.
-      event.preventDefault();
-      closeHelp.focus();
+      const links = Array.from(
+        dialog.querySelectorAll<HTMLElement>("a[href], summary, button"),
+      ).filter((item) => item.getClientRects().length);
+      const first = links[0];
+      const last = links.at(-1);
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last?.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first?.focus();
+      }
     });
+    let topicShown: HelpTopic = "all";
     // Not on "close": it arrives later, when the focus may have moved on.
     const leaveHelp = () => {
       dialog.close();
@@ -206,6 +213,19 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
         ...(points.length > 0 ? [now] : []),
         node("p", "take-home-help-source", `参照元：${text.source}`),
       );
+      if (topic === "all" && parts.resultDetails) {
+        const rules = parts.resultDetails.cloneNode(true) as HTMLDetailsElement;
+        rules.querySelector(":scope > dl")?.remove();
+        const grounds = Array.from(rules.children).filter(
+          (item) => item.tagName !== "SUMMARY",
+        );
+        const recorded = node("details", "take-home-rule-evidence");
+        recorded.append(
+          node("summary", "", "標準報酬・適用期間・公式資料"),
+          ...grounds,
+        );
+        helpBody.append(recorded);
+      }
       if (!dialog.open) dialog.showModal();
       dialog.scrollTop = 0;
       helpTitle.focus();
@@ -218,20 +238,13 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
       });
       return element;
     };
-    const heading = (
-      level: "h4" | "h5",
-      text: string,
-      topic: HelpTopic,
-      count?: number,
-    ) => {
+    const heading = (level: "h4" | "h5", text: string, topic: HelpTopic) => {
       const row = node("div", "take-home-heading-row");
       const title = node(level, "", text);
       title.tabIndex = -1;
       const help = helpEntry(topic, button("take-home-help-button", "?"));
       help.setAttribute("aria-label", `${text}の説明`);
       row.append(title);
-      if (count !== undefined)
-        row.append(node("span", "take-home-count", `${String(count)}件設定中`));
       row.append(help);
       return row;
     };
@@ -281,7 +294,38 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
       return { reason: targets[0]?.reason ?? reason, targets };
     };
     const guidance = missing();
-    const card = node("section", "dashboard-card input-card take-home-card");
+    const card = node("section", "take-home-card");
+    let containerSettings: HTMLElement;
+    function premiumOrigins(): HTMLElement[] {
+      const origins = shown?.insurancePremiumOrigins;
+      if (!origins || initial) return [];
+      const list = node("dl", "take-home-premium-origins");
+      const amounts = {
+        health: shown.healthInsuranceYen,
+        care: shown.careInsuranceYen,
+        additional: shown.additionalInsuranceYen,
+        pension: shown.pensionYen,
+        employment: shown.employmentInsuranceYen,
+      };
+      for (const premium of Object.keys(
+        insurancePremiumFields,
+      ) as (keyof typeof insurancePremiumFields)[]) {
+        const name = MANUAL_INSURANCE_FIELDS.find(
+          ([field]) => field === insurancePremiumFields[premium],
+        )?.[1];
+        const origin =
+          origins[premium] === "manual"
+            ? "手入力"
+            : origins[premium] === "estimated"
+              ? "概算補完"
+              : "生年月日なし・介護非該当の仮定";
+        list.append(
+          node("dt", "", name),
+          node("dd", "", yen(amounts[premium]) + "（" + origin + "）"),
+        );
+      }
+      return [list];
+    }
     /** Targets that are on the screen: only those can be moved to. */
     const locate = () =>
       (guidance?.targets ?? []).flatMap<{
@@ -371,16 +415,11 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
     const monthlyYen = shown?.averageMonthlyTakeHomeYen ?? null;
     const annualLabel = "年手取り";
     const monthlyLabel = "月平均手取り";
-    const assumption = helpEntry("all", button("take-home-assumption", ""));
-    const assumptionLow = helpEntry(
-      "all",
-      button("take-home-assumption take-home-low-only", ""),
-    );
+    const settingsHelp = heading("h4", "計算条件と適用ルール", "all");
     // In place before its text changes: a later payroll change is announced
     // while the details stay closed.
     const tags = node("div", "take-home-tags");
     tags.setAttribute("role", "status");
-    const showResult = button("take-home-show-result", "結果を見る");
     const meta = node("div", "take-home-meta");
     meta.append(tags);
     summary.append(
@@ -399,11 +438,15 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
         : estimate
           ? `${yearLabel}・前提を見る`
           : takeHomeAssumptionButtonLabel(state, context, payrollStatus);
-      for (const entry of [assumption, assumptionLow]) {
-        entry.textContent = label;
-        entry.setAttribute("aria-label", `${label}（計算の前提の説明）`);
-      }
       const texts = [
+        ...(shown?.insurancePremiumOrigins &&
+        Object.values(shown.insurancePremiumOrigins).some(
+          (origin) => origin !== "manual",
+        ) &&
+        !initial
+          ? ["社会保険料を概算"]
+          : []),
+        ...(shown?.estimatedPayrollBonus ? ["賞与は年額から概算"] : []),
         ...(estimate
           ? [
               estimate.manualIgnored
@@ -428,56 +471,7 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
     };
     refreshStatus();
 
-    // Breakdown: the existing result, only grouped.
-    const breakdown = node("details", "take-home-breakdown");
-    breakdown.dataset.takeHomeAdvancedPlanId = breakdownId;
-    breakdown.open = parts.openDetails?.has(breakdownId) ?? false;
-    const figures = node("dl", "take-home-payroll-summary");
-    for (const [label, value] of [
-      [annualLabel, annualYen],
-      [monthlyLabel, monthlyYen],
-    ] as const)
-      figures.append(node("dt", "", label), node("dd", "", yen(value)));
-    const total = node("p", "take-home-tax-total", "税・社会保険等の合計 ");
-    total.dataset.testid = "take-home-result-tax-insurance-total";
-    total.append(node("strong", "", yen(shown?.statutoryDeductionsYen)));
-    breakdown.append(
-      node("summary", "", "内訳"),
-      assumptionLow,
-      figures,
-      total,
-    );
     const formula = shown ? takeHomeFormula(shown) : null;
-    if (formula) {
-      const line = node("p", "take-home-formula");
-      line.dataset.testid = "take-home-formula";
-      for (const [sign, label, value] of [
-        ["", "年間総支給", formula.grossYen],
-        [
-          "−",
-          "社会保険等（健康・介護・支援金・年金・雇用保険・その他法定控除）",
-          formula.socialYen,
-        ],
-        ["−", "所得税等（復興特別所得税を含む）", formula.incomeTaxYen],
-        ["−", "住民税", formula.residentTaxYen],
-        ["＝", "年間手取り", formula.takeHomeYen],
-      ] as const) {
-        const term = node("span", "take-home-term");
-        if (sign) term.append(node("b", "", sign), " ");
-        term.append(label, " ", node("strong", "", yen(value)));
-        line.append(term, " ");
-      }
-      breakdown.append(line);
-    } else
-      breakdown.append(
-        note(
-          plan?.mode === "legacy-manual"
-            ? "内訳なし（移行済みの月平均の手入力値から表示）"
-            : "内訳なし",
-        ),
-      );
-    if (shown?.status === "complete" && parts.resultDetails)
-      breakdown.append(parts.resultDetails);
     const reveal = (target: HTMLElement, block: ScrollLogicalPosition) => {
       for (
         let details = target.closest("details");
@@ -492,11 +486,6 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
       (focusable ?? target).scrollIntoView({ block });
       focusable?.focus({ preventScroll: true });
     };
-    showResult.addEventListener("click", () => {
-      breakdown.open = true;
-      reveal(breakdown.querySelector("summary") ?? breakdown, "start");
-    });
-
     // Inputs, in the order in which they are needed.
     card.append(...take("repair"));
     // The whole bonus list moves up while one of its rows is unconfirmed.
@@ -550,6 +539,14 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
             ),
           );
       }
+      if (!calculated || context.status === "transient-preview") {
+        if (context.eligibility)
+          primary.append(
+            heading("h5", "雇用・社会保険の確認", "employment"),
+            ...take("eligibility-employment"),
+            ...take("eligibility-insurance"),
+          );
+      }
       primary.append(...take("prior-bonus"));
       if (unconfirmedBonus) primary.append(...take("bonuses"));
       const treatment = take("bonus-treatment");
@@ -560,8 +557,14 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
           calculated?.bonusInsuranceConfirmation !== undefined;
         if (needed)
           primary.append(
-            ...(rows.length > 0
-              ? [fold("take-home-bonus-rows", "賞与の明細", ...rows)]
+            heading("h5", "賞与の計算条件", "primary"),
+            ...rows,
+            ...(shown?.estimatedPayrollBonus
+              ? [
+                  note(
+                    "明細未確認の年額を、計算上は6月の通常賞与1回として使用しています。",
+                  ),
+                ]
               : []),
             ...treatment,
           );
@@ -590,10 +593,9 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
       resident.dataset.testid = "take-home-resident-tax-badge";
       row.append(resident, ...take("resident-open"));
       if (advanced && calculated) residentRow.push(row);
-      else breakdown.append(row);
+      else primary.append(row);
     }
     if (advanced && calculated) {
-      const counts = takeHomeSettingCounts(state, calculated);
       const social = calculated.socialInsurance;
       const auto = social.mode === "kyokai-auto";
       const unused = (applies: boolean, keys: string[]) => {
@@ -603,27 +605,21 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
       const group = (
         title: string,
         topic: HelpTopic,
-        count: number | undefined,
         ...contents: HTMLElement[]
       ) => {
         const section = node("section", "take-home-group");
         const grid = node("div", "form-grid take-home-form");
         grid.dataset.area = "input";
         grid.append(...contents);
-        section.append(
-          heading("h5", title, topic, calculated.active ? count : undefined),
-          grid,
-        );
+        section.append(heading("h5", title, topic), grid);
         return section;
       };
-      const top = node("summary", "", "詳細計算設定 ");
-      top.append(
-        node(
-          "span",
-          "take-home-count",
-          calculated.active ? `${String(counts.total)}件設定中` : "プラン無効",
-        ),
+      const top = node(
+        "summary",
+        "",
+        calculated.active ? "詳細計算設定" : "詳細計算設定（プラン無効）",
       );
+      advanced.classList.add("take-home-settings-panel");
       const linked = parts.payrollLinked;
       const months = Array.from({ length: 12 }, (_, index) =>
         String(index + 1),
@@ -631,14 +627,12 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
       advanced.replaceChildren(
         top,
         ...rateNote,
-        assumption,
+        settingsHelp,
         primary,
-        showResult,
-        breakdown,
         group(
           "雇用",
           "employment",
-          counts.employment,
+          ...take("eligibility-employment"),
           ...take("employment-one-employer"),
           ...take("employment-salary-only"),
           ...unused(auto, ["employment-category"]),
@@ -651,10 +645,9 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
         group(
           "社会保険",
           "socialInsurance",
-          counts.socialInsurance,
+          ...take("eligibility-insurance"),
           ...take("insurance-mode"),
           ...take("standard-mode"),
-          // An estimate that stands in for blank premiums uses these too.
           ...unused(auto || estimate !== null, [
             "remuneration",
             "remuneration-note",
@@ -662,17 +655,23 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
           ]),
           ...take("prior-health"),
           ...take("prior-health-note"),
-          ...(auto
-            ? []
-            : MANUAL_INSURANCE_FIELDS.flatMap(([key]) =>
-                take(`manual-${key}`),
-              )),
-          ...unused(!auto, ["other-statutory", "other-statutory-note"]),
+          ...(social.mode === "manual"
+            ? [
+                (() => {
+                  const premiums = node("section", "take-home-manual-premiums");
+                  for (const [key] of MANUAL_INSURANCE_FIELDS)
+                    premiums.append(...take("manual-" + key));
+                  premiums.append(...take("other-statutory"));
+                  return premiums;
+                })(),
+                ...take("other-statutory-note"),
+              ]
+            : []),
+          ...premiumOrigins(),
         ),
         group(
           "住民税",
           "residentTax",
-          counts.residentTax,
           ...residentRow,
           ...take("resident-mode"),
           ...take("resident-detail"),
@@ -683,7 +682,6 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
         group(
           "控除",
           "deductions",
-          counts.deductions,
           ...take("ideco-mode"),
           ...take("ideco"),
           ...take("linked-ideco"),
@@ -696,7 +694,6 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
         group(
           "入力源・基本前提",
           "source",
-          undefined,
           ...take("payroll-binding"),
           ...(linked ? take("source-summary") : []),
           ...take("payroll-status"),
@@ -717,23 +714,27 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
         ),
       );
       take("toggle-plan");
+      containerSettings = advanced;
       card.append(advanced);
     } else {
-      card.append(
-        fold(
-          "take-home-initial-settings",
-          "詳細計算設定",
-          ...rateNote,
-          assumption,
-          primary,
-          showResult,
-          breakdown,
-          ...(parts.payrollLinked
-            ? [...take("source-summary"), ...take("payroll-status")]
-            : []),
-        ),
+      const settings = fold(
+        "take-home-initial-settings",
+        "詳細計算設定",
+        settingsHelp,
+        ...rateNote,
+        primary,
+        ...premiumOrigins(),
+        ...(parts.payrollLinked
+          ? [...take("source-summary"), ...take("payroll-status")]
+          : []),
       );
+      settings.classList.add("take-home-settings-panel");
+      containerSettings = settings;
+      card.append(settings);
     }
+    containerSettings
+      .querySelector(":scope > summary")
+      ?.setAttribute("data-testid", "take-home-settings-summary");
     card.append(...take("legacy-data"));
     // Only the way to what is missing, placed right below the summary. Why it
     // is missing is read in the help panel, unless that way cannot lift it.
@@ -783,6 +784,51 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
       banner.append(change);
       layout.append(banner);
     }
+    const composition = node("section", "take-home-composition");
+    const compositionHeading = node("h3", "", "年間総支給の内訳構成比");
+    const amounts = [
+      ["手取り", shown?.annualTakeHomeYen, "net"],
+      ["社会保険等", formula?.socialYen, "social"],
+      ["所得税", formula?.incomeTaxYen, "income-tax"],
+      ["住民税", formula?.residentTaxYen, "resident-tax"],
+    ] as const;
+    const validRatio =
+      formula &&
+      formula.grossYen > 0 &&
+      amounts.every(([, amount]) => amount != null && amount >= 0) &&
+      amounts.reduce((sum, [, amount]) => sum + (amount ?? 0), 0) ===
+        formula.grossYen;
+    const bar = node("div", "take-home-composition-bar");
+    bar.setAttribute("aria-hidden", "true");
+    const labels = node("ul", "take-home-composition-labels");
+    for (const [label, amount, type] of amounts) {
+      if (validRatio && amount != null) {
+        const segment = node("span", type);
+        segment.style.flexBasis =
+          String((100 * amount) / formula.grossYen) + "%";
+        bar.append(segment);
+      }
+      labels.append(node("li", type, label + " " + yen(amount)));
+    }
+    composition.append(
+      compositionHeading,
+      node(
+        "span",
+        "take-home-composition-total",
+        "総支給 " + yen(shown?.annualGrossYen),
+      ),
+      ...(validRatio ? [bar] : []),
+      labels,
+    );
+    if (!validRatio)
+      composition.append(
+        node(
+          "p",
+          "take-home-composition-empty",
+          "内訳を確認できると構成比が表示されます。",
+        ),
+      );
+    layout.append(composition);
     let goToMissing: ((key?: string) => void) | null = null;
     const located = locate();
     const first = initial ? undefined : located[0];
@@ -815,40 +861,14 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
         line.append(go);
       }
       layout.append(line);
-    }
-    if (formula && formula.grossYen > 0) {
-      const parts = [
-        ["手取り", formula.takeHomeYen, "net"],
-        ["社会保険等", formula.socialYen, "social"],
-        ["所得税", formula.incomeTaxYen, "income-tax"],
-        ["住民税", formula.residentTaxYen, "resident-tax"],
-      ] as const;
-      if (
-        formula.incomeTaxYen >= 0 &&
-        formula.residentTaxYen >= 0 &&
-        parts.every(([, amount]) => amount >= 0) &&
-        parts.reduce((sum, [, amount]) => sum + amount, 0) === formula.grossYen
-      ) {
-        const composition = node("section", "take-home-composition");
-        const heading = node("h3", "", "年間総支給の内訳構成比");
-        const bar = node("div", "take-home-composition-bar");
-        bar.setAttribute("aria-hidden", "true");
-        const labels = node("ul", "take-home-composition-labels");
-        for (const [label, amount, type] of parts) {
-          const segment = node("span", type);
-          segment.style.flexBasis =
-            String((100 * amount) / formula.grossYen) + "%";
-          bar.append(segment);
-          labels.append(node("li", type, label + " " + yen(amount)));
-        }
-        const total = node(
-          "span",
-          "take-home-composition-total",
-          "総支給 " + yen(formula.grossYen),
-        );
-        composition.append(heading, total, bar, labels);
-        layout.append(composition);
-      }
+    } else if (!initial && guidance) {
+      layout.append(
+        node(
+          "p",
+          "take-home-guide",
+          context.result?.warnings[0] ?? guidance.reason,
+        ),
+      );
     }
     layout.append(card, dialog);
     parts.main.append(layout);

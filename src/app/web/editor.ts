@@ -1,4 +1,5 @@
 import { Store } from "../store";
+import type { CurrentTakeHomeOptions } from "../../domain/take-home-current-context";
 import type { AppState } from "../../domain/state";
 import type { PayrollPlan } from "../../domain/payroll";
 import { createBudgetRenderer } from "../../modules/budget/budget-view";
@@ -59,6 +60,7 @@ export function editor(
   onPayrollDraft?: (plan: PayrollPlan) => PayrollPlan | null,
   payrollSync?: PayrollSyncSource,
   takeHomeDisplayMemory?: TakeHomeDisplayMemory,
+  takeHomeOptions?: CurrentTakeHomeOptions,
 ) {
   const now = () => new Date().toISOString();
   const getReferenceDate = () =>
@@ -93,6 +95,7 @@ export function editor(
     true,
     getReferenceDate,
     visibleEditorState,
+    takeHomeOptions,
   );
   const host = document.createElement("div");
   host.className = "sync-editor";
@@ -119,6 +122,7 @@ export function editor(
           ...common,
           browserWindow: window,
           saveHint: "",
+          ...(takeHomeOptions ? { takeHomeOptions } : {}),
           layout: createBudgetSyncLayout(document),
         })
       : route === "#/payroll"
@@ -133,6 +137,7 @@ export function editor(
             browserWindow: window,
             ...(payrollSync ? { payrollSync } : {}),
             layout: createTakeHomeSyncLayout(document),
+            ...(takeHomeOptions ? { calculationOptions: takeHomeOptions } : {}),
             ...(takeHomeDisplayMemory
               ? { displayMemory: takeHomeDisplayMemory }
               : {}),

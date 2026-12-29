@@ -1,8 +1,5 @@
 import type { AppState, HouseholdMember } from "./state";
-import {
-  bonusInsuranceInputFromState,
-  type BonusInsuranceInput,
-} from "./take-home-bonus-insurance";
+import { bonusInsuranceInputFromState } from "./take-home-bonus-insurance";
 import {
   legacyEmploymentInsuranceWageField,
   needsSocialInsuranceRepair,
@@ -16,6 +13,7 @@ import type {
 import {
   calculateTakeHome,
   createUnavailableTakeHomeResult,
+  type TakeHomeCalculationOptions,
 } from "./take-home-calculator";
 import { calculateIdecoPlan } from "./ideco";
 import { calculatePayroll } from "./payroll";
@@ -106,12 +104,12 @@ export function calculateTakeHomeFromState(
   plan: Readonly<TakeHomePlan>,
   member: Readonly<HouseholdMember>,
   referenceDate: string | null,
-  bonusInput?: BonusInsuranceInput,
+  bonusInput?: TakeHomeCalculationOptions,
 ): TakeHomeResult {
   const resolved = resolveEffectiveTakeHomePlan(state, plan);
   if (resolved.status === "unavailable")
     return createUnavailableTakeHomeResult(plan, resolved.message);
-  const effectivePlan = resolved.plan;
+  let effectivePlan = resolved.plan;
   if (effectivePlan.mode !== "calculated")
     return calculateTakeHome(effectivePlan, member);
   bonusInput ??=
@@ -129,6 +127,23 @@ export function calculateTakeHomeFromState(
     ...bonusInput,
     referenceYear: Number.isSafeInteger(referenceYear) ? referenceYear : null,
   };
+  if (bonusInput.estimatedPayrollBonus) {
+    const id = bonusInput.estimatedPayrollBonus.id;
+    effectivePlan = {
+      ...effectivePlan,
+      compensation: {
+        ...effectivePlan.compensation,
+        bonuses: effectivePlan.compensation.bonuses.map((row) =>
+          row.id === id
+            ? {
+                ...row,
+                paymentDate: String(effectivePlan.targetYear) + "-06-15",
+              }
+            : row,
+        ),
+      },
+    };
+  }
   if (effectivePlan.deductions.idecoContributionMode !== "linked")
     return calculateTakeHome(effectivePlan, member, undefined, bonusInput);
   const idecoPlan = state.idecoPlans.find(

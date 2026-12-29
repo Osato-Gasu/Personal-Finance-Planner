@@ -24,6 +24,7 @@ import {
   type EntityIdFactory,
 } from "../modules/budget/budget-view";
 import { createTakeHomeRenderer } from "../modules/take-home/take-home-view";
+import type { CurrentTakeHomeOptions } from "../domain/take-home-current-context";
 import { createPayrollRenderer } from "../modules/payroll/payroll-view";
 import { createInvestmentsRenderer } from "../modules/investments/investments-view";
 import { createOverviewRenderer } from "../modules/overview/overview-view";
@@ -325,6 +326,7 @@ function mountApplication(
 ): () => void {
   const getNow = options.getNow ?? (() => new Date().toISOString());
   const getReferenceDate = options.getReferenceDate ?? localIsoDate;
+  const takeHomeOptions: CurrentTakeHomeOptions = {};
   const store = new Store(
     initialState,
     repository,
@@ -333,6 +335,8 @@ function mountApplication(
     persistence instanceof PortablePersistence,
     true,
     getReferenceDate,
+    undefined,
+    takeHomeOptions,
   );
   const download =
     options.downloadBackup ?? browserDownload(browserWindow, document);
@@ -479,6 +483,7 @@ function mountApplication(
   let openRepayment = (): void => undefined;
   let render: (route: RouteId) => void = () => undefined;
   const budgetRenderer = createBudgetRenderer({
+    takeHomeOptions,
     browserWindow,
     document,
     store,
@@ -490,6 +495,7 @@ function mountApplication(
   numericStatus.className = "numeric-sr-only";
   numericStatus.setAttribute("role", "status");
   const takeHomeRenderer = createTakeHomeRenderer({
+    calculationOptions: takeHomeOptions,
     announceNumeric: (message) => {
       numericStatus.textContent = message;
     },
@@ -521,6 +527,7 @@ function mountApplication(
     getReferenceDate,
   });
   const overviewRenderer = createOverviewRenderer({
+    takeHomeOptions,
     document,
     store,
     getReferenceDate,

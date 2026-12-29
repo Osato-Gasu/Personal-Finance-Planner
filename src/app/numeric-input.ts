@@ -92,6 +92,7 @@ export function readNumericStep(
 }
 
 interface Options {
+  hideStepEditor?: boolean;
   document: Document;
   input: HTMLInputElement;
   editorDefinition?: NumericDefinition;
@@ -141,7 +142,15 @@ export function numericControl(options: Options) {
     ? "step-quantity"
     : "numeric-control";
   row.className = "numeric-control-row";
-  unit.textContent = getUnit();
+  function renderUnit() {
+    const text = getUnit();
+    unit.textContent = text;
+    row.setAttribute(
+      "style",
+      "--numeric-unit-width: " + String(Array.from(text).length) + "em",
+    );
+  }
+  renderUnit();
   unit.id = input.id + "-unit";
   note.id = input.id + "-precision";
   reason.id = input.id + "-numeric-reason";
@@ -254,7 +263,7 @@ export function numericControl(options: Options) {
     };
     updateButtonLabel();
     options.unitSource?.addEventListener("change", () => {
-      unit.textContent = getUnit();
+      renderUnit();
       updateButtonLabel();
     });
     if (!options.editorDefinition)
@@ -331,7 +340,7 @@ export function numericControl(options: Options) {
     });
     row.append(button);
   }
-  if (!options.editorDefinition)
+  if (!options.editorDefinition && !options.hideStepEditor)
     attachStepEditor(
       document,
       group,

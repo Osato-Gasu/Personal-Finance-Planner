@@ -482,8 +482,6 @@ main:has(.sync-editor) {
   font-weight: 700;
   line-height: 1.4;
   padding: 0.1rem 0.2rem;
-  text-decoration: underline dotted;
-  text-underline-offset: 0.2rem;
 }
 .sync-editor .payroll-result-label-trigger:hover:not(:disabled),
 .sync-editor .payroll-result-label-trigger:focus-visible {
@@ -1337,7 +1335,19 @@ main:has(.take-home-summary) {
 .sync-shell[data-theme] nav a[aria-current="page"] .nav-value {
   background: var(--planner-tint);
   color: var(--planner-accent);
-  border-color: var(--planner-outline);
+}
+.sync-shell[data-theme] nav a {
+  border-inline-start: 3px solid transparent;
+}
+.sync-shell[data-theme] nav a[aria-current="page"] {
+  border-inline-start-color: var(--planner-accent);
+}
+.sync-shell[data-theme] nav a:focus:not(:focus-visible) {
+  outline: none;
+}
+.sync-shell[data-theme] nav a:focus-visible {
+  outline: 2px solid var(--planner-accent);
+  outline-offset: -2px;
 }
 .sync-shell[data-theme] :is(.take-home-summary, .result-strip, .plan-band) {
   background: var(--planner-bg);
@@ -1830,14 +1840,144 @@ main:has(.take-home-summary) {
   ) {
   box-sizing: border-box;
 }
-.sync-shell #details .take-home-card > .take-home-fold {
+/* The settings disclosure is its own card. The summary fills its top edge. */
+.sync-shell #details .take-home-card {
+  display: grid;
+  gap: 0.55rem;
   margin: 0;
-  padding: 0.35rem 0.7rem;
-  border: 1px solid var(--planner-border);
-  border-radius: 0.5rem;
-  background: white;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
 }
-.sync-shell #details .take-home-card > .take-home-fold > summary {
-  min-height: 1.8rem;
+.sync-shell #details .take-home-card > .take-home-settings-panel {
+  margin: 0;
+  padding: 0 0.8rem;
+  overflow: hidden;
+  border: 1px solid var(--planner-border);
+  border-radius: 0.55rem;
+  background: white;
+  box-shadow: 0 1px 2px #17293c12;
+}
+.sync-shell #details .take-home-settings-panel > summary {
+  min-height: 44px;
   align-content: center;
+  color: var(--planner-accent);
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+.sync-shell #details .take-home-settings-panel[open] > summary {
+  border-bottom: 1px solid var(--planner-border);
+  margin-bottom: 0.65rem;
+}
+.sync-shell #details .take-home-settings-panel .take-home-layer {
+  padding-inline: 0;
+  border: 0;
+  box-shadow: none;
+}
+.take-home-settings-panel .take-home-group > .take-home-form {
+  grid-template-columns: minmax(0, 1fr);
+}
+.take-home-settings-panel .take-home-employment-checks,
+.take-home-settings-panel .take-home-manual-premiums {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 0.35rem 0.75rem;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+.take-home-employment-checks > label {
+  display: flex;
+  align-items: start;
+  gap: 0.4rem;
+}
+.take-home-employment-checks input[type="checkbox"] {
+  flex: 0 0 auto;
+  margin: 0.2rem 0 0;
+}
+.take-home-premium-origins {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 0.25rem 0.5rem;
+  font-size: 0.82rem;
+}
+.take-home-premium-origins dd {
+  margin: 0;
+}
+.take-home-composition-empty {
+  grid-column: 1 / -1;
+}
+
+/* Leave the suffix inside the quantity frame and the controls alongside it. */
+.sync-shell #details .numeric-control-row:has(> input + span) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 0.2rem;
+}
+.sync-shell #details .numeric-control-row > input:has(+ span) {
+  grid-area: 1 / 1;
+  width: 100%;
+  min-width: 0;
+  padding-inline-end: calc(var(--numeric-unit-width, 1em) + 0.45rem);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  appearance: textfield;
+}
+.sync-shell
+  #details
+  .numeric-control-row
+  > input:has(+ span)::-webkit-inner-spin-button {
+  appearance: none;
+  margin: 0;
+}
+.sync-shell #details .numeric-control-row > input + span {
+  grid-area: 1 / 1;
+  justify-self: end;
+  margin-inline-end: 0.35rem;
+  white-space: nowrap;
+  pointer-events: none;
+  font-size: 0.75rem;
+}
+.sync-shell
+  #details
+  .take-home-manual-premiums
+  .numeric-control-row:has(> input + span) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.sync-shell
+  #details
+  .take-home-manual-premiums
+  .numeric-control-row
+  > input:has(+ span),
+.sync-shell
+  #details
+  .take-home-manual-premiums
+  .numeric-control-row
+  > input
+  + span {
+  grid-column: 1 / -1;
+}
+
+.sync-shell
+  #details
+  .take-home-settings-panel
+  :is(input:not([type="checkbox"]), select) {
+  border: 1px solid var(--planner-border);
+  border-radius: 0.4rem;
+  background: white;
+  color: var(--planner-text);
+}
+.sync-shell
+  #details
+  .take-home-settings-panel
+  [data-take-home-control="eligibility-insurance"] {
+  display: flex;
+  align-items: start;
+  gap: 0.4rem;
+}
+.take-home-settings-panel input[type="checkbox"] {
+  accent-color: var(--planner-accent);
 }

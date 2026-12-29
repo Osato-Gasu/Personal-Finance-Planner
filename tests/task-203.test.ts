@@ -22,6 +22,7 @@ import { Store } from "../src/app/store";
 import { businessState } from "../src/sync/state";
 import worker, { type Env } from "../src/sync/worker";
 import { syntheticHistory } from "./fixtures/migration";
+import { resolveConfirmedTakeHomeContext } from "./fixtures/take-home-eligibility";
 
 const date = "2026-12-26";
 it("keeps the fixed example on the take-home screen without writing", () => {
@@ -38,9 +39,10 @@ it("keeps the fixed example on the take-home screen without writing", () => {
   state.payrollPlans = [
     { ...plan, baseMonthlyYen: 400000, origin: { baseMonthlyYen: "actual" } },
   ];
-  expect(initialTakeHome(state, date)?.annualTakeHomeYen).toBeGreaterThan(
-    model?.annualTakeHomeYen ?? 0,
-  );
+  expect(initialTakeHome(state, date)).toBeNull();
+  expect(
+    resolveConfirmedTakeHomeContext(state, date).result?.annualTakeHomeYen,
+  ).toBeGreaterThan(model?.annualTakeHomeYen ?? 0);
 });
 it.each(["detailed", "simple"] as const)(
   "uses the displayed initial take-home and %s living costs in the live budget and home",

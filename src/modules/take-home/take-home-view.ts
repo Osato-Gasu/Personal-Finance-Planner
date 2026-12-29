@@ -10,6 +10,8 @@ import type { Store } from "../../app/store";
 import type { AppAction, AppState } from "../../domain/state";
 import {
   createTakeHomePreviewPersistenceAction,
+  invalidateTakeHomeConfirmations,
+  type CurrentTakeHomeOptions,
   resolveCurrentTakeHomeContext,
   type CurrentTakeHomeContextResolution,
 } from "../../domain/take-home-current-context";
@@ -19,6 +21,7 @@ import {
   withDefaultBonusInsuranceTreatment,
   confirmedBonusInsuranceTreatment,
   needsActualBonusPayment,
+  estimateSinglePayrollBonus,
   singleBonusState,
 } from "../../domain/take-home-bonus-insurance";
 import { calculateTakeHomeFromState } from "../../domain/take-home-linked-calculator";
@@ -30,6 +33,7 @@ import {
 } from "../../domain/take-home-display-estimate";
 import {
   needsSocialInsuranceRepair,
+  usesAutomaticInsurance,
   type BonusInsuranceConfirmation,
   type BonusInsuranceTreatment,
   type CalculatedTakeHomePlan,
@@ -74,11 +78,10 @@ export interface TakeHomeLayout {
  */
 export interface TakeHomeDisplayMemory {
   confirmations: DisplayConfirmations;
-  priorZeroChecked: boolean;
 }
 
 export function createTakeHomeDisplayMemory(): TakeHomeDisplayMemory {
-  return { confirmations: {}, priorZeroChecked: false };
+  return { confirmations: {} };
 }
 
 interface Options {
@@ -93,6 +96,7 @@ interface Options {
   payrollSync?: PayrollSyncSource;
   layout?: TakeHomeLayout;
   displayMemory?: TakeHomeDisplayMemory;
+  calculationOptions?: CurrentTakeHomeOptions;
 }
 
 /** "stale": a different payroll was confirmed after this screen was drawn. */
@@ -448,7 +452,10 @@ function resultTable(
     );
   breakdown.append(dl);
   const basis = result.socialInsuranceBasis;
-  if (basis.employerPrefecture !== null) {
+  if (
+    basis.healthStandardMonthlyRemunerationYen !== null ||
+    basis.bonuses.length
+  ) {
     const prefectureName = prefecturesForYear(result.targetYear).find(
       ([code]) => code === basis.employerPrefecture,
     )?.[1];
@@ -459,7 +466,7 @@ function resultTable(
       node(
         document,
         "p",
-        `事業所都道府県: ${prefectureName ?? basis.employerPrefecture} (${basis.employerPrefecture})`,
+        `事業所都道府県: ${prefectureName ?? basis.employerPrefecture ?? "全国平均"}`,
       ),
       node(
         document,
@@ -477,7 +484,7 @@ function resultTable(
         node(
           document,
           "p",
-          `標準賞与額 ${bonus.paymentDate}: 健康保険 ${yen(bonus.healthStandardBonusYen)}／厚生年金 ${yen(bonus.pensionStandardBonusYen)}`,
+          `標準賞与額 ${result.estimatedPayrollBonus?.grossYen === bonus.grossYen ? "6月（概算用）" : bonus.paymentDate}: 健康保険 ${yen(bonus.healthStandardBonusYen)}／厚生年金 ${yen(bonus.pensionStandardBonusYen)}`,
         ),
       );
     }
@@ -541,12 +548,7 @@ export function createTakeHomeRenderer(
   const { document, store } = options;
   const { layout: replacement } = options;
   let lastError: string | null = null;
-  let transientBonusInsuranceConfirmation:
-    BonusInsuranceConfirmation | undefined;
-  let transientEmployerPrefecture: PrefectureCode | null = null;
-  let transientPrefectureContextKey: string | null = null;
-  let transientPriorHealthBonusConfirmed = false;
-  let transientPriorHealthBonusYen: number | null = null;
+  const calculation = options.calculationOptions ?? {};
 
   // Confirmations for the display-only estimate of a saved plan.
   const memory = options.displayMemory ?? createTakeHomeDisplayMemory();
@@ -572,7 +574,6 @@ export function createTakeHomeRenderer(
       memory.confirmations = {
         ...(prior && prior.key === question?.priorKey ? { prior } : {}),
       };
-      memory.priorZeroChecked &&= memory.confirmations.prior !== undefined;
       return resolveDisplay(state, context, referenceDate);
     }
     return display;
@@ -598,15 +599,18 @@ export function createTakeHomeRenderer(
         ),
       );
     } else if (question.priorRequired) {
-      const amount =
-        memory.confirmations.prior && !memory.priorZeroChecked
-          ? memory.confirmations.prior.yen
-          : null;
+      const priorKey = JSON.stringify([
+        question.planId,
+        question.bonusInput.scope,
+      ]);
+      const prior = calculation.confirmedPriorHealthBonus;
+      const selected = prior?.key === priorKey ? prior.yen : null;
+      const amount = selected === 0 ? null : selected;
       const confirm = (yenValue: number | null) => {
-        if (yenValue === null) delete memory.confirmations.prior;
+        if (yenValue === null) delete calculation.confirmedPriorHealthBonus;
         else
-          memory.confirmations.prior = {
-            key: question.priorKey,
+          calculation.confirmedPriorHealthBonus = {
+            key: priorKey,
             yen: yenValue,
           };
         options.requestRender();
@@ -616,15 +620,9 @@ export function createTakeHomeRenderer(
         priorBonusConfirmation(
           document,
           amount,
-          memory.confirmations.prior !== undefined && memory.priorZeroChecked,
-          (value) => {
-            memory.priorZeroChecked = false;
-            confirm(value);
-          },
-          (checked) => {
-            memory.priorZeroChecked = checked;
-            confirm(checked ? 0 : null);
-          },
+          selected === 0,
+          confirm,
+          (checked) => confirm(checked ? 0 : null),
         ),
       );
     }
@@ -703,53 +701,26 @@ export function createTakeHomeRenderer(
     state: Readonly<AppState>,
     referenceDate: string,
   ) {
-    const member = state.members.find(
-      (item) => item.active && item.role === "self",
+    invalidateTakeHomeConfirmations(state, referenceDate, calculation);
+    const context = resolveCurrentTakeHomeContext(
+      state,
+      referenceDate,
+      calculation,
     );
-    const year = currentYear(referenceDate);
-    const contextKey =
-      member && year !== null ? `${member.id}:${String(year)}` : null;
-    if (transientPrefectureContextKey !== contextKey) {
-      transientPrefectureContextKey = contextKey;
-      transientEmployerPrefecture = null;
-      transientBonusInsuranceConfirmation = undefined;
-      transientPriorHealthBonusConfirmed = false;
-      transientPriorHealthBonusYen = null;
-    }
-    const context = resolveCurrentTakeHomeContext(state, referenceDate, {
-      transientEmployerPrefecture,
-      transientPriorHealthBonusYen:
-        transientPriorHealthBonusYen ??
-        (transientPriorHealthBonusConfirmed ? 0 : null),
-      ...(transientBonusInsuranceConfirmation
-        ? { transientBonusInsuranceConfirmation }
-        : {}),
-    });
-    if (context.status === "transient-preview") {
-      transientBonusInsuranceConfirmation =
-        context.plan.bonusInsuranceConfirmation;
-    } else if (
-      context.status === "persisted" ||
-      transientBonusInsuranceConfirmation?.treatment === "ordinary"
-    ) {
-      transientBonusInsuranceConfirmation = undefined;
-    } else if (transientBonusInsuranceConfirmation) {
-      transientBonusInsuranceConfirmation = {
-        ...transientBonusInsuranceConfirmation,
-        scope: "invalidated",
-      };
-    }
+    if (context.status === "transient-preview")
+      calculation.transientPayrollScope = context.payrollScope;
     return context;
   }
 
   // This Store belongs to the mounted app. Observe committed changes even
   // while another tab within the app is rendered, before an edit can be undone.
   store.subscribe((state) => {
-    if (
-      transientBonusInsuranceConfirmation ||
-      memory.confirmations.prior ||
-      memory.confirmations.treatment
-    ) {
+    invalidateTakeHomeConfirmations(
+      state,
+      options.getReferenceDate(),
+      calculation,
+    );
+    if (memory.confirmations.prior || memory.confirmations.treatment) {
       const referenceDate = options.getReferenceDate();
       const context = resolvePreviewContext(state, referenceDate);
       resolveDisplay(state, context, referenceDate);
@@ -1008,7 +979,9 @@ export function createTakeHomeRenderer(
           ? bonusInsuranceInputFromState(state, calculatedContextPlan, member)
           : null;
     const bonusBlock =
-      calculatedContextPlan && bonusInput
+      !context.result?.estimatedPayrollBonus &&
+      calculatedContextPlan &&
+      bonusInput
         ? bonusInsuranceBlockReason(
             withDefaultBonusInsuranceTreatment(
               calculatedContextPlan,
@@ -1017,6 +990,40 @@ export function createTakeHomeRenderer(
             bonusInput,
           )
         : null;
+    if (context.eligibility) {
+      const eligibility = context.eligibility;
+      const confirmation = (
+        field: "oneEmployerFullYear" | "salaryIncomeOnly" | "coveredByModel",
+        text: string,
+      ) =>
+        checkInput(document, text, eligibility[field], (value) => {
+          calculation.eligibility = { ...eligibility, [field]: value };
+          options.requestRender();
+        });
+      const employment = node(document, "div");
+      if (
+        calculatedContextPlan?.employment.oneEmployerFullYearConfirmed &&
+        calculatedContextPlan.employment.salaryIncomeOnlyConfirmed
+      )
+        mark("eligibility-employment", employment);
+      employment.className = "take-home-employment-checks";
+      employment.append(
+        confirmation("oneEmployerFullYear", "単一勤務先・通年在籍を確認"),
+        confirmation("salaryIncomeOnly", "給与所得のみを確認"),
+      );
+      const coverage = mark(
+        "eligibility-insurance",
+        confirmation(
+          "coveredByModel",
+          "対象年を通じて協会けんぽの健康保険・厚生年金・雇用保険の加入資格があり、この計算条件に当てはまることを確認",
+        ),
+      );
+      if (!replacement) {
+        if (controls.has("eligibility-employment"))
+          primaryLayer.append(employment);
+        primaryLayer.append(coverage);
+      }
+    }
     const positiveContextBonuses =
       bonusInput?.bonuses.filter((item) => item.grossYen > 0) ?? [];
     // TASK-191: only a saved plan can hold these confirmations.
@@ -1040,7 +1047,8 @@ export function createTakeHomeRenderer(
     };
     let bonusInsuranceLabel: HTMLElement | null = null;
     if (
-      calculatedContextPlan?.socialInsurance.mode === "kyokai-auto" &&
+      calculatedContextPlan &&
+      usesAutomaticInsurance(calculatedContextPlan) &&
       bonusInput !== null
     ) {
       const bonusLabel = node(
@@ -1063,7 +1071,7 @@ export function createTakeHomeRenderer(
             scope: bonusInput.scope,
           };
           if (context.status === "transient-preview") {
-            transientBonusInsuranceConfirmation = confirmation;
+            calculation.transientBonusInsuranceConfirmation = confirmation;
             options.requestRender();
           } else {
             dispatch({
@@ -1102,7 +1110,8 @@ export function createTakeHomeRenderer(
         for (const row of positiveContextBonuses) {
           const missingDetails = bonusInput.payrollLinked
             ? positiveContextBonuses.length === 1 &&
-              !singleBonus?.paymentConfirmed
+              !singleBonus?.paymentConfirmed &&
+              row.paymentDetails !== "entered"
             : needsActualBonusPayment(row, positiveContextBonuses);
           statedRows.append(
             node(
@@ -1139,9 +1148,11 @@ export function createTakeHomeRenderer(
         "li",
         context.provenance.employment === "assumed"
           ? "就業前提: 概算のため仮定"
-          : context.provenance.employment === "persisted"
-            ? "就業前提: 保存済み"
-            : "就業前提: 対象外",
+          : context.provenance.employment === "confirmed"
+            ? "就業前提: この計算で確認済み"
+            : context.provenance.employment === "persisted"
+              ? "就業前提: 保存済み"
+              : "就業前提: 対象外",
       ),
       node(
         document,
@@ -1216,14 +1227,14 @@ export function createTakeHomeRenderer(
         prefectureSelect.append(new Option(name, code));
       prefectureSelect.value =
         calculatedContextPlan?.socialInsurance.employerPrefecture ??
-        transientEmployerPrefecture ??
+        calculation.transientEmployerPrefecture ??
         "";
       prefectureSelect.addEventListener("change", () => {
         const selected = prefectureSelect.value
           ? (prefectureSelect.value as PrefectureCode)
           : null;
         if (context.status === "transient-preview") {
-          transientEmployerPrefecture = selected;
+          calculation.transientEmployerPrefecture = selected;
           options.requestRender();
           return;
         }
@@ -1270,20 +1281,17 @@ export function createTakeHomeRenderer(
       }
       const needsPriorBonusConfirmation = context.priorHealthBonusUnconfirmed;
       if (context.priorHealthBonusRequired) {
+        const prior = calculation.transientPriorHealthBonusYen;
+        const setPrior = (yen: number | null) => {
+          calculation.transientPriorHealthBonusYen = yen;
+          options.requestRender();
+        };
         const priorSection = priorBonusConfirmation(
           document,
-          transientPriorHealthBonusYen,
-          transientPriorHealthBonusConfirmed,
-          (value) => {
-            transientPriorHealthBonusYen = value;
-            transientPriorHealthBonusConfirmed = false;
-            options.requestRender();
-          },
-          (checked) => {
-            transientPriorHealthBonusConfirmed = checked;
-            if (checked) transientPriorHealthBonusYen = null;
-            options.requestRender();
-          },
+          prior === 0 ? null : (prior ?? null),
+          prior === 0,
+          setPrior,
+          (checked) => setPrior(checked ? 0 : null),
         );
         mark("prior-bonus", priorSection);
         if (needsPriorBonusConfirmation && !replacement) {
@@ -1322,7 +1330,7 @@ export function createTakeHomeRenderer(
         persist.addEventListener("click", () => {
           if (!saveForManualInsurance && needsPriorBonusConfirmation) return;
           const confirmed = options.browserWindow.confirm(
-            `${String(context.currentYear)}年は1社勤務・通年在籍・給与所得のみで、雇用保険事業区分は「一般」です。この前提と給与連携を保存しますか？`,
+            "給与連携と計算設定を保存しますか？雇用・加入条件は保存先のプランでも確認が必要です。",
           );
           if (!confirmed) return;
           const plan = structuredClone(context.plan);
@@ -1337,15 +1345,6 @@ export function createTakeHomeRenderer(
         });
         const persistence = node(document, "div");
         persistence.className = "take-home-persist";
-        // The synced summary already says "家計に未反映" at the top.
-        if (!replacement)
-          persistence.append(
-            node(
-              document,
-              "p",
-              "未保存プレビュー：保存するまで家計の正式な入力元・確定済み収支表に反映されません。",
-            ),
-          );
         persistence.append(persist);
         mark("persist", persistence);
         primaryLayer.append(persistence);
@@ -1510,6 +1509,7 @@ export function createTakeHomeRenderer(
           input,
           key,
           instance,
+          hideStepEditor: true,
           label: labelText,
           inherited: definition.storedNull === "inherit" && inherited,
           isLocked: () => pendingWrites > 0,
@@ -1675,32 +1675,37 @@ export function createTakeHomeRenderer(
           ),
         );
       }
-      form.append(
-        mark(
-          "employment-one-employer",
-          checkInput(
-            document,
-            "単一勤務先・通年在籍を確認",
-            plan.employment.oneEmployerFullYearConfirmed,
-            (value) =>
-              update(plan, (draft) => {
-                draft.employment.oneEmployerFullYearConfirmed = value;
-              }),
+      if (
+        !context.eligibility ||
+        !plan.employment.oneEmployerFullYearConfirmed ||
+        !plan.employment.salaryIncomeOnlyConfirmed
+      )
+        form.append(
+          mark(
+            "employment-one-employer",
+            checkInput(
+              document,
+              "単一勤務先・通年在籍を確認",
+              plan.employment.oneEmployerFullYearConfirmed,
+              (value) =>
+                update(plan, (draft) => {
+                  draft.employment.oneEmployerFullYearConfirmed = value;
+                }),
+            ),
           ),
-        ),
-        mark(
-          "employment-salary-only",
-          checkInput(
-            document,
-            "給与所得のみを確認",
-            plan.employment.salaryIncomeOnlyConfirmed,
-            (value) =>
-              update(plan, (draft) => {
-                draft.employment.salaryIncomeOnlyConfirmed = value;
-              }),
+          mark(
+            "employment-salary-only",
+            checkInput(
+              document,
+              "給与所得のみを確認",
+              plan.employment.salaryIncomeOnlyConfirmed,
+              (value) =>
+                update(plan, (draft) => {
+                  draft.employment.salaryIncomeOnlyConfirmed = value;
+                }),
+            ),
           ),
-        ),
-      );
+        );
       const employmentCategory = node(document, "label", "雇用保険事業区分");
       const employmentCategorySelect = node(document, "select");
       employmentCategorySelect.append(
@@ -1773,24 +1778,29 @@ export function createTakeHomeRenderer(
       }
       const insuranceMode = node(document, "label", "社会保険計算方法");
       const insuranceModeSelect = node(document, "select");
+      insuranceModeSelect.setAttribute("aria-label", "社会保険計算方法");
       insuranceModeSelect.append(
         new Option("協会けんぽ自動計算", "kyokai-auto"),
         new Option("年額を手入力", "manual"),
         new Option("未計算", "unsupported-uncomputed"),
       );
       insuranceModeSelect.value = plan.socialInsurance.mode;
-      const hasJanToMarBonus = (
-        activePayrollBinding
+      const hasJanToMarBonus =
+        !(
+          bonusInput &&
+          estimateSinglePayrollBonus(plan, bonusInput, plan.targetYear)
+        ) &&
+        (activePayrollBinding
           ? (state.payrollPlans.find(
               (item) => item.id === activePayrollBinding.payrollPlanId,
             )?.bonuses ?? [])
           : plan.compensation.bonuses
-      ).some(
-        (bonus) =>
-          bonus.socialInsuranceEligible &&
-          bonus.grossYen > 0 &&
-          Number(bonus.paymentDate.slice(5, 7)) <= 3,
-      );
+        ).some(
+          (bonus) =>
+            bonus.socialInsuranceEligible &&
+            bonus.grossYen > 0 &&
+            Number(bonus.paymentDate.slice(5, 7)) <= 3,
+        );
       insuranceModeSelect.addEventListener("change", () => {
         // The saved total may never have been confirmed (saved for manual
         // insurance), so automatic calculation starts only after confirming it.
@@ -1835,16 +1845,11 @@ export function createTakeHomeRenderer(
         standardMode.append(standardModeSelect);
         form.append(mark("standard-mode", standardMode));
       }
-      if (
-        plan.socialInsurance.mode === "kyokai-auto" ||
-        (plan.socialInsurance.mode === "manual" && hasJanToMarBonus)
-      ) {
+      if (hasJanToMarBonus && usesAutomaticInsurance(plan) && !singleBonus) {
         const priorBonusNote = node(
           document,
           "p",
-          hasJanToMarBonus
-            ? "1〜3月の賞与があるため、前年4〜12月の累計なし（0円）か実際の累計額かを確認してください。"
-            : "1〜3月の社保対象賞与がないため、現在の計算には影響しません（既定0円）。",
+          "1〜3月の賞与があるため、前年4〜12月の累計なし（0円）か実際の累計額かを確認してください。",
         );
         priorBonusNote.className = "take-home-field-note";
         form.append(
@@ -1866,9 +1871,7 @@ export function createTakeHomeRenderer(
               "",
               false,
               false,
-              hasJanToMarBonus
-                ? "未確認のままでは保存できません。累計がない場合は0を入力してください。"
-                : null,
+              "未確認のままでは保存できません。累計がない場合は0を入力してください。",
             ),
           ),
           mark("prior-health-note", priorBonusNote),
@@ -2581,7 +2584,7 @@ export function createTakeHomeRenderer(
       )
         displayControls(
           resolvedDisplay.question,
-          calculatedContextPlan?.socialInsurance.mode === "manual",
+          !controls.has("bonus-treatment"),
           mark,
           (priorTotalYen) => confirmSingleBonus({ priorTotalYen }),
         );
