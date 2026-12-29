@@ -31,6 +31,7 @@ import { checkTabEdits } from "./test-tab-edits-web.mjs";
 import { checkTabEditsScreen } from "./test-tab-edits-screen-web.mjs";
 import {
   checkInitialIncomeChain,
+  checkMissingPayrollChain,
   checkUpstreamChain,
 } from "./test-upstream-web.mjs";
 import { checkTakeHomeLayout } from "./test-take-home-layout-web.mjs";
@@ -796,9 +797,36 @@ async function check(kind, layouts = false) {
     const origin = "http://127.0.0.1:" + server.address().port;
     if (kind === "sync") {
       const initial = current;
+      const { syntheticIncomeHistory } =
+        await import("../dist/test-only/migration.mjs");
       const chain = async () => {
-        current = initial;
-        await checkInitialIncomeChain(
+        const empty = JSON.parse(initial.payload);
+        empty.monthEnds = [];
+        const profileOnly = globalThis.structuredClone(empty);
+        profileOnly.members[0].birthDate = "1990-07-01";
+        const edited = globalThis.structuredClone(profileOnly);
+        Object.assign(edited.budget, {
+          mode: "simple",
+          simpleMonthlyExpenseYen: 185_000,
+          simpleMonthlyExpenseEdited: true,
+        });
+        for (const [scenario, state, monthlyYen] of [
+          ["empty ledger", empty, 237_789],
+          ["birth date only", profileOnly, 239_845],
+          ["history with saved payroll", syntheticIncomeHistory(), 237_789],
+        ]) {
+          current = { ...initial, payload: JSON.stringify(state) };
+          await checkInitialIncomeChain(
+            browser,
+            origin,
+            () => current,
+            openLocalSnapshot,
+            scenario,
+            monthlyYen,
+          );
+        }
+        current = { ...initial, payload: JSON.stringify(edited) };
+        await checkMissingPayrollChain(
           browser,
           origin,
           () => current,
@@ -812,8 +840,8 @@ async function check(kind, layouts = false) {
         return;
       }
       if (task209Only) {
+        const state = syntheticIncomeHistory();
         if (process.env.TASK_214_SCREENSHOTS) {
-          const state = JSON.parse(initial.payload);
           state.monthEnds = [];
           state.savingsActuals = [
             {
@@ -849,23 +877,23 @@ async function check(kind, layouts = false) {
               },
             ],
           };
-          current = { ...initial, payload: JSON.stringify(state) };
         }
+        current = { ...initial, payload: JSON.stringify(state) };
         await checkTask209Themes(context, origin, () => current);
-        const state = JSON.parse(initial.payload);
-        state.monthEnds = [];
-        state.budgetIncomePolicies = [
+        const deficitState = JSON.parse(initial.payload);
+        deficitState.monthEnds = [];
+        deficitState.budgetIncomePolicies = [
           { targetId: "budget-income-self", mode: "legacy" },
           { targetId: "budget-income-partner", mode: "legacy" },
         ];
-        state.incomeTargets[0].manualYen = 0;
-        state.savingsActuals = [
+        deficitState.incomeTargets[0].manualYen = 0;
+        deficitState.savingsActuals = [
           { memberId: "member-self", months: { "2026-11": 0 }, cleared: {} },
         ];
         const deficit = {
           ...initial,
           revision: 2,
-          payload: JSON.stringify(state),
+          payload: JSON.stringify(deficitState),
         };
         current = deficit;
         const deficitContext = await browser.newContext();

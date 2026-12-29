@@ -1,3 +1,4 @@
+import { samplePayrollPlan } from "../../src/modules/payroll/payroll-compact";
 import { emptyCashflow } from "../../src/domain/cashflow";
 import { confirmSourceLink } from "../../src/domain/cashflow-projection";
 import {
@@ -29,6 +30,19 @@ export function syntheticHistory() {
       finalization: { id, reason: "合成訂正", at: "2026-02-01T00:00:00.000Z" },
     });
   }
+  return state;
+}
+
+// History retains a real payroll source even when profile inputs are blank.
+export function syntheticIncomeHistory() {
+  const state = syntheticHistory();
+  state.payrollPlans = [
+    {
+      ...samplePayrollPlan("member-self", 2026),
+      id: "synthetic-saved-payroll",
+      origin: { baseMonthlyYen: "actual" },
+    },
+  ];
   return state;
 }
 

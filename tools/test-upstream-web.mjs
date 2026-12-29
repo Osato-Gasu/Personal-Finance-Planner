@@ -62,6 +62,8 @@ export async function checkInitialIncomeChain(
   origin,
   readState,
   readLocal,
+  scenario,
+  monthlyYen,
 ) {
   const before = structuredClone(readState());
   const context = await browser.newContext();
@@ -79,9 +81,9 @@ export async function checkInitialIncomeChain(
   const navigate = (name) =>
     page.getByRole("link", { name, exact: true }).click();
   try {
-    const monthly = displayYen(237789);
+    const monthly = displayYen(monthlyYen);
     const expense = displayYen(130000);
-    const remaining = displayYen(107789);
+    const remaining = displayYen(monthlyYen - 130000);
     await page.goto(origin);
     await navigate("ホーム");
     await home("配分後の貯金額")
@@ -107,7 +109,14 @@ export async function checkInitialIncomeChain(
       "rgba(0, 0, 0, 0)",
     );
     await navigate("NISA計画");
-    await page.getByText("成人を想定した表示（計画に反映しません）").waitFor();
+    await page.locator(".nisa-simulator-chart svg[role=img]").waitFor();
+    const assumption = page.getByText(
+      "成人を想定した表示（計画に反映しません）",
+    );
+    const profileHasBirthDate = Boolean(
+      JSON.parse(before.payload).members[0].birthDate,
+    );
+    assert.equal(await assumption.isVisible(), !profileHasBirthDate);
     assert.equal(
       (await page.locator(".nisa-simulator-chart svg").count()) > 0,
       true,
@@ -117,7 +126,8 @@ export async function checkInitialIncomeChain(
       0,
     );
     await page.reload();
-    await page.getByText("成人を想定した表示（計画に反映しません）").waitFor();
+    await page.locator(".nisa-simulator-chart svg[role=img]").waitFor();
+    assert.equal(await assumption.isVisible(), !profileHasBirthDate);
     await navigate("家計簿");
     for (const [key, value] of [
       ["household-income", monthly],
@@ -131,7 +141,68 @@ export async function checkInitialIncomeChain(
     assert.deepEqual(writes, []);
     assert.deepEqual((await readLocal(page)).pending, []);
     assert.deepEqual(readState(), before);
-    console.log("TASK-213 initial income chain: PASS (1/1)");
+    console.log("TASK-213 initial income chain: PASS (" + scenario + ")");
+  } finally {
+    await context.close();
+  }
+}
+
+export async function checkMissingPayrollChain(
+  browser,
+  origin,
+  readState,
+  readLocal,
+) {
+  const before = structuredClone(readState());
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    await page.clock.setFixedTime(fixed);
+    const writes = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST") writes.push(request.url());
+    });
+    const navigate = (name) =>
+      page.getByRole("link", { name, exact: true }).click();
+    await page.goto(origin);
+    await navigate("手取り計算");
+    await page
+      .getByTestId("take-home-result-average-monthly")
+      .getByText("未計算", { exact: true })
+      .waitFor();
+    assert.equal(
+      await page.getByTestId("take-home-payroll-link-summary").count(),
+      0,
+    );
+    await navigate("家計簿");
+    await page
+      .getByTestId("household-expense")
+      .getByText("185,000円", { exact: true })
+      .waitFor();
+    await page
+      .getByTestId("household-income")
+      .getByText("未計算", { exact: true })
+      .waitFor();
+    await navigate("貯金表");
+    await page
+      .getByText(/残高の試算には未計算の手取りを含めていません/)
+      .waitFor();
+    const homeAmount = page
+      .locator(".home-flow a")
+      .filter({ hasText: "配分後の貯金額" })
+      .getByText("未計算", { exact: true });
+    await navigate("ホーム");
+    await homeAmount.waitFor();
+    await page.reload();
+    await navigate("ホーム");
+    await homeAmount.waitFor();
+    assert.deepEqual(writes, []);
+    assert.deepEqual((await readLocal(page)).pending, []);
+    assert.deepEqual(readState(), before);
+    console.log(
+      "TASK-214 existing ledger without payroll: PASS (no income, no writes)",
+    );
   } finally {
     await context.close();
   }

@@ -4,6 +4,40 @@ import { resolveCurrentTakeHomeContext } from "../domain/take-home-current-conte
 import { DEFAULT_TAKE_HOME_SUPPORTED_YEAR } from "../domain/take-home-support";
 import { samplePayrollPlan } from "./payroll/payroll-compact";
 
+/** A missing salary gets the model only before any financial data has been entered. */
+function hasLedgerEntries(state: Readonly<AppState>): boolean {
+  const { budget, cashflow, lifePlan } = state;
+  return Boolean(
+    budget.simpleMonthlyExpenseEdited ||
+    budget.simpleMonthlyExpenseYen !== 0 ||
+    budget.burdenRatioAdopted ||
+    budget.burdenRatioBps !== 10_000 ||
+    budget.categories.length ||
+    budget.items.length ||
+    state.members.some(
+      (member) => member.role === "partner" && member.active,
+    ) ||
+    state.incomeTargets.some((target) => target.manualYen !== 0) ||
+    state.budgetIncomePolicies.some((policy) => policy.mode === "legacy") ||
+    state.links.length ||
+    state.monthEnds?.length ||
+    state.savingsScenarios?.length ||
+    state.savingsActuals?.length ||
+    cashflow?.repaymentPlans.length ||
+    cashflow?.schedules?.length ||
+    cashflow?.link ||
+    cashflow?.nisaPlans?.length ||
+    cashflow?.nisaLink ||
+    cashflow?.operation ||
+    state.nisaPlans.length ||
+    state.investmentScenarios.length ||
+    state.idecoPlans.length ||
+    state.contributionSources.length ||
+    lifePlan.startingLiquidAssetsYen !== 0 ||
+    lifePlan.events.length,
+  );
+}
+
 // Read-only default shared by take-home and downstream displays.
 export function initialTakeHome(
   state: Readonly<AppState>,
@@ -20,6 +54,7 @@ export function initialTakeHome(
   const year = DEFAULT_TAKE_HOME_SUPPORTED_YEAR;
   if (!date.startsWith(String(year) + "-")) return null;
   const payroll = state.payrollPlans;
+  if (payroll.length === 0 && hasLedgerEntries(state)) return null;
   if (
     payroll.length &&
     !payroll.some(
@@ -55,11 +90,14 @@ export function initialTakeHome(
     : null;
 }
 
-export const resolveProjectedBudgetIncome: typeof resolveIncomeTarget = (
-  state,
-  targetId,
-  date,
-) => resolveIncomeTarget(state, targetId, date, initialTakeHome);
+// The budget projection may add example categories and expenses. Eligibility
+// for example income uses the actual ledger before those rows are added.
+export function resolveProjectedBudgetIncome(
+  ledger: Readonly<AppState>,
+): typeof resolveIncomeTarget {
+  return (_projection, targetId, date) =>
+    resolveIncomeTarget(ledger, targetId, date, initialTakeHome);
+}
 
 const monthly = [
   ["住居", 60000],

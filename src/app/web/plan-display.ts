@@ -87,7 +87,7 @@ export function readLiveBudget(state: AppState, date = today()) {
     projected,
     date,
     (item, amount) => portions.set(item.id, amount),
-    resolveProjectedBudgetIncome,
+    resolveProjectedBudgetIncome(state),
   );
   const provisionalExpense =
     simple ||

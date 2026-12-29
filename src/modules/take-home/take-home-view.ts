@@ -883,7 +883,7 @@ export function createTakeHomeRenderer(
       if (replacement) {
         replacement.render({
           main,
-          state,
+          state: store.select((ledger) => ledger),
           referenceDate,
           member: null,
           context: resolvePreviewContext(state, referenceDate),
@@ -2593,7 +2593,7 @@ export function createTakeHomeRenderer(
         : null;
       replacement.render({
         main,
-        state,
+        state: store.select((ledger) => ledger),
         referenceDate,
         member,
         context,

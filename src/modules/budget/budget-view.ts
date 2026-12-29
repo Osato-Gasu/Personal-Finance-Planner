@@ -445,7 +445,11 @@ export function createBudgetRenderer(options: {
       const summaryResult = tryCalculateBudgetSummary(
         layout ? initialBudget(displayed()) : options.store.getState(),
         referenceDate,
-        layout ? resolveProjectedBudgetIncome : resolveIncomeTarget,
+        layout
+          ? resolveProjectedBudgetIncome(
+              options.store.select((ledger) => ledger),
+            )
+          : resolveIncomeTarget,
       );
       const { budget, members } = options.store.getState();
       if (layout)
@@ -733,7 +737,7 @@ export function createBudgetRenderer(options: {
       "partner income target is missing",
     );
     const resolveIncome = options.layout
-      ? resolveProjectedBudgetIncome
+      ? resolveProjectedBudgetIncome(options.store.select((ledger) => ledger))
       : resolveIncomeTarget;
     const selfResolved = resolveIncome(state, selfTarget.id, initialDate);
     const partnerResolved = resolveIncomeTarget(
