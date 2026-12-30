@@ -1,9 +1,26 @@
+import { StorageRepository } from "../src/data/storage-repository";
+import { appStateToLocalFirstDocument } from "../src/sync/local-first-projection";
+import {
+  computeDomainDiffs,
+  mergeDocuments3Way,
+} from "../src/app/web/local-first/merge-3way";
+import {
+  budgetRepresentativeOrigins,
+  orderedBudgetItems,
+} from "../src/domain/budget-ui";
+import {
+  emptyRepresentativeSlots,
+  modelRows,
+} from "../src/modules/initial-projection";
+import { createInitialState } from "../src/domain/state";
+import type { ExpenseItem } from "../src/domain/state";
+import { calculateBudgetSummary } from "../src/domain/budget";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { beforeAll, afterAll, expect, it, vi } from "vitest";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import worker, { type Env } from "../src/sync/worker";
-import { limit, type Current } from "../src/sync/state";
+import { businessState, limit, type Current } from "../src/sync/state";
 import {
   establish,
   exchange,
@@ -106,6 +123,7 @@ function call(
   token = valid,
   origin = env.ORIGIN,
   operationId?: string,
+  contract?: "2",
 ) {
   return worker.fetch(
     new Request(env.ORIGIN + "/api/" + path, {
@@ -115,6 +133,7 @@ function call(
         "If-Match": '"' + String(revision) + '"',
         "Content-Type": "application/json",
         ...(operationId ? { "X-Pfp-Operation-Id": operationId } : {}),
+        ...(contract ? { "X-Pfp-Contract": contract } : {}),
       },
       ...(body === undefined ? {} : { method: "POST", body }),
     }),
@@ -793,4 +812,401 @@ it("protects a linked NISA version, rejects invalid or stale writes and restores
       .status,
   ).toBe(200);
   expect((await current()).payload).toBe(existing.payload);
+});
+
+it("preserves budget UI metadata through Worker save, diff, export and restore", async () => {
+  db.exec("DELETE FROM app_state; DELETE FROM app_state_history;");
+  const owner = await call("import", 0, JSON.stringify(createInitialState()));
+  expect(owner.status).toBe(200);
+  const base = await current();
+  const empty = businessState(base.payload);
+  const [representative] = modelRows(empty);
+  if (!representative) throw new Error("Missing initial row");
+  const state = reduceState(empty, {
+    type: "add-budget-row",
+    category: representative.category,
+    item: { ...representative.item, origin: "actual" },
+  });
+  const categoryId = crypto.randomUUID();
+  const id = crypto.randomUUID();
+  const next = reduceState(state, {
+    type: "add-budget-row",
+    category: {
+      id: categoryId,
+      name: "通信費",
+      description: "",
+      shareMode: "inherit",
+      active: true,
+      sortOrder: state.budget.categories.length,
+    },
+    item: {
+      id,
+      categoryId,
+      purpose: "通信費",
+      scope: "shared",
+      amountYen: 2500,
+      kind: "living-expense",
+      origin: "actual",
+      active: true,
+      cycleUnit: "month",
+      cycleValue: 3,
+      occurrencesPerCycle: 1,
+      shareMode: "inherit",
+      memo: "",
+      source: { type: "manual" },
+    },
+    representative: "communications",
+  });
+  const saved = await call(
+    "save",
+    base.revision,
+    JSON.stringify(next),
+    valid,
+    env.ORIGIN,
+    undefined,
+    "2",
+  );
+  expect(saved.status).toBe(200);
+  const confirmed = await current();
+  const before = businessState(confirmed.payload);
+  expect(before.ui).toEqual(next.ui);
+  expect(before.ui?.[`budgetOrigin-${id}`]).toEqual({
+    categoryId,
+    slot: "communications",
+  });
+  const order = orderedBudgetItems(before)
+    .map((item) => item.id)
+    .reverse();
+  const reordered = reduceState(before, {
+    type: "set-budget-order",
+    ids: ["deleted-id", ...order, ...order],
+  });
+  const diffs = computeDomainDiffs(
+    appStateToLocalFirstDocument(before),
+    appStateToLocalFirstDocument(reordered),
+  );
+  expect(diffs.map(({ path }) => path)).toEqual(["ui.budgetOrder"]);
+  const changed = await call(
+    "diff",
+    confirmed.revision,
+    JSON.stringify({
+      operationId: crypto.randomUUID(),
+      baseRevision: confirmed.revision,
+      diffs,
+    }),
+    valid,
+    env.ORIGIN,
+    undefined,
+    "2",
+  );
+  expect(changed.status).toBe(200);
+  const synced = businessState((await current()).payload);
+  expect(synced.ui).toEqual(reordered.ui);
+  expect(synced.budget).toEqual(before.budget);
+  expect(orderedBudgetItems(synced).map((item) => item.id)).toEqual(order);
+
+  const data = new Map<string, string>();
+  const storage = new StorageRepository({
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => data.set(key, value),
+    removeItem: (key) => data.delete(key),
+  });
+  const backup = storage.export(synced);
+  const restored = storage.commitImport(storage.prepareImport(backup));
+  expect(restored.ui).toEqual(reordered.ui);
+  expect(restored.budget).toEqual(before.budget);
+  expect(orderedBudgetItems(restored).map((item) => item.id)).toEqual(order);
+});
+
+it("round-trips mixed legacy expenses and an approved budget schedule through the Worker and standard backup", async () => {
+  db.exec("DELETE FROM app_state; DELETE FROM app_state_history;");
+  const legacy = createInitialState();
+  const memberId = "member-self";
+  const partner = legacy.members.find(({ role }) => role === "partner");
+  if (!partner) throw new Error("Missing fixture partner");
+  partner.active = true;
+  const category = {
+    id: "legacy-shared-category",
+    name: "旧来の分類",
+    description: "合成の共有設定",
+    shareMode: "inherit",
+    active: true,
+    sortOrder: 0,
+  } as const;
+  legacy.budget.categories = [
+    category,
+    { ...category, id: "legacy-empty-category", sortOrder: 1 },
+    {
+      ...category,
+      id: "legacy-disabled-category",
+      active: false,
+      sortOrder: 2,
+    },
+  ];
+  const expense = (
+    id: string,
+    overrides: Partial<ExpenseItem>,
+  ): ExpenseItem => ({
+    id,
+    categoryId: category.id,
+    purpose: "同じ費目名",
+    kind: "living-expense",
+    scope: "shared",
+    amountYen: 6000,
+    cycleUnit: "month",
+    cycleValue: 1,
+    occurrencesPerCycle: 1,
+    shareMode: "inherit",
+    source: { type: "manual" },
+    memo: "合成メモ",
+    active: true,
+    ...overrides,
+  });
+  legacy.budget.items = [
+    expense("legacy-shared", {}),
+    expense("legacy-self", { scope: "self", amountYen: 3000 }),
+    expense("legacy-partner", { scope: "partner", amountYen: 4200 }),
+    expense("legacy-zero", { amountYen: 0, origin: "actual" }),
+    expense("legacy-blank", { amountYen: null, origin: "provisional" }),
+    expense("legacy-day", { active: false, cycleUnit: "day", cycleValue: 4 }),
+    expense("legacy-week", {
+      active: false,
+      cycleUnit: "week",
+      occurrencesPerCycle: 2,
+    }),
+    expense("legacy-year", {
+      archived: true,
+      cycleUnit: "year",
+      amountYen: 72000,
+    }),
+    expense("legacy-disabled", { categoryId: "legacy-disabled-category" }),
+  ];
+  const approved = deriveScheduledBudget(
+    legacy,
+    memberId,
+    "2027-01",
+    new Map([[category.id, "2027-01-08"]]),
+    "legacy-budget-schedule",
+    "approved",
+  );
+  expect(approved.entries).toEqual([
+    { id: category.id, label: category.name, date: "2027-01-08", yen: 9000 },
+  ]);
+  const [scenario] = initialSavings(memberId);
+  const opening = { date: "2026-12-31", yen: 50000 };
+  scenario.opening = { ...opening, mode: "manual" };
+  legacy.savingsScenarios = [scenario];
+  legacy.cashflow = confirmSourceLink(
+    legacy,
+    scenario,
+    opening,
+    { ...emptyCashflow, schedules: [approved] },
+    [approved],
+    "2027-01-01",
+  );
+  const data = new Map<string, string>();
+  const storage = new StorageRepository({
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => data.set(key, value),
+    removeItem: (key) => data.delete(key),
+  });
+  const read = storage.prepareImport(JSON.stringify(legacy)).preview;
+  expect(read.ui).toBeUndefined();
+  expect(read.budget).toEqual(legacy.budget);
+  expect(
+    (
+      await call(
+        "import",
+        0,
+        JSON.stringify(read),
+        valid,
+        env.ORIGIN,
+        undefined,
+        "2",
+      )
+    ).status,
+  ).toBe(200);
+  const base = await current();
+  const canonical = businessState(base.payload);
+  const totals = (state: typeof legacy) => {
+    const result = calculateBudgetSummary(state);
+    return [
+      result.householdExpenseYen,
+      result.self.expenseYen,
+      result.partner.expenseYen,
+    ];
+  };
+  expect(totals(canonical)).toEqual([13200, 9000, 4200]);
+  const id = crypto.randomUUID();
+  const categoryId = crypto.randomUUID();
+  const saved = reduceState(canonical, {
+    type: "add-budget-row",
+    category: { ...category, id: categoryId, name: "通信費", sortOrder: 3 },
+    item: expense(id, {
+      categoryId,
+      purpose: "通信費",
+      amountYen: 0,
+      origin: "actual",
+    }),
+    representative: "communications",
+  });
+  if (!saved.cashflow) throw new Error("Missing fixture cashflow");
+  saved.cashflow.operation = {
+    id: "metadata-save",
+    revision: base.revision + 1,
+  };
+  const savedReply = await call(
+    "save",
+    base.revision,
+    JSON.stringify(saved),
+    valid,
+    env.ORIGIN,
+    undefined,
+    "2",
+  );
+  expect(savedReply.status, await savedReply.text()).toBe(200);
+  const before = await current();
+  const synced = businessState(before.payload);
+  const order = orderedBudgetItems(synced)
+    .map((item) => item.id)
+    .reverse();
+  const reordered = reduceState(synced, {
+    type: "set-budget-order",
+    ids: order,
+  });
+  const diffs = computeDomainDiffs(
+    appStateToLocalFirstDocument(synced),
+    appStateToLocalFirstDocument(reordered),
+  );
+  expect(diffs.map(({ path }) => path)).toEqual(["ui.budgetOrder"]);
+  const reply = await call(
+    "diff",
+    before.revision,
+    JSON.stringify({
+      operationId: crypto.randomUUID(),
+      baseRevision: before.revision,
+      diffs,
+    }),
+    valid,
+    env.ORIGIN,
+    undefined,
+    "2",
+  );
+  expect(reply.status, await reply.text()).toBe(200);
+  const fetched = businessState((await current()).payload);
+  storage.commitImport(storage.prepareImport(storage.export(fetched)));
+  const restored = storage.load();
+  if (!restored) throw new Error("Missing restored fixture");
+  for (const state of [fetched, restored]) {
+    expect(state.schemaVersion).toBe(legacy.schemaVersion);
+    expect(state.budget.categories).toEqual(saved.budget.categories);
+    expect(
+      state.budget.categories.filter((category) => category.id !== categoryId),
+    ).toEqual(read.budget.categories);
+    expect(state.budget.items).toEqual(saved.budget.items);
+    expect(state.budget.items.filter((item) => item.id !== id)).toEqual(
+      read.budget.items,
+    );
+    expect(state.ui).toEqual({
+      [`budgetOrigin-${id}`]: { categoryId, slot: "communications" },
+      budgetOrder: order,
+    });
+    expect(orderedBudgetItems(state).map((item) => item.id)).toEqual(order);
+    expect(totals(state)).toEqual(totals(canonical));
+    expect(state.cashflow).toEqual(saved.cashflow);
+    expect(state.cashflow?.schedules).toEqual([approved]);
+    expect(state.cashflow?.link).toEqual(legacy.cashflow.link);
+  }
+});
+
+it("uses Q3 provenance only with a matching, unambiguous Id pair", () => {
+  const initial = createInitialState();
+  expect(modelRows(initial).map(({ item }) => item.amountYen)).toEqual([
+    60000, 30000, 20000, 20000,
+  ]);
+  expect(emptyRepresentativeSlots(initial)).toEqual([
+    "communications",
+    "supplies",
+  ]);
+  const categoryId = "initial-category-4";
+  const [sample] = modelRows(initial);
+  if (!sample) throw new Error("Missing initial row");
+  const category = { ...sample.category, id: categoryId, name: "通信費" };
+  const id = crypto.randomUUID();
+  const item = {
+    ...sample.item,
+    id,
+    categoryId,
+    purpose: "通信費",
+    amountYen: 0,
+    origin: "actual" as const,
+  };
+  const first = reduceState(initial, {
+    type: "add-budget-row",
+    category,
+    item,
+    representative: "communications",
+  });
+  expect(budgetRepresentativeOrigins(first)).toEqual([
+    { categoryId, slot: "communications" },
+  ]);
+  expect(modelRows(first)).toHaveLength(4);
+  expect(emptyRepresentativeSlots(first)).toEqual(["supplies"]);
+
+  const secondId = crypto.randomUUID();
+  const secondCategoryId = "initial-category-5";
+  const second = reduceState(initial, {
+    type: "add-budget-row",
+    category: { ...category, id: secondCategoryId, name: "日用品" },
+    item: {
+      ...item,
+      id: secondId,
+      categoryId: secondCategoryId,
+      purpose: "日用品",
+    },
+    representative: "supplies",
+  });
+  const merge = mergeDocuments3Way(
+    appStateToLocalFirstDocument(initial),
+    appStateToLocalFirstDocument(first),
+    appStateToLocalFirstDocument(second),
+  );
+  expect(merge.conflicts).toEqual([]);
+  expect(merge.merged.ui).toEqual({ ...second.ui, ...first.ui });
+  for (const invalid of [
+    undefined,
+    {
+      [`budgetOrigin-${id}`]: {
+        categoryId: "other",
+        slot: "communications" as const,
+      },
+    },
+    {
+      [`budgetOrigin-${secondId}`]: {
+        categoryId,
+        slot: "communications" as const,
+      },
+    },
+  ]) {
+    const legacy = { ...first };
+    if (invalid) legacy.ui = invalid;
+    else delete legacy.ui;
+    const read = businessState(JSON.stringify(legacy));
+    expect(modelRows(read)).toEqual([]);
+    expect(read.budget).toEqual(first.budget);
+  }
+  const extra = reduceState(first, {
+    type: "add-expense",
+    item: { ...item, id: secondId },
+  });
+  expect(modelRows(extra)).toEqual([]);
+  const collision = reduceState(initial, {
+    type: "add-budget-row",
+    category: sample.category,
+    item: { ...item, categoryId: sample.category.id, id: "initial-expense-1" },
+  });
+  expect(modelRows(collision)).toHaveLength(3);
+  expect(
+    modelRows(collision).some(({ item }) => item.id === "initial-expense-1"),
+  ).toBe(false);
 });

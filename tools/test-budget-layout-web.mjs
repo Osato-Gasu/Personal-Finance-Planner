@@ -4,6 +4,21 @@
  * only. The layout must not save by itself, hide a value or change an amount.
  */
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+  const result = spawnSync(
+    process.execPath,
+    ["tools/test-web.mjs", "--budget-layout"],
+    { stdio: "inherit" },
+  );
+  if (result.error) throw result.error;
+  process.exitCode = result.status ?? 1;
+}
 
 const fixed = new Date("2026-12-21T03:00:00.000Z");
 const views = [
@@ -73,10 +88,10 @@ export async function checkBudgetLayout(browser, origin, writeState, read) {
   };
   const figures = (page) =>
     page.locator(".budget-figures strong").allTextContents();
-  // A category's <summary> still folds; an expense row has none (TASK-210:
-  // it is a flat, always-visible row now), so match on the row itself.
   const row = (page, name) =>
-    page.locator(".budget-row").filter({ hasText: name }).first();
+    page
+      .locator('[role="rowgroup"]')
+      .filter({ has: page.getByRole("heading", { name, exact: true }) });
 
   for (const [name, width, height] of views) {
     const { context, page, posts } = await open(build(), [width, height]);
@@ -86,23 +101,44 @@ export async function checkBudgetLayout(browser, origin, writeState, read) {
       "360,000円",
     ]);
     assert.deepEqual(
-      await page.locator(".budget-row-amount").allTextContents(),
-      [
-        "90,000円",
-        "月換算 90,000円",
-        "40,000円",
-        "月換算 40,000円",
-        "10,000円",
-        "月換算 10,000円",
-      ],
+      await page.locator(".budget-row-amount > :last-child").allTextContents(),
+      ["90,000円", "40,000円", "10,000円"],
     );
-    // TASK-210: every expense row is always visible now (mock's flat table),
-    // not folded behind its category.
+    assert.equal(await page.locator('[role="columnheader"]').count(), 6);
     assert.equal(
-      await page.locator(".budget-expense:visible").count(),
+      await page.locator('.budget-row[role="row"]:visible').count(),
       3,
       name,
     );
+    const geometry = await page
+      .locator(".budget-row")
+      .first()
+      .evaluate((row) =>
+        Array.from(row.children, (cell) => {
+          const { x, y, width, height } = cell.getBoundingClientRect();
+          return { x, y, width, height };
+        }),
+      );
+    assert.equal(geometry.length, 6);
+    const [title, amount, cycle, monthly, detail, remove] = geometry;
+    assert.ok(detail.x + detail.width <= remove.x);
+    if (width < 768) {
+      assert.ok(
+        Math.max(
+          title.y + title.height,
+          detail.y + detail.height,
+          remove.y + remove.height,
+        ) <= Math.min(amount.y, cycle.y, monthly.y),
+      );
+    } else {
+      assert.ok(
+        geometry.every(
+          (cell, index) =>
+            index === 0 ||
+            geometry[index - 1].x + geometry[index - 1].width <= cell.x,
+        ),
+      );
+    }
     // Check the rendered page width with both incomes in the summary.
     const layout = await page.evaluate(() => ({
       side: [document.documentElement, document.querySelector("main")].some(
@@ -155,6 +191,47 @@ export async function checkBudgetLayout(browser, origin, writeState, read) {
     await context.close();
   }
 
+  {
+    const { context, page, posts } = await open(
+      build((state) => {
+        state.budget.categories = [];
+        state.budget.items = [];
+      }),
+    );
+    for (const name of ["通信費", "日用品"]) {
+      await page
+        .getByRole("combobox", { name: name + "の周期" })
+        .selectOption("6");
+    }
+    assert.deepEqual(posts, []);
+    assert.deepEqual(JSON.parse(read().payload).budget.items, []);
+
+    const cases = [
+      ["住居", "3", 60000, "20,000円"],
+      ["食費", "6", 30000, "5,000円"],
+      ["水道光熱", "12", 20000, "1,667円"],
+      ["その他", "24", 20000, "833円"],
+    ];
+    for (const [index, [name, cycle, amount, monthly]] of cases.entries()) {
+      const selector = page.getByRole("combobox", { name: name + "の周期" });
+      await selector.selectOption(cycle);
+      const before = row(page, name);
+      await before
+        .getByRole("button", { name: name + "の詳細を編集" })
+        .waitFor();
+      assert.equal(posts.length, index + 1);
+      const items = JSON.parse(read().payload).budget.items;
+      assert.equal(items.length, index + 1);
+      assert.match(items[index].id, /^initial-expense-/);
+      assert.equal(items[index].amountYen, amount);
+      assert.equal(items[index].cycleValue, Number(cycle));
+      await page.reload();
+      await row(page, name).getByText(monthly, { exact: true }).waitFor();
+      assert.equal(await selector.inputValue(), cycle);
+    }
+    await context.close();
+  }
+
   // Skipped: known pre-existing bug, unrelated to TASK-210 — household()
   // in budget-sync-layout.ts never renders the `partner` fields it is given
   // (createHouseholdParts in budget-view.ts passes `partner: {...}`, but
@@ -167,25 +244,39 @@ export async function checkBudgetLayout(browser, origin, writeState, read) {
   );
 
   {
-    // Opened rows stay open across a redraw and a save; a filter lists the
-    // matches in its own order and saves nothing.
     const { context, page, posts } = await open(build());
-    // Categories and expense rows are always open/visible now (TASK-210);
-    // only an expense's own "詳細を編集" fold still needs opening.
-    await page.getByText("費目の検索・絞り込み・並び替え").click();
-    await page.locator('[name="expense-sort"]').selectOption("monthly");
-    assert.deepEqual(
-      await page.locator(".budget-matches h5").allTextContents(),
-      ["年払い", "食材", "家賃"],
+    for (const removed of [
+      "カテゴリを追加する",
+      "費目を追加する",
+      "費目の検索・絞り込み・並び替え",
+    ])
+      assert.equal(await page.getByText(removed, { exact: true }).count(), 0);
+    assert.equal(
+      await page.getByText("＋ 項目を追加", { exact: true }).count(),
+      1,
     );
-    await page.locator('[name="expense-sort"]').selectOption("purpose");
-    assert.equal(await page.locator(".budget-matches").count(), 0);
-    assert.deepEqual(posts, []);
     const rentRow = row(page, "家賃");
-    await rentRow.getByText("詳細を編集").click();
-    await rentRow.locator('[name="expense-memo"]').fill("未保存のメモ");
+    await rentRow.getByRole("button", { name: "家賃の詳細を編集" }).click();
+    assert.equal(
+      await rentRow.locator('[name="費目-self-share"]').isVisible(),
+      false,
+    );
+    const memo = rentRow.locator('[name="expense-memo"]');
+    await memo.evaluate((input) => {
+      input.value = "未保存のメモ";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
     const amount = row(page, "食材").locator('[name="expense-amount"]');
+    await amount.dispatchEvent("compositionstart");
     await amount.fill("41000");
+    assert.equal((await figures(page))[1], "140,000円");
+    await amount.dispatchEvent("compositionend");
+    assert.equal((await figures(page))[1], "141,000円");
+    assert.equal(
+      await amount.evaluate((input) => document.activeElement === input),
+      true,
+    );
+    assert.deepEqual(posts, []);
     await amount.blur();
     await page
       .getByTestId("household-expense")
@@ -200,6 +291,37 @@ export async function checkBudgetLayout(browser, origin, writeState, read) {
     while (posts.length === 0 && Date.now() < deadline)
       await page.waitForTimeout(50);
     assert.equal(posts.length, 1);
+    await context.close();
+  }
+
+  {
+    // A legacy ID still takes the full-state save path on deletion, even
+    // after this editor confirmed a duplicate through the diff outbox.
+    const { context, page } = await open(build());
+    const rent = row(page, "家賃");
+    await rent.getByRole("button", { name: "家賃の詳細を編集" }).click();
+    await rent.getByRole("button", { name: "複製", exact: true }).click();
+    await page
+      .getByRole("heading", { name: "家賃（コピー）", exact: true })
+      .waitFor();
+    await page.waitForFunction(() =>
+      document
+        .querySelector("#nav-sync-status .nav-sync-meta")
+        ?.textContent.endsWith("・ v2"),
+    );
+    page.once("dialog", (dialog) => dialog.accept());
+    await rent.getByRole("button", { name: "家賃を削除" }).click();
+    await rent.waitFor({ state: "detached" });
+    await page.waitForFunction(() =>
+      document
+        .querySelector("#nav-sync-status .nav-sync-meta")
+        ?.textContent.endsWith("・ v3"),
+    );
+    const saved = JSON.parse(read().payload).budget;
+    assert.deepEqual(
+      saved.items.map(({ purpose }) => purpose),
+      ["食材", "年払い", "家賃（コピー）"],
+    );
     await context.close();
   }
 
@@ -269,8 +391,8 @@ export async function checkBudgetLayout(browser, origin, writeState, read) {
       }),
     );
     assert.deepEqual(await figures(page), ["未計算", "140,000円", "未計算"]);
-    await page.getByText("手取り連携").click();
-    await page.getByText("本人手取りの連携を解決できません。").waitFor();
+    await page.getByText("手取り連携・計上日の設定", { exact: true }).click();
+    await page.getByText("手取り計算で連携元を確認してください。").waitFor();
     await context.close();
   }
   console.log("TASK-192 compact household screen: PASS");

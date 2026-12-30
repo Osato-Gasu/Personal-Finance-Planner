@@ -1,3 +1,9 @@
+import {
+  budgetRepresentativeOrigins,
+  initialBudgetCategoryIds,
+  initialBudgetSlots,
+  representativeNames,
+} from "../domain/budget-ui";
 import type { BudgetSummary } from "../domain/budget";
 import { resolveIncomeTarget } from "../domain/linked-value";
 import type { AppState, BudgetCategory, ExpenseItem } from "../domain/state";
@@ -114,10 +120,6 @@ const monthly = [
   ["水道光熱", 20000],
   ["その他", 20000],
 ] as const;
-const initialCategoryIds = new Set(
-  monthly.map((_, i) => "initial-category-" + String(i)),
-);
-
 // The provisional 130,000 yen applies only while simpleMonthlyExpenseEdited is false
 // and the saved simple amount is 0, independent of detailed items or save timestamps.
 export const initialSimpleExpenseYen = 130000;
@@ -128,15 +130,22 @@ export function canPreviewSimple(state: Readonly<AppState>) {
   );
 }
 
+export function emptyRepresentativeSlots(state: Readonly<AppState>) {
+  if (!initialBudgetSlots(state)) return [];
+  const used = new Set(
+    budgetRepresentativeOrigins(state).map(({ slot }) => slot),
+  );
+  return (
+    Object.keys(representativeNames) as (keyof typeof representativeNames)[]
+  ).filter((slot) => !used.has(slot));
+}
+
 export function modelRows(state: Readonly<AppState>) {
   const { categories, items } = state.budget;
-  if (
-    categories.some((c) => !initialCategoryIds.has(c.id)) ||
-    items.some((i) => i.archived)
-  )
-    return [];
+  if (!initialBudgetSlots(state)) return [];
   return monthly.flatMap(([name, amountYen], sortOrder) => {
-    const id = "initial-category-" + String(sortOrder);
+    const id = initialBudgetCategoryIds[sortOrder];
+    if (id === undefined) return [];
     if (categories.some((c) => c.id === id)) return [];
     const category: BudgetCategory = {
       id,
@@ -146,8 +155,13 @@ export function modelRows(state: Readonly<AppState>) {
       sortOrder,
       shareMode: "inherit",
     };
+    let itemId = "initial-expense-" + String(sortOrder);
+    if (items.some((item) => item.id === itemId)) {
+      itemId = "initial-expense-preview-" + String(sortOrder);
+      while (items.some((item) => item.id === itemId)) itemId += "-";
+    }
     const item: ExpenseItem = {
-      id: "initial-expense-" + String(sortOrder),
+      id: itemId,
       categoryId: id,
       purpose: name,
       kind: "living-expense",

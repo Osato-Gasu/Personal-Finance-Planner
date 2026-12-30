@@ -393,6 +393,12 @@ export function mergeDocuments3Way(
     ui: { ...remote.ui, ...local.ui },
   };
 
+  // The editor only wins for a display order it actually changed.
+  // Origin entries use independent keys, so simultaneous additions survive.
+  if (isPlainEqual(base.ui.budgetOrder, local.ui.budgetOrder)) {
+    if (remote.ui.budgetOrder) merged.ui.budgetOrder = remote.ui.budgetOrder;
+    else delete merged.ui.budgetOrder;
+  }
   return { merged, conflicts, autoMergedPaths };
 }
 

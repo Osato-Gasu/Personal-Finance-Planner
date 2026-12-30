@@ -1,22 +1,7 @@
 import { bindInlineHelp, helpIcon } from "../../app/inline-help";
 import { budgetDisplayRemaining } from "../initial-projection";
-import {
-  formatFrequency,
-  monthlyExpenseRoundedYenOrNull,
-  tryCalculateBudgetSummary,
-} from "../../domain/budget";
-import type { ExpenseScope } from "../../domain/state";
-import type {
-  BudgetCategoryParts,
-  BudgetExpenseParts,
-  BudgetLayout,
-} from "./budget-view";
+import type { BudgetCategoryParts, BudgetLayout } from "./budget-view";
 
-const scopeLabels: Record<ExpenseScope, string> = {
-  shared: "共同",
-  self: "本人",
-  partner: "相手",
-};
 const outOfRange = "計算範囲超過／未計算";
 
 const yen = (value: number | null) =>
@@ -126,135 +111,14 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
     return element;
   }
 
-  /**
-   * The mock shows only name/amount/cycle/delete inline; the rest folds.
-   * Moved (not hidden) out of the flat row, so they show once the fold opens.
-   */
-  function advancedExpenseFields(form: HTMLFormElement): HTMLElement[] {
-    const advanced: HTMLElement[] = [];
-    for (const name of [
-      "expense-category",
-      "expense-purpose",
-      "expense-memo",
-      "費目-share-mode",
-      "費目-self-share",
-    ]) {
-      const field = form.querySelector(`[name="${name}"]`);
-      const wrapper = field?.closest(".numeric-field, label");
-      if (wrapper instanceof HTMLElement) advanced.push(wrapper);
-    }
-    return advanced;
-  }
-
-  function expenseRow(
-    { item, category, actions, remove, form }: BudgetExpenseParts,
-    showCategory: boolean,
-  ): HTMLElement {
-    const monthly = monthlyExpenseRoundedYenOrNull(item);
-    const row = node("div", "budget-row budget-expense");
-    row.setAttribute("role", "row");
-    const name = node("h5", "budget-expense-name", item.purpose);
-    name.setAttribute("role", "cell");
-    row.append(name);
-    if (!item.active) row.append(tag("無効"));
-    if (form) {
-      const advanced = advancedExpenseFields(form);
-      const amount = form.querySelector(
-        '[data-numeric-key="budget-expense-amount"]',
-      );
-      amount?.classList.add("budget-expense-amount");
-      amount?.setAttribute("role", "cell");
-      form.querySelector(".budget-month-cycle")?.setAttribute("role", "cell");
-      row.append(form);
-      const detail = fold(
-        `expense-manage:${item.id}`,
-        "budget-fold budget-manage",
-        "詳細を編集",
-        [...advanced, actions],
-      );
-      detail
-        .querySelector("summary")
-        ?.setAttribute("aria-label", `${item.purpose}の詳細を編集`);
-      form.append(detail);
-    } else {
-      const amount = node("span", "budget-expense-amount", yen(item.amountYen));
-      amount.setAttribute("role", "cell");
-      row.append(amount, actions);
-    }
-    remove.classList.add("budget-row-remove");
-    remove.setAttribute("aria-label", remove.textContent);
-    remove.textContent = "×";
-    row.append(
+  function retainedCategory(parts: BudgetCategoryParts) {
+    const { category, form, actions, moveTarget, remove } = parts;
+    return fold(`empty-category:${category.id}`, "budget-fold", category.name, [
+      form,
+      actions,
+      moveTarget,
       remove,
-      node(
-        "span",
-        "budget-row-amount",
-        monthly === null ? outOfRange : yen(monthly),
-      ),
-      node(
-        "span",
-        "budget-row-note budget-expense-description",
-        [
-          ...(showCategory ? [category.name] : []),
-          item.cycleUnit === "month" && item.cycleValue === 1
-            ? item.occurrencesPerCycle === 1
-              ? "毎月"
-              : `毎月${String(item.occurrencesPerCycle)}回`
-            : formatFrequency(item),
-          scopeLabels[item.scope],
-        ].join("・"),
-      ),
-    );
-    return row;
-  }
-
-  function categoryRow(
-    { category, actions, form, moveTarget, remove }: BudgetCategoryParts,
-    amount: string,
-    expenses: readonly BudgetExpenseParts[],
-    count: number,
-    filtered: boolean,
-  ): HTMLElement {
-    const about = node("span", "budget-row-note", `${String(count)}件`);
-    if (!category.active) about.append(" ", tag("無効"));
-    const list = node("div", "budget-rows");
-    if (count === 0)
-      list.append(node("p", "budget-note", "費目はまだありません。"));
-    else if (filtered)
-      list.append(
-        node(
-          "p",
-          "budget-note",
-          "絞り込み・並び替え中の費目は上の一覧にあります。",
-        ),
-      );
-    else list.append(...expenses.map((item) => expenseRow(item, false)));
-    const manage = fold(
-      `category-edit:${category.id}`,
-      "budget-fold budget-manage",
-      "カテゴリの編集・並べ替え・削除",
-      [form, actions, moveTarget, remove],
-    );
-    manage
-      .querySelector("summary")
-      ?.setAttribute("aria-label", `${category.name}の編集・並べ替え・削除`);
-    return fold(
-      `category:${category.id}`,
-      "budget-row budget-category",
-      [
-        node("h4", "", category.name),
-        about,
-        node("span", "budget-row-amount", amount),
-      ],
-      [
-        category.description
-          ? node("p", "budget-note", category.description)
-          : null,
-        list,
-        manage,
-      ],
-      true,
-    );
+    ]);
   }
 
   return {
@@ -348,7 +212,7 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
       return section;
     },
     spending(parts) {
-      const { state, filtered } = parts;
+      const { state } = parts;
       const simple = state.budget.mode === "simple";
       const section = node("section", "budget-section");
       revealInvalid(section);
@@ -357,88 +221,25 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
       heading.append(parts.mode);
       section.append(heading);
 
-      // Saved category amounts, also while the simple total is in use.
-      const detailed = tryCalculateBudgetSummary({
-        ...state,
-        budget: { ...state.budget, mode: "detailed" },
-      });
-      const amounts =
-        detailed.status === "calculated"
-          ? new Map(
-              detailed.summary.categories.map((category) => [
-                category.categoryId,
-                detailed.summary.partner.active
-                  ? category.householdExpenseYen
-                  : category.selfExpenseYen,
-              ]),
-            )
-          : null;
-
-      const tools = node("div", "budget-tools");
-      tools.append(
-        fold(
-          "add-category",
-          "budget-fold",
-          "カテゴリを追加する",
-          [parts.categoryForm],
-          false,
-        ),
-        fold("add-expense", "budget-fold", "費目を追加する", [
-          parts.expenseForm ??
-            node(
-              "p",
-              "budget-note",
-              "費目を追加・編集するには、カテゴリを追加するか、既存のカテゴリを有効化してください。",
-            ),
-        ]),
-        fold("filters", "budget-fold", "費目の検索・絞り込み・並び替え", [
-          parts.filters,
-        ]),
-      );
       const list = node("div", "budget-rows budget-expense-table");
       list.setAttribute("role", "table");
-      list.setAttribute("aria-label", "費目リスト");
+      list.setAttribute("aria-label", "生活費");
+      list.setAttribute("aria-colcount", "6");
       const columns = node("div", "budget-expense budget-expense-header");
       columns.setAttribute("role", "row");
-      for (const label of ["費目名", "金額", "周期", "月負担", "削除"]) {
+      for (const label of [
+        "費目名",
+        "金額",
+        "周期",
+        "月負担",
+        "詳細",
+        "削除",
+      ]) {
         const cell = node("span", "", label);
         cell.setAttribute("role", "columnheader");
         columns.append(cell);
       }
-      list.append(columns, ...parts.initialRows);
-      for (const entry of parts.categories) {
-        const { id, active } = entry.category;
-        list.append(
-          categoryRow(
-            entry,
-            !active
-              ? "集計外"
-              : amounts
-                ? yen(amounts.get(id) ?? 0)
-                : outOfRange,
-            parts.expenses.filter(({ item }) => item.categoryId === id),
-            state.budget.items.filter((item) => item.categoryId === id).length,
-            filtered,
-          ),
-        );
-      }
-      const details: HTMLElement[] = [];
-      if (filtered) {
-        // One list in the chosen order, across the categories.
-        const matches = node("div", "budget-rows budget-matches");
-        matches.append(
-          node(
-            "p",
-            "budget-note",
-            parts.expenses.length === 0
-              ? "条件に一致する費目はありません。"
-              : `条件に一致する費目 ${String(parts.expenses.length)}件`,
-          ),
-          ...parts.expenses.map((item) => expenseRow(item, true)),
-        );
-        details.push(matches);
-      }
-      details.push(list);
+      list.append(columns, ...parts.rows);
       parts.simpleForm.classList.add("budget-simple");
       if (simple) section.append(parts.simpleForm);
       else {
@@ -455,10 +256,21 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
         });
         heading.append(help);
         section.append(panel);
-        parts.categoryForm
-          .querySelectorAll(".step-panel")
-          .forEach((panel) => panel.remove());
-        section.append(...details, tools);
+        section.append(
+          list,
+          fold("add-row", "budget-fold budget-add-row", "＋ 項目を追加", [
+            parts.addForm,
+          ]),
+        );
+        if (parts.emptyCategories.length)
+          section.append(
+            fold(
+              "retained-categories",
+              "budget-fold",
+              "費目のないカテゴリ",
+              parts.emptyCategories.map(retainedCategory),
+            ),
+          );
       }
       return section;
     },
