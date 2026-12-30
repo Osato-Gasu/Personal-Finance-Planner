@@ -112,10 +112,9 @@ export function editCashflowSource(
     };
     return;
   }
-  const select = element(
-    element(form, "label", "計上元の手取り計画"),
-    "select",
-  );
+  const sourceLabel = element(form, "label", "計上元の手取り計画");
+  sourceLabel.classList.add("payroll-deposit-source");
+  const select = element(sourceLabel, "select");
   select.setAttribute("aria-label", "計上元の手取り計画");
   select.add(new Option("選択", ""));
   for (const source of state.takeHomePlans)

@@ -8,6 +8,7 @@ import { adaptAnnualBonuses, calculatePayroll } from "../src/domain/payroll";
 import { createInitialState, reduceState } from "../src/domain/state";
 import { bonusInsuranceInputFromState } from "../src/domain/take-home-bonus-insurance";
 import {
+  calculatePlanWithResidentTaxEstimate,
   invalidateTakeHomeConfirmations,
   resolveCurrentTakeHomeContext,
   usablePlanBirthDate,
@@ -539,5 +540,59 @@ describe("TASK-218 表示用の生年月日と家計の余り", () => {
     expect(summary.partner.expenseYen).toBe(74_000);
     expect(budgetDisplayRemaining(summary)).toBe(315_000);
     expect(state).toStrictEqual(before);
+  });
+});
+
+describe("TASK-218 生年月日と正式支給の境界", () => {
+  function direct(year: number, birthDate: string) {
+    const { state, self, plan } = make({ bonus: 0 });
+    state.takeHomeCompensationBindings = [];
+    plan.targetYear = year;
+    plan.birthDate = birthDate;
+    plan.inputMode = "monthly";
+    plan.compensation.monthlyTaxableSalaryYen = 320_000;
+    plan.socialInsurance.employerPrefecture = "JP-13";
+    return { state, self, plan };
+  }
+
+  it("当年の満0歳の保存日付を正式な支給内訳で使用する", () => {
+    const { state, self, plan } = direct(2026, "2026-04-01");
+    expect(takeHomeDepositsBasis(state, self.id, plan.id).annual).toBe(
+      3_060_136,
+    );
+    expect(plan.birthDate).toBe("2026-04-01");
+  });
+
+  it("参照日なしの有効なDOBと介護保険料を維持する", () => {
+    const { state, self, plan } = direct(2026, "1980-02-01");
+    const context = calculatePlanWithResidentTaxEstimate(
+      state,
+      plan,
+      self,
+      null,
+      2026,
+      { checkCurrentPlanBirthDate: true },
+    );
+    expect(usablePlanBirthDate(plan.birthDate, null)).toBe("1980-02-01");
+    expect(context.plan.birthDate).toBe("1980-02-01");
+    expect(context.result.careInsuranceYen).toBe(31_008);
+    expect(context.result.annualTakeHomeYen).toBe(3_033_828);
+  });
+
+  it("過去年の保存日付と既存の未対応判定を維持する", () => {
+    const { state, self, plan } = direct(2025, "2025-04-01");
+    const context = calculatePlanWithResidentTaxEstimate(
+      state,
+      plan,
+      self,
+      "2025-12-31",
+      2025,
+      { datedReceipt: true },
+    );
+    expect(context.plan.birthDate).toBe("2025-04-01");
+    expect(context.result.status).toBe("missing-rule");
+    expect(() => takeHomeDepositsBasis(state, self.id, plan.id)).toThrow(
+      "手取り額を確定できません",
+    );
   });
 });

@@ -1578,7 +1578,9 @@ export function createTakeHomeRenderer(
       const planBirthInput = node(document, "input");
       planBirthInput.type = "date";
       planBirthInput.value =
-        usablePlanBirthDate(plan.birthDate, referenceDate) ?? "";
+        (plan.targetYear === context.currentYear
+          ? usablePlanBirthDate(plan.birthDate, referenceDate)
+          : plan.birthDate) ?? "";
       if (!planBirthInput.value) {
         const hint = node(
           document,

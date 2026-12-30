@@ -203,6 +203,7 @@ main:has(.budget-page) {
   align-items: center;
 }
 .budget-page .numeric-control-row {
+  width: 100%;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -311,6 +312,14 @@ main:has(.budget-page) {
   > label {
   margin-top: 0;
   padding-top: 0;
+}
+.sync-editor.budget-page label:has(> select[name="self-income-policy"]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+}
+.budget-page .budget-expense-amount .numeric-frame {
+  width: 100%;
 }
 .sync-editor.budget-page .numeric-field > label {
   margin: 0;

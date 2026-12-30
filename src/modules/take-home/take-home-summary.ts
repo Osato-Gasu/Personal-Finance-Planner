@@ -220,7 +220,8 @@ export function takeHomeBirthDateNote(
       ? null
       : `生年月日：プロフィールの${member.birthDate}を使用（計算プランに保存した${plan.birthDate}は未使用）`;
   return plan.socialInsurance.mode === "kyokai-auto" &&
-    (!referenceDate || usablePlanBirthDate(plan.birthDate, referenceDate))
+    (plan.targetYear !== context.currentYear ||
+      usablePlanBirthDate(plan.birthDate, referenceDate))
     ? `生年月日：計算プランに保存した${plan.birthDate}を使用（プロフィールは未登録）`
     : null;
 }

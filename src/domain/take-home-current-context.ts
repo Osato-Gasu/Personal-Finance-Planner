@@ -186,12 +186,9 @@ export function usablePlanBirthDate(
   birthDate: string | null,
   referenceDate: string | null,
 ): string | null {
-  if (
-    !birthDate ||
-    !referenceDate ||
-    currentYearFromReferenceDate(birthDate) === null
-  )
+  if (!birthDate || currentYearFromReferenceDate(birthDate) === null)
     return null;
+  if (referenceDate === null) return birthDate;
   if (birthDate > referenceDate) return null;
   const firstBirthday = new Date(birthDate + "T00:00:00Z");
   firstBirthday.setUTCFullYear(firstBirthday.getUTCFullYear() + 1);
@@ -303,6 +300,7 @@ export function calculatePlanWithResidentTaxEstimate(
     eligibility?: TakeHomeEligibility | null;
     example?: boolean;
     datedReceipt?: boolean;
+    checkCurrentPlanBirthDate?: boolean;
     priorHealthBonusYen?: number;
   },
   bonusInput = bonusInsuranceInputFromState(state, plan, member) ?? undefined,
@@ -320,10 +318,15 @@ export function calculatePlanWithResidentTaxEstimate(
       warnings.push("生年月日はプロフィールから参照しています。");
     workingPlan.birthDate = member.birthDate;
   } else {
-    workingPlan.birthDate = usablePlanBirthDate(
-      workingPlan.birthDate,
-      referenceDate,
-    );
+    if (
+      use.checkCurrentPlanBirthDate &&
+      !use.datedReceipt &&
+      referenceDate !== null
+    )
+      workingPlan.birthDate = usablePlanBirthDate(
+        workingPlan.birthDate,
+        referenceDate,
+      );
     if (workingPlan.birthDate)
       warnings.push("生年月日は保存済み計算プランから参照しています。");
   }
@@ -846,6 +849,7 @@ export function resolveCurrentTakeHomeContext(
       currentYear,
       {
         eligibility,
+        checkCurrentPlanBirthDate: true,
         ...(prior?.key === priorKey ? { priorHealthBonusYen: prior.yen } : {}),
       },
       bonusInput,

@@ -1665,7 +1665,7 @@ main:has(.take-home-summary) {
 /* Stretch the transparent payroll trigger across the card. The label, icon
    and amount use separate grid cells, with an inset focus ring at the edge. */
 .sync-shell #details .payroll-primary-results .payroll-primary-result {
-  grid-template-columns: minmax(0, 1fr) minmax(0, max-content) 0.9rem;
+  grid-template-columns: minmax(3em, 1fr) minmax(0, max-content) 0.9rem;
   grid-template-rows: minmax(min-content, 1fr);
   min-height: 46px;
   padding: 0;
@@ -1695,6 +1695,7 @@ main:has(.take-home-summary) {
 }
 .sync-shell #details .payroll-primary-result > strong {
   grid-area: 1 / 2;
+  overflow-wrap: anywhere;
   pointer-events: none;
 }
 .sync-shell #details .payroll-primary-result:has(button:hover) {

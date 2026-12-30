@@ -6,6 +6,7 @@ import {
   resolveProjectedBudgetIncome,
 } from "../initial-projection";
 import {
+  appendLabeledNumericInput,
   exactStorageInteger,
   numericField,
   type NumericKey,
@@ -145,6 +146,7 @@ function labeledInput(
     readOnly?: boolean;
     name: string;
     numeric?: BudgetNumericInput;
+    unit?: string;
   },
 ): { wrapper: HTMLElement; input: HTMLInputElement } {
   const wrapper = node(document, "label");
@@ -168,7 +170,9 @@ function labeledInput(
       ),
       input,
     };
-  wrapper.append(input);
+  if (options.unit)
+    appendLabeledNumericInput(document, wrapper, input, options.unit);
+  else wrapper.append(input);
   return { wrapper, input };
 }
 
@@ -505,6 +509,7 @@ export function createBudgetRenderer(options: {
           const field = labeledInput(options.document, category.name, {
             type: "number",
             name: item.id,
+            unit: "円",
             value: String(item.amountYen),
             min: "0",
             step: "1",
