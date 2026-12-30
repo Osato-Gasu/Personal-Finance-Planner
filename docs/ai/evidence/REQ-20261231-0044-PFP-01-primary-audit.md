@@ -172,3 +172,6 @@ Sol UltraのMain抽出照合：旧 null+flag／明示0は当年手入力、空�
 | [server harness](REQ-20261231-0044-PFP-01-audit-exact.mjs) | 9ff9026463a537d1b5dceb948188bb04dc01255e | 52ADD02CB8A16687684CFDD2AFB189BCCAD7EED1BB9D9E7E078F131074DA1ACA、195530 bytes |
 再現（隔離コピーのみ）：exact Main zipball、npm ci、node tools/build-web.mjs、dist/test-only/migration.mjs を既存手順でbuild、添付2つの計測用コピーを同じ相対importが成立する tools/audit-exact.mjs・tools/audit-exact-takehome.mjs として使用。TAKE_HOME_SCREENS に合成専用dir、node tools/audit-exact.mjs --take-home-layout。添付の最終instrumented版は20フォーカス版、全16ルート版と住民税版は同じcanonical fixtureをroute loop/ resident valuesで分岐した別観測。測定生ログはそれぞれ別ファイルの原本のまま。プロジェクトの実行対象スクリプトに上書きしない。
 この実測証拠門で現行詳細合成の表示成立と全条件の欄の生測定を確認（製品修正後のR-48合格ではない）。Safari実機比較、計算保存の回帰、文字重複ゼロは実装受入へ。裁定6点を反映しSol Ultra再監査・独立設計レビューへ。
+
+## Sol Ultra一次再監査最終（2026-12-31）
+固定候補 6edd1c0e1bad4221fe1f9d17705363e7593eb74d（design blob ac1b8c6c8cf34f3afb3161ac1f409af6ac1d612d）を直接読取。Main保持・DOB必須修正L26/L83（不正日付の当年workingPlan null、プロフィール優先、参考30歳非投入・非保存、NISA/旧年不変）確認。四種rawを直接取得し全40行parse＝16 canonical（8ルート×2）＋住民税2＋返済2＋focus20。18 canonical/住民税POST0、手取り14/16欄×両幅、suffix10/10枠の交差と20/20 focused=trueを独立集計。PC/390の健康・住民税focus実画像4枚を閲覧し、390健康末尾/単位ほぼ密着、他は余白、巨大stepper/住民税重複/上端見切れを確認。native caretは位置nullのため非断定を明記。証拠門＝合成表示成立＋全項目実測生ログ取得の要件を満たす（修正製品の合格やSafari実機とはしない）。再監査必須0／任意0。貯金表の月別12は固有月12、2026-12が別枠で生ログ13入力枠交差なので、表現を12か月分・13枠に明確化（設計/受入の意味変更なし）。独立設計レビューへ。
