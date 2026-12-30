@@ -63,6 +63,7 @@ export function editor(
   takeHomeOptions?: CurrentTakeHomeOptions,
   onTakeHomeCalculationChange?: () => void,
   onBudgetDraft?: (state: Readonly<AppState>) => void,
+  mountBudgetSchedule?: (host: HTMLElement) => void,
 ) {
   const now = () => new Date().toISOString();
   const getReferenceDate = () =>
@@ -127,7 +128,7 @@ export function editor(
           saveHint: "",
           ...(onBudgetDraft ? { onBudgetDraft } : {}),
           ...(takeHomeOptions ? { takeHomeOptions } : {}),
-          layout: createBudgetSyncLayout(document),
+          layout: createBudgetSyncLayout(document, mountBudgetSchedule),
         })
       : route === "#/payroll"
         ? createPayrollRenderer({

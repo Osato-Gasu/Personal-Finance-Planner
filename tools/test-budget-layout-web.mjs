@@ -232,6 +232,127 @@ export async function checkBudgetLayout(browser, origin, writeState, read) {
     await context.close();
   }
 
+  for (const viewport of [
+    [1440, 900],
+    [390, 844],
+  ]) {
+    const { context, page, posts } = await open(
+      build((state) => {
+        state.budget.burdenRatioBps = 6200;
+        state.budget.items[0].shareMode = "custom";
+        state.budget.items[0].selfShareBasisPoints = 7500;
+      }),
+      viewport,
+    );
+    const mode = page.locator(".budget-mode");
+    const assertMode = async (selected) => {
+      assert.equal(await mode.locator("input:checked").inputValue(), selected);
+      const styles = await mode.evaluate((group) => ({
+        border: getComputedStyle(group).borderLeftStyle,
+        labels: Array.from(group.querySelectorAll("label"), (label) => {
+          const css = getComputedStyle(label);
+          return [parseFloat(css.paddingLeft), css.backgroundColor];
+        }),
+      }));
+      assert.equal(styles.border, "solid");
+      assert.ok(styles.labels.every(([padding]) => padding >= 10));
+      assert.equal(
+        styles.labels[selected === "detailed" ? 1 : 0][1],
+        "rgba(0, 0, 0, 0)",
+      );
+      assert.notEqual(
+        styles.labels[selected === "detailed" ? 0 : 1][1],
+        "rgba(0, 0, 0, 0)",
+      );
+    };
+    await assertMode("detailed");
+    const share = page.locator("details.budget-section").filter({
+      has: page.getByText("負担割合", { exact: true }),
+    });
+    const income = page.locator("details.budget-section").filter({
+      has: page.getByText("手取り連携・計上日の設定", { exact: true }),
+    });
+    const month = page.getByLabel("生活費を反映する月");
+    assert.equal(await share.count(), 1);
+    assert.equal(await income.count(), 1);
+    assert.equal(await month.count(), 1);
+    assert.equal(await income.getByLabel("生活費を反映する月").count(), 1);
+    assert.equal(await page.locator("#details > .savings").count(), 0);
+    await share.locator(":scope > summary").click();
+    await share
+      .getByRole("textbox", { name: "本人の既定負担割合（%）" })
+      .waitFor();
+    assert.equal(await income.getAttribute("open"), null);
+    assert.equal(await share.locator(".step-panel").count(), 0);
+    await income.locator(":scope > summary").click();
+    await month.fill("2027-01");
+    await page.getByRole("button", { name: "家賃の詳細を編集" }).click();
+    const detail = page.locator(".budget-flat-detail:visible");
+    await detail.getByRole("textbox", { name: "費目本人割合（%）" }).waitFor();
+    assert.equal(await detail.locator(".step-panel").count(), 0);
+    assert.deepEqual(posts, []);
+
+    await mode.getByRole("radio", { name: "簡易集計" }).check();
+    await page.locator(".budget-simple:visible").waitFor();
+    await assertMode("simple");
+    assert.equal(await month.inputValue(), "2027-01");
+    assert.deepEqual(posts, []);
+    assert.equal(await income.getByLabel("生活費を反映する月").count(), 1);
+    await mode.getByRole("radio", { name: "詳細集計" }).check();
+    await page.getByRole("button", { name: "家賃の詳細を編集" }).waitFor();
+    await assertMode("detailed");
+    assert.equal(await month.count(), 1);
+    assert.equal(await income.getByLabel("生活費を反映する月").count(), 1);
+    await context.close();
+  }
+
+  {
+    const { context, page } = await open(
+      build((state) => {
+        state.budget.items[2].active = false;
+        state.budget.categories[0].name = "共通名";
+        state.budget.categories[1].name = "共通名";
+      }),
+    );
+    const income = page.locator(".budget-section").filter({
+      has: page.getByText("手取り連携・計上日の設定", { exact: true }),
+    });
+    const month = income.getByLabel("生活費を反映する月");
+    const rent = income.getByLabel(/共通名 90,000円の支払日/);
+    const food = income.getByLabel(/共通名 40,000円の支払日/);
+    await income.locator(":scope > summary").click();
+    await month.fill("2027-01");
+    await rent.fill("2027-01-10");
+    await food.fill("2027-01-20");
+    const saveSchedule = income.getByRole("button", {
+      name: "生活費の計上予定を保存",
+    });
+    const saved = () => JSON.parse(read().payload).cashflow.schedules.at(-1);
+    const base = read().revision;
+    const request = page.waitForRequest(
+      (request) =>
+        request.url() === origin + "/api/save" && request.method() === "POST",
+    );
+    const response = page.waitForResponse(
+      (response) => response.url() === origin + "/api/save" && response.ok(),
+    );
+    await saveSchedule.click();
+    assert.equal((await request).headers()["if-match"], '"' + base + '"');
+    await response;
+    assert.deepEqual(
+      Object.fromEntries(saved().entries.map(({ id, date }) => [id, date])),
+      { "category-0": "2027-01-10", "category-1": "2027-01-20" },
+    );
+    await page.reload();
+    await page.locator(".budget-bar").waitFor();
+    if ((await income.getAttribute("open")) === null)
+      await income.locator(":scope > summary").click();
+    await month.fill("2027-01");
+    assert.equal(await rent.inputValue(), "2027-01-10");
+    assert.equal(await food.inputValue(), "2027-01-20");
+    await context.close();
+  }
+
   // Skipped: known pre-existing bug, unrelated to TASK-210 — household()
   // in budget-sync-layout.ts never renders the `partner` fields it is given
   // (createHouseholdParts in budget-view.ts passes `partner: {...}`, but

@@ -368,7 +368,7 @@ main:has(.budget-page) {
   align-items: center;
   gap: 0.35rem 1.5rem;
 }
-.sync-editor.budget-page :is(.budget-household-common, .budget-mode) > label {
+.sync-editor.budget-page .budget-household-common > label {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
@@ -390,10 +390,13 @@ main:has(.budget-page) {
   gap: 0.25rem 1.25rem;
 }
 .sync-editor.budget-page .budget-mode {
-  display: flex;
-  gap: 1rem;
-  padding: 0;
-  border: 0;
+  display: inline-flex;
+  gap: 0.125rem;
+  margin: 0;
+  padding: 0.125rem;
+  border: 1px solid var(--planner-border);
+  border-radius: 0.45rem;
+  background: white;
 }
 .budget-page .budget-mode > legend {
   position: absolute;
@@ -523,9 +526,6 @@ main:has(.budget-page) {
   }
   .budget-page .budget-row > summary {
     align-items: center;
-  }
-  #details:has(> .budget-page) > .savings :is(input, button, summary) {
-    min-height: 44px;
   }
 }
 @media (max-width: 47.99rem) {
@@ -662,11 +662,16 @@ main:has(.budget-page) {
   color: white;
 }
 
-.budget-page .budget-mode label {
+.budget-page .budget-mode > label {
   position: relative;
-  padding-inline: 0.65rem;
-  border: 1px solid var(--planner-border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2rem;
+  padding: 0.2rem 0.75rem;
   border-radius: 0.3rem;
+  font-size: 0.88rem;
+  cursor: pointer;
 }
 .budget-page .budget-mode input {
   position: absolute;
@@ -680,8 +685,28 @@ main:has(.budget-page) {
   outline: 2px solid var(--planner-accent);
   outline-offset: 2px;
 }
-.budget-page .budget-section > form:has(> .budget-fold) {
-  grid-template-columns: minmax(0, 1fr);
+.budget-page .budget-settings-form {
+  display: block;
+  margin: 0;
+}
+.budget-page .budget-schedule:has(input) {
+  margin-top: 0.65rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--planner-border);
+}
+.budget-page .budget-schedule label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  margin-block: 0 0.45rem;
+}
+.budget-page .budget-schedule input {
+  width: auto;
+  max-width: 100%;
+}
+.budget-page .budget-schedule [role="status"]:empty {
+  display: none;
 }
 .budget-page .budget-tools {
   flex-direction: column;

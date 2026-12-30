@@ -44,14 +44,11 @@ export function editCashflowSource(
   const memberId =
     state.savingsScenarios?.[0].memberId ?? state.members[0]?.id ?? "";
   if (!memberId) return;
-  const detail = existingDetail ?? element(root, "details");
-  if (!existingDetail) {
+  const detail =
+    kind === "budget" ? root : (existingDetail ?? element(root, "details"));
+  if (kind === "salary" && !existingDetail) {
     detail.className = "savings";
-    element(
-      detail,
-      "summary",
-      kind === "salary" ? "計算の前提・計上日" : "収支表への生活費の計上日",
-    );
+    element(detail, "summary", "計算の前提・計上日");
   }
   const section = element(detail, "section");
   if (kind === "salary")
