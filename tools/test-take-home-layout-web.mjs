@@ -1,4 +1,4 @@
-/* global document, innerHeight, innerWidth, localStorage */
+/* global document, getComputedStyle, innerHeight, innerWidth, localStorage */
 /**
  * TASK-173: layout of the synced take-home screen. Synthetic values only.
  * Every case runs the real screen and checks amounts against the portable
@@ -112,7 +112,13 @@ function takeHomePlan(memberId, change = () => {}) {
   return plan;
 }
 
-export async function checkTakeHomeLayout(browser, origin, writeState, read) {
+export async function checkTakeHomeLayout(
+  browser,
+  origin,
+  writeState,
+  read,
+  task218Only = false,
+) {
   const { upstreamHistory, approveUpstreamCashflow } =
     await import("../dist/test-only/migration.mjs");
   const shots = process.env.TAKE_HOME_SCREENS;
@@ -197,6 +203,101 @@ export async function checkTakeHomeLayout(browser, origin, writeState, read) {
       ),
       "horizontal scroll",
     );
+
+  // TASK-218: opening the editor preserves old explicit zero and the saved
+  // plan date. The two policies have different explicit-link entry points.
+  for (const [mode, width, expectedLinks] of [
+    ["legacy", 1440, 1],
+    ["auto-take-home", 390, 0],
+  ]) {
+    const state = build(
+      (state, self) => {
+        delete self.birthDate;
+        const policy = state.budgetIncomePolicies.find(
+          (item) => item.targetId === "budget-income-self",
+        );
+        policy.mode = mode;
+      },
+      (plan) => {
+        plan.birthDate = "2026-12-20";
+        plan.socialInsurance.mode = "manual";
+        plan.socialInsurance.standardRemunerationMode = "manual-total";
+        plan.residentTax.mode = "manual-annual";
+        plan.residentTax.zeroYenConfirmed = true;
+      },
+    );
+    const { context, page, posts } = await open(state, [
+      width,
+      width === 390 ? 844 : 900,
+    ]);
+    try {
+      await page.getByTestId("take-home-settings-summary").click();
+      const field = (key) =>
+        page.locator(`[data-take-home-control="${key}"] input`);
+      assert.equal(await field("plan-birth").inputValue(), "");
+      await page.getByText(/1996\/01\/15/).waitFor();
+      const saved = () => JSON.parse(read().payload).takeHomePlans[0];
+      assert.equal(saved().birthDate, "2026-12-20");
+      assert.equal(await field("resident-tax").inputValue(), "0");
+      assert.equal(saved().residentTax.annualResidentTaxYen, null);
+      assert.equal(saved().residentTax.zeroYenConfirmed, true);
+      const premiums = page.locator(".take-home-manual-premiums");
+      assert.equal(await premiums.locator("input").count(), 6);
+      assert.equal(
+        await premiums.locator("[data-numeric-direction]").count(),
+        0,
+      );
+      assert.equal(
+        await page
+          .getByRole("button", { name: "連携元の指定", exact: true })
+          .count(),
+        expectedLinks,
+      );
+      assert.deepEqual(posts, []);
+      const health = field("manual-annualHealthInsuranceYen");
+      await health.focus();
+      assert.match(await health.getAttribute("placeholder"), /^概算 [0-9,]+$/u);
+      const framed = await health.evaluate((input) => {
+        const frame = input.parentElement;
+        const unit = frame.querySelector(".numeric-unit");
+        return (
+          getComputedStyle(frame).display === "flex" &&
+          frame.matches(":focus-within") &&
+          input.getBoundingClientRect().right <=
+            unit.getBoundingClientRect().left
+        );
+      });
+      assert.equal(framed, true);
+      const tax = field("resident-tax");
+      await tax.fill("");
+      await tax.press("Tab");
+      for (
+        let step = 0;
+        step < 80 && saved().residentTax.zeroYenConfirmed;
+        step++
+      )
+        await delay(100);
+      assert.equal(saved().residentTax.annualResidentTaxYen, null);
+      assert.equal(saved().residentTax.zeroYenConfirmed, false);
+      await page.goto(origin + "/#/budget");
+      const remaining = page
+        .getByTestId("household-remaining")
+        .locator("strong");
+      await remaining.waitFor();
+      assert.equal(
+        (
+          await page.locator('nav a[href="#/budget"] .nav-value').textContent()
+        ).trim(),
+        "余り " + (await remaining.innerText()).trim(),
+      );
+    } finally {
+      await context.close();
+    }
+  }
+  console.log(
+    "TASK-218 settings, legacy zero, date, numeric frame and budget display PASS (2 widths)",
+  );
+  if (task218Only) return;
 
   // TASK-177: opening the car-commute help must not create a payroll plan.
   {

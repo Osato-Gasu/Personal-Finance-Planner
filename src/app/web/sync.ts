@@ -1,3 +1,4 @@
+import { budgetDisplayRemaining } from "../../modules/initial-projection";
 import { changeActual } from "../../domain/savings-actuals";
 import {
   pages,
@@ -25,7 +26,13 @@ import "./nisa-simulator.css";
 import { showSavings } from "./savings-view";
 import { showRepaymentPlans } from "./repayment-plans-view";
 import { showNisaPlans } from "./nisa-plans-view";
-import { activeCashflow, household, owner, today } from "./plan-display";
+import {
+  activeCashflow,
+  household,
+  owner,
+  readLiveBudget,
+  today,
+} from "./plan-display";
 import type { MonthlyProjection } from "./monthly-forecast";
 import { showDevice, showHome } from "./home-view";
 import { applyDeviceTheme, showDeviceThemes } from "./theme";
@@ -335,10 +342,15 @@ function updateNavSummaries(state: ReturnType<typeof businessState>) {
     if (gross) values.set("#/payroll", "総支給 " + gross);
     const takeHome = yenSummary(overview.household.takeHomeMonthlyYen);
     if (takeHome) values.set("#/take-home", "手取り " + takeHome);
-    const remain = yenSummary(overview.household.afterLivingExpenseYen);
-    if (remain) values.set("#/budget", "余り " + remain);
   } catch {
     // Summary values are optional visual hints; never block navigation.
+  }
+  try {
+    const { summary } = readLiveBudget(state, today(), takeHomeOptions);
+    const remain = yenSummary(budgetDisplayRemaining(summary));
+    if (remain) values.set("#/budget", "余り " + remain);
+  } catch {
+    // An invalid budget has no navigation amount.
   }
   try {
     const plan = linkedPlan(activeCashflow(state).visible);

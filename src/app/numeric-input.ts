@@ -93,6 +93,7 @@ export function readNumericStep(
 
 interface Options {
   hideStepEditor?: boolean;
+  hideSteppers?: boolean;
   document: Document;
   input: HTMLInputElement;
   editorDefinition?: NumericDefinition;
@@ -114,6 +115,28 @@ interface Options {
   announce?: (message: string) => void;
 }
 
+/** Share the unit frame with editors whose own handlers already save the input. */
+function numericFrame(document: Document, input: HTMLInputElement, text = "") {
+  const frame = document.createElement("span");
+  const unit = document.createElement("span");
+  frame.className = "numeric-frame";
+  unit.className = "numeric-unit";
+  unit.textContent = text;
+  frame.append(input, unit);
+  return { frame, unit };
+}
+
+export function appendLabeledNumericInput(
+  document: Document,
+  parent: HTMLElement,
+  input: HTMLInputElement,
+  unitText: string,
+): void {
+  const { frame, unit } = numericFrame(document, input, unitText);
+  unit.setAttribute("aria-hidden", "true");
+  parent.append(frame);
+}
+
 export function numericControl(options: Options) {
   const { document, input } = options;
   const model = options.editorDefinition ?? numericFields[options.key];
@@ -133,7 +156,7 @@ export function numericControl(options: Options) {
   const getUnit = () => options.unit?.() ?? model.unit;
   const group = document.createElement("div");
   const row = document.createElement("div");
-  const unit = document.createElement("span");
+  const { frame, unit } = numericFrame(document, input);
   const note = document.createElement("small");
   const reason = document.createElement("small");
   const localStatus = document.createElement("span");
@@ -142,15 +165,11 @@ export function numericControl(options: Options) {
     ? "step-quantity"
     : "numeric-control";
   row.className = "numeric-control-row";
-  function renderUnit() {
-    const text = getUnit();
-    unit.textContent = text;
-    row.setAttribute(
-      "style",
-      "--numeric-unit-width: " + String(Array.from(text).length) + "em",
-    );
-  }
+  const renderUnit = () => {
+    unit.textContent = getUnit();
+  };
   renderUnit();
+  options.unitSource?.addEventListener("change", renderUnit);
   unit.id = input.id + "-unit";
   note.id = input.id + "-precision";
   reason.id = input.id + "-numeric-reason";
@@ -163,7 +182,7 @@ export function numericControl(options: Options) {
   const descriptions = [unit.id, note.id, reason.id];
   if (!options.editorDefinition)
     input.dataset.numericFocus = identity + ":input";
-  row.append(input, unit);
+  row.append(frame);
   group.append(row, note, reason, localStatus);
   if (options.showHourlyStep && !options.editorDefinition) {
     const stepHint = document.createElement("small");
@@ -239,7 +258,7 @@ export function numericControl(options: Options) {
       return "この欄で送信できる精度の数値を入力してください。";
     return undefined;
   }
-  for (const direction of [-1, 1]) {
+  for (const direction of options.hideSteppers ? [] : [-1, 1]) {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = direction < 0 ? "−" : "+";
@@ -262,10 +281,7 @@ export function numericControl(options: Options) {
       );
     };
     updateButtonLabel();
-    options.unitSource?.addEventListener("change", () => {
-      renderUnit();
-      updateButtonLabel();
-    });
+    options.unitSource?.addEventListener("change", updateButtonLabel);
     if (!options.editorDefinition)
       onStepSettingsChanged(button, updateButtonLabel);
     button.setAttribute("aria-describedby", reason.id);
@@ -340,7 +356,11 @@ export function numericControl(options: Options) {
     });
     row.append(button);
   }
-  if (!options.editorDefinition && !options.hideStepEditor)
+  if (
+    !options.editorDefinition &&
+    !options.hideStepEditor &&
+    !options.hideSteppers
+  )
     attachStepEditor(
       document,
       group,

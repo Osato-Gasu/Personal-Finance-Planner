@@ -1,3 +1,4 @@
+import { appendLabeledNumericInput } from "../numeric-input";
 import { band, onPlanChange, owner, single, today } from "./plan-display";
 import { drawChart } from "./nisa-simulator-view";
 import { shiftMonth } from "./savings-edit";
@@ -41,12 +42,16 @@ function input(
   label: string,
   type: string,
   value: string | number = "",
+  unit?: string,
 ) {
-  const field = element(element(parent, "label", label), "input");
+  const wrapper = element(parent, "label", label);
+  const field = document.createElement("input");
   field.type = type;
   if (type === "number") field.step = "1";
   field.defaultValue = String(value);
   field.value = String(value);
+  if (unit) appendLabeledNumericInput(document, wrapper, field, unit);
+  else wrapper.append(field);
   return field;
 }
 
@@ -119,21 +124,30 @@ export function showNisaPlans(
       "毎月積立額（円）",
       "number",
       initial.monthlyContributionYen,
+      "円",
     );
     const opening = input(
       panel,
       "開始時評価額（円）",
       "number",
       initial.openingValueYen,
+      "円",
     );
     const rate = input(
       panel,
       "仮定利回り%",
       "text",
       formatStepValue(initial.assumedAnnualReturnBasisPoints, 100),
+      "%",
     );
     rate.inputMode = "decimal";
-    const period = input(panel, "積立期間年", "number", initial.periodYears);
+    const period = input(
+      panel,
+      "積立期間年",
+      "number",
+      initial.periodYears,
+      "年",
+    );
 
     const version = crypto.randomUUID();
     const planId = current?.id ?? crypto.randomUUID();

@@ -1,3 +1,4 @@
+import { appendLabeledNumericInput } from "../numeric-input";
 import {
   activeCashflow,
   band,
@@ -120,9 +121,14 @@ function action(
 }
 function field(parent: HTMLElement, title: string, value = "", type = "text") {
   const label = el(parent, "label", title);
-  const input = el(label, "input");
+  const input = document.createElement("input");
   input.type = type;
   input.value = value;
+  if (title.includes("（円") && ["number", "text"].includes(type))
+    appendLabeledNumericInput(document, label, input, "円");
+  else if (title === "周期（月）")
+    appendLabeledNumericInput(document, label, input, "月");
+  else label.append(input);
   return input;
 }
 function choice(
@@ -231,7 +237,8 @@ function amountFields(
   function toggle() {
     const detailed = mode?.value === "breakdown";
     parts.hidden = !detailed;
-    if (direct.parentElement) direct.parentElement.hidden = detailed;
+    const directLabel = direct.parentElement?.parentElement;
+    if (directLabel) directLabel.hidden = detailed;
     if (detailed && !lines.childElementCount) append();
   }
   if (mode) mode.onchange = toggle;
@@ -579,7 +586,7 @@ export function showSavings(
 
   const box = el(root, "div", "", "savings");
   if (pending) box.dataset.actualPending = "true";
-  const front = el(box, "div");
+  const front = el(box, "div", "", "savings-front");
   const summary = band(front);
   const grid = el(front, "div");
   const future = el(box, "details", "", "future-plans");
@@ -698,7 +705,7 @@ export function showSavings(
       if (!model) continue;
       input.classList.add("model-value");
       const badge = el(
-        input.parentElement ?? top,
+        input.parentElement?.parentElement ?? top,
         "small",
         "仮・未編集（初期値）",
       );
@@ -1064,15 +1071,14 @@ export function showSavings(
     const saveActual = commitActual;
     const cell = el(parent, "div", "", "savings-actual-field");
     const original = value === undefined ? "" : String(value);
-    const input = el(cell, "input");
+    const input = document.createElement("input");
     input.type = "text";
     input.inputMode = "numeric";
     input.placeholder = "実績入力";
     input.setAttribute("aria-label", title + "（円）");
     input.defaultValue = original;
     input.value = original;
-    const unit = el(cell, "span", "円", "savings-actual-unit");
-    unit.setAttribute("aria-hidden", "true");
+    appendLabeledNumericInput(document, cell, input, "円");
     const error = el(cell, "span", "", "alert");
     error.setAttribute("role", "alert");
 

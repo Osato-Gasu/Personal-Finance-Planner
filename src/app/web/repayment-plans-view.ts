@@ -1,3 +1,4 @@
+import { appendLabeledNumericInput } from "../numeric-input";
 import { exactStorageInteger, formatStepValue } from "../numeric-input";
 import {
   owner,
@@ -35,10 +36,14 @@ function field(
   label: string,
   value: string | number,
   type = "text",
+  unit?: string,
 ) {
-  const input = el(el(root, "label", label), "input");
+  const wrapper = el(root, "label", label);
+  const input = document.createElement("input");
   input.type = type;
   input.value = String(value);
+  if (unit) appendLabeledNumericInput(document, wrapper, input, unit);
+  else wrapper.append(input);
   return input;
 }
 
@@ -118,6 +123,7 @@ export function showRepaymentPlans(
         "開始元本（円）",
         loan?.principal ?? 0,
         "number",
+        "円",
       );
       const detail = fold(item, "詳細設定（利息・返済日・月別設定）");
       detail.className = "repayment-loan-detail";
@@ -126,17 +132,21 @@ export function showRepaymentPlans(
         "基準日の確定利息（円）",
         loan?.confirmedInterest ?? 0,
         "number",
+        "円",
       );
       const accrued = field(
         detail,
         "基準日の経過利息（円）",
         loan?.accruedInterest ?? 0,
         "number",
+        "円",
       );
       const rate = field(
         item,
         "年利（%）",
         formatStepValue(loan?.rateBasisPoints ?? 0, 100),
+        "text",
+        "%",
       );
       rate.inputMode = "decimal";
       const drawDate = field(
@@ -150,6 +160,7 @@ export function showRepaymentPlans(
         "借入実行額（円）",
         loan?.draw?.amount ?? 0,
         "number",
+        "円",
       );
       const first = field(
         detail,
@@ -162,18 +173,20 @@ export function showRepaymentPlans(
         "毎月の返済日（1〜31）",
         loan?.day ?? 1,
         "number",
+        "日",
       );
       const monthly = field(
         item,
         "毎月の返済設定額（円）",
         loan?.monthly ?? 0,
         "number",
+        "円",
       );
 
       item.className = "loan-row";
       item.append(
-        monthly.parentElement as HTMLElement,
-        rate.parentElement as HTMLElement,
+        monthly.parentElement?.parentElement as HTMLElement,
+        rate.parentElement?.parentElement as HTMLElement,
         detail,
       );
       const months = el(detail, "div");
@@ -184,7 +197,13 @@ export function showRepaymentPlans(
       function overrideEditor(month = "", amount: string | number = "") {
         const row = el(months, "div");
         const date = field(row, "返済額を変える月", month, "month");
-        const value = field(row, "その月の返済設定額（円）", amount, "number");
+        const value = field(
+          row,
+          "その月の返済設定額（円）",
+          amount,
+          "number",
+          "円",
+        );
         const fields = getInputs(
           row,
           () => [date.value, integer(value)] as const,

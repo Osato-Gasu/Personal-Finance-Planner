@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { household } from "../src/app/web/plan-display";
+import { household, readLiveBudget } from "../src/app/web/plan-display";
 import { monthlyHomeAllocation } from "../src/app/web/home-view";
 import { takeHomeDepositsBasis } from "../src/domain/cashflow-sources";
 import { resolveIncomeTarget } from "../src/domain/linked-value";
@@ -8,15 +8,19 @@ import { adaptAnnualBonuses, calculatePayroll } from "../src/domain/payroll";
 import { createInitialState, reduceState } from "../src/domain/state";
 import { bonusInsuranceInputFromState } from "../src/domain/take-home-bonus-insurance";
 import {
+  calculatePlanWithResidentTaxEstimate,
   invalidateTakeHomeConfirmations,
   resolveCurrentTakeHomeContext,
+  usablePlanBirthDate,
 } from "../src/domain/take-home-current-context";
 import {
   createCalculatedTakeHomePlan,
   scopeWithSinglePayment,
 } from "../src/domain/take-home-plan";
 import {
+  budgetDisplayRemaining,
   initialTakeHome,
+  modelRows,
   resolveProjectedBudgetIncome,
 } from "../src/modules/initial-projection";
 import { samplePayrollPlan } from "../src/modules/payroll/payroll-compact";
@@ -436,5 +440,159 @@ describe("TASK-215 給与と手取りの正式連携", () => {
         confirmedTakeHomeOptions(excluded.state, date),
       ).incomeYen,
     ).toBeNull();
+  });
+});
+
+describe("TASK-218 表示用の生年月日と家計の余り", () => {
+  it.each([
+    [null, null],
+    ["2025-02-29", null],
+    ["2026-06-22", null],
+    ["2025-06-22", null],
+    ["2025-06-21", "2025-06-21"],
+    ["2009-07-01", "2009-07-01"],
+    ["1986-06-21", "1986-06-21"],
+  ])("JST基準日で生年月日 %s を判定する", (birth, expected) => {
+    expect(usablePlanBirthDate(birth, date)).toBe(expected);
+  });
+
+  it.each(["2025-02-29", "2025-06-22", "2026-06-22"])(
+    "不正な保存プランの日付 %s は一時計算で欠損扱いにする",
+    (birth) => {
+      const { state, plan } = make({ bonus: 0 });
+      plan.birthDate = birth;
+      const original = structuredClone(state);
+      const resolved = resolveCurrentTakeHomeContext(state, date);
+      expect(resolved.result?.insurancePremiumOrigins?.care).toBe(
+        "no-birth-date-care-excluded",
+      );
+      expect(resolved.result?.careInsuranceYen).toBe(0);
+      expect(state).toStrictEqual(original);
+    },
+  );
+
+  it("有効なプロフィールを保存プランより優先する", () => {
+    const { state, plan } = make({ bonus: 0, birthDate: "1980-01-01" });
+    plan.birthDate = "2026-06-22";
+    const resolved = resolveCurrentTakeHomeContext(state, date);
+    expect(resolved.result?.careInsuranceYen).toBeGreaterThan(0);
+    expect(plan.birthDate).toBe("2026-06-22");
+  });
+
+  it.each([null, 0, 180_000])(
+    "簡易費用 %s と同じ余りを表示用モデルから読む",
+    (expense) => {
+      const state = createInitialState();
+      state.budget.mode = "simple";
+      const target = required(
+        state.incomeTargets.find((item) => item.id === "budget-income-self"),
+      );
+      target.manualYen = 300_000;
+      state.budgetIncomePolicies = [];
+      if (expense !== null) {
+        state.budget.simpleMonthlyExpenseYen = expense;
+        state.budget.simpleMonthlyExpenseEdited = true;
+      }
+      const original = structuredClone(state);
+      const { summary } = readLiveBudget(state, date);
+      expect(summary.self.expenseYen).toBe(expense ?? 130_000);
+      expect(budgetDisplayRemaining(summary)).toBe(
+        300_000 - (expense ?? 130_000),
+      );
+      expect(state).toStrictEqual(original);
+    },
+  );
+  it("詳細費目・相手の有効状態と負担割合を余りの表示に反映する", () => {
+    const state = createInitialState();
+    state.budget.mode = "detailed";
+    state.budgetIncomePolicies = [];
+    const sample = required(modelRows(state)[0]);
+    state.budget.categories = [{ ...sample.category, id: "test-category" }];
+    state.budget.items = [
+      {
+        ...sample.item,
+        categoryId: "test-category",
+        origin: "actual",
+        amountYen: 185_000,
+      },
+    ];
+    state.budget.burdenRatioBps = 6_000;
+    state.budget.burdenRatioAdopted = true;
+    const self = required(
+      state.members.find((person) => person.role === "self"),
+    );
+    const partner = required(
+      state.members.find((person) => person.role === "partner"),
+    );
+    required(
+      state.incomeTargets.find((target) => target.memberId === self.id),
+    ).manualYen = 300_000;
+    required(
+      state.incomeTargets.find((target) => target.memberId === partner.id),
+    ).manualYen = 200_000;
+    const selfOnly = readLiveBudget(state, date).summary;
+    expect(selfOnly.householdExpenseYen).toBe(185_000);
+    expect(budgetDisplayRemaining(selfOnly)).toBe(selfOnly.self.remainingYen);
+    partner.active = true;
+    const before = structuredClone(state);
+    const { summary } = readLiveBudget(state, date);
+    expect(summary.self.expenseYen).toBe(111_000);
+    expect(summary.partner.expenseYen).toBe(74_000);
+    expect(budgetDisplayRemaining(summary)).toBe(315_000);
+    expect(state).toStrictEqual(before);
+  });
+});
+
+describe("TASK-218 生年月日と正式支給の境界", () => {
+  function direct(year: number, birthDate: string) {
+    const { state, self, plan } = make({ bonus: 0 });
+    state.takeHomeCompensationBindings = [];
+    plan.targetYear = year;
+    plan.birthDate = birthDate;
+    plan.inputMode = "monthly";
+    plan.compensation.monthlyTaxableSalaryYen = 320_000;
+    plan.socialInsurance.employerPrefecture = "JP-13";
+    return { state, self, plan };
+  }
+
+  it("当年の満0歳の保存日付を正式な支給内訳で使用する", () => {
+    const { state, self, plan } = direct(2026, "2026-04-01");
+    expect(takeHomeDepositsBasis(state, self.id, plan.id).annual).toBe(
+      3_060_136,
+    );
+    expect(plan.birthDate).toBe("2026-04-01");
+  });
+
+  it("参照日なしの有効なDOBと介護保険料を維持する", () => {
+    const { state, self, plan } = direct(2026, "1980-02-01");
+    const context = calculatePlanWithResidentTaxEstimate(
+      state,
+      plan,
+      self,
+      null,
+      2026,
+      { checkCurrentPlanBirthDate: true },
+    );
+    expect(usablePlanBirthDate(plan.birthDate, null)).toBe("1980-02-01");
+    expect(context.plan.birthDate).toBe("1980-02-01");
+    expect(context.result.careInsuranceYen).toBe(31_008);
+    expect(context.result.annualTakeHomeYen).toBe(3_033_828);
+  });
+
+  it("過去年の保存日付と既存の未対応判定を維持する", () => {
+    const { state, self, plan } = direct(2025, "2025-04-01");
+    const context = calculatePlanWithResidentTaxEstimate(
+      state,
+      plan,
+      self,
+      "2025-12-31",
+      2025,
+      { datedReceipt: true },
+    );
+    expect(context.plan.birthDate).toBe("2025-04-01");
+    expect(context.result.status).toBe("missing-rule");
+    expect(() => takeHomeDepositsBasis(state, self.id, plan.id)).toThrow(
+      "手取り額を確定できません",
+    );
   });
 });

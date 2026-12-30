@@ -203,22 +203,14 @@ main:has(.budget-page) {
   align-items: center;
 }
 .budget-page .numeric-control-row {
+  width: 100%;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.15rem;
 }
-.sync-editor.budget-page .numeric-control-row > input {
-  flex: 0 1 auto;
-  width: 8.6rem;
-  padding-inline: 0.35rem;
-  appearance: textfield;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-.budget-page input::-webkit-inner-spin-button {
-  appearance: none;
-  margin: 0;
+.sync-editor.budget-page .numeric-frame {
+  flex: 0 1 10rem;
 }
 .sync-editor.budget-page
   :is(
@@ -226,20 +218,16 @@ main:has(.budget-page) {
     [data-numeric-key="budget-expense-cycle"],
     [data-numeric-key="budget-expense-occurrences"]
   )
-  > .numeric-control-row
-  > input {
-  width: 5.25rem;
+  .numeric-frame {
+  flex-basis: 6.5rem;
 }
 .sync-editor.budget-page .numeric-control-row > button {
-  min-width: 1.6rem;
-  min-height: 1.9rem;
+  min-width: 44px;
+  min-height: 44px;
   padding: 0;
   border: 1px solid #b9d7cf;
   background: #edf4f2;
   color: #154f49;
-}
-.budget-page .numeric-control-row > span {
-  font-size: 0.75rem;
 }
 .budget-page .numeric-control > small {
   flex-basis: 100%;
@@ -313,7 +301,7 @@ main:has(.budget-page) {
   > .numeric-field {
   display: grid;
   grid-template-columns: 5.5rem minmax(0, 1fr);
-  gap: 0 0.4rem;
+  gap: 5px 0.75rem;
   align-items: center;
   margin-bottom: 0;
   padding: 0;
@@ -325,8 +313,22 @@ main:has(.budget-page) {
   margin-top: 0;
   padding-top: 0;
 }
+.sync-editor.budget-page label:has(> select[name="self-income-policy"]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+}
+.budget-page .budget-expense-amount .numeric-frame {
+  width: 100%;
+}
 .sync-editor.budget-page .numeric-field > label {
   margin: 0;
+}
+.sync-editor.budget-page
+  .budget-fold
+  > .numeric-field:has([name="self-income"])
+  > label {
+  margin-bottom: 4px;
 }
 .sync-editor.budget-page
   :is(.form-grid, .filter-grid, .budget-person)
@@ -529,7 +531,7 @@ main:has(.budget-page) {
   .expense-form
   [data-numeric-key="budget-expense-amount"]
   .numeric-control-row
-  > :is(input, button) {
+  > button {
   min-width: 44px;
   min-height: 44px;
 }
@@ -597,9 +599,6 @@ main:has(.budget-page) {
   }
   .budget-page .budget-row > summary {
     align-items: center;
-  }
-  .sync-editor.budget-page .numeric-control-row > input {
-    width: 10rem;
   }
   #details:has(> .budget-page) > .savings :is(input, button, summary) {
     min-height: 44px;

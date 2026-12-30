@@ -164,6 +164,9 @@
   }
 }
 
+.savings-front:not([hidden]) {
+  display: contents;
+}
 .plan-band,
 .home-flow {
   display: grid;
@@ -271,9 +274,6 @@
   min-width: 2.75rem;
   font-size: inherit;
 }
-.savings .month-grid input {
-  min-width: 7rem;
-}
 .savings .future-plans {
   margin-block: 0.6rem;
   padding: 0.4rem 0.7rem;
@@ -357,22 +357,9 @@
   display: inline-grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: center;
-  width: 8rem;
+  width: 100%;
   max-width: 100%;
   gap: 0.25rem;
-}
-.savings .savings-actual-field input {
-  grid-area: 1 / 1;
-  min-width: 0;
-  padding-inline-end: 1.45rem;
-  text-align: end;
-}
-.savings-actual-unit {
-  grid-area: 1 / 1;
-  justify-self: end;
-  margin-inline-end: 0.35rem;
-  pointer-events: none;
-  font-size: 0.8rem;
 }
 .savings-actual-field .alert {
   grid-column: 1 / -1;
@@ -493,6 +480,36 @@
 .sync-shell #details .month-grid :is(th, td):last-child {
   width: 8.5rem;
 }
+@media (max-width: 47.99rem) {
+  .sync-shell #details .savings .month-grid {
+    min-width: 0;
+  }
+  .sync-shell #details .month-grid :is(th, td) {
+    padding-inline: 0.2rem;
+  }
+  .sync-shell #details .month-grid :is(th, td):first-child {
+    width: auto;
+  }
+  .sync-shell #details .month-grid :is(th, td):last-child {
+    width: 34%;
+  }
+  .sync-shell .savings .month-grid .actual-badge {
+    display: block;
+    width: fit-content;
+    margin-inline-start: 0;
+  }
+  .savings .month-grid .savings-actual-field {
+    min-width: 7.5rem;
+  }
+}
+@media (max-width: 23.99rem) {
+  .sync-shell #details .savings .month-grid {
+    font-size: 0.75rem;
+  }
+  .sync-shell #details .month-grid :is(th, td) {
+    padding-inline: 0.1rem;
+  }
+}
 .sync-shell #details .month-grid thead {
   background: #f1f5f9;
 }
@@ -562,6 +579,13 @@
 }
 .repayment-loan-detail {
   grid-column: 1 / -1;
+  margin-block: 6px;
+}
+.repayment-lenders .repayment-loan-detail > label + label {
+  margin-block-start: 5px;
+}
+.repayment-loan-detail[open] > summary {
+  margin-block-end: 4px;
 }
 .repayment-loan-detail[open] {
   display: grid;

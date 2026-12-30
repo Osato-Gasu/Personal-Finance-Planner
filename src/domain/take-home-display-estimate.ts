@@ -401,7 +401,10 @@ export function resolveTakeHomeDisplay(
     member,
     referenceDate,
     year,
-    { eligibility: context.eligibility ?? null },
+    {
+      eligibility: context.eligibility ?? null,
+      checkCurrentPlanBirthDate: true,
+    },
     bonusInput,
   );
   const { result } = calculated;

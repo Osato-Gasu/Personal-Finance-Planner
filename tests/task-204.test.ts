@@ -669,7 +669,7 @@ it("TASK-210: 積立期間年 must be a whole 1-100 year integer and never auto-
   const root = new NodeStub("root"),
     save = vi.fn();
   showNisaPlans(root.root, state, save);
-  const period = required(root.find("積立期間年").children[0]);
+  const period = control(root, "積立期間年");
   period.value = "0";
   period.finish();
   expect(save).not.toHaveBeenCalled();
@@ -750,7 +750,7 @@ it("uses one current loan list and appends a version without dropping older data
   const root = new NodeStub("root"),
     save = vi.fn<(c: CashflowState) => void>();
   showRepaymentPlans(root.root, state, save);
-  const amount = required(root.find("毎月の返済設定額（円）").children[0]);
+  const amount = control(root, "毎月の返済設定額（円）");
   amount.value = "";
   amount.finish();
   expect(save).not.toHaveBeenCalled();
@@ -865,7 +865,7 @@ it("TASK-210: keeps the last confirmed snapshot on write failure", () => {
     throw Error("保存失敗");
   });
   showNisaPlans(root.root, state, commit);
-  const value = required(root.find("開始時評価額（円）").children[0]);
+  const value = control(root, "開始時評価額（円）");
   value.value = "80";
   value.finish();
 
@@ -907,8 +907,8 @@ it("does not publish an unedited warning or starting balance", () => {
   const save = vi.fn();
   const root = new NodeStub("root");
   showSavings(root.root, state, save);
-  const start = required(root.find("開始残高（円）").children[0]);
-  const warning = required(root.find("警告ライン（円）").children[0]);
+  const start = control(root, "開始残高（円）");
+  const warning = control(root, "警告ライン（円）");
   expect([start.value, warning.value]).toEqual(["200000", "100000"]);
   start.value = "300000";
   start.emit("input");
@@ -953,7 +953,12 @@ it.each([
 );
 
 function control(root: NodeStub, label: string) {
-  return required(root.find(label).children[0]);
+  const field = root.find(label);
+  return required(
+    field
+      .all()
+      .find((node) => ["input", "select", "textarea"].includes(node.tag)),
+  );
 }
 
 it("TASK-206 shows one event editor from the schedule and its monthly detail", () => {

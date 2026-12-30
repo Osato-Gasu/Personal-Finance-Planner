@@ -1,11 +1,12 @@
 import {
+  budgetDisplayState,
   canPreviewSimple,
-  initialSimpleExpenseYen,
   initialBudget,
   modelRows,
   resolveProjectedBudgetIncome,
 } from "../initial-projection";
 import {
+  appendLabeledNumericInput,
   exactStorageInteger,
   numericField,
   type NumericKey,
@@ -145,6 +146,7 @@ function labeledInput(
     readOnly?: boolean;
     name: string;
     numeric?: BudgetNumericInput;
+    unit?: string;
   },
 ): { wrapper: HTMLElement; input: HTMLInputElement } {
   const wrapper = node(document, "label");
@@ -168,7 +170,9 @@ function labeledInput(
       ),
       input,
     };
-  wrapper.append(input);
+  if (options.unit)
+    appendLabeledNumericInput(document, wrapper, input, options.unit);
+  else wrapper.append(input);
   return { wrapper, input };
 }
 
@@ -392,16 +396,7 @@ export function createBudgetRenderer(options: {
     (previewSimple || state.budget.mode === "simple");
   const displayed = () => {
     const state = options.store.getState();
-    return isProvisionalSimple(state)
-      ? {
-          ...state,
-          budget: {
-            ...state.budget,
-            mode: "simple" as const,
-            simpleMonthlyExpenseYen: initialSimpleExpenseYen,
-          },
-        }
-      : state;
+    return options.layout ? budgetDisplayState(state, previewSimple) : state;
   };
   let refreshPublished = () => {};
   options.store.subscribe(() => refreshPublished());
@@ -514,6 +509,7 @@ export function createBudgetRenderer(options: {
           const field = labeledInput(options.document, category.name, {
             type: "number",
             name: item.id,
+            unit: "円",
             value: String(item.amountYen),
             min: "0",
             step: "1",
