@@ -127,6 +127,7 @@ function required<T>(value: T | null | undefined, message: string): T {
 }
 
 interface BudgetNumericInput {
+  hideStepEditor?: boolean;
   onLocalStep?: () => void;
   key: NumericKey;
   instance: string;
@@ -345,6 +346,7 @@ function shareFields(
       key,
       instance,
       isLocked,
+      hideStepEditor: hideInherited,
       lockReason: () =>
         isCustom() ? undefined : "個別負担が有効な場合だけ増減できます。",
     },
@@ -1391,6 +1393,7 @@ export function createBudgetRenderer(options: {
       state.budget.burdenRatioBps,
       {
         key: "budget-global-share",
+        hideStepEditor: Boolean(options.layout),
         onLocalStep: () => {
           markRatioEdited();
           if (options.layout) form.requestSubmit();
@@ -1442,7 +1445,6 @@ export function createBudgetRenderer(options: {
       }
       share = node(options.document, "div");
       share.append(presets, globalShare.wrapper);
-      globalShare.wrapper.querySelector(".step-panel")?.remove();
       selfIncome.wrapper.querySelector(".step-panel")?.remove();
       commitEditedInput(globalShare.input, () => {
         markRatioEdited();

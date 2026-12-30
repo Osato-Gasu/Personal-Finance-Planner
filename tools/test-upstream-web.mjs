@@ -580,7 +580,11 @@ export async function checkUpstreamChain(browser, origin, readState) {
     };
     await expense(expected.initial.expense);
     await budget(expected.initial);
-    await page.getByText("収支表への生活費の計上日", { exact: true }).click();
+    await page
+      .locator(".budget-section > summary", {
+        hasText: "手取り連携・計上日の設定",
+      })
+      .click();
     await field("生活費を反映する月").fill("2026-12");
     await field("生活費 12,000円の支払日").fill("2026-12-24");
     await confirmedWrite(() => button("生活費の計上予定を保存").click());
@@ -688,7 +692,11 @@ export async function checkUpstreamChain(browser, origin, readState) {
     assert.notDeepEqual(latest.link.sources, approved);
 
     await navigate("家計簿");
-    await page.getByText("収支表への生活費の計上日", { exact: true }).click();
+    await page
+      .locator(".budget-section > summary", {
+        hasText: "手取り連携・計上日の設定",
+      })
+      .click();
     await field("生活費を反映する月").fill("2026-12");
     await field("生活費 16,000円の支払日").fill("2026-12-25");
     await confirmedWrite(() => button("生活費の計上予定を保存").click());

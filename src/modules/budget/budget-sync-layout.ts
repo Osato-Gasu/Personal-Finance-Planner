@@ -22,7 +22,10 @@ function forgetOnLeave(document: Document): void {
 }
 
 /** Compact household screen of the synced web version. */
-export function createBudgetSyncLayout(document: Document): BudgetLayout {
+export function createBudgetSyncLayout(
+  document: Document,
+  mountBudgetSchedule?: (host: HTMLElement) => void,
+): BudgetLayout {
   forgetOnLeave(document);
 
   function node<K extends keyof HTMLElementTagNameMap>(
@@ -197,19 +200,30 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
       return section;
     },
     household({ form, self, share }) {
-      const section = node("section", "budget-section");
-      revealInvalid(section);
+      const group = node("div");
+      revealInvalid(group);
       self.links.classList.add("budget-links");
-      form.append(
-        fold("share", "budget-fold", "負担割合", [share]),
-        fold("income", "budget-fold", "手取り連携・計上日の設定", [
-          self.policy,
-          self.income,
-          self.links,
-        ]),
+      const shareCard = fold(
+        "share",
+        "budget-section budget-fold",
+        "負担割合",
+        [share],
       );
-      section.append(form);
-      return section;
+      const incomeCard = fold(
+        "income",
+        "budget-section budget-fold",
+        "手取り連携・計上日の設定",
+        [self.policy, self.income, self.links],
+      );
+      // Keep each schedule control outside the household form's save behavior.
+      form.id = "budget-household-settings";
+      form.classList.add("budget-settings-form");
+      for (const input of incomeCard.querySelectorAll("input, select"))
+        input.setAttribute("form", form.id);
+      mountBudgetSchedule?.(incomeCard);
+      form.append(shareCard);
+      group.append(form, incomeCard);
+      return group;
     },
     spending(parts) {
       const { state } = parts;

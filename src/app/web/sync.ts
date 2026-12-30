@@ -46,7 +46,7 @@ import {
   type CurrentTakeHomeOptions,
 } from "../../domain/take-home-current-context";
 import { resolveStart } from "../../domain/savings-import";
-import { savingsFor } from "../../domain/state";
+import { savingsFor, type AppState } from "../../domain/state";
 import { previewMigration } from "../../data/migration-preview";
 import {
   restoreArchive,
@@ -1173,6 +1173,35 @@ async function display(
       listener: null,
     };
     takeHomePayroll = location.hash === "#/take-home" ? payrollWatch : null;
+    const commitSchedule = (cashflow: NonNullable<AppState["cashflow"]>) => {
+      if (id !== epoch) return;
+      if (localFirst.ownConfirmedRevision() > editorBaseRevision) {
+        const latest = currentSnapshot();
+        if (
+          JSON.stringify(cashflowBusiness(latest.cashflow)) ===
+          JSON.stringify(cashflowBusiness(editorBaseState.cashflow))
+        ) {
+          void save(
+            "save",
+            localFirst.ownConfirmedRevision(),
+            JSON.stringify({ ...latest, cashflow }),
+          );
+          return;
+        }
+        void save(
+          "save",
+          editorBaseRevision,
+          JSON.stringify({ ...editorBaseState, cashflow }),
+        );
+        return;
+      }
+      void save(
+        "save",
+        editorBaseRevision,
+        JSON.stringify({ ...currentSnapshot(), cashflow }),
+      );
+    };
+    let budgetSchedule: HTMLElement | undefined;
     editor(
       details,
       state,
@@ -1340,53 +1369,42 @@ async function display(
       takeHomeOptions,
       () => updateNavSummaries(currentSnapshot()),
       updateNavSummaries,
+      location.hash === "#/budget" && online && pendingStatus === "none"
+        ? (host) => {
+            if (localFirst.pendingEditStatus() !== "none") return;
+            if (!budgetSchedule) {
+              budgetSchedule = document.createElement("div");
+              budgetSchedule.className = "budget-schedule";
+              editCashflowSource(
+                budgetSchedule,
+                state,
+                "budget",
+                (cashflow) => {
+                  if (
+                    !navigator.onLine ||
+                    localFirst.hasPendingEdits() ||
+                    localFirst.pendingEditStatus() !== "none"
+                  )
+                    throw Error("同期の結果を確認してから保存してください。");
+                  commitSchedule(cashflow);
+                },
+              );
+            }
+            host.append(budgetSchedule);
+          }
+        : undefined,
     );
-    const source =
-      location.hash === "#/budget"
-        ? "budget"
-        : location.hash === "#/payroll"
-          ? "salary"
-          : null;
-    // Plan management ends the payroll screen, below the section added here.
+    // Plan management ends the payroll screen, below its calculation detail.
     const planManagement = details.querySelector(".payroll-plan-management");
-    if (source && online && pendingStatus === "none")
+    if (location.hash === "#/payroll" && online && pendingStatus === "none")
       editCashflowSource(
         details,
         state,
-        source,
-        (cashflow) => {
-          if (id !== epoch) return;
-          if (localFirst.ownConfirmedRevision() > editorBaseRevision) {
-            const latest = currentSnapshot();
-            if (
-              JSON.stringify(cashflowBusiness(latest.cashflow)) ===
-              JSON.stringify(cashflowBusiness(editorBaseState.cashflow))
-            ) {
-              void save(
-                "save",
-                localFirst.ownConfirmedRevision(),
-                JSON.stringify({ ...latest, cashflow }),
-              );
-              return;
-            }
-            void save(
-              "save",
-              editorBaseRevision,
-              JSON.stringify({ ...editorBaseState, cashflow }),
-            );
-            return;
-          }
-          void save(
-            "save",
-            editorBaseRevision,
-            JSON.stringify({ ...currentSnapshot(), cashflow }),
-          );
-        },
-        source === "salary"
-          ? (details.querySelector<HTMLDetailsElement>(
-              ".payroll-calculation-detail",
-            ) ?? undefined)
-          : undefined,
+        "salary",
+        commitSchedule,
+        details.querySelector<HTMLDetailsElement>(
+          ".payroll-calculation-detail",
+        ) ?? undefined,
       );
     if (planManagement) details.append(planManagement);
     return;
