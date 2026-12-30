@@ -1,3 +1,4 @@
+import { isBudgetOriginKey, parseBudgetUi } from "../domain/budget-ui";
 import {
   actualKey,
   changeActual,
@@ -568,7 +569,11 @@ export function applyDomainDiffsToAppState(
       hasRatio = true;
     }
     if (
-      diff.domain === "ui" ||
+      (diff.domain === "ui" &&
+        diff.path !== "ui.budgetOrder" &&
+        !(
+          diff.path.startsWith("ui.") && isBudgetOriginKey(diff.path.slice(3))
+        )) ||
       diff.path.startsWith("actuals.accounts[") ||
       diff.path.startsWith("assumptions.nisaSim.") ||
       diff.path.startsWith("assumptions.repaymentSim.")
@@ -604,6 +609,20 @@ export function applyDomainDiffsToAppState(
   );
 
   const nextState = structuredClone(currentState);
+  for (const diff of diffs.filter((entry) => entry.domain === "ui")) {
+    const key = diff.path.slice(3);
+    if (diff.op === "set" && !parseBudgetUi({ [key]: diff.value })) {
+      return {
+        ok: false,
+        error: { status: 422, error: "Invalid budget UI metadata" },
+      };
+    }
+  }
+  if (diffs.some((diff) => diff.domain === "ui")) {
+    const ui = parseBudgetUi(nextDocument.ui);
+    if (ui) nextState.ui = ui;
+    else delete nextState.ui;
+  }
   const touchedPayroll = diffs.some((d) =>
     d.path.startsWith("actuals.payroll."),
   );

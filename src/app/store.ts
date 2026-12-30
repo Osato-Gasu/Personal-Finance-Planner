@@ -121,7 +121,8 @@ export class Store {
     const checkBudget =
       action.type !== "navigate" &&
       action.type !== "rename-member" &&
-      action.type !== "move-category";
+      action.type !== "move-category" &&
+      action.type !== "set-budget-order";
     const date = checkBudget
       ? (this.getReferenceDate?.() ?? displayDate ?? null)
       : null;

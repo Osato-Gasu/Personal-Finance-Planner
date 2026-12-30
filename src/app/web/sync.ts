@@ -327,7 +327,7 @@ function yenSummary(value: number | null | undefined) {
     : value.toLocaleString("ja-JP") + "円";
 }
 
-function updateNavSummaries(state: ReturnType<typeof businessState>) {
+function updateNavSummaries(state: Readonly<ReturnType<typeof businessState>>) {
   const values = new Map<string, string>();
   try {
     const today = new Intl.DateTimeFormat("sv-SE", {
@@ -1211,22 +1211,39 @@ async function display(
         if (localFirst.ownConfirmedRevision() > editorBaseRevision) {
           const latest = currentSnapshot();
           const edited = businessState(body);
+          // Earlier edits from this editor may already have been confirmed by
+          // the diff outbox. A full budget write can build on those edits.
           if (
             location.hash === "#/budget" &&
             JSON.stringify(latest.budget) ===
-              JSON.stringify(editorBaseState.budget) &&
+              JSON.stringify(displayedState.budget) &&
             JSON.stringify(latest.budgetIncomePolicies) ===
-              JSON.stringify(editorBaseState.budgetIncomePolicies) &&
+              JSON.stringify(displayedState.budgetIncomePolicies) &&
             JSON.stringify(latest.incomeTargets) ===
-              JSON.stringify(editorBaseState.incomeTargets) &&
+              JSON.stringify(displayedState.incomeTargets) &&
             JSON.stringify(latest.links) ===
-              JSON.stringify(editorBaseState.links) &&
+              JSON.stringify(displayedState.links) &&
             JSON.stringify(cashflowBusiness(latest.cashflow)) ===
-              JSON.stringify(cashflowBusiness(editorBaseState.cashflow))
+              JSON.stringify(cashflowBusiness(displayedState.cashflow))
           ) {
+            const ui = {
+              ...latest.ui,
+              ...Object.fromEntries(
+                Object.entries(edited.ui ?? {}).filter(
+                  ([key, value]) =>
+                    JSON.stringify(value) !==
+                    JSON.stringify(
+                      Object.entries(displayedState.ui ?? {}).find(
+                        ([oldKey]) => oldKey === key,
+                      )?.[1],
+                    ),
+                ),
+              ),
+            };
             const mergedBeforeRefresh = {
               ...latest,
               budget: edited.budget,
+              ...(Object.keys(ui).length ? { ui } : {}),
               budgetIncomePolicies: edited.budgetIncomePolicies,
               incomeTargets: edited.incomeTargets,
               links: edited.links,
@@ -1322,6 +1339,7 @@ async function display(
       takeHomeDisplayMemory,
       takeHomeOptions,
       () => updateNavSummaries(currentSnapshot()),
+      updateNavSummaries,
     );
     const source =
       location.hash === "#/budget"

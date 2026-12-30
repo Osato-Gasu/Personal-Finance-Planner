@@ -1,3 +1,5 @@
+import type { BudgetUi } from "../../../domain/budget-ui";
+
 /**
  * Phase 1 Local-First data boundary & sync protocol types.
  *
@@ -46,7 +48,7 @@ export interface AssumptionsState {
   savingsSim: Record<string, unknown>;
 }
 
-export interface UiPreferencesState {
+export interface UiPreferencesState extends BudgetUi {
   sortOrder?: string;
   filters?: Record<string, string>;
 }

@@ -68,6 +68,6 @@ export function appStateToLocalFirstDocument(
       repaymentSim,
       savingsSim,
     },
-    ui: {},
+    ui: structuredClone(state.ui ?? {}),
   };
 }

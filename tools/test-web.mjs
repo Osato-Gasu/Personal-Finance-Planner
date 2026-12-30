@@ -4752,22 +4752,14 @@ async function checkBudgetMonthCycle(page, read, expense) {
   page.setDefaultTimeout(8000);
   const budget = () => JSON.parse(read().payload).budget;
   const saved = () => budget().items.find(({ id }) => id === expense.id);
-  const category = page.locator(".budget-category").filter({
-    has: page.getByRole("heading", { name: "生活費", exact: true }),
+  const row = page.locator('[role="rowgroup"]').filter({
+    has: page.getByRole("heading", { name: expense.purpose, exact: true }),
   });
-  const row = page
-    .locator(".budget-expense")
-    .filter({ hasText: expense.purpose });
-  const summary = row.locator(":scope > .budget-row-note");
   const cycle = row.locator('[name="expense-month-cycle"]');
-  const months = row.getByLabel("月数", { exact: true });
-  const amount = row.getByLabel("1回あたり出費", { exact: true });
-  const open = async () => {
-    await category.waitFor();
-    if (!(await category.evaluate((element) => element.open)))
-      await category.locator(":scope > summary").click();
-    await row.waitFor();
-  };
+  const amount = row.getByRole("spinbutton", {
+    name: `${expense.purpose}の金額`,
+  });
+  const open = () => row.waitFor();
   const help = page.getByLabel("月割りの使い方");
   const copy = page.getByText(
     "家計簿は月割り、貯金表は発生月。重複入力しない。",
@@ -4800,13 +4792,16 @@ async function checkBudgetMonthCycle(page, read, expense) {
     .evaluate((element) => element.style.removeProperty("font-size"));
   await help.click();
   await open();
-  assert.equal(await cycle.inputValue(), "legacy");
-  assert.match(await summary.innerText(), /2週間あたり2回/);
+  assert.equal(await cycle.inputValue(), "current");
+  assert.match(
+    await cycle.locator("option:checked").innerText(),
+    /2週間あたり2回/,
+  );
   assert.equal(await amount.inputValue(), "6000");
   assert.equal(await row.getByRole("button", { name: /保存/ }).count(), 0);
   for (const control of [
     help,
-    row.locator(".budget-manage > summary"),
+    row.getByRole("button", { name: `${expense.purpose}の詳細を編集` }),
     cycle,
     amount,
   ]) {
@@ -4816,8 +4811,10 @@ async function checkBudgetMonthCycle(page, read, expense) {
   const before = globalThis.structuredClone(saved());
   await page.reload();
   await open();
-  assert.equal(await cycle.inputValue(), "legacy");
-  await row.locator(".budget-manage > summary").click();
+  assert.equal(await cycle.inputValue(), "current");
+  await row
+    .getByRole("button", { name: `${expense.purpose}の詳細を編集` })
+    .click();
   const memo = row.getByLabel("メモ", { exact: true });
   const revision = read().revision;
   await memo.fill("周期には触れない");
@@ -4839,12 +4836,12 @@ async function checkBudgetMonthCycle(page, read, expense) {
   await waitNavVersion(page, revision + 3);
   await waitNavConfirmed(page);
   await open();
-  assert.equal(await cycle.inputValue(), "legacy");
+  assert.equal(await cycle.inputValue(), "current");
 
   const zero = page
     .locator(".budget-expense")
     .filter({ hasText: "旧形式の0円費目" });
-  await zero.locator('[name="expense-month-cycle"]').selectOption("monthly");
+  await zero.locator('[name="expense-month-cycle"]').selectOption("1");
   await page
     .getByRole("alert")
     .filter({ hasText: "周期を変更するには" })
@@ -4856,15 +4853,7 @@ async function checkBudgetMonthCycle(page, read, expense) {
   );
 
   await open();
-  await cycle.selectOption("interval");
-  for (const invalid of ["0", "-1", "1.5", "9007199254740992", ""]) {
-    await months.fill(invalid);
-    await months.blur();
-    assert.equal(read().revision, revision + 3);
-    assert.equal(saved().cycleUnit, "week");
-  }
-  await months.fill("3");
-  await months.blur();
+  await cycle.selectOption("3");
   await waitNavVersion(page, revision + 4);
   await waitNavConfirmed(page);
   assert.deepEqual(saved(), {
@@ -4873,7 +4862,10 @@ async function checkBudgetMonthCycle(page, read, expense) {
     cycleValue: 3,
     memo: "周期には触れない",
   });
-  assert.match(await summary.innerText(), /3か月あたり2回/);
+  assert.match(
+    await cycle.locator("option:checked").innerText(),
+    /3か月あたり2回/,
+  );
   await row.getByText("4,000円", { exact: true }).waitFor();
   for (const [index, input, monthly] of [
     [5, "4500", "3,000円"],

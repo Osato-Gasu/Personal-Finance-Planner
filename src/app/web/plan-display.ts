@@ -17,7 +17,6 @@ import { jstDate, monthEndDate } from "../../domain/month-end";
 import type { AppState } from "../../domain/state";
 import type { CurrentTakeHomeOptions } from "../../domain/take-home-current-context";
 import { shiftMonth } from "./savings-edit";
-import { visibleEditorState } from "./editor";
 
 export const savingsModel = { opening: 200000, warning: 100000 };
 export const today = () => jstDate(new Date().toISOString());
@@ -70,11 +69,10 @@ export function activeCashflow(state: AppState) {
 }
 
 export function readLiveBudget(
-  state: AppState,
+  current: Readonly<AppState>,
   date = today(),
   options?: CurrentTakeHomeOptions,
 ) {
-  const current = visibleEditorState(state);
   const simple = current.budget.mode === "simple" && canPreviewSimple(current);
   const projected = initialBudget(budgetDisplayState(current));
   const portions = new Map<string, RationalAmount>();
@@ -82,7 +80,7 @@ export function readLiveBudget(
     projected,
     date,
     (item, amount) => portions.set(item.id, amount),
-    resolveProjectedBudgetIncome(state, options),
+    resolveProjectedBudgetIncome(current, options),
   );
   const provisionalExpense =
     simple ||

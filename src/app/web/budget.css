@@ -466,70 +466,6 @@ main:has(.budget-page) {
 .budget-page .budget-expense .budget-row-amount {
   font-weight: 500;
 }
-/* TASK-210: an expense row is a flat, always-visible table row now (mock's
-   費目名／周期／月負担／削除×), not an accordion. Only its own "詳細を編集"
-   fold (category/用途/メモ/共有割合/複製/無効化) stays collapsed. */
-.budget-page .budget-expense {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.35rem 0.75rem;
-  min-height: 44px;
-  padding: 0.35rem 0.25rem;
-  overflow-wrap: anywhere;
-}
-.budget-page .budget-expense > form {
-  display: contents;
-}
-.budget-page .budget-expense .budget-month-cycle {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-}
-.budget-page .budget-expense .budget-row-remove {
-  flex: 0 0 auto;
-  width: 1.75rem;
-  height: 1.75rem;
-  padding: 0;
-  border-radius: 50%;
-  border: 1px solid #e6b3ab;
-  background: #fef2f2;
-  color: #9c3b2e;
-  font-size: 1rem;
-  line-height: 1;
-  order: 1;
-}
-.budget-page .budget-expense .budget-manage {
-  flex-basis: 100%;
-}
-.budget-page .budget-month-cycle {
-  display: grid;
-  gap: 0.5rem;
-  min-width: 0;
-}
-.budget-page .budget-month-cycle > label {
-  margin: 0;
-}
-.budget-page .budget-month-cycle :is(select, input) {
-  width: 100%;
-  min-width: 44px;
-  min-height: 44px;
-}
-.sync-editor.budget-page
-  .expense-form
-  [data-numeric-key="budget-expense-amount"]
-  .numeric-control-row
-  > button {
-  min-width: 44px;
-  min-height: 44px;
-}
-.budget-page .budget-category > :not(summary) {
-  margin-left: 0.6rem;
-}
-.budget-page .budget-category[open] {
-  padding-bottom: 0.35rem;
-}
-
 /* Breakdown tables */
 .budget-page .budget-table-scroll {
   overflow-x: auto;
@@ -624,68 +560,101 @@ main:has(.budget-page) {
   align-items: center;
 }
 .budget-page .budget-expense-table {
-  overflow-x: auto;
+  min-width: 0;
 }
 .budget-page .budget-expense {
   display: grid;
   grid-template-columns:
-    minmax(6rem, 1fr) minmax(6rem, 1.15fr) minmax(6rem, 1.25fr)
-    minmax(5rem, 0.8fr) 2rem;
-  grid-template-areas: "name amount cycle total remove" "manage manage manage manage manage";
+    minmax(0, 1.1fr) minmax(0, 1.15fr) minmax(0, 1fr)
+    minmax(0, 0.9fr) 2.75rem 2.75rem;
+  grid-template-areas: "name amount cycle total detail remove";
   align-items: center;
-  gap: 0 0.45rem;
-  min-width: 26rem;
+  gap: 0.35rem 0.65rem;
   border-bottom: 1px solid var(--planner-border);
-  padding: 0.25rem;
+  padding: 0.4rem 0.25rem;
 }
-.budget-page .budget-expense.budget-expense-header {
+.budget-page .budget-expense-header {
   grid-template-areas: none;
-  color: var(--planner-text);
   font-size: 0.75rem;
-  min-height: 1.8rem;
 }
-.budget-page .budget-expense-name {
-  grid-area: name;
+.budget-page .budget-expense-header > :nth-child(4) {
+  text-align: end;
 }
-.budget-page .budget-expense-amount {
-  grid-area: amount;
-  margin: 0;
+.budget-page .budget-expense-header > :nth-child(n + 5) {
+  text-align: center;
 }
-.budget-page .budget-expense .budget-month-cycle {
-  grid-area: cycle;
+.budget-page .budget-expense > * {
   min-width: 0;
 }
-.budget-page .budget-expense .budget-row-amount {
+.budget-page .budget-expense-name-cell {
+  grid-area: name;
+}
+.budget-page .budget-expense-amount-cell {
+  grid-area: amount;
+}
+.budget-page .budget-month-cycle-cell {
+  grid-area: cycle;
+}
+.budget-page .budget-row-amount-cell {
   grid-area: total;
-  white-space: nowrap;
-  color: var(--planner-accent);
 }
-.budget-page .budget-expense .budget-row-remove {
+.budget-page .budget-row-detail-cell {
+  grid-area: detail;
+}
+.budget-page .budget-row-remove-cell {
   grid-area: remove;
-  justify-self: end;
 }
-.budget-page .budget-expense .budget-manage {
-  grid-area: manage;
+.budget-page .budget-expense-name {
+  overflow-wrap: anywhere;
 }
-.budget-page .budget-expense-description,
-.budget-page .budget-expense .budget-cell-label {
+.budget-page .budget-expense-name h5 {
+  margin: 0;
+  font-size: inherit;
+}
+.budget-page .budget-expense label {
+  display: grid;
+  margin: 0;
+  gap: 0.3rem;
+  min-width: 0;
+  font-size: 0.75rem;
+}
+.budget-page .budget-expense :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.75rem;
+}
+.budget-page .budget-expense-amount input {
+  text-align: end;
+}
+.budget-page .budget-expense .budget-row-amount {
+  display: grid;
+  gap: 0.3rem;
+  color: var(--planner-accent);
+  overflow-wrap: anywhere;
+}
+.budget-page .budget-row-remove,
+.budget-page .budget-row-detail {
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+}
+.budget-page .budget-row-remove {
+  color: #9c3b2e;
+}
+.budget-page .budget-flat-detail:not([hidden]) {
+  border-bottom: 1px solid var(--planner-border);
+  padding: 0.65rem;
+}
+.budget-page .budget-add-row {
+  margin-top: 0.65rem;
+}
+.budget-page .budget-expense label > span:first-child,
+.budget-page .budget-expense .budget-row-amount > :first-child {
   position: absolute;
   width: 1px;
   height: 1px;
   clip-path: inset(50%);
   overflow: hidden;
-}
-.budget-page .budget-category > :not(summary) {
-  margin-left: 0;
-}
-.budget-page .budget-expense .budget-month-cycle label span,
-.budget-page .budget-expense-amount .numeric-field-label,
-.budget-page .budget-expense-amount .step-panel {
-  display: none;
-}
-.budget-page .budget-expense .budget-expense-amount input {
-  width: 100%;
-  text-align: end;
 }
 .budget-page .budget-presets [aria-pressed="true"],
 .budget-page .budget-mode label:has(:checked) {
@@ -719,24 +688,42 @@ main:has(.budget-page) {
 }
 @media (max-width: 47.99rem) {
   .budget-page .budget-expense {
-    min-width: 19.5rem;
-    grid-template-columns:
-      minmax(4rem, 1fr) minmax(4.1rem, 1.15fr) minmax(3.3rem, 0.9fr)
-      minmax(4rem, 0.8fr) 1.9rem;
-    gap: 0 0.2rem;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) 2.75rem 2.75rem;
+    grid-template-areas:
+      "name name detail remove"
+      "amount cycle total total";
+    gap: 0.45rem 0.5rem;
   }
-  .budget-page .budget-expense .budget-row-amount {
-    font-size: 0.8rem;
+  .budget-page .budget-expense.budget-expense-header {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
   }
-  .budget-page .budget-expense .budget-month-cycle {
-    flex-wrap: wrap;
+  .budget-page .budget-expense label > span:first-child,
+  .budget-page .budget-expense .budget-row-amount > :first-child {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+    overflow: visible;
+    font-size: 0.75rem;
+  }
+  .budget-page .budget-row-amount-cell {
+    align-self: end;
+    min-height: 100%;
+  }
+  .budget-page .budget-row-amount > :last-child {
+    display: grid;
+    align-content: center;
+    min-height: 2.75rem;
   }
 }
 
-.budget-page
-  .budget-expense
-  .budget-expense-amount
-  .numeric-control-row
-  > button {
+.budget-page .budget-section .numeric-field[hidden] {
   display: none;
+}
+.budget-page .budget-legacy-frequency {
+  overflow-wrap: anywhere;
 }

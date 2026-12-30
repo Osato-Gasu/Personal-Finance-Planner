@@ -1,6 +1,14 @@
 import {
+  initialBudgetSlots,
+  orderedBudgetItems,
+  representativeRank,
+  representativeNames,
+  type RepresentativeSlot,
+} from "../../domain/budget-ui";
+import {
   budgetDisplayState,
   canPreviewSimple,
+  emptyRepresentativeSlots,
   initialBudget,
   modelRows,
   resolveProjectedBudgetIncome,
@@ -67,15 +75,9 @@ export interface BudgetSpendingParts {
   readonly state: Readonly<AppState>;
   readonly mode: HTMLElement;
   readonly simpleForm: HTMLFormElement;
-  readonly initialRows: HTMLElement[];
-  readonly categoryForm: HTMLFormElement;
-  readonly categories: readonly BudgetCategoryParts[];
-  readonly expenseForm: HTMLFormElement | null;
-  readonly filters: HTMLElement;
-  /** A search, a filter or an order other than the initial one is set. */
-  readonly filtered: boolean;
-  /** Matching expenses in the chosen order. */
-  readonly expenses: readonly BudgetExpenseParts[];
+  readonly rows: HTMLElement[];
+  readonly addForm: HTMLFormElement;
+  readonly emptyCategories: readonly BudgetCategoryParts[];
 }
 
 /**
@@ -315,6 +317,7 @@ function shareFields(
   instance: string,
   isLocked: () => boolean,
   scope?: HTMLSelectElement,
+  hideInherited = false,
 ): {
   fragment: DocumentFragment;
   mode: HTMLSelectElement;
@@ -346,7 +349,11 @@ function shareFields(
         isCustom() ? undefined : "個別負担が有効な場合だけ増減できます。",
     },
   );
-  const syncShare = () => percentage.setActive(isCustom());
+  const syncShare = () => {
+    const custom = isCustom();
+    percentage.setActive(custom);
+    if (hideInherited) percentage.wrapper.hidden = !custom;
+  };
   select.select.addEventListener("change", syncShare);
   scope?.addEventListener("change", syncShare);
   syncShare();
@@ -364,6 +371,7 @@ export function createBudgetRenderer(options: {
   document: Document;
   store: Store;
   createId: EntityIdFactory;
+  onBudgetDraft?: (state: Readonly<AppState>) => void;
   requestRender: () => void;
   getReferenceDate: () => string;
 }): (main: HTMLElement) => void {
@@ -390,6 +398,7 @@ export function createBudgetRenderer(options: {
   const isLocked = () => options.store.isWritePending();
   // A mode switch alone cannot turn the model amount into an actual expense.
   let previewSimple = false;
+  const openExpenseDetails = new Set<string>();
   const isProvisionalSimple = (state: Readonly<AppState>) =>
     Boolean(options.layout) &&
     canPreviewSimple(state) &&
@@ -451,9 +460,43 @@ export function createBudgetRenderer(options: {
     const layout = options.layout;
     if (!layout) main.append(status);
     let summarySection: Element | null = null;
+    let draft:
+      | {
+          item: ExpenseItem;
+          category?: BudgetCategory;
+          slot?: RepresentativeSlot;
+        }
+      | undefined;
+    const displayedBudget = () => {
+      const ledger = options.store.select((state) => state);
+      const base = budgetDisplayState(ledger, previewSimple);
+      if (!draft) return base;
+      const { item, category, slot } = draft;
+      const ui =
+        slot && category
+          ? {
+              ...base.ui,
+              [`budgetOrigin-${item.id}`]: { categoryId: category.id, slot },
+            }
+          : base.ui;
+      return {
+        ...base,
+        ...(ui ? { ui } : {}),
+        budget: {
+          ...base.budget,
+          categories: category
+            ? [...base.budget.categories, category]
+            : base.budget.categories,
+          items: [
+            ...base.budget.items.filter((row) => row.id !== item.id),
+            item,
+          ],
+        },
+      };
+    };
     const refreshSummary = () => {
       const summaryResult = tryCalculateBudgetSummary(
-        layout ? initialBudget(displayed()) : options.store.getState(),
+        layout ? initialBudget(displayedBudget()) : options.store.getState(),
         referenceDate,
         layout
           ? resolveProjectedBudgetIncome(
@@ -482,13 +525,23 @@ export function createBudgetRenderer(options: {
       summarySection = next;
     };
     refreshPublished = () => {
-      if (main.isConnected) refreshSummary();
+      if (!main.isConnected) return;
+      draft = undefined;
+      refreshSummary();
+      if (layout) options.onBudgetDraft?.(displayedBudget());
     };
     refreshSummary();
     const refreshIncome = renderHousehold(main, perform, referenceDate);
     if (layout) {
+      options.onBudgetDraft?.(displayedBudget());
       main.insertBefore(
-        layout.spending(spendingParts(perform)),
+        layout.spending(
+          spendingParts(perform, (next) => {
+            draft = next;
+            refreshSummary();
+            options.onBudgetDraft?.(displayedBudget());
+          }),
+        ),
         main.lastElementChild,
       );
       return;
@@ -499,93 +552,545 @@ export function createBudgetRenderer(options: {
   };
 
   function spendingParts(
-    performAction: (action: AppAction) => void,
+    performAction: PerformAction,
+    showDraft: (draft?: {
+      item: ExpenseItem;
+      category?: BudgetCategory;
+      slot?: RepresentativeSlot;
+    }) => void,
   ): BudgetSpendingParts {
-    const { activeCategories, items, categories } = selectExpenses();
+    const ledger = options.store.select((state) => state);
+    const { categories, items } = ledger.budget;
+    const active = categories.filter((category) => category.active);
+    const byId = new Map(categories.map((category) => [category.id, category]));
+    const sorted = orderedBudgetItems(ledger);
+    const ids = sorted.map(({ id }) => id);
+    const rerender: PerformAction = (action) =>
+      performAction(action, options.requestRender);
+    const document = options.document;
+    const slots = initialBudgetSlots(ledger);
+    const previews = [
+      ...modelRows(ledger).map(({ category, item }) => {
+        // Existing items can already own a legacy preview ID.
+        const id = item.id.startsWith("initial-expense-preview-")
+          ? options.createId()
+          : item.id;
+        return {
+          rank: category.sortOrder,
+          row: flatRow({ ...item, id }, category, true),
+        };
+      }),
+      ...emptyRepresentativeSlots(ledger).map((slot) => {
+        const category = newCategory(representativeNames[slot]);
+        return {
+          rank: representativeRank(slot),
+          row: flatRow(
+            newItem(category.id, category.name, null, 1),
+            category,
+            true,
+            slot,
+          ),
+        };
+      }),
+    ];
+    const rows: HTMLElement[] = [];
+    for (const item of sorted) {
+      const rank = slots?.get(item.categoryId) ?? Infinity;
+      while (previews[0] && previews[0].rank < rank)
+        rows.push(required(previews.shift(), "preview row is missing").row);
+      rows.push(
+        flatRow(
+          item,
+          required(byId.get(item.categoryId), "expense category is missing"),
+          false,
+        ),
+      );
+    }
+    rows.push(...previews.map(({ row }) => row));
     return {
       state: displayed(),
-      initialRows: modelRows(options.store.getState()).map(
-        ({ category, item }) => {
-          const field = labeledInput(options.document, category.name, {
-            type: "number",
-            name: item.id,
-            unit: "円",
-            value: String(item.amountYen),
-            min: "0",
-            step: "1",
-            required: true,
-          });
-          field.input.classList.add("is-provisional");
-          field.input.title = "未編集（初期値）";
-          commitEditedInput(field.input, () => {
-            if (!field.input.reportValidity() || isLocked()) return;
-            const amountYen = integerValue(field.input, category.name);
-            if (amountYen === null) return;
-            const day = options.getReferenceDate();
-            void options.store
-              .write(() => {
-                options.store.dispatch({ type: "add-category", category }, day);
-                options.store.dispatch(
-                  {
-                    type: "add-expense",
-                    item: { ...item, amountYen, origin: "actual" },
-                  },
-                  day,
-                );
-              })
-              .catch((error: unknown) => {
-                ui.error =
-                  error instanceof Error
-                    ? error.message
-                    : "保存できませんでした";
-                options.requestRender();
-              });
-          });
-          const row = node(options.document, "div");
-          row.className = "budget-row budget-expense";
-          row.setAttribute("role", "row");
-          const name = node(options.document, "span", category.name);
-          name.className = "budget-expense-name";
-          field.wrapper.classList.add("budget-expense-amount");
-          field.wrapper.firstElementChild?.classList.add("budget-cell-label");
-          const cycle = node(options.document, "span", "毎月");
-          cycle.className = "budget-month-cycle";
-          const total = node(options.document, "span", yen(item.amountYen));
-          total.className = "budget-row-amount";
-          for (const cell of [name, field.wrapper, cycle, total])
-            cell.setAttribute("role", "cell");
-          row.append(name, field.wrapper, cycle, total);
-          return row;
-        },
-      ),
       ...createMode(performAction),
-      categoryForm: createCategoryForm(performAction),
-      categories: sortedCategories().map((category) =>
-        createCategoryParts(category, performAction),
-      ),
-      expenseForm:
-        activeCategories.length > 0
-          ? renderExpenseForm(activeCategories, performAction)
-          : null,
-      filters: renderExpenseFilters(),
-      filtered:
-        ui.search !== "" ||
-        ui.categoryFilter !== "all" ||
-        ui.scopeFilter !== "all" ||
-        ui.activeFilter !== "all" ||
-        ui.sort !== "purpose",
-      expenses: items.map((item) =>
-        createExpenseParts(
-          item,
-          required(
-            categories.get(item.categoryId),
-            "expense category is missing",
-          ),
-          activeCategories,
-          performAction,
-        ),
-      ),
+      rows,
+      addForm: flatAddForm(),
+      emptyCategories: sortedCategories()
+        .filter(
+          (category) =>
+            !items.some(
+              (item) => item.categoryId === category.id && !item.archived,
+            ),
+        )
+        .map((category) => createCategoryParts(category, rerender)),
     };
+
+    function newCategory(name: string): BudgetCategory {
+      return {
+        id: options.createId(),
+        name: name.length <= 50 ? name : "生活費",
+        description: "",
+        sortOrder: categories.length,
+        shareMode: "inherit",
+        active: true,
+      };
+    }
+
+    function newItem(
+      categoryId: string,
+      purpose: string,
+      amountYen: number | null,
+      cycleValue: number,
+    ): ExpenseItem {
+      return {
+        id: options.createId(),
+        categoryId,
+        purpose,
+        amountYen,
+        cycleValue,
+        kind: "living-expense",
+        scope: "shared",
+        origin: amountYen === null ? "provisional" : "actual",
+        cycleUnit: "month",
+        occurrencesPerCycle: 1,
+        shareMode: "inherit",
+        source: { type: "manual" },
+        memo: "",
+        active: true,
+      };
+    }
+
+    function amountField(item?: ExpenseItem, preview = false) {
+      const field = labeledInput(
+        document,
+        item ? `${item.purpose}の金額` : "金額",
+        {
+          name:
+            item?.id.startsWith("initial-expense-") && preview
+              ? item.id
+              : "expense-amount",
+          type: "number",
+          unit: "円",
+          min: preview ? "0" : "1",
+          step: "1",
+          value: item?.amountYen?.toString() ?? "",
+          required: !item,
+        },
+      );
+      field.input.setAttribute(
+        "aria-label",
+        item ? `${item.purpose}の金額` : "金額",
+      );
+      if (preview || item?.origin === "provisional")
+        field.input.classList.add("is-provisional");
+      return field;
+    }
+
+    function cycleField(item?: ExpenseItem) {
+      const choices = [1, 3, 6, 12, 24].map((months): [string, string] => [
+        String(months),
+        months === 1 ? "毎月" : `${String(months)}か月`,
+      ]);
+      const standard =
+        !item ||
+        (item.cycleUnit === "month" &&
+          item.occurrencesPerCycle === 1 &&
+          choices.some(([key]) => key === String(item.cycleValue)));
+      if (!standard) choices.unshift(["current", formatFrequency(item)]);
+      return labeledSelect(
+        document,
+        item ? `${item.purpose}の周期` : "周期",
+        "expense-month-cycle",
+        standard ? String(item?.cycleValue ?? 1) : "current",
+        choices,
+      );
+    }
+
+    function flatAddForm() {
+      const form = node(document, "form");
+      form.className = "form-grid budget-add-form";
+      const name = labeledInput(document, "費目名", {
+        name: "expense-purpose",
+        required: true,
+      });
+      name.input.maxLength = 100;
+      const amount = amountField();
+      const cycle = cycleField();
+      const submit = node(document, "button", "追加");
+      submit.type = "submit";
+      form.append(name.wrapper, amount.wrapper, cycle.wrapper, submit);
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        if (isLocked()) return;
+        const purpose = name.input.value.trim();
+        const amountYen = integerValue(amount.input, "金額", 1);
+        if (!purpose) {
+          name.input.setCustomValidity("費目名を入力してください。");
+          name.input.reportValidity();
+          name.input.setCustomValidity("");
+          return;
+        }
+        if (amountYen === null) return;
+        const category = newCategory(purpose);
+        const item = newItem(
+          category.id,
+          purpose,
+          amountYen,
+          Number(cycle.select.value),
+        );
+        rerender({ type: "add-budget-row", category, item, append: true });
+      });
+      return form;
+    }
+
+    function flatRow(
+      item: ExpenseItem,
+      category: BudgetCategory,
+      preview: boolean,
+      slot?: RepresentativeSlot,
+    ) {
+      const row = node(document, "div");
+      row.className = "budget-row budget-expense";
+      row.setAttribute("role", "row");
+      const name = node(document, "div");
+      name.className = "budget-expense-name";
+      const title = node(document, "h5", item.purpose);
+      name.append(title);
+      if (!category.active || !item.active)
+        name.append(
+          node(document, "small", !category.active ? "分類が無効" : "無効"),
+        );
+      const amount = amountField(item, preview);
+      amount.wrapper.classList.add("budget-expense-amount");
+      if (amount.wrapper.firstElementChild)
+        amount.wrapper.firstElementChild.textContent = "金額";
+      const cycle = cycleField(item);
+      cycle.wrapper.classList.add("budget-month-cycle");
+      cycle.select.setAttribute("aria-label", `${item.purpose}の周期`);
+      if (cycle.wrapper.firstElementChild)
+        cycle.wrapper.firstElementChild.textContent = "周期";
+      if (cycle.select.value === "current") {
+        const frequency = node(document, "small", formatFrequency(item));
+        frequency.className = "budget-legacy-frequency";
+        cycle.wrapper.append(frequency);
+      }
+      const total = node(document, "span");
+      total.className = "budget-row-amount";
+      const monthly = node(
+        document,
+        "span",
+        item.amountYen === null
+          ? "—"
+          : yen(monthlyExpenseRoundedYenOrNull(item)),
+      );
+      total.append(node(document, "span", "月負担"), monthly);
+      const detailButton = node(document, "button", "⚙");
+      detailButton.type = "button";
+      detailButton.className = "budget-row-detail";
+      detailButton.setAttribute("aria-label", `${item.purpose}の詳細を編集`);
+      const remove = node(document, "button", "×");
+      remove.type = "button";
+      remove.className = "budget-row-remove";
+      remove.setAttribute("aria-label", `${item.purpose}を削除`);
+      remove.disabled = preview;
+      for (const cell of [
+        name,
+        amount.wrapper,
+        cycle.wrapper,
+        total,
+        detailButton,
+        remove,
+      ]) {
+        const wrapper = node(document, "div");
+        wrapper.className =
+          required(cell.classList[0], "row cell class is missing") + "-cell";
+        wrapper.setAttribute("role", "cell");
+        wrapper.append(cell);
+        row.append(wrapper);
+      }
+      let composing = false;
+      let saved = item;
+      function readAmount() {
+        if (!amount.input.validity.valid || amount.input.value === "")
+          return null;
+        const value = exactStorageInteger(amount.input.value, 1);
+        return value !== null && value >= (preview ? 0 : 1) ? value : null;
+      }
+      function readCycle() {
+        return cycle.select.value === "current"
+          ? {
+              cycleUnit: saved.cycleUnit,
+              cycleValue: saved.cycleValue,
+              occurrencesPerCycle: saved.occurrencesPerCycle,
+            }
+          : {
+              cycleUnit: "month" as const,
+              cycleValue: Number(cycle.select.value),
+              occurrencesPerCycle: saved.occurrencesPerCycle,
+            };
+      }
+      function paintDraft() {
+        if (composing) return;
+        const value = readAmount();
+        const candidate =
+          value === null
+            ? saved
+            : { ...saved, ...readCycle(), amountYen: value };
+        try {
+          monthly.textContent =
+            candidate.amountYen === null
+              ? "—"
+              : yen(monthlyExpenseRoundedYenOrNull(candidate));
+          showDraft(
+            value === null
+              ? undefined
+              : {
+                  item: candidate,
+                  ...(preview ? { category } : {}),
+                  ...(slot ? { slot } : {}),
+                },
+          );
+        } catch {
+          monthly.textContent = "未計算";
+          showDraft();
+        }
+      }
+      function commitAmount() {
+        if (composing || isLocked()) return;
+        const value = readAmount();
+        if (value === null) {
+          showDraft();
+          return;
+        }
+        if (preview) {
+          rerender({
+            type: "add-budget-row",
+            category,
+            item: {
+              ...item,
+              ...readCycle(),
+              amountYen: value,
+              origin: "actual",
+            },
+            ...(slot ? { representative: slot } : {}),
+          });
+          return;
+        }
+        if (saved.amountYen === value && saved.origin !== "provisional") return;
+        performAction(
+          {
+            type: "update-expense",
+            itemId: item.id,
+            amountUpdate: { kind: "confirm", value },
+            changes: {},
+          },
+          () => {
+            saved = { ...saved, amountYen: value, origin: "actual" };
+            amount.input.classList.remove("is-provisional");
+          },
+        );
+      }
+      amount.input.addEventListener("compositionstart", () => {
+        composing = true;
+      });
+      amount.input.addEventListener("compositionend", () => {
+        composing = false;
+        paintDraft();
+      });
+      amount.input.addEventListener("input", paintDraft);
+      commitEditedInput(amount.input, commitAmount);
+      amount.input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" && !event.isComposing && !composing) {
+          event.preventDefault();
+          amount.input.blur();
+        }
+      });
+      cycle.select.addEventListener("change", () => {
+        if (preview) {
+          paintDraft();
+          return;
+        }
+        if (cycle.select.value === "current") return;
+        rerender({
+          type: "update-expense",
+          itemId: item.id,
+          amountUpdate: { kind: "unchanged" },
+          changes: readCycle(),
+        });
+      });
+      detailButton.disabled = preview;
+      if (preview) return row;
+      amount.input.disabled = !category.active;
+      cycle.select.disabled = !category.active;
+      remove.addEventListener("click", () => {
+        if (options.browserWindow.confirm(`${item.purpose}を削除しますか？`))
+          rerender({ type: "delete-expense", itemId: item.id });
+      });
+      const panel = node(document, "div");
+      panel.className = "budget-flat-detail";
+      panel.id = "budget-detail-" + options.createId();
+      panel.hidden = !openExpenseDetails.has(item.id);
+      detailButton.setAttribute("aria-controls", panel.id);
+      detailButton.setAttribute("aria-expanded", String(!panel.hidden));
+      detailButton.addEventListener("click", () => {
+        panel.hidden = !panel.hidden;
+        if (panel.hidden) openExpenseDetails.delete(item.id);
+        else openExpenseDetails.add(item.id);
+        detailButton.setAttribute("aria-expanded", String(!panel.hidden));
+      });
+      panel.append(expenseDetails());
+      const panelRow = node(document, "div");
+      panelRow.className = "budget-flat-detail-row";
+      panelRow.setAttribute("role", "row");
+      const panelCell = node(document, "div");
+      panelCell.setAttribute("role", "cell");
+      panelCell.setAttribute("aria-colspan", "6");
+      panelCell.append(panel);
+      panelRow.append(panelCell);
+      const group = node(document, "div");
+      group.setAttribute("role", "rowgroup");
+      group.append(row, panelRow);
+      return group;
+
+      function expenseDetails() {
+        const root = node(document, "div");
+        const form = node(document, "form");
+        form.className = "form-grid expense-form";
+        const label = labeledInput(document, "費目名", {
+          name: "expense-purpose",
+          value: item.purpose,
+          required: true,
+        });
+        const memo = labeledInput(document, "メモ", {
+          name: "expense-memo",
+          value: item.memo,
+        });
+        const destination = labeledSelect(
+          document,
+          "費目カテゴリ",
+          "expense-category",
+          category.id,
+          [...(!category.active ? [category] : []), ...active].map((entry) => [
+            entry.id,
+            entry.name,
+          ]),
+        );
+        const share = shareFields(
+          document,
+          "費目",
+          item.shareMode,
+          item.selfShareBasisPoints,
+          "budget-expense-share",
+          item.id,
+          isLocked,
+          undefined,
+          true,
+        );
+        form.append(label.wrapper, memo.wrapper, destination.wrapper);
+        if (item.scope === "shared") form.append(share.fragment);
+        function update(
+          changes: Extract<AppAction, { type: "update-expense" }>["changes"],
+          done?: () => void,
+        ) {
+          performAction(
+            {
+              type: "update-expense",
+              itemId: item.id,
+              amountUpdate: { kind: "unchanged" },
+              changes,
+            },
+            done,
+          );
+        }
+        form.addEventListener("submit", (event) => event.preventDefault());
+        label.input.addEventListener("change", () => {
+          if (!label.input.reportValidity()) return;
+          update({ purpose: label.input.value }, options.requestRender);
+        });
+        memo.input.addEventListener("change", () =>
+          update({ memo: memo.input.value }),
+        );
+        destination.select.addEventListener("change", () =>
+          update(
+            { categoryId: destination.select.value },
+            options.requestRender,
+          ),
+        );
+        function updateShare() {
+          if (share.mode.value === "inherit") update({ shareMode: "inherit" });
+          else {
+            const value = basisPoints(share.percentage);
+            if (value !== null)
+              update({ shareMode: "custom", selfShareBasisPoints: value });
+          }
+        }
+        share.mode.addEventListener("change", updateShare);
+        share.percentage.addEventListener("change", updateShare);
+        label.input.disabled =
+          memo.input.disabled =
+          share.mode.disabled =
+          share.percentage.disabled =
+            !category.active;
+        root.append(form);
+        const actions = node(document, "div");
+        actions.className = "button-row";
+        const at = ids.indexOf(item.id);
+        for (const [step, text] of [
+          [-1, "上へ"],
+          [1, "下へ"],
+        ] as const) {
+          const move = node(document, "button", text);
+          move.disabled = at + step < 0 || at + step >= ids.length;
+          move.addEventListener("click", () => {
+            const next = ids.filter((id) => id !== item.id);
+            next.splice(at + step, 0, item.id);
+            rerender({ type: "set-budget-order", ids: next });
+          });
+          actions.append(move);
+        }
+        const duplicate = node(document, "button", "複製");
+        duplicate.disabled = !category.active;
+        duplicate.addEventListener("click", () =>
+          rerender({
+            type: "duplicate-expense",
+            itemId: item.id,
+            newId: options.createId(),
+            append: true,
+          }),
+        );
+        const enabled = node(
+          document,
+          "button",
+          item.active ? "一時無効化" : "有効化",
+        );
+        enabled.addEventListener("click", () =>
+          rerender({
+            type: "set-expense-active",
+            itemId: item.id,
+            active: !item.active,
+          }),
+        );
+        actions.append(enabled, duplicate);
+        root.append(
+          actions,
+          node(
+            document,
+            "p",
+            `対象：${{ self: "本人", partner: "相手", shared: "共同" }[item.scope]}`,
+          ),
+        );
+        const categoryDetail = node(document, "details");
+        categoryDetail.append(
+          node(document, "summary", `共有カテゴリ：${category.name}`),
+          node(
+            document,
+            "p",
+            `この設定は「${category.name}」を使う全${String(items.filter((entry) => entry.categoryId === category.id).length)}件に適用されます。`,
+          ),
+        );
+        const parts = createCategoryParts(category, rerender);
+        categoryDetail.append(parts.form, parts.actions);
+        root.append(categoryDetail);
+        return root;
+      }
+    }
   }
 
   function renderSummary(
@@ -1401,6 +1906,8 @@ export function createBudgetRenderer(options: {
       "budget-category-share",
       category.id,
       isLocked,
+      undefined,
+      Boolean(options.layout),
     );
     const save = node(options.document, "button", "カテゴリ編集を保存");
     save.type = "submit";

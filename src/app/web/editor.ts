@@ -62,6 +62,7 @@ export function editor(
   takeHomeDisplayMemory?: TakeHomeDisplayMemory,
   takeHomeOptions?: CurrentTakeHomeOptions,
   onTakeHomeCalculationChange?: () => void,
+  onBudgetDraft?: (state: Readonly<AppState>) => void,
 ) {
   const now = () => new Date().toISOString();
   const getReferenceDate = () =>
@@ -124,6 +125,7 @@ export function editor(
           ...common,
           browserWindow: window,
           saveHint: "",
+          ...(onBudgetDraft ? { onBudgetDraft } : {}),
           ...(takeHomeOptions ? { takeHomeOptions } : {}),
           layout: createBudgetSyncLayout(document),
         })

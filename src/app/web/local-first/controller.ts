@@ -3018,7 +3018,12 @@ export class LocalFirstController {
     );
     if (
       !diffs.length ||
-      diffs.some((d) => d.domain !== "budget" && d.domain !== "take-home")
+      diffs.some(
+        (d) =>
+          d.domain !== "budget" &&
+          d.domain !== "take-home" &&
+          d.domain !== "ui",
+      )
     )
       return false;
     const applied = applyDomainDiffsToAppState(current, diffs, []);

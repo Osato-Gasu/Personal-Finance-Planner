@@ -1,3 +1,10 @@
+import {
+  isBudgetOriginKey,
+  orderedBudgetItems,
+  parseBudgetUi,
+  type BudgetUi,
+  type RepresentativeSlot,
+} from "./budget-ui";
 import { validateActuals, type SavingsActuals } from "./savings-actuals";
 import { validateCashflow, type CashflowState } from "./cashflow";
 import {
@@ -213,6 +220,7 @@ export interface BudgetIncomePolicy {
 }
 
 export interface AppState {
+  ui?: BudgetUi;
   schemaVersion: 10;
   monthEnds?: MonthEnd[];
   savingsActuals?: SavingsActuals[];
@@ -350,6 +358,14 @@ export interface LegacyAppState {
 }
 
 export type AppAction =
+  | { type: "set-budget-order"; ids: string[] }
+  | {
+      type: "add-budget-row";
+      category?: BudgetCategory;
+      item: ExpenseItem;
+      representative?: RepresentativeSlot;
+      append?: boolean;
+    }
   | {
       type: "confirm-bonus-insurance";
       planId: string;
@@ -477,7 +493,12 @@ export type AppAction =
         Omit<ExpenseItem, "id" | "kind" | "source" | "amountYen" | "origin">
       > & { amountYen?: never; origin?: never };
     }
-  | { type: "duplicate-expense"; itemId: string; newId: string }
+  | {
+      type: "duplicate-expense";
+      itemId: string;
+      newId: string;
+      append?: boolean;
+    }
   | { type: "set-expense-active"; itemId: string; active: boolean }
   | { type: "delete-expense"; itemId: string }
   | { type: "add-nisa-plan"; plan: NisaPlan }
@@ -1544,7 +1565,9 @@ export function parseAppState(
     members.find((member) => member.role === "self")?.id ?? "",
   );
   const memberProfiles = new Map(members.map((member) => [member.id, member]));
+  const ui = parseBudgetUi(value.ui);
   const state: AppState = {
+    ...(ui ? { ui } : {}),
     schemaVersion: 10,
     monthEnds,
     ...(value.savingsActuals === undefined
@@ -2019,6 +2042,34 @@ export function reduceState(
   action: AppAction,
   takeHomeOptions?: CurrentTakeHomeOptions,
 ): AppState {
+  if (action.type === "add-budget-row") {
+    const withCategory = action.category
+      ? reduceState(state, { type: "add-category", category: action.category })
+      : state;
+    const next = reduceState(withCategory, {
+      type: "add-expense",
+      item: action.item,
+    });
+    if (action.append) {
+      const ids = orderedBudgetItems(state).map(({ id }) => id);
+      next.ui = { ...state.ui, budgetOrder: [...ids, action.item.id] };
+    }
+    if (action.representative) {
+      const key = `budgetOrigin-${action.item.id}`;
+      if (
+        !isBudgetOriginKey(key) ||
+        !action.category ||
+        action.category.id !== action.item.categoryId
+      )
+        throw new Error("代表項目の分類を確認してください。");
+      next.ui ??= {};
+      next.ui[key] = {
+        categoryId: action.category.id,
+        slot: action.representative,
+      };
+    }
+    return next;
+  }
   if (action.type === "add-bonus")
     return reduceState(state, { ...action, type: "add-take-home-bonus" });
   if (action.type === "update-bonus")
@@ -2030,6 +2081,9 @@ export function reduceState(
   assertActionApplicable(state, action, takeHomeOptions);
   const next = cloneState(state);
   switch (action.type) {
+    case "set-budget-order":
+      next.ui = { ...next.ui, budgetOrder: [...action.ids] };
+      break;
     case "change-month-end":
       next.monthEnds = changeMonthEnd(
         next.monthEnds ?? [],
@@ -2447,6 +2501,14 @@ export function reduceState(
         id: action.newId,
         purpose: `${source.purpose}（コピー）`,
       });
+      if (action.append)
+        next.ui = {
+          ...next.ui,
+          budgetOrder: [
+            ...orderedBudgetItems(state).map(({ id }) => id),
+            action.newId,
+          ],
+        };
       break;
     }
     case "set-expense-active":
@@ -2648,6 +2710,7 @@ function assertActionApplicable(
   takeHomeOptions?: CurrentTakeHomeOptions,
 ): void {
   switch (action.type) {
+    case "set-budget-order":
     case "navigate":
       return;
     case "rename-member":
