@@ -23,6 +23,7 @@ button.help-icon {
   background: transparent;
   color: var(--planner-accent, #154f49);
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .help-icon > span {
@@ -45,7 +46,12 @@ button.help-icon {
 }
 
 button.help-icon:focus-visible {
-  outline-offset: -2px;
+  outline: none;
+}
+
+.help-icon:focus-visible > span {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
 
 .inline-help {
