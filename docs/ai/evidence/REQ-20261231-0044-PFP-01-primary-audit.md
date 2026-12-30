@@ -143,3 +143,32 @@ Sol UltraのMain抽出照合：旧 null+flag／明示0は当年手入力、空�
 
 ## 2026-12-31 裁定反映候補
 [ぴぴ裁定6件・証拠門指示](https://app.slack.com/archives/C0CMHLCHN8M/p1798646803184269)。6年額ステッパー撤去、他欄不変；黄色2件非追従；DOB参考30歳のdate空欄＋直下文、未来/満0歳判定、非保存、生成経路別件；家計簿余り参照統一；PC2/390 1列；旧明示リンクだけ連携元指定。現行詳細の合成実測をREADYの前提として継続中。
+
+## 2026-12-31 裁定文の一次照合
+固定 79b23febbe1f526f34e09fa7ee9f406c2781f7d0 をSol Ultra直接照合：5裁定とDOBの空date/直下参考・非保存/未来/満0歳/別件/NISA不変、前回住民税修正は反映済み。必須1／任意0：不正な保存DOBを画面だけではなく、有効プロフィールが無い場合の当年概算の一時workingPlanでもnull相当とし、既存欠損時の介護非該当仮定・適格性判定・既存プロフィール優先、元の保存値・旧年の計算・NISA不変にする。仕様と受入へ明文化した。仮の成人日付は計算や保存に使用しない。
+
+## READY前の現行実測の証拠門解消
+固定 Main 1f04bc588af21e53fb7ed0ff3860d98c314c5109 をノートPC PCN-HN2402 の分離されたzipballで取得、npm ci、node tools/build-web.mjs/synthetic migration build。正規の tools/test-web.mjs + tools/test-take-home-layout-web.mjs の upstreamHistory / payrollPlan / takeHomePlan / writeState / open を使用し、/api/state と /api/diff-state の両方の正規fixtureを成立。従来の不成立した独自fixtureを再利用せず、同じ正規テストの隔離コピーに測定を追加した（製品ソース変更なし）。既存の合成fixtureの基準日 2026-12-21、給与月312345/通勤10000。手入力保険6欄、さらに residentTax.mode=manual-annual,assessmentYear=2026,annualResidentTaxYen=300000、健康300000・その他0・その他nullable4空欄の対照を表示。両幅 1440×844/390×844 実Edge headless。
+- canonical全画面16行（8ルート×2幅）、住民税追加2行、別fixture返済2行、10欄個別フォーカス20行のUTF-8 JSONLを直接取得して検証。16+2 JSONL全行parse、全18 canonicalルートPOST0。フォーカス20/20 true、native number selectionStart/End=null、実caretピクセルは取得不能。前段のframe矩形重なり・canvas推定文字重なり・実画面目視と分ける。全10 manual suffix fieldで両幅の測定・フォーカスを実施。計測担当が全20フォーカススクショを隔離環境に保存し、下表へ代表4枚と手取り詳細全体2枚を固定。本人の実数値・本番・既存作業木を変更していない。
+- 1440：社会保険6年額・住民税年額・iDeCo・その他所得控除 626.0625px²、住民税年度417.375px²のinput/unit矩形交差。推定文字交差0。
+- 390：同様の10欄枠交差。6保険欄content幅68.6px、健康300000/その他0のcanvas推定交差0.79375px、4空欄の推定0。住民税年度content138.8px、年額/iDeCo/その他所得控除106.8px、推定文字交差0。健康focusの390実画像で数値末尾と単位ほぼ密着、PCは約15px余裕。住民税年額300000と円／年はPC/390約15pxの余白、年度2026も分離、今回fixtureで住民税の目視重なりは再現せず。点滅caretの位置やglyphのピクセル交差までは断言しない。
+- 390の手取り詳細の現行2列、下段大型ステッパー、上端stickyに背景見出しが見切れる状態、住民税の二重バッジ/説明、手入力設定ボタン/チェック/0円確認は実画像で確認。給与、家計簿、貯金の個別測定と密着は設計票表および全画面rawに固定。
+- 返済0欄のcanonical fixtureは「返済機能なし」を意味しない。先行合成fixtureの返済12欄×PC/390を別rawに固定。単位はラベル内、gapは4.9〜5.5px。生ログ中の単位未検出は隣接spanなし、複合型/単位ラベルと区別。
+
+### 無加工生ログと再現ファイル（既存素材だけ、証拠として固定）
+| 証拠 | Git blob | SHA256／備考 |
+|---|---|---|
+| [raw-exact.jsonl](REQ-20261231-0044-PFP-01-raw-exact.jsonl) | 9484f2d54bc0a411bbd7783682a169d3eb8899ee | 87D4F6D42EAB60418A4EED70143F15241ADDEFF1F4E6F0ED68EA71BA2E9F0481、86776 bytes、16行 |
+| [raw-resident.jsonl](REQ-20261231-0044-PFP-01-raw-resident.jsonl) | 77ed63ca27bb06ac1537df8ed85cdd1a02ff4075 | 47710E7DC8D0D13DBFCCF92CEF85008F3B24651C389CFB076350EEF5B40A3F63、21699 bytes、2行 |
+| [raw-focus.jsonl](REQ-20261231-0044-PFP-01-raw-focus.jsonl) | 07a14fe9fb1f1f6de03188c82e065a9c5be4433e | 7013FA381779D1FA154F87071D84C8798DD04D238D972D3C9916F6FC96F712F3、9229 bytes、20行 |
+| [raw-repayment.jsonl](REQ-20261231-0044-PFP-01-raw-repayment.jsonl) | 946b790ccff0e4409f30d5934a8e209f3d8fcdce | 先行fixtureの生測定2行 |
+| [手取り全体 PC](REQ-20261231-0044-PFP-01-take-home-1440.png) | af1354c70d0dad64f38491b34f67dcca4574992c | canonical詳細表示 |
+| [手取り全体 390](REQ-20261231-0044-PFP-01-take-home-390.png) | acf90f5cc4c8ae2f5b0df8a5077c7f99fc52b1a2 | canonical詳細表示 |
+| [健康保険focus PC](REQ-20261231-0044-PFP-01-health-focus-1440.png) | afb753e77de8663b5fc3d279e9edbe0ae65e7ee0 | BA1EE155E85AF54199473649F16670FC57A96979967196ACC32F0401F6131945、98870 bytes |
+| [健康保険focus 390](REQ-20261231-0044-PFP-01-health-focus-390.png) | 901f3a1e701fcc3e058ed80e4ec580805aa3642d | 3E77E8DB490AD32C670B17D199F6B91061C1B9977F4BC9BA212DAC59BE785F2F、67062 bytes |
+| [住民税年額focus PC](REQ-20261231-0044-PFP-01-tax-focus-1440.png) | 64d9369d4aac8dfcbeb491cc1466480b1456b14f | B8C4D05610496E64B9F2F81C9A7A0C63B27E0EF16CB36CFF0424BF4349746EF3、93506 bytes |
+| [住民税年額focus 390](REQ-20261231-0044-PFP-01-tax-focus-390.png) | e9888ef3a400246c835d8bf67d1c850bd2272ef6 | D69D452ED2A5D81694B628B4D4713A19F3E498A5573A36D971EBD59E1F601F43、62774 bytes |
+| [fixture instrumented](REQ-20261231-0044-PFP-01-audit-exact-takehome.mjs) | 6773b4bac5da41c3a27118e0896f075aa8aff18e | 933043F896315E682BB939FFFBA072F4BFC55FE460BD6FCEC41438D27673020C、70349 bytes |
+| [server harness](REQ-20261231-0044-PFP-01-audit-exact.mjs) | 9ff9026463a537d1b5dceb948188bb04dc01255e | 52ADD02CB8A16687684CFDD2AFB189BCCAD7EED1BB9D9E7E078F131074DA1ACA、195530 bytes |
+再現（隔離コピーのみ）：exact Main zipball、npm ci、node tools/build-web.mjs、dist/test-only/migration.mjs を既存手順でbuild、添付2つの計測用コピーを同じ相対importが成立する tools/audit-exact.mjs・tools/audit-exact-takehome.mjs として使用。TAKE_HOME_SCREENS に合成専用dir、node tools/audit-exact.mjs --take-home-layout。添付の最終instrumented版は20フォーカス版、全16ルート版と住民税版は同じcanonical fixtureをroute loop/ resident valuesで分岐した別観測。測定生ログはそれぞれ別ファイルの原本のまま。プロジェクトの実行対象スクリプトに上書きしない。
+この実測証拠門で現行詳細合成の表示成立と全条件の欄の生測定を確認（製品修正後のR-48合格ではない）。Safari実機比較、計算保存の回帰、文字重複ゼロは実装受入へ。裁定6点を反映しSol Ultra再監査・独立設計レビューへ。
