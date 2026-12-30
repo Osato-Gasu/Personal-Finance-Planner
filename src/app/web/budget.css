@@ -325,6 +325,12 @@ main:has(.budget-page) {
   margin: 0;
 }
 .sync-editor.budget-page
+  .budget-fold
+  > .numeric-field:has([name="self-income"])
+  > label {
+  margin-bottom: 4px;
+}
+.sync-editor.budget-page
   :is(.form-grid, .filter-grid, .budget-person)
   > label
   > :is(input, select, textarea) {

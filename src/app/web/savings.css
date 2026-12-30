@@ -483,18 +483,31 @@
 @media (max-width: 47.99rem) {
   .sync-shell #details .savings .month-grid {
     min-width: 0;
-    table-layout: fixed;
   }
   .sync-shell #details .month-grid :is(th, td) {
     padding-inline: 0.2rem;
-    white-space: normal;
-    overflow-wrap: anywhere;
   }
   .sync-shell #details .month-grid :is(th, td):first-child {
-    width: 17%;
+    width: auto;
   }
   .sync-shell #details .month-grid :is(th, td):last-child {
     width: 34%;
+  }
+  .sync-shell .savings .month-grid .actual-badge {
+    display: block;
+    width: fit-content;
+    margin-inline-start: 0;
+  }
+  .savings .month-grid .savings-actual-field {
+    min-width: 7.5rem;
+  }
+}
+@media (max-width: 23.99rem) {
+  .sync-shell #details .savings .month-grid {
+    font-size: 0.75rem;
+  }
+  .sync-shell #details .month-grid :is(th, td) {
+    padding-inline: 0.1rem;
   }
 }
 .sync-shell #details .month-grid thead {
@@ -567,6 +580,9 @@
 .repayment-loan-detail {
   grid-column: 1 / -1;
   margin-block: 6px;
+}
+.repayment-lenders .repayment-loan-detail > label + label {
+  margin-block-start: 5px;
 }
 .repayment-loan-detail[open] > summary {
   margin-block-end: 4px;
