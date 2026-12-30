@@ -9,7 +9,7 @@ main:has(.payroll-compact) {
   padding-top: 0;
   scroll-padding-top: calc(var(--payroll-results-height, 4.5rem) + 0.75rem);
 }
-main:has(.payroll-results-flow) {
+main:has(.payroll-results-flow, .payroll-result-help-panel:not([hidden])) {
   scroll-padding-top: 0.75rem;
 }
 main:has(.payroll-compact) > #details {
@@ -98,6 +98,9 @@ main:has(.payroll-compact) summary {
   border-bottom: 1px solid #cddcd7;
   box-shadow: 0 3px 10px rgba(21, 79, 73, 0.08);
 }
+.sync-editor
+  .payroll-compact
+  .payroll-primary-results:has(.payroll-result-help-panel:not([hidden])),
 .sync-editor .payroll-compact.payroll-results-flow .payroll-primary-results {
   position: relative;
 }
@@ -134,9 +137,7 @@ main:has(.payroll-compact) summary {
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
-.sync-editor
-  .payroll-compact
-  :is(.payroll-result-heading, .payroll-result-help) {
+.sync-editor .payroll-compact .payroll-result-heading {
   display: contents;
 }
 .sync-editor .payroll-compact .payroll-result-label-trigger {
@@ -150,25 +151,9 @@ main:has(.payroll-compact) summary {
   font-size: 0.75rem;
   line-height: 1.3;
 }
-/* The panels hang from the strip, each on its own side. */
-@media (min-width: 48rem) {
-  .sync-editor .payroll-compact .payroll-result-help-panel {
-    inset: calc(100% + 0.35rem) auto auto 0;
-  }
-  .sync-editor
-    .payroll-compact
-    .payroll-primary-result:nth-last-child(2)
-    .payroll-result-help-panel {
-    left: 50%;
-    transform: translateX(-50%);
-  }
-  .sync-editor
-    .payroll-compact
-    .payroll-primary-result:last-child
-    .payroll-result-help-panel {
-    right: 0;
-    left: auto;
-  }
+.sync-editor .payroll-compact .payroll-result-help-panel {
+  grid-column: 1 / -1;
+  margin: 0.35rem 0 0;
 }
 @media (max-width: 359.98px) {
   .sync-editor .payroll-compact .payroll-primary-result {
@@ -218,6 +203,9 @@ main:has(.payroll-compact) summary {
   margin: 0 0 4px;
   align-items: end;
 }
+.sync-editor .payroll-compact .payroll-field-heading .help-icon {
+  align-items: end;
+}
 .sync-editor .payroll-deposit-source {
   display: grid;
   gap: 4px;
@@ -230,62 +218,6 @@ main:has(.payroll-compact) summary {
   line-height: 1.15;
   margin: 0;
 }
-/* The box is the target; the small circle is only what is drawn in it. */
-.sync-editor .payroll-compact .payroll-field .payroll-help-trigger {
-  position: relative;
-  z-index: 0;
-  width: 44px;
-  height: 44px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-.sync-editor .payroll-compact .payroll-field-heading .payroll-help-trigger {
-  display: grid;
-  align-items: end;
-  justify-items: center;
-  padding: 0;
-  line-height: 1.15;
-}
-.sync-editor .payroll-compact .payroll-field .payroll-help-trigger::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  box-sizing: border-box;
-  width: 1.3rem;
-  height: 1.3rem;
-  margin: auto;
-  border: 1px solid #8fb2a8;
-  border-radius: 50%;
-  background: #edf5f3;
-}
-.sync-editor
-  .payroll-compact
-  .payroll-field-heading
-  .payroll-help-trigger::before {
-  inset-block-start: auto;
-  inset-block-end: calc((1lh - 1.3rem) / 2);
-}
-.sync-editor
-  .payroll-compact
-  .payroll-field
-  .payroll-help-trigger:is(:hover, :focus-visible)::before {
-  background: #d6ece6;
-  border-color: #154f49;
-}
-@media (min-width: 48rem) {
-  .sync-editor .payroll-compact .payroll-field .payroll-help {
-    position: static;
-  }
-  .sync-editor .payroll-compact .payroll-field .payroll-help-panel {
-    inset: 46px auto auto 0;
-    width: auto;
-    min-width: 0;
-    max-width: min(100%, 24rem);
-  }
-}
-
 /* A quantity: value and unit in one frame, then "−" and "+". Both buttons go
    below the frame together when they do not fit beside it. */
 .sync-editor .payroll-compact .numeric-control > .numeric-control-row {
@@ -320,12 +252,6 @@ main:has(.payroll-compact) summary {
   font-size: 1.1rem;
   line-height: 1;
   touch-action: manipulation;
-}
-.sync-editor
-  .payroll-compact
-  :is(.payroll-steppers > button, .payroll-help-trigger):focus-visible {
-  outline: 2px solid #154f49;
-  outline-offset: -2px;
 }
 .sync-editor .payroll-compact .numeric-control > small,
 .sync-editor .payroll-compact .payroll-field > div > small {
