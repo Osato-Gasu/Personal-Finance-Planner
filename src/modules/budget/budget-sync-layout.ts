@@ -1,3 +1,4 @@
+import { bindInlineHelp, helpIcon } from "../../app/inline-help";
 import { budgetDisplayRemaining } from "../initial-projection";
 import {
   formatFrequency,
@@ -441,13 +442,19 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
       parts.simpleForm.classList.add("budget-simple");
       if (simple) section.append(parts.simpleForm);
       else {
-        const help = fold("month-cycle-help", "budget-cycle-help", "?", [
-          node("p", "", "家計簿は月割り、貯金表は発生月。重複入力しない。"),
-        ]);
-        help
-          .querySelector("summary")
-          ?.setAttribute("aria-label", "月割りの使い方");
+        const help = helpIcon(document, "月割りの使い方");
+        help.classList.add("budget-cycle-help");
+        const panel = node(
+          "p",
+          "",
+          "家計簿は月割り、貯金表は発生月。重複入力しない。",
+        );
+        panel.id = "budget-month-cycle-help";
+        bindInlineHelp(help, panel, opened.get(panel.id), (open) => {
+          opened.set(panel.id, open);
+        });
         heading.append(help);
+        section.append(panel);
         parts.categoryForm
           .querySelectorAll(".step-panel")
           .forEach((panel) => panel.remove());

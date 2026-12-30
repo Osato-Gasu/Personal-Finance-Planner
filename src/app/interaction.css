@@ -1,0 +1,76 @@
+:where(a, button, summary, input[type="radio"]):focus:not(:focus-visible) {
+  outline: none;
+}
+
+:where(a, button, summary, input[type="radio"]):focus-visible,
+:where(input:not([type="radio"]), select, textarea):focus {
+  outline: 2px solid var(--planner-accent, #154f49);
+  outline-offset: 2px;
+}
+
+button.help-icon {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  box-sizing: border-box;
+  inline-size: 44px;
+  block-size: 44px;
+  min-block-size: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0.4rem;
+  background: transparent;
+  color: var(--planner-accent, #154f49);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.help-icon > span {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  inline-size: 1.3rem;
+  block-size: 1.3rem;
+  border: 1px solid var(--planner-outline, #8fb2a8);
+  border-radius: 50%;
+  background: var(--planner-bg, #edf5f3);
+  font-size: 0.8rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.help-icon:is(:hover:not(:disabled), [aria-expanded="true"]) > span {
+  background: var(--planner-tint, #d6ece6);
+  border-color: currentColor;
+}
+
+button.help-icon:focus-visible {
+  outline: none;
+}
+
+.help-icon:focus-visible > span {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.inline-help {
+  display: block;
+  box-sizing: border-box;
+  min-inline-size: 0;
+  margin: 0 0 0.4rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--planner-border, #b9d7cf);
+  border-radius: 0.4rem;
+  background: var(--planner-bg, #edf5f3);
+  color: var(--planner-accent, #154f49);
+  font-size: 0.85rem;
+  font-weight: 400;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.inline-help[hidden] {
+  display: none;
+}

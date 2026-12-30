@@ -1,3 +1,4 @@
+import { helpIcon } from "../../app/inline-help";
 import { initialTakeHome } from "../initial-projection";
 import { insurancePremiumFields } from "../../domain/take-home-plan";
 import { samplePayrollPlan } from "../payroll/payroll-compact";
@@ -266,8 +267,8 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
       const row = node("div", "take-home-heading-row");
       const title = node(level, "", text);
       title.tabIndex = -1;
-      const help = helpEntry(topic, button("take-home-help-button", "?"));
-      help.setAttribute("aria-label", `${text}の説明`);
+      const help = helpEntry(topic, helpIcon(document, `${text}の説明`));
+      help.classList.add("take-home-help-button");
       row.append(title);
       row.append(help);
       return row;

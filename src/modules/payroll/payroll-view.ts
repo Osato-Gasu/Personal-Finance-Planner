@@ -5,6 +5,7 @@ import {
   numericControl,
   type NumericKey,
 } from "../../app/numeric-input";
+import { bindInlineHelp, helpIcon } from "../../app/inline-help";
 import type { Store } from "../../app/store";
 import {
   adaptAnnualBonuses,
@@ -72,93 +73,19 @@ function input(
   return result;
 }
 
-function bindHelpInteractions(
-  document: Document,
-  trigger: HTMLButtonElement,
-  panel: HTMLElement,
-): void {
-  const setOpen = (open: boolean) => {
-    panel.hidden = !open;
-    trigger.setAttribute("aria-expanded", String(open));
-  };
-  let pointerFocus = false;
-  let hoverOpened = false;
-  let pinned = false;
-  trigger.addEventListener("pointerdown", () => {
-    pointerFocus = true;
-  });
-  trigger.addEventListener("pointerenter", (event) => {
-    if (event.pointerType === "mouse") {
-      if (panel.hidden) {
-        hoverOpened = true;
-        setOpen(true);
-      }
-    }
-  });
-  trigger.addEventListener("pointerleave", (event) => {
-    if (
-      event.pointerType === "mouse" &&
-      !pinned &&
-      document.activeElement !== trigger
-    ) {
-      hoverOpened = false;
-      setOpen(false);
-    }
-  });
-  trigger.addEventListener("focus", () => {
-    if (!pointerFocus) setOpen(true);
-  });
-  trigger.addEventListener("blur", () => {
-    pointerFocus = false;
-    hoverOpened = false;
-    pinned = false;
-    setOpen(false);
-  });
-  trigger.addEventListener("click", () => {
-    if (hoverOpened && !pinned) {
-      pinned = true;
-      hoverOpened = false;
-      setOpen(true);
-    } else {
-      const next = panel.hidden !== false;
-      pinned = next;
-      hoverOpened = false;
-      setOpen(next);
-    }
-    pointerFocus = false;
-  });
-  trigger.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") return;
-    event.preventDefault();
-    hoverOpened = false;
-    pinned = false;
-    setOpen(false);
-  });
-}
-
 function help(
   document: Document,
   id: string,
   label: string,
   description: string,
-): HTMLSpanElement {
-  const wrapper = node(document, "span");
-  wrapper.className = "payroll-help";
-  const trigger = node(document, "button", "?");
-  trigger.type = "button";
-  trigger.className = "payroll-help-trigger";
-  trigger.setAttribute("aria-label", `${label}の説明`);
-  trigger.setAttribute("aria-expanded", "false");
-  trigger.setAttribute("aria-controls", id);
-  trigger.setAttribute("aria-describedby", id);
-  const panel = node(document, "span", description);
+) {
+  const trigger = helpIcon(document, `${label}の説明`);
+  trigger.classList.add("payroll-help-trigger");
+  const panel = node(document, "div", description);
   panel.id = id;
   panel.className = "payroll-help-panel";
-  panel.setAttribute("role", "tooltip");
-  panel.hidden = true;
-  bindHelpInteractions(document, trigger, panel);
-  wrapper.append(trigger, panel);
-  return wrapper;
+  bindInlineHelp(trigger, panel);
+  return { trigger, panel };
 }
 
 function resultHelp(options: {
@@ -167,21 +94,14 @@ function resultHelp(options: {
   label: string;
   description: string;
   breakdown: readonly [string, string][];
-}): HTMLDivElement {
-  const wrapper = node(options.document, "div");
-  wrapper.className = "payroll-help payroll-result-help";
+}) {
   const trigger = node(options.document, "button", options.label);
   trigger.type = "button";
   trigger.className = "payroll-help-trigger payroll-result-label-trigger";
   trigger.setAttribute("aria-label", `${options.label}の詳細`);
-  trigger.setAttribute("aria-expanded", "false");
-  trigger.setAttribute("aria-controls", options.id);
-  trigger.setAttribute("aria-describedby", options.id);
   const panel = node(options.document, "div");
   panel.id = options.id;
   panel.className = "payroll-help-panel payroll-result-help-panel";
-  panel.setAttribute("role", "tooltip");
-  panel.hidden = true;
   const description = node(options.document, "p", options.description);
   description.className = "payroll-result-description";
   const breakdown = node(options.document, "dl");
@@ -193,9 +113,8 @@ function resultHelp(options: {
     );
   }
   panel.append(description, breakdown);
-  bindHelpInteractions(options.document, trigger, panel);
-  wrapper.append(trigger, panel);
-  return wrapper;
+  bindInlineHelp(trigger, panel);
+  return { trigger, panel };
 }
 
 function field(
@@ -217,8 +136,14 @@ function field(
   const label = node(document, "label", labelText);
   label.htmlFor = id;
   control.id = id;
-  heading.append(label, help(document, `${id}-help`, labelText, description));
-  result.append(heading, decorate(control, labelText, id));
+  const { trigger, panel } = help(
+    document,
+    `${id}-help`,
+    labelText,
+    description,
+  );
+  heading.append(label, trigger);
+  result.append(heading, panel, decorate(control, labelText, id));
   return result;
 }
 
@@ -370,27 +295,26 @@ function resultCard(options: {
   value: number | null;
   description: string;
   breakdown: readonly [string, string][];
-}): HTMLElement {
+}) {
   const card = node(options.document, "article");
   card.className = "summary-card payroll-primary-result";
   card.dataset.testid = "payroll-primary-result";
   card.dataset.resultKind = options.id;
   const heading = node(options.document, "div");
   heading.className = "payroll-result-heading";
-  heading.append(
-    resultHelp({
-      document: options.document,
-      id: `payroll-result-${options.id}-help`,
-      label: options.label,
-      description: options.description,
-      breakdown: options.breakdown,
-    }),
-  );
+  const { trigger, panel } = resultHelp({
+    document: options.document,
+    id: `payroll-result-${options.id}-help`,
+    label: options.label,
+    description: options.description,
+    breakdown: options.breakdown,
+  });
+  heading.append(trigger);
   card.append(
     heading,
     node(options.document, "strong", displayYen(options.value)),
   );
-  return card;
+  return { card, panel };
 }
 
 function fuelInput(
@@ -565,8 +489,9 @@ export function createPayrollRenderer(
     const commutingToggleLabel = node(document, "label", "車で通勤");
     commutingToggleLabel.htmlFor = carCommute.id;
     commutingToggleHeading.append(carCommute, commutingToggleLabel);
+    commutingToggle.append(commutingToggleHeading);
     if (options.carCommuteHelp) {
-      const carCommuteHelp = help(
+      const { trigger, panel } = help(
         document,
         "payroll-car-commute-help",
         "車通勤",
@@ -575,10 +500,9 @@ export function createPayrollRenderer(
       // The form saves a draft on any button click or focusout inside it;
       // opening this help must not create or save a plan.
       for (const type of ["click", "focusout"])
-        carCommuteHelp.addEventListener(type, (event) =>
-          event.stopPropagation(),
-        );
-      commutingToggleHeading.append(carCommuteHelp);
+        trigger.addEventListener(type, (event) => event.stopPropagation());
+      commutingToggleHeading.append(trigger);
+      commutingToggle.append(panel);
     }
     const commutingModeStatus = node(document, "small");
     commutingModeStatus.id = "payroll-commuting-mode-status";
@@ -595,7 +519,7 @@ export function createPayrollRenderer(
         : "0円（入力値保持）";
     };
     updateCommutingModePresentation();
-    commutingToggle.append(commutingToggleHeading, commutingModeStatus);
+    commutingToggle.append(commutingModeStatus);
     const annualBonusField = field(
       document,
       "payroll-annual-bonus",
@@ -1149,8 +1073,12 @@ export function createPayrollRenderer(
           label.dataset.testid = "payroll-sample-label";
           grid.append(label);
         }
+        const results = contents.cards.map((card) =>
+          resultCard({ document, ...card }),
+        );
         grid.append(
-          ...contents.cards.map((card) => resultCard({ document, ...card })),
+          ...results.map(({ card }) => card),
+          ...results.map(({ panel }) => panel),
         );
         drawn.push(grid);
         if (contents.fuelMissing.length > 0)
@@ -1204,7 +1132,8 @@ export function createPayrollRenderer(
           const element = grid.querySelector(`[data-result-kind="${card.id}"]`);
           const value = element?.querySelector(":scope > strong");
           if (value) value.textContent = displayYen(card.value);
-          element?.querySelectorAll("dd").forEach((entry, index) => {
+          const panel = grid.querySelector(`#payroll-result-${card.id}-help`);
+          panel?.querySelectorAll("dd").forEach((entry, index) => {
             entry.textContent = card.breakdown[index]?.[1] ?? "";
           });
         }

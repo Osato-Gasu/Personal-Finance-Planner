@@ -173,7 +173,7 @@ main:has(.budget-page) {
   font-family: inherit;
   line-height: 1.6;
 }
-.sync-editor.budget-page button {
+.sync-editor.budget-page button:not(:where(.help-icon)) {
   margin: 0;
   padding: 0.35rem 0.75rem;
   border-radius: 0.4rem;
@@ -502,18 +502,6 @@ main:has(.budget-page) {
 .budget-page .budget-expense .budget-manage {
   flex-basis: 100%;
 }
-.budget-page .budget-cycle-help > summary {
-  width: fit-content;
-  min-width: 44px;
-  min-height: 44px;
-  align-content: center;
-  color: #154f49;
-}
-.budget-page .budget-cycle-help > p {
-  margin: 0 0 0.5rem;
-  font-size: 0.75rem;
-  overflow-wrap: anywhere;
-}
 .budget-page .budget-month-cycle {
   display: grid;
   gap: 0.5rem;
@@ -587,7 +575,7 @@ main:has(.budget-page) {
     height: 1.25rem;
     min-height: 0;
   }
-  .sync-editor.budget-page :is(button, .numeric-control-row > button),
+  .sync-editor.budget-page button:not(:where(.help-icon)),
   .budget-page summary,
   .budget-page .step-panel > summary,
   .sync-editor.budget-page :is(.budget-household-common, .budget-mode) > label {
@@ -634,19 +622,6 @@ main:has(.budget-page) {
 .budget-page .budget-heading {
   justify-content: space-between;
   align-items: center;
-}
-.budget-page .budget-cycle-help > summary {
-  display: inline-grid;
-  place-items: center;
-  min-width: 1.35rem;
-  min-height: 1.35rem;
-  border: 1px solid var(--planner-border);
-  border-radius: 50%;
-  padding: 0;
-  list-style: none;
-}
-.budget-page .budget-cycle-help > summary::-webkit-details-marker {
-  display: none;
 }
 .budget-page .budget-expense-table {
   overflow-x: auto;
@@ -718,20 +693,6 @@ main:has(.budget-page) {
   color: white;
 }
 
-.budget-page .budget-cycle-help > summary {
-  min-width: 44px;
-  min-height: 44px;
-  border-color: transparent;
-  background: radial-gradient(
-    circle,
-    transparent 9px,
-    var(--planner-border) 9px 10px,
-    transparent 10px
-  );
-}
-.budget-page .budget-cycle-help > summary:focus-visible {
-  border-color: var(--planner-accent);
-}
 .budget-page .budget-mode label {
   position: relative;
   padding-inline: 0.65rem;
