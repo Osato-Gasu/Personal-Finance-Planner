@@ -215,14 +215,16 @@ main:has(.payroll-compact) summary {
 .sync-editor .payroll-compact .payroll-field-heading {
   gap: 0;
   min-height: 44px;
-  margin: 0 0 8px;
+  margin: 0 0 5px;
+  align-items: end;
 }
 .sync-editor
   .payroll-compact
   :is(.payroll-field-heading, .payroll-commuting-toggle-heading)
   > label {
   font-size: 0.75rem;
-  line-height: 1.4;
+  line-height: 1.15;
+  margin: 0;
 }
 /* The box is the target; the small circle is only what is drawn in it. */
 .sync-editor .payroll-compact .payroll-field .payroll-help-trigger {
@@ -275,46 +277,7 @@ main:has(.payroll-compact) summary {
   container-type: inline-size;
 }
 .sync-editor .payroll-compact .payroll-value {
-  box-sizing: border-box;
-  display: flex;
-  flex: 1 1 auto;
-  flex-wrap: nowrap;
-  align-items: center;
-  justify-content: flex-end;
-  min-height: 44px;
-  border-radius: 0.4rem;
-  box-shadow: inset 0 0 0 1px #9db8b0;
-  background: white;
-  font-size: 0.75rem;
-  color: #4a6660;
-}
-.sync-editor .payroll-compact .payroll-value > input {
-  flex: 1 1 auto;
-  width: calc(var(--digits, 1) * 1ch + 0.75rem);
-  min-width: 0;
-  max-width: none;
-  margin: 0;
-  padding: 0 0.25rem;
-  border: 0;
-  border-radius: 0.4rem;
-  background: transparent;
-  /* Text enlarged beyond the screen: the longest value still shows whole. */
-  font-size: min(1rem, calc((100cqi - 0.75rem) / (var(--digits, 1) * 0.65)));
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  appearance: textfield;
-}
-.sync-editor
-  .payroll-compact
-  .payroll-value
-  > input::-webkit-inner-spin-button {
-  appearance: none;
-  margin: 0;
-}
-.sync-editor .payroll-compact .payroll-value > span {
-  flex: 0 0 auto;
-  padding-inline-end: 0.35rem;
-  white-space: nowrap;
+  flex-basis: calc(var(--digits, 1) * 1ch + 5rem);
 }
 .sync-editor
   .payroll-compact
@@ -342,11 +305,7 @@ main:has(.payroll-compact) summary {
 }
 .sync-editor
   .payroll-compact
-  :is(
-    .payroll-value > input,
-    .payroll-steppers > button,
-    .payroll-help-trigger
-  ):focus-visible {
+  :is(.payroll-steppers > button, .payroll-help-trigger):focus-visible {
   outline: 2px solid #154f49;
   outline-offset: -2px;
 }
@@ -475,13 +434,7 @@ main:has(.payroll-compact) summary {
   margin: 0;
 }
 .sync-editor .payroll-compact .step-quantity > .numeric-control-row {
-  display: grid;
-  grid-template-columns: 44px 44px minmax(0, 1fr) auto;
   gap: 8px;
-  align-items: center;
-}
-.sync-editor .payroll-compact .step-quantity > .numeric-control-row > input {
-  grid-column: 1 / 4;
 }
 
 /* Plan management */
@@ -594,8 +547,5 @@ main:has(.payroll-compact) summary {
 @media (max-width: 47.99rem) {
   .sync-shell #details .payroll-input-grid {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .sync-shell #details .payroll-input-grid .payroll-field-heading {
-    margin-bottom: 0.15rem;
   }
 }

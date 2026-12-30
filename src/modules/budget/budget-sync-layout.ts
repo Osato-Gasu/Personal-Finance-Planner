@@ -1,3 +1,4 @@
+import { budgetDisplayRemaining } from "../initial-projection";
 import {
   formatFrequency,
   monthlyExpenseRoundedYenOrNull,
@@ -287,11 +288,7 @@ export function createBudgetSyncLayout(document: Document): BudgetLayout {
         figure(
           "household-remaining",
           household ? "世帯の月の余り" : "月の余り",
-          yen(
-            (household
-              ? summary.householdRemainingYen
-              : summary?.self.remainingYen) ?? null,
-          ),
+          yen(budgetDisplayRemaining(summary)),
         ),
       );
       if (summary) {

@@ -103,7 +103,9 @@ const previousJstMonthEnd = () => {
 const actualOnly = process.argv.includes("--savings-actuals");
 const task209Only = process.argv.includes("--task-209");
 const chainOnly = process.argv.includes("--upstream-chain");
-const takeHomeLayoutOnly = process.argv.includes("--take-home-layout");
+const task218Only = process.argv.includes("--task-218-layout");
+const takeHomeLayoutOnly =
+  task218Only || process.argv.includes("--take-home-layout");
 const budgetLayoutOnly =
   !takeHomeLayoutOnly && process.argv.includes("--budget-layout");
 const layoutOnly = budgetLayoutOnly || takeHomeLayoutOnly;
@@ -966,7 +968,13 @@ async function check(kind, layouts = false) {
         if (!takeHomeLayoutOnly)
           await checkBudgetLayout(browser, origin, write, () => current);
         if (!budgetLayoutOnly)
-          await checkTakeHomeLayout(browser, origin, write, () => current);
+          await checkTakeHomeLayout(
+            browser,
+            origin,
+            write,
+            () => current,
+            task218Only,
+          );
         return;
       }
       const reset = (next) => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { household } from "../src/app/web/plan-display";
+import { household, readLiveBudget } from "../src/app/web/plan-display";
 import { monthlyHomeAllocation } from "../src/app/web/home-view";
 import { takeHomeDepositsBasis } from "../src/domain/cashflow-sources";
 import { resolveIncomeTarget } from "../src/domain/linked-value";
@@ -10,13 +10,16 @@ import { bonusInsuranceInputFromState } from "../src/domain/take-home-bonus-insu
 import {
   invalidateTakeHomeConfirmations,
   resolveCurrentTakeHomeContext,
+  usablePlanBirthDate,
 } from "../src/domain/take-home-current-context";
 import {
   createCalculatedTakeHomePlan,
   scopeWithSinglePayment,
 } from "../src/domain/take-home-plan";
 import {
+  budgetDisplayRemaining,
   initialTakeHome,
+  modelRows,
   resolveProjectedBudgetIncome,
 } from "../src/modules/initial-projection";
 import { samplePayrollPlan } from "../src/modules/payroll/payroll-compact";
@@ -436,5 +439,105 @@ describe("TASK-215 給与と手取りの正式連携", () => {
         confirmedTakeHomeOptions(excluded.state, date),
       ).incomeYen,
     ).toBeNull();
+  });
+});
+
+describe("TASK-218 表示用の生年月日と家計の余り", () => {
+  it.each([
+    [null, null],
+    ["2025-02-29", null],
+    ["2026-06-22", null],
+    ["2025-06-22", null],
+    ["2025-06-21", "2025-06-21"],
+    ["2009-07-01", "2009-07-01"],
+    ["1986-06-21", "1986-06-21"],
+  ])("JST基準日で生年月日 %s を判定する", (birth, expected) => {
+    expect(usablePlanBirthDate(birth, date)).toBe(expected);
+  });
+
+  it.each(["2025-02-29", "2025-06-22", "2026-06-22"])(
+    "不正な保存プランの日付 %s は一時計算で欠損扱いにする",
+    (birth) => {
+      const { state, plan } = make({ bonus: 0 });
+      plan.birthDate = birth;
+      const original = structuredClone(state);
+      const resolved = resolveCurrentTakeHomeContext(state, date);
+      expect(resolved.result?.insurancePremiumOrigins?.care).toBe(
+        "no-birth-date-care-excluded",
+      );
+      expect(resolved.result?.careInsuranceYen).toBe(0);
+      expect(state).toStrictEqual(original);
+    },
+  );
+
+  it("有効なプロフィールを保存プランより優先する", () => {
+    const { state, plan } = make({ bonus: 0, birthDate: "1980-01-01" });
+    plan.birthDate = "2026-06-22";
+    const resolved = resolveCurrentTakeHomeContext(state, date);
+    expect(resolved.result?.careInsuranceYen).toBeGreaterThan(0);
+    expect(plan.birthDate).toBe("2026-06-22");
+  });
+
+  it.each([null, 0, 180_000])(
+    "簡易費用 %s と同じ余りを表示用モデルから読む",
+    (expense) => {
+      const state = createInitialState();
+      state.budget.mode = "simple";
+      const target = required(
+        state.incomeTargets.find((item) => item.id === "budget-income-self"),
+      );
+      target.manualYen = 300_000;
+      state.budgetIncomePolicies = [];
+      if (expense !== null) {
+        state.budget.simpleMonthlyExpenseYen = expense;
+        state.budget.simpleMonthlyExpenseEdited = true;
+      }
+      const original = structuredClone(state);
+      const { summary } = readLiveBudget(state, date);
+      expect(summary.self.expenseYen).toBe(expense ?? 130_000);
+      expect(budgetDisplayRemaining(summary)).toBe(
+        300_000 - (expense ?? 130_000),
+      );
+      expect(state).toStrictEqual(original);
+    },
+  );
+  it("詳細費目・相手の有効状態と負担割合を余りの表示に反映する", () => {
+    const state = createInitialState();
+    state.budget.mode = "detailed";
+    state.budgetIncomePolicies = [];
+    const sample = required(modelRows(state)[0]);
+    state.budget.categories = [{ ...sample.category, id: "test-category" }];
+    state.budget.items = [
+      {
+        ...sample.item,
+        categoryId: "test-category",
+        origin: "actual",
+        amountYen: 185_000,
+      },
+    ];
+    state.budget.burdenRatioBps = 6_000;
+    state.budget.burdenRatioAdopted = true;
+    const self = required(
+      state.members.find((person) => person.role === "self"),
+    );
+    const partner = required(
+      state.members.find((person) => person.role === "partner"),
+    );
+    required(
+      state.incomeTargets.find((target) => target.memberId === self.id),
+    ).manualYen = 300_000;
+    required(
+      state.incomeTargets.find((target) => target.memberId === partner.id),
+    ).manualYen = 200_000;
+    const selfOnly = readLiveBudget(state, date).summary;
+    expect(selfOnly.householdExpenseYen).toBe(185_000);
+    expect(budgetDisplayRemaining(selfOnly)).toBe(selfOnly.self.remainingYen);
+    partner.active = true;
+    const before = structuredClone(state);
+    const { summary } = readLiveBudget(state, date);
+    expect(summary.self.expenseYen).toBe(111_000);
+    expect(summary.partner.expenseYen).toBe(74_000);
+    expect(budgetDisplayRemaining(summary)).toBe(315_000);
+    expect(state).toStrictEqual(before);
   });
 });

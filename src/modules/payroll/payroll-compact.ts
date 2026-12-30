@@ -38,13 +38,11 @@ export function samplePayrollPlan(memberId: string, year: number): PayrollPlan {
 export function groupQuantityRow(document: Document, group: HTMLElement): void {
   const row = group.querySelector(":scope > .numeric-control-row");
   if (!row) return;
-  const value = document.createElement("span");
-  value.className = "payroll-value";
+  row.querySelector(".numeric-frame")?.classList.add("payroll-value");
   const steppers = document.createElement("span");
   steppers.className = "payroll-steppers";
-  for (const part of Array.from(row.children))
-    (part instanceof HTMLButtonElement ? steppers : value).append(part);
-  row.append(value, steppers);
+  steppers.append(...row.querySelectorAll(":scope > button"));
+  row.append(steppers);
 }
 
 /**

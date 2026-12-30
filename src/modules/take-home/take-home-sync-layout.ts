@@ -205,6 +205,30 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
       };
       const now = node("div", "take-home-help-now");
       const points = current(topic);
+      if (
+        topic === "employment" &&
+        context.eligibility &&
+        (!context.eligibility.oneEmployerFullYear ||
+          !context.eligibility.salaryIncomeOnly)
+      ) {
+        const eligibility = context.eligibility;
+        const unconfirmed = [
+          ...(!eligibility.oneEmployerFullYear ? ["単一勤務先・通年在籍"] : []),
+          ...(!eligibility.salaryIncomeOnly ? ["給与所得のみ"] : []),
+        ];
+        points.push(unconfirmed.join("・") + "を仮定しています。");
+      }
+      if (
+        topic === "socialInsurance" &&
+        context.eligibility &&
+        !context.eligibility.coveredByModel
+      )
+        points.push("加入条件を満たすと仮定しています。");
+      if (
+        topic === "socialInsurance" &&
+        shown?.insurancePremiumOrigins?.care === "no-birth-date-care-excluded"
+      )
+        points.push("生年月日がないため介護保険は非該当と仮定しています。");
       if (points.length > 0)
         now.append(node("h4", "", "いまの状態"), listOf(points));
       helpBody.replaceChildren(
@@ -296,35 +320,22 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
     const guidance = missing();
     const card = node("section", "take-home-card");
     let containerSettings: HTMLElement;
-    function premiumOrigins(): HTMLElement[] {
-      const origins = shown?.insurancePremiumOrigins;
-      if (!origins || initial) return [];
-      const list = node("dl", "take-home-premium-origins");
-      const amounts = {
-        health: shown.healthInsuranceYen,
-        care: shown.careInsuranceYen,
-        additional: shown.additionalInsuranceYen,
-        pension: shown.pensionYen,
-        employment: shown.employmentInsuranceYen,
-      };
-      for (const premium of Object.keys(
-        insurancePremiumFields,
-      ) as (keyof typeof insurancePremiumFields)[]) {
-        const name = MANUAL_INSURANCE_FIELDS.find(
-          ([field]) => field === insurancePremiumFields[premium],
-        )?.[1];
-        const origin =
-          origins[premium] === "manual"
-            ? "手入力"
-            : origins[premium] === "estimated"
-              ? "概算補完"
-              : "生年月日なし・介護非該当の仮定";
-        list.append(
-          node("dt", "", name),
-          node("dd", "", yen(amounts[premium]) + "（" + origin + "）"),
-        );
+    const premiumAmounts = shown && {
+      health: shown.healthInsuranceYen,
+      care: shown.careInsuranceYen,
+      additional: shown.additionalInsuranceYen,
+      pension: shown.pensionYen,
+      employment: shown.employmentInsuranceYen,
+    };
+    if (shown?.insurancePremiumOrigins && premiumAmounts) {
+      for (const [premium, control] of Object.entries(insurancePremiumFields)) {
+        const key = premium as keyof typeof insurancePremiumFields;
+        const input = controls.get("manual-" + control)?.querySelector("input");
+        const amount = premiumAmounts[key];
+        const origin = shown.insurancePremiumOrigins[key];
+        if (input && !input.value && amount !== null && origin !== "manual")
+          input.placeholder = "概算 " + amount.toLocaleString("ja-JP");
       }
-      return [list];
     }
     /** Targets that are on the screen: only those can be moved to. */
     const locate = () =>
@@ -339,6 +350,7 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
       });
     const birthNote = takeHomeBirthDateNote(
       estimate ? { ...context, plan: estimate.plan } : context,
+      parts.referenceDate,
     );
     const residence = member
       ? JAPAN_PREFECTURES.find(
@@ -421,6 +433,7 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
     const tags = node("div", "take-home-tags");
     tags.setAttribute("role", "status");
     const meta = node("div", "take-home-meta");
+    const estimateTags = node("div", "take-home-tags take-home-estimate-tags");
     meta.append(tags);
     summary.append(
       figure(monthlyLabel, monthlyYen, "average-monthly"),
@@ -438,7 +451,7 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
         : estimate
           ? `${yearLabel}・前提を見る`
           : takeHomeAssumptionButtonLabel(state, context, payrollStatus);
-      const texts = [
+      const origins = [
         ...(shown?.insurancePremiumOrigins &&
         Object.values(shown.insurancePremiumOrigins).some(
           (origin) => origin !== "manual",
@@ -447,6 +460,11 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
           ? ["社会保険料を概算"]
           : []),
         ...(shown?.estimatedPayrollBonus ? ["賞与は年額から概算"] : []),
+      ];
+      estimateTags.replaceChildren(
+        ...origins.map((text) => node("span", "take-home-tag", text)),
+      );
+      const texts = [
         ...(estimate
           ? [
               estimate.manualIgnored
@@ -592,9 +610,12 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
       const row = node("div", "take-home-primary-resident");
       resident.className = "take-home-resident-tax-badge";
       resident.dataset.testid = "take-home-resident-tax-badge";
-      row.append(resident, ...take("resident-open"));
+      row.append(resident);
       if (advanced && calculated) residentRow.push(row);
-      else primary.append(row);
+      else {
+        row.append(...take("resident-open"));
+        primary.append(row);
+      }
     }
     if (advanced && calculated) {
       const social = calculated.socialInsurance;
@@ -611,7 +632,15 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
         const section = node("section", "take-home-group");
         const grid = node("div", "form-grid take-home-form");
         grid.dataset.area = "input";
-        grid.append(...contents);
+        for (const child of contents) {
+          if (
+            child.matches(
+              "p, small, section, details, fieldset, [data-take-home-control$='-mode'], [data-take-home-control^='eligibility-'], [data-take-home-control='payroll-binding']",
+            )
+          )
+            child.dataset.fullWidth = "";
+          grid.append(child);
+        }
         section.append(heading("h5", title, topic), grid);
         return section;
       };
@@ -666,20 +695,17 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
                   premiums.append(...take("other-statutory"));
                   return premiums;
                 })(),
-                ...take("other-statutory-note"),
               ]
             : []),
-          ...premiumOrigins(),
+          ...take("other-statutory-note"),
         ),
         group(
           "住民税",
           "residentTax",
           ...residentRow,
           ...take("resident-mode"),
-          ...take("resident-detail"),
           ...take("resident-year"),
           ...take("resident-tax"),
-          ...take("resident-zero"),
         ),
         group(
           "控除",
@@ -699,10 +725,10 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
           ...take("payroll-binding"),
           ...(linked ? take("source-summary") : []),
           ...take("payroll-status"),
-          ...take("payroll-edit"),
           ...take("plan-birth"),
           ...take("plan-residence"),
           ...take("plan-year"),
+          ...take("budget-link"),
           ...(!linked && controls.has("saved-salary")
             ? [
                 ...take("annual-mode"),
@@ -712,7 +738,6 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
             : []),
           ...(unconfirmedBonus || linked ? [] : take("bonuses")),
           ...take("bonus-actual"),
-          ...take("budget-link"),
         ),
       );
       take("toggle-plan");
@@ -725,7 +750,6 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
         settingsHelp,
         ...rateNote,
         primary,
-        ...premiumOrigins(),
         ...(parts.payrollLinked
           ? [...take("source-summary"), ...take("payroll-status")]
           : []),
@@ -740,7 +764,7 @@ export function createTakeHomeSyncLayout(document: Document): TakeHomeLayout {
     card.append(...take("legacy-data"));
     // Only the way to what is missing, placed right below the summary. Why it
     // is missing is read in the help panel, unless that way cannot lift it.
-    layout.append(summary);
+    layout.append(summary, estimateTags);
     const payrollSummary = controls.get("payroll-summary");
     const linkedAmounts = Array.from(
       payrollSummary?.querySelectorAll("dd") ?? [],

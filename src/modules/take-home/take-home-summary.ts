@@ -1,3 +1,4 @@
+import { usablePlanBirthDate } from "../../domain/take-home-current-context";
 import type { AppState } from "../../domain/state";
 import type { CurrentTakeHomeContextResolution } from "../../domain/take-home-current-context";
 import { resolveEffectiveTakeHomePlan } from "../../domain/take-home-linked-calculator";
@@ -210,6 +211,7 @@ export function takeHomeAssumptionLabel(
 /** Which birth date is used, when the saved plan and the profile differ. */
 export function takeHomeBirthDateNote(
   context: CurrentTakeHomeContextResolution,
+  referenceDate: string | null = null,
 ): string | null {
   const { plan, member } = context;
   if (plan?.mode !== "calculated" || !member || !plan.birthDate) return null;
@@ -217,7 +219,8 @@ export function takeHomeBirthDateNote(
     return member.birthDate === plan.birthDate
       ? null
       : `生年月日：プロフィールの${member.birthDate}を使用（計算プランに保存した${plan.birthDate}は未使用）`;
-  return plan.socialInsurance.mode === "kyokai-auto"
+  return plan.socialInsurance.mode === "kyokai-auto" &&
+    (!referenceDate || usablePlanBirthDate(plan.birthDate, referenceDate))
     ? `生年月日：計算プランに保存した${plan.birthDate}を使用（プロフィールは未登録）`
     : null;
 }

@@ -2,6 +2,7 @@ import { createSocialInsuranceRepairForm } from "./social-insurance-repair";
 import { takeHomeResultHeading } from "./take-home-disclosure";
 import {
   exactStorageInteger,
+  appendLabeledNumericInput,
   numericControl,
   numericFields,
   type NumericKey,
@@ -13,6 +14,7 @@ import {
   invalidateTakeHomeConfirmations,
   type CurrentTakeHomeOptions,
   resolveCurrentTakeHomeContext,
+  usablePlanBirthDate,
   type CurrentTakeHomeContextResolution,
 } from "../../domain/take-home-current-context";
 import {
@@ -218,7 +220,7 @@ function residentTaxSettingLabel(
     plan.residentTax.annualResidentTaxYen === null &&
     !plan.residentTax.zeroYenConfirmed
   ) {
-    return `${String(year)}年度・空欄（0円未確認のため概算候補）`;
+    return `${String(year)}年度・空欄（概算候補）`;
   }
   if (
     plan.residentTax.annualResidentTaxYen === null &&
@@ -256,7 +258,7 @@ function residentTaxStatusLabel(
       plan.residentTax.annualResidentTaxYen === null &&
       !plan.residentTax.zeroYenConfirmed
     ) {
-      return `住民税: ${String(year)}年概算（手入力欄が空欄・0円未確認のため概算を使用）`;
+      return `住民税: ${String(year)}年概算（手入力欄が空欄のため概算を使用）`;
     }
     if (
       plan.residentTax.annualResidentTaxYen === null &&
@@ -333,7 +335,7 @@ function priorBonusConfirmation(
       input.value === "" || parsed === null || parsed < 0 ? null : parsed,
     );
   });
-  label.append(input);
+  appendLabeledNumericInput(document, label, input, "円");
   section.append(
     label,
     checkInput(
@@ -1011,7 +1013,10 @@ export function createTakeHomeRenderer(
         confirmation("oneEmployerFullYear", "単一勤務先・通年在籍を確認"),
         confirmation("salaryIncomeOnly", "給与所得のみを確認"),
       );
-      if (!eligibility.oneEmployerFullYear || !eligibility.salaryIncomeOnly) {
+      if (
+        !replacement &&
+        (!eligibility.oneEmployerFullYear || !eligibility.salaryIncomeOnly)
+      ) {
         const assumptions = node(document, "small");
         assumptions.className = "take-home-field-note";
         assumptions.textContent =
@@ -1030,7 +1035,7 @@ export function createTakeHomeRenderer(
           "対象年を通じて協会けんぽの健康保険・厚生年金・雇用保険の加入資格があり、この計算条件に当てはまることを確認",
         ),
       );
-      if (!eligibility.coveredByModel) {
+      if (!replacement && !eligibility.coveredByModel) {
         const note = node(
           document,
           "small",
@@ -1038,7 +1043,7 @@ export function createTakeHomeRenderer(
         );
         note.className = "take-home-field-note";
         mark("eligibility-insurance-note", note);
-        if (!replacement) primaryLayer.append(note);
+        primaryLayer.append(note);
       }
       if (!replacement) {
         if (controls.has("eligibility-employment"))
@@ -1514,6 +1519,7 @@ export function createTakeHomeRenderer(
         inherited = false,
         emptyAsNull = false,
         emptyError: string | null = null,
+        direct = false,
       ): HTMLElement {
         const definition = numericFields[key];
         const field = node(document, "div");
@@ -1531,6 +1537,7 @@ export function createTakeHomeRenderer(
           key,
           instance,
           hideStepEditor: true,
+          hideSteppers: direct,
           label: labelText,
           inherited: definition.storedNull === "inherit" && inherited,
           isLocked: () => pendingWrites > 0,
@@ -1570,13 +1577,23 @@ export function createTakeHomeRenderer(
       const planBirth = node(document, "label", "計算プランの生年月日");
       const planBirthInput = node(document, "input");
       planBirthInput.type = "date";
-      planBirthInput.value = plan.birthDate ?? "";
+      planBirthInput.value =
+        usablePlanBirthDate(plan.birthDate, referenceDate) ?? "";
+      if (!planBirthInput.value) {
+        const hint = node(
+          document,
+          "small",
+          `対象年の30歳相当（${String(plan.targetYear - 30)}/01/15）は参考表示です。`,
+        );
+        hint.id = "take-home-plan-birth-reference";
+        planBirthInput.setAttribute("aria-describedby", hint.id);
+        planBirth.append(planBirthInput, hint);
+      } else planBirth.append(planBirthInput);
       planBirthInput.addEventListener("change", () =>
         update(plan, (draft) => {
           draft.birthDate = planBirthInput.value || null;
         }),
       );
-      planBirth.append(planBirthInput);
       const planResidence = node(document, "label", "計算プランの居住都道府県");
       const planResidenceSelect = node(document, "select");
       planResidenceSelect.append(new Option("選択してください", ""));
@@ -1598,7 +1615,7 @@ export function createTakeHomeRenderer(
       const targetYear = node(
         document,
         "p",
-        `対象年: ${String(plan.targetYear)}年（保存済み。基準日から自動変更しません）`,
+        `対象年: ${String(plan.targetYear)}年`,
       );
       targetYear.className = "take-home-readonly-context";
       form.append(mark("plan-year", targetYear));
@@ -2004,6 +2021,8 @@ export function createTakeHomeRenderer(
                 "",
                 plan.socialInsurance.manual[field] === null,
                 true,
+                null,
+                true,
               ),
             ),
           );
@@ -2025,6 +2044,11 @@ export function createTakeHomeRenderer(
                 },
                 immediate,
               ),
+            "",
+            false,
+            false,
+            null,
+            true,
           ),
         ),
       );
@@ -2040,35 +2064,31 @@ export function createTakeHomeRenderer(
         otherStatNote.className = "take-home-field-note";
         form.append(mark("other-statutory-note", otherStatNote));
       }
-      const residentMode = checkInput(
-        document,
-        "住民税年額を入力する",
-        plan.residentTax.mode === "manual-annual",
-        (value) =>
-          update(plan, (draft) => {
-            draft.residentTax.mode = value
-              ? "manual-annual"
-              : "unsupported-uncomputed";
-          }),
-      );
+      const residentMode = node(document, "div");
+      residentMode.className = "take-home-resident-mode";
+      residentMode.setAttribute("role", "group");
+      residentMode.setAttribute("aria-label", "住民税の入力方法");
+      for (const [mode, text] of [
+        ["unsupported-uncomputed", "自動概算"],
+        ["manual-annual", "通知書で上書き"],
+      ] as const) {
+        const label = node(document, "label");
+        const radio = node(document, "input");
+        radio.type = "radio";
+        radio.name = "take-home-resident-" + plan.id;
+        radio.checked = plan.residentTax.mode === mode;
+        radio.addEventListener("change", () => {
+          if (radio.checked)
+            update(plan, (draft) => {
+              draft.residentTax.mode = mode;
+            });
+        });
+        label.append(radio, document.createTextNode(text));
+        residentMode.append(label);
+      }
       form.append(mark("resident-mode", residentMode));
       if (plan.residentTax.mode === "manual-annual") {
-        const residentDetailNote = node(
-          document,
-          "p",
-          residentTaxStatusLabel(
-            plan,
-            year,
-            context.provenance.residentTax,
-            context.result,
-            bonusBlock,
-          ),
-        );
-        residentDetailNote.className = "take-home-field-note";
-        residentDetailNote.dataset.testid =
-          "take-home-resident-tax-detail-status";
         form.append(
-          mark("resident-detail", residentDetailNote),
           mark(
             "resident-year",
             quantity(
@@ -2092,32 +2112,21 @@ export function createTakeHomeRenderer(
             quantity<number | null>(
               "take-home-resident-tax",
               "住民税年額",
-              plan.residentTax.annualResidentTaxYen,
+              plan.residentTax.annualResidentTaxYen ??
+                (plan.residentTax.zeroYenConfirmed ? 0 : null),
               (value, immediate) =>
                 updateQuantity(
                   plan,
                   (draft) => {
                     draft.residentTax.annualResidentTaxYen = value;
+                    draft.residentTax.zeroYenConfirmed = false;
                   },
                   immediate,
                 ),
               "",
-              plan.residentTax.annualResidentTaxYen === null,
+              plan.residentTax.annualResidentTaxYen === null &&
+                !plan.residentTax.zeroYenConfirmed,
               true,
-            ),
-          ),
-        );
-        form.append(
-          mark(
-            "resident-zero",
-            checkInput(
-              document,
-              "住民税0円を確認",
-              plan.residentTax.zeroYenConfirmed,
-              (value) =>
-                update(plan, (draft) => {
-                  draft.residentTax.zeroYenConfirmed = value;
-                }),
             ),
           ),
         );
@@ -2422,13 +2431,13 @@ export function createTakeHomeRenderer(
       if (sourceIsValid) {
         const compactSource =
           replacement &&
-          compactPayrollSource(sourcePayroll.targetYear, "保存済み連携");
+          compactPayrollSource(sourcePayroll.targetYear, "入力元");
         const slot = bindPayrollSync(
           sourcePayroll.id,
           inheritedLayer,
           sourceSummary,
           compactSource ?? {
-            synced: `給与計算 ${String(sourcePayroll.targetYear)}年（保存済み連携）を入力元として使用しています。税計算は正式給与のみを参照し、実質月収は使用しません。`,
+            synced: `給与計算 ${String(sourcePayroll.targetYear)}年を入力元として使用しています。税計算は正式給与のみを参照し、実質月収は使用しません。`,
             stale: `給与計算 ${String(sourcePayroll.targetYear)}年（確定前に表示した給与・再読込待ち）を入力元として表示しています。`,
             pending: `給与計算 ${String(sourcePayroll.targetYear)}年（反映待ちの給与・暫定）を入力元として使用しています。確定済み収支表には未反映です。`,
           },
@@ -2455,10 +2464,6 @@ export function createTakeHomeRenderer(
             ),
           ),
         );
-        const editPayroll = node(document, "a", "給与計算で変更");
-        editPayroll.href = "#/payroll";
-        editPayroll.className = "take-home-link-action";
-        inheritedLayer.append(mark("payroll-edit", editPayroll));
       } else if (!activePayrollBinding) {
         const directSummary = node(document, "dl");
         directSummary.className = "take-home-payroll-summary";
@@ -2510,14 +2515,21 @@ export function createTakeHomeRenderer(
       const activeLink = target
         ? state.links.find((link) => link.targetId === target.id && link.active)
         : undefined;
+      const autoIncome =
+        target &&
+        state.budgetIncomePolicies.some(
+          (policy) =>
+            policy.targetId === target.id && policy.mode === "auto-take-home",
+        );
       if (
         target &&
+        !autoIncome &&
         plan.active &&
         result.status === "complete" &&
         result.averageMonthlyTakeHomeYen !== null &&
         !activeLink
       ) {
-        const link = node(document, "button", "家計の月間手取りへ連携");
+        const link = node(document, "button", "連携元の指定");
         link.type = "button";
         link.addEventListener("click", () =>
           dispatch({

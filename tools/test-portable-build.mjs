@@ -2297,7 +2297,8 @@ async function auditNumericInputs(page, seen) {
         key: group.dataset.numericKey,
         instance: group.dataset.numericInstance,
         mode: group.dataset.numericMode,
-        unit: group.querySelector(".numeric-control-row > span")?.textContent,
+        unit: group.querySelector(".numeric-control-row .numeric-unit")
+          ?.textContent,
         buttons: [...group.querySelectorAll("button")].map((button) => {
           const { width, height } = button.getBoundingClientRect();
           return { label: button.getAttribute("aria-label"), width, height };
@@ -3774,7 +3775,7 @@ async function r8FileEntry(
   assert.equal(r8Route(page.url()), proof.route);
   const edit = page.locator(
     route === "payroll"
-      ? '[data-numeric-key="payroll-base"] > .numeric-control-row > input'
+      ? '[data-numeric-key="payroll-base"] > .numeric-control-row .numeric-frame > input'
       : 'input[name="backup-reminder-days"]',
   );
   await edit.waitFor();
@@ -4502,7 +4503,7 @@ async function r8UiTrial(root) {
       assert.match(await plus.getAttribute("aria-label"), /1 /u);
       assert.equal(await field.input.inputValue(), "1");
       const amount = page.locator(
-        '[data-numeric-key="payroll-base"] > .numeric-control-row > input',
+        '[data-numeric-key="payroll-base"] > .numeric-control-row .numeric-frame > input',
       );
       const previous = Number(await amount.inputValue());
       await plus.click();
@@ -8082,7 +8083,8 @@ try {
           key: group.dataset.numericKey,
           instance: group.dataset.numericInstance,
           mode: group.dataset.numericMode,
-          unit: group.querySelector(".numeric-control-row > span")?.textContent,
+          unit: group.querySelector(".numeric-control-row .numeric-unit")
+            ?.textContent,
         })),
       );
     assert.deepEqual(
@@ -8137,7 +8139,7 @@ try {
   ]);
   await advanced.getByLabel("社会保険計算方法").selectOption("manual");
   await waitForWrites(page);
-  await advanced.getByLabel("住民税年額を入力する", { exact: true }).check();
+  await advanced.getByLabel("通知書で上書き", { exact: true }).check();
   await waitForWrites(page);
   const addBonus = advanced.getByRole("button", {
     name: "賞与を追加",
@@ -8342,7 +8344,7 @@ try {
     .waitFor();
   await page.locator("details.take-home-details > summary").click();
   await waitForWrites(page);
-  await page.getByRole("button", { name: "家計の月間手取りへ連携" }).click();
+  await page.getByRole("button", { name: "連携元の指定" }).click();
   await waitForWrites(page);
   const explicitLinkState = await evaluateAfterWrites(
     page,
@@ -8361,7 +8363,7 @@ try {
   assert.equal(explicitLinkState.sourceId, explicitLinkState.planId);
 
   assert.equal(await advanced.getAttribute("open"), "");
-  await page.getByLabel("住民税年額を入力する").check();
+  await page.getByLabel("通知書で上書き").check();
   await waitForWrites(page);
   assert.equal(await advanced.getAttribute("open"), "");
   assert.equal(
@@ -8376,7 +8378,7 @@ try {
     .getByRole("heading", { name: "概算結果", exact: true })
     .waitFor();
   assert.equal(await advanced.getAttribute("open"), "");
-  await page.getByLabel("住民税年額を入力する").uncheck();
+  await page.getByLabel("自動概算", { exact: true }).check();
   await waitForWrites(page);
   await page
     .locator(".take-home-result.status-complete")

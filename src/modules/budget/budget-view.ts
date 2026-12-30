@@ -1,6 +1,6 @@
 import {
+  budgetDisplayState,
   canPreviewSimple,
-  initialSimpleExpenseYen,
   initialBudget,
   modelRows,
   resolveProjectedBudgetIncome,
@@ -392,16 +392,7 @@ export function createBudgetRenderer(options: {
     (previewSimple || state.budget.mode === "simple");
   const displayed = () => {
     const state = options.store.getState();
-    return isProvisionalSimple(state)
-      ? {
-          ...state,
-          budget: {
-            ...state.budget,
-            mode: "simple" as const,
-            simpleMonthlyExpenseYen: initialSimpleExpenseYen,
-          },
-        }
-      : state;
+    return options.layout ? budgetDisplayState(state, previewSimple) : state;
   };
   let refreshPublished = () => {};
   options.store.subscribe(() => refreshPublished());

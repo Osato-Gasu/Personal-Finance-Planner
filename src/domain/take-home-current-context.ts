@@ -181,6 +181,25 @@ function currentYearFromReferenceDate(
   return year;
 }
 
+/** A saved plan date is usable from the first birthday on the JST reference date. */
+export function usablePlanBirthDate(
+  birthDate: string | null,
+  referenceDate: string | null,
+): string | null {
+  if (
+    !birthDate ||
+    !referenceDate ||
+    currentYearFromReferenceDate(birthDate) === null
+  )
+    return null;
+  if (birthDate > referenceDate) return null;
+  const firstBirthday = new Date(birthDate + "T00:00:00Z");
+  firstBirthday.setUTCFullYear(firstBirthday.getUTCFullYear() + 1);
+  return firstBirthday.toISOString().slice(0, 10) <= referenceDate
+    ? birthDate
+    : null;
+}
+
 function prefectureCode(value: string | undefined): PrefectureCode | null {
   if (!value || !/^JP-(?:0[1-9]|[1-3]\d|4[0-7])$/.test(value)) return null;
   return value as PrefectureCode;
@@ -300,8 +319,13 @@ export function calculatePlanWithResidentTaxEstimate(
     if (workingPlan.birthDate !== member.birthDate)
       warnings.push("生年月日はプロフィールから参照しています。");
     workingPlan.birthDate = member.birthDate;
-  } else if (workingPlan.birthDate) {
-    warnings.push("生年月日は保存済み計算プランから参照しています。");
+  } else {
+    workingPlan.birthDate = usablePlanBirthDate(
+      workingPlan.birthDate,
+      referenceDate,
+    );
+    if (workingPlan.birthDate)
+      warnings.push("生年月日は保存済み計算プランから参照しています。");
   }
 
   const insurance = workingPlan.socialInsurance;

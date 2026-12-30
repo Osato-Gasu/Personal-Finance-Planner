@@ -8,8 +8,8 @@ import {
 } from "../../domain/cashflow";
 import { calculateBudgetSummary } from "../../domain/budget";
 import {
+  budgetDisplayState,
   canPreviewSimple,
-  initialSimpleExpenseYen,
   initialBudget,
   resolveProjectedBudgetIncome,
 } from "../../modules/initial-projection";
@@ -76,17 +76,7 @@ export function readLiveBudget(
 ) {
   const current = visibleEditorState(state);
   const simple = current.budget.mode === "simple" && canPreviewSimple(current);
-  const projected = initialBudget(
-    simple
-      ? {
-          ...current,
-          budget: {
-            ...current.budget,
-            simpleMonthlyExpenseYen: initialSimpleExpenseYen,
-          },
-        }
-      : current,
-  );
+  const projected = initialBudget(budgetDisplayState(current));
   const portions = new Map<string, RationalAmount>();
   const summary = calculateBudgetSummary(
     projected,

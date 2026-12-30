@@ -1,3 +1,4 @@
+import type { BudgetSummary } from "../domain/budget";
 import { resolveIncomeTarget } from "../domain/linked-value";
 import type { AppState, BudgetCategory, ExpenseItem } from "../domain/state";
 import {
@@ -175,4 +176,33 @@ export function initialBudget(state: Readonly<AppState>): Readonly<AppState> {
       items: [...state.budget.items, ...rows.map((r) => r.item)],
     },
   };
+}
+
+/** Budget projections are used by the screen and its navigation summary. */
+export function budgetDisplayState(
+  state: Readonly<AppState>,
+  previewSimple = false,
+): Readonly<AppState> {
+  if (
+    (previewSimple || state.budget.mode === "simple") &&
+    canPreviewSimple(state)
+  )
+    return {
+      ...state,
+      budget: {
+        ...state.budget,
+        mode: "simple",
+        simpleMonthlyExpenseYen: initialSimpleExpenseYen,
+      },
+    };
+  return state;
+}
+
+export function budgetDisplayRemaining(
+  summary: BudgetSummary | null,
+): number | null {
+  if (!summary) return null;
+  return summary.partner.active
+    ? summary.householdRemainingYen
+    : summary.self.remainingYen;
 }

@@ -164,6 +164,9 @@
   }
 }
 
+.savings-front:not([hidden]) {
+  display: contents;
+}
 .plan-band,
 .home-flow {
   display: grid;
@@ -357,22 +360,9 @@
   display: inline-grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: center;
-  width: 8rem;
+  width: 12rem;
   max-width: 100%;
   gap: 0.25rem;
-}
-.savings .savings-actual-field input {
-  grid-area: 1 / 1;
-  min-width: 0;
-  padding-inline-end: 1.45rem;
-  text-align: end;
-}
-.savings-actual-unit {
-  grid-area: 1 / 1;
-  justify-self: end;
-  margin-inline-end: 0.35rem;
-  pointer-events: none;
-  font-size: 0.8rem;
 }
 .savings-actual-field .alert {
   grid-column: 1 / -1;

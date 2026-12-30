@@ -1411,11 +1411,9 @@ select {
   min-inline-size: 0;
 }
 
-/* TASK-075: a month-end amount keeps room for the longest 16-digit value (142px of text
-   plus padding and border). When the row is narrow, the unit and steppers wrap below the
-   input; wide rows keep one line. Scoped here so the shared numeric control is unchanged. */
-.month-end-editor .numeric-control-row > .month-end-amount {
-  flex-basis: 10.5rem;
+/* Reserve additional room for the longest month-end amount. */
+.month-end-editor .numeric-frame:has(> .month-end-amount) {
+  flex-basis: 12rem;
 }
 
 /* The 訂正理由 label keeps its text on one line; only the reason input wraps below it
@@ -1577,32 +1575,6 @@ select {
   }
 }
 
-.numeric-control {
-  min-width: 0;
-}
-.numeric-control-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.25rem;
-}
-.numeric-control-row > input {
-  flex: 1 1 7rem;
-  min-width: 0;
-  max-width: 100%;
-  width: auto;
-  appearance: textfield;
-}
-.numeric-control-row > input::-webkit-inner-spin-button,
-.numeric-control-row > input::-webkit-outer-spin-button {
-  appearance: none;
-  margin: 0;
-}
-.numeric-control-row > button {
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0.25rem;
-}
 .numeric-control small {
   display: block;
   overflow-wrap: anywhere;
