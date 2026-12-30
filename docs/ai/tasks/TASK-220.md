@@ -3,13 +3,13 @@ schema: 1
 id: TASK-220
 title: "家計簿フラット化・データ互換（REQ-0356 分割B）"
 kind: feat
-status: IN_PROGRESS
+status: DONE
 mode: strict
 risk: high
 branch: work/TASK-220
-verification: PENDING
-runtime: PENDING
-ci: 未実施（workflow_dispatch のみ）
+verification: PASS
+runtime: PASS
+ci: 未実施（workflow_dispatch のみ。必須検査は隔離チェックアウトで合格）
 shared: a95f6d44aceed52af127d53c4ecb3cdd4f691559
 ---
 
@@ -30,5 +30,18 @@ shared: a95f6d44aceed52af127d53c4ecb3cdd4f691559
 
 ## 候補と差し戻し
 
-- 初回実装候補（このコミット）。実装担当のローカル自動試験と隔離 Edge の合成画面を採取。標準バックアップ往復で表示順と由来印が一致。携帯版の全体回帰は着手時HEADでも再現する Edge 正常終了確認エラーで停止。390px iPhone Safari 実機と独立実装レビューの判定は保留。
-- 初回候補 `015d7db8ee52043ca739d80b553b281f4924c0d0` の独立レビューを受け、修正枠1回を使用。候補2で、初期概算4行の周期単独変更時の原子的保存と再読込、空欄2行の非保存、承認済み日程を含む旧データの Worker・標準JSON往復を確認。無指定Web全体試験の端末設定タイムアウトは基準 Main と候補2の同一箇所で再現。携帯版全体は既知事象、iPhone Safari 実機は未確認。再レビューの判定は保留。
+- 候補1 `015d7db8ee52043ca739d80b553b281f4924c0d0`（GPT-6.2 Sol／Medium）。独立レビュー（GPT-6.3 Astra／Low）FAIL、必須3件・任意0件（B-01：初期概算4行の周期単独変更が保存されず再読込で消える製品不具合、B-02：R-48項目4の複合旧データfixtureによるWorker保存・差分同期・標準JSON復元往復テスト不足、B-03：未確認・既知事象の切り分け）。同じ実装役へ1回目の修正を差し戻した。
+- 候補2 `3e4635e56600dd93913ac39bee5c89bdfd4ed1ac`（同じ実装役）。B-01（初期概算4行の周期単独変更で既定金額ごと1回保存し再読込後も保持、空欄2行は非保存境界を維持＋Edge回帰試験追加）および B-02（承認済み支出スケジュール・重複名・空カテゴリ・非active・archived・全scope・0/provisional null・旧周期を含む複合旧データのWorker保存・差分同期・再取得・標準JSON復元テスト追加）を解消。B-03 の無指定 `test-web.mjs` 端末設定タイムアウトおよび `npm run test:portable` は基準 Main（`809ea6b1`）と同一箇所で再現する既知事象と切り分け。別セッションの独立再レビュー（GPT-6.3 Astra／Low）は PASS、必須0件・任意0件。
+
+## 候補2の確認
+
+- 終了コード0。`build`、`build:sync`、`typecheck`、`lint`、`format:check`、`verify:launcher`、`git diff --check`、`npx vitest run --testTimeout=30000`（84ファイル・1,864件）、`node tools/test-web.mjs --task-218-layout`（2幅 PASS）、`node tools/test-budget-layout-web.mjs`（PASS）。
+- 合成データ、Edge、PC 1440×900・390×844 で正本モック（MD5 `172847172030947269e770618f92befd`）と実装画面を目視比較し、設計票の R-48 分割 B 該当観点（2・3・4・6、7の測定可能範囲）に「なっていない」観点が残っていないことを確認。
+- 既存の `npm run test:portable` および無指定 `node tools/test-web.mjs`（端末設定タイムアウト）は基準 Main と同一箇所で終了コード1（既知事象）。
+- 未確認。iPhone Safari 実機、本人試用、本番配備。
+
+## 統合
+
+- [PR #333](https://github.com/Osato-Gasu/Personal-Finance-Planner/pull/333) を候補2の SHA（`3e4635e56600dd93913ac39bee5c89bdfd4ed1ac`）に固定してマージ。統合 Main は `8cda15aa0b271a135f9d0374470cd8f07a71c968`、候補2とツリー差分なし。
+- 統合後スモークは終了コード0。`typecheck`、`verify:launcher`（539,427 bytes）、`build:sync`、`build-web --synthetic`、`npx vitest run --testTimeout=30000`（84ファイル・1,864件）、`node tools/test-web.mjs --task-218-layout`（2幅 PASS）、`node tools/test-budget-layout-web.mjs`（PASS）。
+- 本番配備は対象外。依頼者が別途ノート PC 経路で手配する。
