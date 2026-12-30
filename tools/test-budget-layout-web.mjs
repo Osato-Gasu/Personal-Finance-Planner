@@ -191,6 +191,47 @@ export async function checkBudgetLayout(browser, origin, writeState, read) {
     await context.close();
   }
 
+  {
+    const { context, page, posts } = await open(
+      build((state) => {
+        state.budget.categories = [];
+        state.budget.items = [];
+      }),
+    );
+    for (const name of ["通信費", "日用品"]) {
+      await page
+        .getByRole("combobox", { name: name + "の周期" })
+        .selectOption("6");
+    }
+    assert.deepEqual(posts, []);
+    assert.deepEqual(JSON.parse(read().payload).budget.items, []);
+
+    const cases = [
+      ["住居", "3", 60000, "20,000円"],
+      ["食費", "6", 30000, "5,000円"],
+      ["水道光熱", "12", 20000, "1,667円"],
+      ["その他", "24", 20000, "833円"],
+    ];
+    for (const [index, [name, cycle, amount, monthly]] of cases.entries()) {
+      const selector = page.getByRole("combobox", { name: name + "の周期" });
+      await selector.selectOption(cycle);
+      const before = row(page, name);
+      await before
+        .getByRole("button", { name: name + "の詳細を編集" })
+        .waitFor();
+      assert.equal(posts.length, index + 1);
+      const items = JSON.parse(read().payload).budget.items;
+      assert.equal(items.length, index + 1);
+      assert.match(items[index].id, /^initial-expense-/);
+      assert.equal(items[index].amountYen, amount);
+      assert.equal(items[index].cycleValue, Number(cycle));
+      await page.reload();
+      await row(page, name).getByText(monthly, { exact: true }).waitFor();
+      assert.equal(await selector.inputValue(), cycle);
+    }
+    await context.close();
+  }
+
   // Skipped: known pre-existing bug, unrelated to TASK-210 — household()
   // in budget-sync-layout.ts never renders the `partner` fields it is given
   // (createHouseholdParts in budget-view.ts passes `partner: {...}`, but

@@ -905,6 +905,7 @@ export function createBudgetRenderer(options: {
       cycle.select.addEventListener("change", () => {
         if (preview) {
           paintDraft();
+          if (item.amountYen !== null) commitAmount();
           return;
         }
         if (cycle.select.value === "current") return;
